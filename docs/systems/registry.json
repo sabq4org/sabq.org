@@ -1360,6 +1360,13 @@
       "pathGlobs": [
         "server/services/calendarAi.ts",
         "server/routes/calendar.ts",
+        "server/services/calendarOverview*.ts",
+        "server/services/worldDayOccurrences.ts",
+        "server/routes/worldDays.ts",
+        "server/jobs/worldDaysReminder.ts",
+        "shared/occasionDates.ts",
+        "client/src/pages/dashboard/WorldDaysManagement.tsx",
+        "client/src/components/dashboard/UpcomingWorldDaysWidget.tsx",
         "client/src/pages/CalendarPage.tsx",
         "client/src/pages/CalendarEventForm.tsx",
         "client/src/pages/CalendarEventDetail.tsx",
@@ -1372,7 +1379,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-07-17"
+      "lastReviewed": "2026-11-28"
     },
     {
       "id": "mawaeed",

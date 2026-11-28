@@ -3,6 +3,7 @@ import { storage } from "../storage";
 import { requireAuth, requireRole } from "../rbac";
 import { insertWorldDaySchema, type InsertWorldDay, type InsertWorldDaySuggestion } from "@shared/schema";
 import OpenAI from "openai";
+import { selectUpcomingWorldDays } from "../services/worldDayOccurrences";
 
 const router = Router();
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
@@ -35,8 +36,9 @@ router.get("/", async (req: Request, res: Response) => {
 // GET /api/world-days/upcoming - Get upcoming world days (next 30 days)
 router.get("/upcoming", async (req: Request, res: Response) => {
   try {
-    const days = parseInt(req.query.days as string, 10) || 30;
-    const upcomingDays = await storage.getUpcomingWorldDays(days);
+    const days = Math.min(400, parseInt(req.query.days as string, 10) || 30);
+    const allDays = await storage.getAllWorldDays({ isActive: true });
+    const upcomingDays = selectUpcomingWorldDays(allDays, days);
     res.json(upcomingDays);
   } catch (error) {
     console.error("[WorldDays] Error fetching upcoming world days:", error);
