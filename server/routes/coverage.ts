@@ -6,7 +6,7 @@
  * والزوايا بالذكاء الاصطناعي لـ calendar:generate_ai. المكلَّف بمهمة يغيّر حالتها.
  */
 import { Router, type Request, type Response } from "express";
-import { requireAnyPermission, requirePermission, userHasPermission } from "../rbac";
+import { requireAnyPermission, requireAuth, requirePermission, userHasPermission } from "../rbac";
 import { addDays, daysBetween, riyadhYmd, toYmd, type Ymd } from "@shared/occasionDates";
 import { isCoverageTaskType, isOccasionKind, type OccasionKind } from "@shared/coveragePlan";
 import {
@@ -127,7 +127,8 @@ router.post("/api/coverage/tasks", canAssign, async (req, res) => {
   }
 });
 
-router.patch("/api/coverage/tasks/:id", canView, async (req, res) => {
+// المسند إليه (مراسل أو كاتب بلا صلاحيات التقويم) يحدّث مهمته؛ فحص الإسناد والحقول في الخدمة.
+router.patch("/api/coverage/tasks/:id", requireAuth, async (req, res) => {
   try {
     const userId = userIdOf(req);
     const canManage = await userHasPermission(userId, "calendar:assign_tasks");
@@ -149,7 +150,7 @@ router.delete("/api/coverage/tasks/:id", canAssign, async (req, res) => {
 
 // ───────── مهامي، والضغط، ومن يُسند إليه ─────────
 
-router.get("/api/coverage/my-tasks", canView, async (req, res) => {
+router.get("/api/coverage/my-tasks", requireAuth, async (req, res) => {
   try {
     noStore(res);
     res.json({ tasks: await listMyTasks(userIdOf(req)) });
@@ -186,7 +187,7 @@ router.get("/api/coverage/angles", canView, async (req, res) => {
     if (kind !== "world_day") throw new CoverageError("الزوايا للأيام العالمية؛ لمناسبات التقويم «مسودات الذكاء الاصطناعي» في صفحة المناسبة");
     const day = await storage.getWorldDayById(id);
     if (!day) throw new CoverageError("اليوم العالمي غير موجود", 404);
-    const [archive, angles] = await Promise.all([findArchiveCoverage(day.nameAr, date), listAngles(id, date)]);
+    const [archive, angles] = await Promise.all([findArchiveCoverage(day, date), listAngles(id, date)]);
     res.json({ archive, angles });
   } catch (error) {
     fail(res, error, "angles");

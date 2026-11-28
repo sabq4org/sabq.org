@@ -7,9 +7,17 @@
  */
 import { and, desc, eq, gte, ilike, lte, or, sql } from "drizzle-orm";
 import { db } from "../db";
-import { articles, worldDaySuggestions, type WorldDaySuggestion } from "@shared/schema";
-import { addDays, annualDateInYear, riyadhEndOfDay, riyadhStartOfDay, ymdToIso, type Ymd } from "@shared/occasionDates";
-import { archiveSearchTerms, isCoverageTaskType, type CoverageTaskType } from "@shared/coveragePlan";
+import { articles, worldDaySuggestions, type WorldDay, type WorldDaySuggestion } from "@shared/schema";
+import {
+  addDays,
+  riyadhEndOfDay,
+  riyadhStartOfDay,
+  worldDayOccasionInput,
+  ymdToIso,
+  type AnnualOccasionInput,
+  type Ymd,
+} from "@shared/occasionDates";
+import { archiveSearchTerms, isCoverageTaskType, pastOccurrences, type CoverageTaskType } from "@shared/coveragePlan";
 import { aiGateway } from "../ai/gateway";
 import { storage } from "../storage";
 import { CoverageError } from "./coveragePlanService";
@@ -30,13 +38,18 @@ export interface ArchiveItem {
 }
 
 /** ما نشرناه حول الموعد نفسه قبل سنة وسنتين: من 21 يومًا قبله إلى 7 أيام بعده. */
-export async function findArchiveCoverage(name: string, occurrence: Ymd, limit = 12): Promise<ArchiveItem[]> {
-  const terms = archiveSearchTerms(name);
-  if (terms.length === 0) return [];
-  const windows = [1, 2].map((back) => {
-    const exact = annualDateInYear(occurrence.year - back, occurrence.month, occurrence.day);
-    return { from: riyadhStartOfDay(addDays(exact, -21)), to: riyadhEndOfDay(addDays(exact, 7)) };
-  });
+export async function findArchiveCoverage(
+  day: Pick<WorldDay, "nameAr"> & AnnualOccasionInput,
+  occurrence: Ymd,
+  limit = 12,
+): Promise<ArchiveItem[]> {
+  const terms = archiveSearchTerms(day.nameAr);
+  const anchors = pastOccurrences(worldDayOccasionInput(day), occurrence);
+  if (terms.length === 0 || anchors.length === 0) return [];
+  const windows = anchors.map((exact) => ({
+    from: riyadhStartOfDay(addDays(exact, -21)),
+    to: riyadhEndOfDay(addDays(exact, 7)),
+  }));
   const titleMatch = or(...terms.map((t) => ilike(articles.title, `%${t}%`)))!;
   const inWindows = or(...windows.map((w) => and(gte(articles.publishedAt, w.from), lte(articles.publishedAt, w.to))))!;
   const rows = await db
@@ -151,7 +164,7 @@ function parseAngles(raw: string): Array<{ type: CoverageTaskType; title: string
 export async function generateAngles(worldDayId: string, occurrence: Ymd, userId: string) {
   const day = await storage.getWorldDayById(worldDayId);
   if (!day) throw new CoverageError("اليوم العالمي غير موجود", 404);
-  const archive = await findArchiveCoverage(day.nameAr, occurrence, 15);
+  const archive = await findArchiveCoverage(day, occurrence, 15);
   const archiveText = archive.length
     ? archive.map((a) => `- ${a.title} (${a.publishedAt?.slice(0, 10) ?? a.year}، ${a.articleType})`).join("\n")
     : "- لا مواد سابقة في الأرشيف عن هذه المناسبة.";

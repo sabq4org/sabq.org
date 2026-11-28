@@ -5,7 +5,17 @@
  * - التذكير قبل 7 و3 أيام ويوم واحد يصل لمن لم ينجز مهمته فقط.
  * - ملف الاشتراك (iCal) يُبنى هنا نصًّا خالصًا.
  */
-import { addDays, daysBetween, toYmd, ymdToIso, type Ymd } from "./occasionDates";
+import {
+  addDays,
+  annualDateInYear,
+  daysBetween,
+  hijriOccurrenceInYear,
+  toHijri,
+  toYmd,
+  ymdToIso,
+  type AnnualOccasionInput,
+  type Ymd,
+} from "./occasionDates";
 
 export const OCCASION_KINDS = ["world_day", "calendar_event"] as const;
 export type OccasionKind = (typeof OCCASION_KINDS)[number];
@@ -239,6 +249,22 @@ export function buildLoadGrid(tasks: LoadTask[], from: Ymd, dayCount: number): L
  * عبارات البحث في عناوين الأرشيف لمناسبة: الاسم كاملًا، ولبّه بعد «اليوم العالمي/الدولي/الوطني»
  * بصيغتيه («للغة العربية» و«اللغة العربية»).
  */
+/**
+ * مواعيد المناسبة نفسها قبل سنة وسنتين، بتقويم تكرارها: اليوم الهجري يتنقّل في الميلادي
+ * (رمضان 1447 بدأ قبل رمضان 1448 بأحد عشر يومًا تقريبًا)، فلا يصح تثبيت الشهر واليوم الميلاديين.
+ */
+export function pastOccurrences(input: AnnualOccasionInput, occurrence: Ymd, yearsBack: number[] = [1, 2]): Ymd[] {
+  const hijri = input.recurrenceCalendar === "hijri" && !!input.hijriMonth && !!input.hijriDay;
+  const out: Ymd[] = [];
+  for (const back of yearsBack) {
+    const d = hijri
+      ? hijriOccurrenceInYear(toHijri(occurrence).year - back, Number(input.hijriMonth), Number(input.hijriDay), input.hijriDateOverrides)
+      : annualDateInYear(occurrence.year - back, occurrence.month, occurrence.day);
+    if (d) out.push(d);
+  }
+  return out;
+}
+
 export function archiveSearchTerms(name: string): string[] {
   const clean = name.replace(/[«»"']/g, "").replace(/\s+/g, " ").trim();
   const terms = new Set<string>();

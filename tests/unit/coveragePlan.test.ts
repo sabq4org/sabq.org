@@ -7,8 +7,10 @@ import {
   defaultDueDate,
   dueReminderKey,
   foldIcsLine,
+  pastOccurrences,
   planReadiness,
 } from "../../shared/coveragePlan";
+import { toHijri } from "../../shared/occasionDates";
 
 const ymd = (year: number, month: number, day: number) => ({ year, month, day });
 
@@ -116,5 +118,20 @@ describe("ICS feed", () => {
     const folded = foldIcsLine(line);
     for (const part of folded.split("\r\n")) expect(Buffer.byteLength(part, "utf8")).toBeLessThanOrEqual(75);
     expect(folded.split("\r\n").map((p, i) => (i ? p.slice(1) : p)).join("")).toBe(line);
+  });
+});
+
+describe("pastOccurrences", () => {
+  it("keeps the Gregorian date for Gregorian days", () => {
+    expect(pastOccurrences({ month: 12, day: 18 }, ymd(2026, 12, 18))).toEqual([ymd(2025, 12, 18), ymd(2024, 12, 18)]);
+  });
+  it("follows the Hijri date for Hijri days", () => {
+    const ramadan1448 = ymd(2027, 2, 8);
+    const past = pastOccurrences({ recurrenceCalendar: "hijri", hijriMonth: 9, hijriDay: 1 }, ramadan1448);
+    expect(past.map((d) => toHijri(d))).toEqual([
+      expect.objectContaining({ year: 1447, month: 9, day: 1 }),
+      expect.objectContaining({ year: 1446, month: 9, day: 1 }),
+    ]);
+    expect(past[0]).not.toEqual(ymd(2026, 2, 8));
   });
 });
