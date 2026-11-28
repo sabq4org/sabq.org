@@ -15,7 +15,7 @@
 | Backend | `server/routes/calendar.ts`, `server/services/calendarAi.ts`, `server/services/calendarOverviewService.ts` (+ `calendarOverviewParams.ts`) |
 | الأيام العالمية | `server/routes/worldDays.ts`, `server/services/worldDayOccurrences.ts`, `server/jobs/worldDaysReminder.ts` |
 | منطق التواريخ المشترك | `shared/occasionDates.ts` |
-| Frontend | `client/src/pages/CalendarPage.tsx`, `client/src/pages/dashboard/WorldDaysManagement.tsx`, `client/src/components/dashboard/UpcomingWorldDaysWidget.tsx` |
+| Frontend | `client/src/pages/CalendarPage.tsx`, `client/src/pages/dashboard/WorldDaysManagement.tsx`, `client/src/components/dashboard/UpcomingWorldDaysWidget.tsx`, `client/src/components/calendar/worldDaysLayer.tsx`, `client/src/components/calendar/WorldDayRecurrenceFields.tsx` |
 | Docs | `docs/architecture/CALENDAR_SYSTEM.md` |
 
 ## عقود مهمة / Gotchas
@@ -25,7 +25,9 @@
 - `storage.getUpcomingWorldDays` قديم ولم يعد مستخدمًا (storage.ts مجمّد)؛ `/api/world-days/upcoming` يستخدم `selectUpcomingWorldDays` ويعيد `nextOccurrence` بصيغة `YYYY-MM-DD`.
 - مهمة التذكير تعمل على القائد فقط (`leaderCron`)، تجدول 00:01 بتوقيت الرياض، وتمنع التكرار بالنوع + يوم الرياض (تتكرر كل سنة). التذكير حاليًا يُسجَّل في السجل فقط ولا يرسل إشعارًا لأحد.
 - الهجري بتقويم أم القرى عبر `Intl` (`islamic-umalqura`) دون مكتبة؛ `ar-SA-u-ca-islamic` وحده ليس أم القرى.
-- `calendar_events` لا تدعم التكرار؛ مناسبة سنوية مخزّنة بسنة ماضية لا تظهر في السنة الحالية.
+- `calendar_events` لا تدعم التكرار (خطط الغرفة لمرة واحدة). المناسبات السنوية (ومنها رمضان والعيدان) مكانها `world_days`.
+- **طبقة الأيام العالمية في التقويم:** `GET /api/world-days/occurrences?from&to` (requireAuth) يحسب مواعيد النطاق من `world_days` مباشرة عبر `occurrencesInRange`، ولا يُنسخ شيء إلى `calendar_events`. مفتاح الطبقة يُحفظ في متصفح المحرر. الروابط تفتح `/dashboard/world-days?id=`.
+- **التكرار الهجري (2026-11-28):** أعمدة `recurrence_calendar` (`gregorian`|`hijri`)، `hijri_month`، `hijri_day`، `hijri_date_overrides` (jsonb `{ "1448": "2027-03-10" }` لتاريخ معلن بالرؤية لسنة واحدة). أُضيفت بملف `/mnt/project-files/calendar-world-days/02-phase2-hijri-recurrence.sql` (نفّذه المالك). اليوم 30 في شهر من 29 يومًا يقع في آخره. في الهجري تبقى `event_date/month/day` نسخة من الموعد القادم الميلادي: يكتبها `normalizeWorldDayRecurrence` عند الحفظ، وتحدّثها مهمة التذكير يوميًا (`refreshHijriAnchors`) حتى تعمل الشاشات العامة القديمة التي تقرأ هذه الأعمدة.
 
 ## صحة وتشغيل
 - اقرأ `docs/architecture/CALENDAR_SYSTEM.md`

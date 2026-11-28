@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from "react";
+import { useState, useRef, useMemo, useEffect } from "react";
 import {
   GREGORIAN_MONTHS_AR,
   compareOccurrences,
@@ -6,9 +6,13 @@ import {
   formatDaysUntilAr,
   formatGregorianAr,
   resolveAnnualOccurrence,
+  toHijri,
   riyadhYmd,
   toYmd,
+  worldDayOccasionInput,
+  HIJRI_MONTHS_AR,
 } from "@shared/occasionDates";
+import { WorldDayRecurrenceFields } from "@/components/calendar/WorldDayRecurrenceFields";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -87,15 +91,26 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { worldDayCategories, insertWorldDaySchema } from "@shared/schema";
 import type { WorldDay, WorldDaySuggestion, Category } from "@shared/schema";
 
-const worldDayFormSchema = insertWorldDaySchema.extend({
-  nameAr: z.string().min(2, "الاسم العربي يجب أن يكون حرفين على الأقل"),
-  eventDate: z.string().min(1, "تاريخ المناسبة مطلوب"),
-  month: z.number().min(1).max(12),
-  day: z.number().min(1).max(31),
-  category: z.string().min(1, "التصنيف مطلوب"),
-  reminderDays: z.number().min(0).max(30).default(7),
-  isActive: z.boolean().default(true),
-});
+const worldDayFormSchema = insertWorldDaySchema
+  .extend({
+    nameAr: z.string().min(2, "الاسم العربي يجب أن يكون حرفين على الأقل"),
+    // في التكرار الهجري يحسب الخادم التاريخ الميلادي من الشهر واليوم الهجريين.
+    eventDate: z.string(),
+    month: z.number().min(1).max(12),
+    day: z.number().min(1).max(31),
+    category: z.string().min(1, "التصنيف مطلوب"),
+    reminderDays: z.number().min(0).max(30).default(7),
+    isActive: z.boolean().default(true),
+    recurrenceCalendar: z.enum(["gregorian", "hijri"]).default("gregorian"),
+    hijriMonth: z.number().int().min(1).max(12).nullable().optional(),
+    hijriDay: z.number().int().min(1).max(30).nullable().optional(),
+    hijriDateOverrides: z.record(z.string(), z.string()).default({}),
+  })
+  .superRefine((data, ctx) => {
+    if (data.recurrenceCalendar !== "hijri" && !data.eventDate) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["eventDate"], message: "تاريخ المناسبة مطلوب" });
+    }
+  });
 
 type WorldDayFormValues = z.infer<typeof worldDayFormSchema>;
 
@@ -172,6 +187,8 @@ const BADGE_UPCOMING =
   "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/40 dark:text-sky-300";
 const BADGE_MUTED = "border-border/80 bg-muted/50 text-muted-foreground";
 
+const NO_LINKED_CATEGORY = "__none__";
+
 /** نافذة إظهار «مرّت قبل N أيام» تحت تاريخ الموعد القادم. */
 const RECENTLY_PASSED_DAYS = 30;
 
@@ -180,12 +197,7 @@ const RECENTLY_PASSED_DAYS = 30;
  * التاريخ المعروض هو الموعد القادم نفسه الذي يُحسب له العدّاد، لا التاريخ المخزَّن.
  */
 function getWorldDayCountdown(worldDay: WorldDay) {
-  const occ = resolveAnnualOccurrence({
-    month: worldDay.month,
-    day: worldDay.day,
-    eventDate: worldDay.eventDate,
-    isRecurring: worldDay.isRecurring,
-  });
+  const occ = resolveAnnualOccurrence(worldDayOccasionInput(worldDay));
   const shown = occ.next ?? occ.previous;
   const monthName = shown ? GREGORIAN_MONTHS_AR[shown.month - 1] : "";
   const dayNum = shown?.day ?? worldDay.day;
@@ -196,7 +208,11 @@ function getWorldDayCountdown(worldDay: WorldDay) {
       ? formatDaysAgoAr(occ.daysSincePrevious)
       : null;
 
-  const base = { occurrence: occ, monthName, dayNum, displayDate, recentlyPassed };
+  const hijriLabel =
+    worldDay.recurrenceCalendar === "hijri" && worldDay.hijriMonth && worldDay.hijriDay
+      ? `${worldDay.hijriDay} ${HIJRI_MONTHS_AR[worldDay.hijriMonth - 1]}${shown ? ` ${toHijri(shown).year} هـ` : ""}`
+      : null;
+  const base = { occurrence: occ, monthName, dayNum, displayDate, recentlyPassed, hijriLabel };
 
   if (occ.daysUntil === null) {
     // مناسبة غير متكررة انتهت.
@@ -261,6 +277,10 @@ export default function WorldDaysManagement() {
       isActive: true,
       isRecurring: true,
       linkedCategoryId: "",
+      recurrenceCalendar: "gregorian",
+      hijriMonth: null,
+      hijriDay: null,
+      hijriDateOverrides: {},
     },
   });
 
@@ -283,6 +303,17 @@ export default function WorldDaysManagement() {
     },
   });
   const worldDays = Array.isArray(worldDaysRaw) ? worldDaysRaw : [];
+
+  // فتح يوم محدد من رابط التقويم (/dashboard/world-days?id=...).
+  const focusedFromLink = useRef(false);
+  useEffect(() => {
+    if (focusedFromLink.current || worldDays.length === 0) return;
+    const id = new URLSearchParams(window.location.search).get("id");
+    if (!id) return;
+    focusedFromLink.current = true;
+    const found = worldDays.find((wd) => wd.id === id);
+    if (found) setSelectedWorldDay(found);
+  }, [worldDays]);
 
   const { data: categoriesRaw } = useQuery<Category[]>({
     queryKey: ["/api/categories"],
@@ -481,6 +512,10 @@ export default function WorldDaysManagement() {
       isActive: true,
       isRecurring: true,
       linkedCategoryId: "",
+      recurrenceCalendar: "gregorian",
+      hijriMonth: null,
+      hijriDay: null,
+      hijriDateOverrides: {},
     });
     setIsCreateDialogOpen(true);
   };
@@ -499,19 +534,16 @@ export default function WorldDaysManagement() {
       isActive: worldDay.isActive,
       isRecurring: worldDay.isRecurring,
       linkedCategoryId: worldDay.linkedCategoryId || "",
+      recurrenceCalendar: worldDay.recurrenceCalendar === "hijri" ? "hijri" : "gregorian",
+      hijriMonth: worldDay.hijriMonth ?? null,
+      hijriDay: worldDay.hijriDay ?? null,
+      hijriDateOverrides: worldDay.hijriDateOverrides ?? {},
     });
   };
 
-  const handleDateChange = (dateString: string) => {
-    if (dateString) {
-      const date = new Date(dateString);
-      form.setValue("eventDate", dateString);
-      form.setValue("month", date.getMonth() + 1);
-      form.setValue("day", date.getDate());
-    }
-  };
-
-  const handleSubmit = form.handleSubmit((data) => {
+  const handleSubmit = form.handleSubmit((formData) => {
+    // «بدون ربط» = null (النص الفارغ يكسر المفتاح الأجنبي للفئة).
+    const data = { ...formData, linkedCategoryId: formData.linkedCategoryId || null };
     if (editingWorldDay) {
       updateMutation.mutate({ id: editingWorldDay.id, data });
     } else {
@@ -905,6 +937,11 @@ export default function WorldDaysManagement() {
                                   >
                                     {countdown.displayDate}
                                   </span>
+                                  {countdown.hijriLabel && (
+                                    <span className="text-[11px] font-medium text-sky-800 whitespace-nowrap" data-testid={`text-hijri-${worldDay.id}`}>
+                                      هجري · {countdown.hijriLabel}
+                                    </span>
+                                  )}
                                   <Badge
                                     variant="outline"
                                     className={`gap-1 text-[11px] ${countdown.badgeClass}`}
@@ -1055,6 +1092,12 @@ export default function WorldDaysManagement() {
                         <span className="whitespace-nowrap tabular-nums">
                           {selectedCountdown?.displayDate ?? formatDate(selectedWorldDay.eventDate)}
                         </span>
+                        {selectedCountdown?.hijriLabel && (
+                          <>
+                            <span>·</span>
+                            <span className="text-sky-800">هجري · {selectedCountdown.hijriLabel}</span>
+                          </>
+                        )}
                         <span>·</span>
                         <span>{categoryLabels[selectedWorldDay.category] || selectedWorldDay.category}</span>
                       </div>
@@ -1225,26 +1268,9 @@ export default function WorldDaysManagement() {
                   )}
                 />
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="eventDate"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>تاريخ المناسبة *</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="date"
-                            {...field}
-                            onChange={(e) => handleDateChange(e.target.value)}
-                            data-testid="input-event-date"
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                <WorldDayRecurrenceFields form={form} />
 
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <FormField
                     control={form.control}
                     name="category"
@@ -1298,14 +1324,18 @@ export default function WorldDaysManagement() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>الفئة المرتبطة</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value || ""}>
+                        {/* Radix Select يرفض عنصرًا بقيمة فارغة (كان يُسقط نافذة الإضافة كلها). */}
+                        <Select
+                          onValueChange={(v) => field.onChange(v === NO_LINKED_CATEGORY ? "" : v)}
+                          value={field.value || NO_LINKED_CATEGORY}
+                        >
                           <FormControl>
                             <SelectTrigger data-testid="select-linked-category">
                               <SelectValue placeholder="اختر فئة (اختياري)" />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="">بدون ربط</SelectItem>
+                            <SelectItem value={NO_LINKED_CATEGORY}>بدون ربط</SelectItem>
                             {categories.map((cat) => (
                               <SelectItem key={cat.id} value={cat.id}>{cat.nameAr}</SelectItem>
                             ))}

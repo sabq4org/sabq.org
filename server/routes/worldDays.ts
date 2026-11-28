@@ -3,7 +3,13 @@ import { storage } from "../storage";
 import { requireAuth, requireRole } from "../rbac";
 import { insertWorldDaySchema, type InsertWorldDay, type InsertWorldDaySuggestion } from "@shared/schema";
 import OpenAI from "openai";
-import { selectUpcomingWorldDays } from "../services/worldDayOccurrences";
+import {
+  normalizeWorldDayRecurrence,
+  selectUpcomingWorldDays,
+  WorldDayRecurrenceError,
+  worldDaysInRange,
+} from "../services/worldDayOccurrences";
+import { clampRange, parseRangeParam } from "../services/calendarOverviewParams";
 
 const router = Router();
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
@@ -43,6 +49,26 @@ router.get("/upcoming", async (req: Request, res: Response) => {
   } catch (error) {
     console.error("[WorldDays] Error fetching upcoming world days:", error);
     res.status(500).json({ message: "حدث خطأ أثناء جلب الأيام العالمية القادمة" });
+  }
+});
+
+// GET /api/world-days/occurrences?from=YYYY-MM-DD&to=YYYY-MM-DD
+// طبقة الأيام العالمية في «تقويم سبق»: كل موعد يقع في النطاق (ميلادي أو هجري أم القرى)،
+// محسوبًا من جدول world_days مباشرة دون نسخه إلى calendar_events.
+router.get("/occurrences", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const from = parseRangeParam(req.query.from);
+    const to = parseRangeParam(req.query.to);
+    if (!from || !to) {
+      return res.status(400).json({ message: "from و to مطلوبان بصيغة YYYY-MM-DD" });
+    }
+    const range = clampRange(from, to);
+    const allDays = await storage.getAllWorldDays({ isActive: true });
+    res.set("Cache-Control", "private, no-store");
+    res.json({ range, items: worldDaysInRange(allDays, range.from, range.to) });
+  } catch (error) {
+    console.error("[WorldDays] Error fetching occurrences:", error);
+    res.status(500).json({ message: "حدث خطأ أثناء جلب الأيام العالمية للتقويم" });
   }
 });
 
@@ -111,7 +137,7 @@ router.get("/:id", async (req: Request, res: Response) => {
 router.post("/", requireAuth, requireRole("admin", "editor"), async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user?.id;
-    const validatedData = insertWorldDaySchema.parse(req.body);
+    const validatedData = normalizeWorldDayRecurrence(insertWorldDaySchema.parse(req.body));
     
     const worldDay = await storage.createWorldDay({
       ...validatedData,
@@ -123,6 +149,9 @@ router.post("/", requireAuth, requireRole("admin", "editor"), async (req: Reques
     console.error("[WorldDays] Error creating world day:", error);
     if (error.name === "ZodError") {
       return res.status(400).json({ message: "بيانات غير صالحة", errors: error.errors });
+    }
+    if (error instanceof WorldDayRecurrenceError) {
+      return res.status(400).json({ message: error.message });
     }
     res.status(500).json({ message: "حدث خطأ أثناء إنشاء اليوم العالمي" });
   }
@@ -138,9 +167,12 @@ router.put("/:id", requireAuth, requireRole("admin", "editor"), async (req: Requ
       return res.status(404).json({ message: "اليوم العالمي غير موجود" });
     }
     
-    const updatedDay = await storage.updateWorldDay(id, req.body);
+    const updatedDay = await storage.updateWorldDay(id, normalizeWorldDayRecurrence(req.body ?? {}, existingDay));
     res.json(updatedDay);
   } catch (error) {
+    if (error instanceof WorldDayRecurrenceError) {
+      return res.status(400).json({ message: error.message });
+    }
     console.error("[WorldDays] Error updating world day:", error);
     res.status(500).json({ message: "حدث خطأ أثناء تحديث اليوم العالمي" });
   }

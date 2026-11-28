@@ -4,13 +4,21 @@ import {
   formatDaysUntilAr,
   formatGregorianAr,
   formatHijriUmmAlQura,
+  hijriToGregorian,
+  occurrencesInRange,
   resolveAnnualOccurrence,
+  toHijri,
   riyadhEndOfDay,
   riyadhStartOfDay,
   riyadhYmd,
   toYmd,
 } from "@shared/occasionDates";
-import { selectUpcomingWorldDays } from "../../server/services/worldDayOccurrences";
+import {
+  normalizeWorldDayRecurrence,
+  selectUpcomingWorldDays,
+  worldDaysInRange,
+  WorldDayRecurrenceError,
+} from "../../server/services/worldDayOccurrences";
 import { clampRange, parseTypeFilter } from "../../server/services/calendarOverviewParams";
 import type { WorldDay } from "@shared/schema";
 
@@ -181,5 +189,108 @@ describe("calendar overview params", () => {
   it("type filter whitelist", () => {
     expect(parseTypeFilter("HIGH")).toBe("HIGH");
     expect(parseTypeFilter("DROP TABLE")).toBe("ALL");
+  });
+});
+
+// ===== المرحلة 2: التكرار الهجري وطبقة التقويم =====
+
+describe("التكرار الهجري (أم القرى)", () => {
+  const now = new Date("2026-11-28T10:00:00Z"); // 18 جمادى الآخرة 1448
+
+  it("يحوّل الهجري إلى ميلادي والعكس", () => {
+    expect(hijriToGregorian(1448, 9, 1)).toEqual({ year: 2027, month: 2, day: 8 });
+    expect(hijriToGregorian(1448, 10, 1)).toEqual({ year: 2027, month: 3, day: 9 });
+    expect(hijriToGregorian(1448, 12, 10)).toEqual({ year: 2027, month: 5, day: 16 });
+    expect(toHijri({ year: 2027, month: 2, day: 8 })).toEqual({ year: 1448, month: 9, day: 1 });
+  });
+
+  it("اليوم 30 في شهر من 29 يومًا يقع في آخر الشهر", () => {
+    const g = hijriToGregorian(1448, 9, 30)!; // رمضان 1448 تسعة وعشرون يومًا في أم القرى
+    expect(toHijri(g)).toEqual({ year: 1448, month: 9, day: 29 });
+  });
+
+  it("رمضان القادم بعد 72 يومًا", () => {
+    const occ = resolveAnnualOccurrence({ recurrenceCalendar: "hijri", hijriMonth: 9, hijriDay: 1 }, now);
+    expect(occ.nextIso).toBe("2027-02-08");
+    expect(occ.daysUntil).toBe(72);
+  });
+
+  it("مناسبة هجرية مرّت هذه السنة تنتقل للسنة الهجرية التالية", () => {
+    const occ = resolveAnnualOccurrence({ recurrenceCalendar: "hijri", hijriMonth: 6, hijriDay: 1 }, now);
+    expect(toHijri(occ.next!)).toEqual({ year: 1449, month: 6, day: 1 });
+    expect(occ.daysSincePrevious).toBe(17);
+  });
+
+  it("مناسبة هجرية اليوم", () => {
+    const occ = resolveAnnualOccurrence({ recurrenceCalendar: "hijri", hijriMonth: 6, hijriDay: 18 }, now);
+    expect(occ.isToday).toBe(true);
+    expect(occ.daysUntil).toBe(0);
+  });
+
+  it("التاريخ المعلن بالرؤية يغلب أم القرى لسنته فقط", () => {
+    const input = { recurrenceCalendar: "hijri", hijriMonth: 10, hijriDay: 1, hijriDateOverrides: { "1448": "2027-03-10" } };
+    expect(resolveAnnualOccurrence(input, now).nextIso).toBe("2027-03-10");
+    const later = resolveAnnualOccurrence(input, new Date("2027-03-12T10:00:00Z"));
+    expect(toHijri(later.next!)).toEqual({ year: 1449, month: 10, day: 1 });
+  });
+
+  it("مواعيد النطاق: هجري وميلادي وغير متكرر", () => {
+    const from = { year: 2026, month: 11, day: 22 };
+    const to = { year: 2027, month: 1, day: 7 };
+    expect(occurrencesInRange({ recurrenceCalendar: "hijri", hijriMonth: 7, hijriDay: 1 }, from, to)).toEqual([
+      { year: 2026, month: 12, day: 10 },
+    ]);
+    expect(occurrencesInRange({ month: 12, day: 18, eventDate: "2019-12-18" }, from, to)).toEqual([
+      { year: 2026, month: 12, day: 18 },
+    ]);
+    expect(occurrencesInRange({ isRecurring: false, eventDate: "2025-12-18" }, from, to)).toEqual([]);
+  });
+});
+
+describe("طبقة الأيام العالمية وحفظ التكرار", () => {
+  const now = new Date("2026-11-28T10:00:00Z");
+  const base = {
+    id: "w1", nameAr: "اليوم العالمي للغة العربية", nameEn: null, description: null,
+    eventDate: "2020-12-18", month: 12, day: 18, category: "international", isRecurring: true,
+    linkedCategoryId: null, sourceUid: null, color: "#1BADF8", reminderDays: 7, isActive: true,
+    createdAt: now, updatedAt: now, createdBy: null,
+    recurrenceCalendar: "gregorian", hijriMonth: null, hijriDay: null, hijriDateOverrides: {},
+  } as const;
+
+  it("يعرض الأيام النشطة فقط في النطاق، مرتبة", () => {
+    const items = worldDaysInRange(
+      [
+        { ...base },
+        { ...base, id: "w2", nameAr: "بداية رجب", recurrenceCalendar: "hijri", hijriMonth: 7, hijriDay: 1 },
+        { ...base, id: "w3", isActive: false },
+      ] as never,
+      { year: 2026, month: 11, day: 22 },
+      { year: 2027, month: 1, day: 7 },
+    );
+    expect(items.map((i) => [i.id, i.date])).toEqual([
+      ["w2", "2026-12-10"],
+      ["w1", "2026-12-18"],
+    ]);
+  });
+
+  it("الحفظ الهجري يكتب الموعد القادم في event_date", () => {
+    const out = normalizeWorldDayRecurrence({ recurrenceCalendar: "hijri", hijriMonth: 9, hijriDay: 1, eventDate: "" }, null, now);
+    expect(out).toMatchObject({ eventDate: "2027-02-08", month: 2, day: 8, isRecurring: true });
+  });
+
+  it("يرفض تكرارًا هجريًا بلا شهر وتاريخًا معلنًا غير صالح", () => {
+    expect(() => normalizeWorldDayRecurrence({ recurrenceCalendar: "hijri" }, null, now)).toThrow(WorldDayRecurrenceError);
+    expect(() =>
+      normalizeWorldDayRecurrence({ recurrenceCalendar: "hijri", hijriMonth: 9, hijriDay: 1, hijriDateOverrides: { "1448": "10/03/2027" } }, null, now),
+    ).toThrow(WorldDayRecurrenceError);
+  });
+
+  it("العودة إلى الميلادي تفرغ الحقول الهجرية وتشتق الشهر واليوم", () => {
+    const out = normalizeWorldDayRecurrence(
+      { recurrenceCalendar: "gregorian", eventDate: "2026-12-18" },
+      { recurrenceCalendar: "hijri", hijriMonth: 9, hijriDay: 1 },
+      now,
+    );
+    expect(out).toMatchObject({ hijriMonth: null, hijriDay: null, month: 12, day: 18 });
   });
 });
