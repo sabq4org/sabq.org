@@ -12,6 +12,7 @@ import {
   formatDaysUntilAr,
   formatGregorianAr,
   formatHijriUmmAlQura,
+  isLeapYear,
   resolveAnnualOccurrence,
   riyadhYmd,
   toHijri,
@@ -50,7 +51,9 @@ export function WorldDayRecurrenceFields({ form }: { form: AnyForm }) {
   };
 
   const setGregorian = (month: number, day: number) => {
-    const year = eventYmd?.year ?? riyadhYmd().year;
+    let year = eventYmd?.year ?? riyadhYmd().year;
+    // 29 فبراير يُحفظ في سنة كبيسة حتى يبقى التكرار 29 فبراير (ويقع 28 في السنوات الأخرى عند الحساب).
+    if (month === 2 && day === 29) while (!isLeapYear(year)) year++;
     const safe = annualDateInYear(year, month, day);
     form.setValue("eventDate", ymdToIso(safe), { shouldDirty: true, shouldValidate: true });
     form.setValue("month", safe.month, { shouldDirty: true });

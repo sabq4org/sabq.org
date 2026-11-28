@@ -245,6 +245,12 @@ describe("التكرار الهجري (أم القرى)", () => {
     ]);
     expect(occurrencesInRange({ isRecurring: false, eventDate: "2025-12-18" }, from, to)).toEqual([]);
   });
+
+  it("التاريخ المعلن قبل أول محرم بيوم يظهر في نطاق ذلك اليوم", () => {
+    const input = { recurrenceCalendar: "hijri", hijriMonth: 1, hijriDay: 1, hijriDateOverrides: { "1449": "2027-06-05" } };
+    const day = { year: 2027, month: 6, day: 5 };
+    expect(occurrencesInRange(input, day, day)).toEqual([day]);
+  });
 });
 
 describe("طبقة الأيام العالمية وحفظ التكرار", () => {

@@ -13688,7 +13688,7 @@ export const worldDays = pgTable("world_days", {
   isRecurring: boolean("is_recurring").default(true).notNull(),
   // التكرار السنوي: ميلادي (month/day) أو هجري بتقويم أم القرى (hijri_month/hijri_day).
   // في الهجري تبقى event_date/month/day نسخة من الموعد القادم الميلادي (تحدّثها مهمة التذكير يوميًا)
-  // حتى تعمل الشاشات العامة القديمة. migrations: /mnt/project-files/calendar-world-days/02-phase2-hijri-recurrence.sql
+  // حتى تعمل الشاشات العامة القديمة. migration: migrations/20261128_world_days_hijri_recurrence.sql
   recurrenceCalendar: varchar("recurrence_calendar", { length: 10 }).default("gregorian").notNull(),
   hijriMonth: smallint("hijri_month"),
   hijriDay: smallint("hijri_day"),

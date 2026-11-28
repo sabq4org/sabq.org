@@ -27,7 +27,7 @@
 - الهجري بتقويم أم القرى عبر `Intl` (`islamic-umalqura`) دون مكتبة؛ `ar-SA-u-ca-islamic` وحده ليس أم القرى.
 - `calendar_events` لا تدعم التكرار (خطط الغرفة لمرة واحدة). المناسبات السنوية (ومنها رمضان والعيدان) مكانها `world_days`.
 - **طبقة الأيام العالمية في التقويم:** `GET /api/world-days/occurrences?from&to` (requireAuth) يحسب مواعيد النطاق من `world_days` مباشرة عبر `occurrencesInRange`، ولا يُنسخ شيء إلى `calendar_events`. مفتاح الطبقة يُحفظ في متصفح المحرر. الروابط تفتح `/dashboard/world-days?id=`.
-- **التكرار الهجري (2026-11-28):** أعمدة `recurrence_calendar` (`gregorian`|`hijri`)، `hijri_month`، `hijri_day`، `hijri_date_overrides` (jsonb `{ "1448": "2027-03-10" }` لتاريخ معلن بالرؤية لسنة واحدة). أُضيفت بملف `/mnt/project-files/calendar-world-days/02-phase2-hijri-recurrence.sql` (نفّذه المالك). اليوم 30 في شهر من 29 يومًا يقع في آخره. في الهجري تبقى `event_date/month/day` نسخة من الموعد القادم الميلادي: يكتبها `normalizeWorldDayRecurrence` عند الحفظ، وتحدّثها مهمة التذكير يوميًا (`refreshHijriAnchors`) حتى تعمل الشاشات العامة القديمة التي تقرأ هذه الأعمدة.
+- **التكرار الهجري (2026-11-28):** أعمدة `recurrence_calendar` (`gregorian`|`hijri`)، `hijri_month`، `hijri_day`، `hijri_date_overrides` (jsonb `{ "1448": "2027-03-10" }` لتاريخ معلن بالرؤية لسنة واحدة). أُضيفت بملف `migrations/20261128_world_days_hijri_recurrence.sql` (نفّذه المالك على الإنتاج). اليوم 30 في شهر من 29 يومًا يقع في آخره. في الهجري تبقى `event_date/month/day` نسخة من الموعد القادم الميلادي: يكتبها `normalizeWorldDayRecurrence` عند الحفظ، وتحدّثها مهمة التذكير يوميًا (`refreshHijriAnchors`) حتى تعمل الشاشات العامة القديمة التي تقرأ هذه الأعمدة.
 
 ## صحة وتشغيل
 - اقرأ `docs/architecture/CALENDAR_SYSTEM.md`

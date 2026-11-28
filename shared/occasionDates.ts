@@ -327,8 +327,9 @@ export function occurrencesInRange(input: AnnualOccasionInput, from: Ymd, to: Ym
     return out;
   }
   if (isHijriRecurrence(input)) {
-    const fromH = toHijri(from).year;
-    const toH = toHijri(to).year;
+    // سنة قبل وبعد: التاريخ المعلن بالرؤية قد يقع خارج سنة أم القرى للنطاق (مثل أول محرم قبل يوم).
+    const fromH = toHijri(from).year - 1;
+    const toH = toHijri(to).year + 1;
     for (let y = fromH; y <= toH; y++) {
       const g = hijriOccurrenceInYear(y, Number(input.hijriMonth), Number(input.hijriDay), input.hijriDateOverrides);
       if (within(g)) out.push(g!);
