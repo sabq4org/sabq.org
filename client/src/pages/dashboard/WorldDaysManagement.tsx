@@ -1,4 +1,5 @@
 import { useState, useRef, useMemo, useEffect } from "react";
+import { COVERAGE_TASK_TYPE_LABELS } from "@shared/coveragePlan";
 import {
   GREGORIAN_MONTHS_AR,
   compareOccurrences,
@@ -149,6 +150,15 @@ const suggestionTypeLabels: Record<string, string> = {
   event: "فعالية",
   social_post: "منشور سوشيال",
 };
+
+/** زوايا خطة التغطية تُخزَّن بنوع «angle:<نوع المهمة>». */
+function suggestionLabel(type: string): string {
+  if (type.startsWith("angle:")) {
+    const sub = type.slice(6);
+    return `زاوية · ${COVERAGE_TASK_TYPE_LABELS[sub as keyof typeof COVERAGE_TASK_TYPE_LABELS] ?? sub}`;
+  }
+  return suggestionTypeLabels[type] || type;
+}
 
 const arabicMonths = [
   { value: "1", label: "يناير" },
@@ -1140,7 +1150,7 @@ export default function WorldDaysManagement() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <Badge variant="outline" className="text-xs">
-                                {suggestionTypeLabels[suggestion.suggestionType] || suggestion.suggestionType}
+                                {suggestionLabel(suggestion.suggestionType)}
                               </Badge>
                               <Badge
                                 variant={

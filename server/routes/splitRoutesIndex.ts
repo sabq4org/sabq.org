@@ -80,6 +80,7 @@ import muqtarabWriterRouter from "./muqtarabWriter";
 import { registerAnnouncementRoutes } from "./announcements";
 import { registerShortsRoutes } from "./shorts";
 import { registerCalendarRoutes } from "./calendar";
+import coverageRouter from "./coverage";
 import { registerTaskRoutes } from "./tasks";
 import { registerWalletRoutes } from "./wallet";
 import { registerWorldCupRoutes } from "./worldCup";
@@ -262,6 +263,8 @@ export function registerSplitRoutes(app: Express) {
   registerAnnouncementRoutes(app);
   registerShortsRoutes(app);
   registerCalendarRoutes(app);
+  // خطط التغطية ورابط الاشتراك في «تقويم سبق» (المرحلة 3، docs/systems/calendar/SYSTEM.md)
+  app.use(coverageRouter);
   registerTaskRoutes(app);
   registerWalletRoutes(app);
   registerWorldCupRoutes(app);
