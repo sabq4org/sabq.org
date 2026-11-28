@@ -111,6 +111,12 @@ export interface AnnualOccasionInput {
   eventDate?: string | Date | null;
   /** غير محدد = سنوي (السلوك الافتراضي لجدول world_days). */
   isRecurring?: boolean | null;
+  /** "hijri" = التكرار السنوي بالشهر واليوم الهجريين (أم القرى). غير ذلك = ميلادي. */
+  recurrenceCalendar?: string | null;
+  hijriMonth?: number | null;
+  hijriDay?: number | null;
+  /** تاريخ معلن بالرؤية لسنة هجرية: { "1448": "2027-03-10" }. */
+  hijriDateOverrides?: Record<string, string> | null;
 }
 
 export interface OccasionOccurrence {
@@ -165,6 +171,8 @@ export function resolveAnnualOccurrence(
     };
   }
 
+  if (isHijriRecurrence(input)) return resolveHijriOccurrence(input, today);
+
   const month = input.month || stored?.month;
   const day = input.day || stored?.day;
   if (!month || !day) return emptyOccurrence();
@@ -195,6 +203,170 @@ function emptyOccurrence(): OccasionOccurrence {
     isPast: false,
     previous: null,
     daysSincePrevious: null,
+  };
+}
+
+// ===== التقويم الهجري (أم القرى) =====
+
+export interface HijriYmd {
+  year: number;
+  month: number; // 1-12
+  day: number; // 1-30
+}
+
+export const HIJRI_MONTHS_AR = [
+  "محرم", "صفر", "ربيع الأول", "ربيع الآخر", "جمادى الأولى", "جمادى الآخرة",
+  "رجب", "شعبان", "رمضان", "شوال", "ذو القعدة", "ذو الحجة",
+] as const;
+
+const hijriNumericFormatter = new Intl.DateTimeFormat("en-u-ca-islamic-umalqura-nu-latn", {
+  timeZone: "UTC",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+});
+const hijriCache = new Map<number, HijriYmd>();
+
+/** اليوم الهجري (أم القرى) ليوم ميلادي. */
+export function toHijri(ymd: Ymd): HijriYmd {
+  const key = ymdUtcMs(ymd);
+  const cached = hijriCache.get(key);
+  if (cached) return cached;
+  // منتصف اليوم UTC حتى لا ينزلق اليوم عند الحدود.
+  const parts = hijriNumericFormatter.formatToParts(new Date(key + 12 * 60 * 60 * 1000));
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  const h = { year: get("year"), month: get("month"), day: get("day") };
+  if (hijriCache.size > 5000) hijriCache.clear();
+  hijriCache.set(key, h);
+  return h;
+}
+
+/** 1 محرم 1 هـ تقريبًا (16 يوليو 622). نقطة بداية للتقدير فقط، والتصحيح بالبحث حول التقدير. */
+const HIJRI_EPOCH_MS = Date.UTC(622, 6, 16);
+
+/**
+ * اليوم الميلادي لتاريخ هجري بأم القرى. اليوم 30 في شهر من 29 يومًا يقع في آخر يوم من الشهر.
+ * null إذا كان خارج نطاق التقويم.
+ */
+export function hijriToGregorian(year: number, month: number, day: number): Ymd | null {
+  if (month < 1 || month > 12 || day < 1 || day > 30) return null;
+  const estimateDays = Math.round((year - 1) * 354.36667 + (month - 1) * 29.530589 + (day - 1));
+  const estimate = new Date(HIJRI_EPOCH_MS + estimateDays * DAY_MS);
+  const base: Ymd = { year: estimate.getUTCFullYear(), month: estimate.getUTCMonth() + 1, day: estimate.getUTCDate() };
+  let lastOfMonth: Ymd | null = null;
+  for (let offset = -8; offset <= 8; offset++) {
+    const g = addDays(base, offset);
+    const h = toHijri(g);
+    if (h.year !== year || h.month !== month) continue;
+    if (h.day === day) return g;
+    if (!lastOfMonth || h.day > toHijri(lastOfMonth).day) lastOfMonth = g;
+  }
+  // اليوم المطلوب غير موجود في هذا الشهر (30 في شهر من 29): آخر يوم وجدناه منه.
+  if (lastOfMonth && day === 30 && toHijri(lastOfMonth).day === 29) {
+    const next = toHijri(addDays(lastOfMonth, 1));
+    if (next.month !== month) return lastOfMonth;
+  }
+  return null;
+}
+
+function isHijriRecurrence(input: AnnualOccasionInput): boolean {
+  return input.recurrenceCalendar === "hijri" && !!input.hijriMonth && !!input.hijriDay;
+}
+
+/** موعد المناسبة الهجرية في سنة هجرية: التاريخ المعلن لتلك السنة إن وُجد، وإلا أم القرى. */
+export function hijriOccurrenceInYear(
+  hijriYear: number,
+  month: number,
+  day: number,
+  overrides?: Record<string, string> | null,
+): Ymd | null {
+  const override = overrides?.[String(hijriYear)];
+  if (override) {
+    const parsed = toYmd(override);
+    if (parsed) return parsed;
+  }
+  return hijriToGregorian(hijriYear, month, day);
+}
+
+function resolveHijriOccurrence(input: AnnualOccasionInput, today: Ymd): OccasionOccurrence {
+  const month = Number(input.hijriMonth);
+  const day = Number(input.hijriDay);
+  const hy = toHijri(today).year;
+  let next: Ymd | null = null;
+  let previous: Ymd | null = null;
+  for (let y = hy - 1; y <= hy + 1; y++) {
+    const g = hijriOccurrenceInYear(y, month, day, input.hijriDateOverrides);
+    if (!g) continue;
+    const diff = daysBetween(today, g);
+    if (diff >= 0 && (!next || compareYmd(g, next) < 0)) next = g;
+    if (diff < 0 && (!previous || compareYmd(g, previous) > 0)) previous = g;
+  }
+  if (!next) return { ...emptyOccurrence(), previous, daysSincePrevious: previous ? daysBetween(previous, today) : null };
+  const daysUntil = daysBetween(today, next);
+  return {
+    next,
+    nextIso: ymdToIso(next),
+    daysUntil,
+    isToday: daysUntil === 0,
+    isPast: false,
+    previous: daysUntil === 0 ? null : previous,
+    daysSincePrevious: daysUntil === 0 || !previous ? null : daysBetween(previous, today),
+  };
+}
+
+/**
+ * كل مواعيد المناسبة الواقعة بين `from` و`to` (شاملًا)، لعرضها طبقةً في التقويم.
+ * السنوية الميلادية والهجرية تتكرر، وغير المتكررة تظهر في تاريخها المخزَّن فقط.
+ */
+export function occurrencesInRange(input: AnnualOccasionInput, from: Ymd, to: Ymd): Ymd[] {
+  const out: Ymd[] = [];
+  const within = (g: Ymd | null) => !!g && compareYmd(g, from) >= 0 && compareYmd(g, to) <= 0;
+  if (input.isRecurring === false) {
+    const stored = toYmd(input.eventDate ?? null);
+    if (within(stored)) out.push(stored!);
+    return out;
+  }
+  if (isHijriRecurrence(input)) {
+    // سنة قبل وبعد: التاريخ المعلن بالرؤية قد يقع خارج سنة أم القرى للنطاق (مثل أول محرم قبل يوم).
+    const fromH = toHijri(from).year - 1;
+    const toH = toHijri(to).year + 1;
+    for (let y = fromH; y <= toH; y++) {
+      const g = hijriOccurrenceInYear(y, Number(input.hijriMonth), Number(input.hijriDay), input.hijriDateOverrides);
+      if (within(g)) out.push(g!);
+    }
+    return out;
+  }
+  const stored = toYmd(input.eventDate ?? null);
+  const month = input.month || stored?.month;
+  const day = input.day || stored?.day;
+  if (!month || !day) return out;
+  for (let y = from.year; y <= to.year; y++) {
+    const g = annualDateInYear(y, month, day);
+    if (within(g)) out.push(g);
+  }
+  return out;
+}
+
+/** مدخلات الدالة الموحّدة من صف في جدول world_days. */
+export function worldDayOccasionInput(day: {
+  month?: number | null;
+  day?: number | null;
+  eventDate?: string | Date | null;
+  isRecurring?: boolean | null;
+  recurrenceCalendar?: string | null;
+  hijriMonth?: number | null;
+  hijriDay?: number | null;
+  hijriDateOverrides?: Record<string, string> | null;
+}): AnnualOccasionInput {
+  return {
+    month: day.month,
+    day: day.day,
+    eventDate: day.eventDate,
+    isRecurring: day.isRecurring,
+    recurrenceCalendar: day.recurrenceCalendar,
+    hijriMonth: day.hijriMonth,
+    hijriDay: day.hijriDay,
+    hijriDateOverrides: day.hijriDateOverrides,
   };
 }
 

@@ -1,5 +1,5 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, boolean, integer, bigint, bigserial, jsonb, index, real, primaryKey, uniqueIndex, serial, date, vector } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, boolean, integer, bigint, bigserial, jsonb, index, real, primaryKey, uniqueIndex, serial, date, vector, smallint } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { whatsappCtaFieldSchema } from "./whatsappCta";
@@ -13686,6 +13686,14 @@ export const worldDays = pgTable("world_days", {
   day: integer("day").notNull(), // 1-31 for recurring calculations
   category: varchar("category", { length: 50 }).default("international").notNull(),
   isRecurring: boolean("is_recurring").default(true).notNull(),
+  // التكرار السنوي: ميلادي (month/day) أو هجري بتقويم أم القرى (hijri_month/hijri_day).
+  // في الهجري تبقى event_date/month/day نسخة من الموعد القادم الميلادي (تحدّثها مهمة التذكير يوميًا)
+  // حتى تعمل الشاشات العامة القديمة. migration: migrations/20261128_world_days_hijri_recurrence.sql
+  recurrenceCalendar: varchar("recurrence_calendar", { length: 10 }).default("gregorian").notNull(),
+  hijriMonth: smallint("hijri_month"),
+  hijriDay: smallint("hijri_day"),
+  // تاريخ معلن بالرؤية لسنة هجرية بعينها: { "1448": "2027-03-10" }
+  hijriDateOverrides: jsonb("hijri_date_overrides").$type<Record<string, string>>().default({}).notNull(),
   linkedCategoryId: varchar("linked_category_id").references(() => categories.id, { onDelete: "set null" }),
   sourceUid: varchar("source_uid", { length: 255 }), // UID from ICS file for deduplication
   color: varchar("color", { length: 20 }).default("#1BADF8"),

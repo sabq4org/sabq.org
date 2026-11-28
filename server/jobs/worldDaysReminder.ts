@@ -1,7 +1,8 @@
 import { isLeader } from "../leaderElection";
 import cron from "../leaderCron";
 import { storage } from "../storage";
-import { selectUpcomingWorldDays } from "../services/worldDayOccurrences";
+import { selectUpcomingWorldDays, worldDayOccurrence } from "../services/worldDayOccurrences";
+import type { WorldDay } from "@shared/schema";
 import {
   addDays,
   formatGregorianAr,
@@ -32,11 +33,30 @@ function sameRiyadhDay(a: Date, b: Date): boolean {
   return !!x && !!y && x.year === y.year && x.month === y.month && x.day === y.day;
 }
 
+/**
+ * المناسبات الهجرية: event_date/month/day نسخة من الموعد القادم الميلادي (للشاشات العامة
+ * القديمة التي تقرأ هذه الأعمدة). بعد مرور الموعد تُحدَّث إلى موعد السنة الهجرية التالية.
+ */
+async function refreshHijriAnchors(allDays: WorldDay[]) {
+  for (const day of allDays) {
+    if (day.recurrenceCalendar !== "hijri") continue;
+    const occ = worldDayOccurrence(day);
+    if (!occ.next || !occ.nextIso || occ.nextIso === String(day.eventDate).slice(0, 10)) continue;
+    await storage.updateWorldDay(day.id, { eventDate: occ.nextIso, month: occ.next.month, day: occ.next.day });
+    console.log(`${LOG_PREFIX} Moved hijri occasion ${day.nameAr} to ${occ.nextIso}`);
+  }
+}
+
 async function createRemindersForUpcomingDays() {
   try {
     console.log(`${LOG_PREFIX} Checking for upcoming world days...`);
 
     const allDays = await storage.getAllWorldDays({ isActive: true });
+    try {
+      await refreshHijriAnchors(allDays);
+    } catch (error) {
+      console.error(`${LOG_PREFIX} Error refreshing hijri dates:`, error);
+    }
     const upcomingDays = selectUpcomingWorldDays(allDays, 30);
     const todayStart = riyadhStartOfDay(riyadhYmd());
 
