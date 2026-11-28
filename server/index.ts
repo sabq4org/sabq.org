@@ -1815,6 +1815,12 @@ if (!(globalThis as any).__sabqServer) {
           } catch (error) {
             console.error("[Server] Error starting world days reminder:", error);
           }
+          try {
+            const { startCoverageRemindersJob } = await import("./jobs/coverageReminders");
+            startCoverageRemindersJob();
+          } catch (error) {
+            console.error("[Server] Error starting coverage reminders:", error);
+          }
         }, BACKGROUND_JOB_DELAY + 70000);
         
         setTimeout(async () => {

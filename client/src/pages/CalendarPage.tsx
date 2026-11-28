@@ -24,6 +24,13 @@ import {
   ArrowUpLeft,
 } from "lucide-react";
 import { Link } from "wouter";
+import { hasPermission, useAuth } from "@/hooks/useAuth";
+import { CoverageRadar } from "@/components/calendar/coverage/CoverageRadar";
+import { OccasionCoveragePanel } from "@/components/calendar/coverage/OccasionCoveragePanel";
+import { CoverageLoadView } from "@/components/calendar/coverage/CoverageLoadView";
+import { MyCoverageTasks } from "@/components/calendar/coverage/MyCoverageTasks";
+import { CalendarFeedDialog } from "@/components/calendar/coverage/CalendarFeedDialog";
+import type { OccasionRef } from "@/components/calendar/coverage/coverageApi";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader";
 import {
@@ -129,6 +136,12 @@ export default function CalendarPage() {
   const [typeFilter, setTypeFilter] = useState<"ALL" | "NATIONAL" | "GLOBAL" | "INTERNAL" | "HIGH">("ALL");
   const [selectedDay, setSelectedDay] = useState<number | null>(() => riyadhYmd().day);
   const debouncedSearch = useDebounced(searchQuery.trim(), 300);
+  const { user } = useAuth();
+  const canAssign = hasPermission(user, "calendar:assign_tasks");
+  const canGenerate = hasPermission(user, "calendar:generate_ai");
+  const [coverageOccasion, setCoverageOccasion] = useState<(OccasionRef & { title: string }) | null>(null);
+  const [showLoad, setShowLoad] = useState(false);
+  const [feedOpen, setFeedOpen] = useState(false);
 
   // الشهر المعروض + أسبوع قبله وبعده (لعرض الأسبوع الذي يعبر شهرين).
   const monthStart: Ymd = { year: currentDate.getFullYear(), month: currentDate.getMonth() + 1, day: 1 };
@@ -394,6 +407,26 @@ export default function CalendarPage() {
           />
         </div>
 
+        {/* رادار التغطية: الأيام السبعة القادمة وجاهزية كل مناسبة */}
+        <CoverageRadar
+          selected={coverageOccasion}
+          onSelect={(item) => setCoverageOccasion({ kind: item.kind, id: item.id, date: item.date, title: item.title })}
+          onShowLoad={() => setShowLoad((v) => !v)}
+          onSubscribe={() => setFeedOpen(true)}
+          canAssign={canAssign}
+        />
+        {coverageOccasion && (
+          <OccasionCoveragePanel
+            occasion={coverageOccasion}
+            canAssign={canAssign}
+            canGenerate={canGenerate}
+            currentUserId={user?.id ?? null}
+            onClose={() => setCoverageOccasion(null)}
+          />
+        )}
+        {showLoad && canAssign && <CoverageLoadView onClose={() => setShowLoad(false)} />}
+        <CalendarFeedDialog open={feedOpen} onOpenChange={setFeedOpen} />
+
         {/* Main Responsive Split Layout: Calendar Grid + Upcoming Events */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Calendar Card (8 columns on xl) */}
@@ -565,7 +598,9 @@ export default function CalendarPage() {
           </Card>
 
           {/* Upcoming Events Sidebar Card (4 columns on xl) */}
-          <Card className="xl:col-span-4 border-border/60 shadow-none">
+          <div className="space-y-6 xl:col-span-4">
+          <MyCoverageTasks onOpen={(o) => setCoverageOccasion({ kind: o.kind, id: o.id, date: o.date, title: o.title })} />
+          <Card className="border-border/60 shadow-none">
             <CardHeader className="pb-3 border-b border-border/50">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -716,6 +751,7 @@ export default function CalendarPage() {
               </div>
             </CardContent>
           </Card>
+          </div>
         </div>
       </div>
     </DashboardLayout>

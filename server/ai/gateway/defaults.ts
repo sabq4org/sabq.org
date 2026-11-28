@@ -138,6 +138,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "sports-names", displayName: "تعريب الأسماء الرياضية", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "story-cards", displayName: "بطاقات القصص", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "calendar-ai", displayName: "ذكاء التقويم", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
+  // زوايا تغطية مناسبة من «تقويم سبق» مبنية على ما نشرته سبق سابقًا؛ عند الطلب فقط. بلا temperature (نماذج Claude الأحدث ترفضه).
+  { featureKey: "calendar-coverage-angles", displayName: "زوايا تغطية المناسبات", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 1500 },
   { featureKey: "media-caption", displayName: "أوصاف الوسائط", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
   // «جهّز وجدول» في تطبيق الديسك: موجز ونقاط وكلمات مفتاحية وSEO لمقال الرأي في نداء واحد
   { featureKey: "opinion-desk-prepare", displayName: "تجهيز مقال الرأي (مكتب سبق)", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },

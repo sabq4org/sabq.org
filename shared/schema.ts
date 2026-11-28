@@ -6657,6 +6657,69 @@ export const calendarAssignments = pgTable("calendar_assignments", {
 ]);
 
 // ============================================
+// خطط التغطية (المرحلة 3 من «تقويم سبق»)
+// migration: migrations/20261128_calendar_coverage_plans.sql
+// ============================================
+
+// خطة واحدة لكل موعد مناسبة (يوم عالمي أو مناسبة تقويم) في تاريخ بعينه.
+export const coveragePlans = pgTable("coverage_plans", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  occasionKind: varchar("occasion_kind", { length: 20 }).notNull(), // world_day | calendar_event
+  occasionId: varchar("occasion_id").notNull(),
+  occurrenceDate: date("occurrence_date").notNull(),
+  occasionTitle: text("occasion_title").notNull(),
+  skipped: boolean("skipped").default(false).notNull(),
+  noPlanAlertedAt: timestamp("no_plan_alerted_at"),
+  createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("coverage_plans_occurrence_uniq").on(table.occasionKind, table.occasionId, table.occurrenceDate),
+  index("idx_coverage_plans_date").on(table.occurrenceDate),
+]);
+
+export const coverageTasks = pgTable("coverage_tasks", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  planId: varchar("plan_id").references(() => coveragePlans.id, { onDelete: "cascade" }).notNull(),
+  title: text("title").notNull(),
+  taskType: varchar("task_type", { length: 20 }).default("report").notNull(),
+  assigneeId: varchar("assignee_id").references(() => users.id, { onDelete: "set null" }),
+  dueDate: date("due_date").notNull(),
+  status: varchar("status", { length: 20 }).default("planned").notNull(),
+  articleId: varchar("article_id").references(() => articles.id, { onDelete: "set null" }),
+  notes: text("notes"),
+  // التذكيرات المرسلة: { "7": ISO, "3": ISO, "1": ISO }
+  remindersSent: jsonb("reminders_sent").$type<Record<string, string>>().default({}).notNull(),
+  createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  completedAt: timestamp("completed_at"),
+}, (table) => [
+  index("idx_coverage_tasks_plan").on(table.planId),
+  index("idx_coverage_tasks_assignee_due").on(table.assigneeId, table.dueDate),
+  index("idx_coverage_tasks_due").on(table.dueDate),
+]);
+
+// رابط الاشتراك في تقويم Google/Apple. بصمة sha256 فقط، لا الرابط نفسه.
+export const calendarFeedTokens = pgTable("calendar_feed_tokens", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  includeWorldDays: boolean("include_world_days").default(true).notNull(),
+  includeEvents: boolean("include_events").default(true).notNull(),
+  includeMyTasks: boolean("include_my_tasks").default(false).notNull(),
+  lastUsedAt: timestamp("last_used_at"),
+  revokedAt: timestamp("revoked_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_calendar_feed_tokens_user").on(table.userId),
+]);
+
+export type CoveragePlan = typeof coveragePlans.$inferSelect;
+export type CoverageTask = typeof coverageTasks.$inferSelect;
+export type CalendarFeedToken = typeof calendarFeedTokens.$inferSelect;
+
+// ============================================
 // Calendar System Relations
 // ============================================
 
