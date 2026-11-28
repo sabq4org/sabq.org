@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -26,6 +26,17 @@ import {
 import { Link } from "wouter";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader";
+import {
+  addDays,
+  compareYmd,
+  daysBetween,
+  formatDaysUntilAr,
+  formatHijriUmmAlQura,
+  riyadhYmd,
+  toYmd,
+  ymdToIso,
+  type Ymd,
+} from "@shared/occasionDates";
 
 interface CalendarEvent {
   id: string;
@@ -39,21 +50,99 @@ interface CalendarEvent {
   category?: {
     id: string;
     nameAr: string;
+  } | null;
+}
+
+interface CalendarOverview {
+  events: CalendarEvent[];
+  upcoming: CalendarEvent[];
+  stats: {
+    total: number;
+    global: number;
+    national: number;
+    internal: number;
+    highPriority: number;
   };
+}
+
+/** يوم بداية المناسبة ويوم نهايتها بتوقيت الرياض. */
+function eventSpan(event: CalendarEvent): { start: Ymd; end: Ymd } | null {
+  const start = toYmd(event.dateStart);
+  if (!start) return null;
+  const end = toYmd(event.dateEnd ?? null) ?? start;
+  return { start, end: compareYmd(end, start) < 0 ? start : end };
+}
+
+function eventCoversDay(event: CalendarEvent, day: Ymd): boolean {
+  const span = eventSpan(event);
+  if (!span) return false;
+  return compareYmd(span.start, day) <= 0 && compareYmd(span.end, day) >= 0;
+}
+
+function sameYmd(a: Ymd, b: Ymd): boolean {
+  return compareYmd(a, b) === 0;
+}
+
+function dateToYmd(date: Date): Ymd {
+  return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
+}
+
+const gregorianMonthYear = new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", {
+  month: "long",
+  year: "numeric",
+});
+const gregorianMonthShort = new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", {
+  month: "short",
+  timeZone: "UTC",
+});
+
+function ymdMonthShort(ymd: Ymd): string {
+  return gregorianMonthShort.format(new Date(Date.UTC(ymd.year, ymd.month - 1, ymd.day, 12)));
+}
+
+function useDebounced<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(t);
+  }, [value, delayMs]);
+  return debounced;
 }
 
 export default function CalendarPage() {
   const [view, setView] = useState<"month" | "week" | "agenda">("month");
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState(() => {
+    const t = riyadhYmd();
+    return new Date(t.year, t.month - 1, t.day);
+  });
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<"ALL" | "NATIONAL" | "GLOBAL" | "INTERNAL" | "HIGH">("ALL");
-  const [selectedDay, setSelectedDay] = useState<number | null>(() => new Date().getDate());
+  const [selectedDay, setSelectedDay] = useState<number | null>(() => riyadhYmd().day);
+  const debouncedSearch = useDebounced(searchQuery.trim(), 300);
 
-  const { data, isLoading } = useQuery<{ events: CalendarEvent[] }>({
-    queryKey: ["/api/calendar"],
+  // الشهر المعروض + أسبوع قبله وبعده (لعرض الأسبوع الذي يعبر شهرين).
+  const monthStart: Ymd = { year: currentDate.getFullYear(), month: currentDate.getMonth() + 1, day: 1 };
+  const monthEnd: Ymd = dateToYmd(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0));
+  const overviewParams = {
+    from: ymdToIso(addDays(monthStart, -7)),
+    to: ymdToIso(addDays(monthEnd, 7)),
+    statsFrom: ymdToIso(monthStart),
+    statsTo: ymdToIso(monthEnd),
+    type: typeFilter,
+    q: debouncedSearch || undefined,
+  };
+
+  // كان الطلب `/api/calendar` بلا معاملات، فيعيد الخادم أقدم 50 مناسبة فقط،
+  // فتغيب مناسبات الشهر الحالي و«القادمة». الآن نطلب نطاق الشهر من الخادم.
+  const { data, isLoading } = useQuery<CalendarOverview>({
+    // مفتاح هرمي يبدأ بـ"/api/calendar" حتى يبطله الحفظ والحذف
+    // (CalendarEventForm/CalendarEventDetail يبطلان ["/api/calendar"]).
+    queryKey: ["/api/calendar", "overview", overviewParams],
   });
 
   const events = Array.isArray(data?.events) ? data.events : [];
+  const serverUpcoming = Array.isArray(data?.upcoming) ? data.upcoming : [];
+  const stats = data?.stats ?? { total: 0, global: 0, national: 0, internal: 0, highPriority: 0 };
 
   const getEventIcon = (type: string) => {
     switch (type) {
@@ -125,33 +214,25 @@ export default function CalendarPage() {
 
   const monthEvents = useMemo(() => {
     return filteredEvents.filter((event) => {
-      const eventStartDate = new Date(event.dateStart);
-      const eventEndDate = event.dateEnd ? new Date(event.dateEnd) : eventStartDate;
-
-      const monthStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
-      const monthEnd = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0, 23, 59, 59);
-
-      return eventStartDate <= monthEnd && eventEndDate >= monthStart;
+      const span = eventSpan(event);
+      if (!span) return false;
+      return compareYmd(span.start, monthEnd) <= 0 && compareYmd(span.end, monthStart) >= 0;
     });
+    // monthStart/monthEnd تُشتق من currentDate
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filteredEvents, currentDate]);
 
-  // Upcoming events from today onwards (fallback to current month events if none upcoming)
+  // القادمة من الخادم (لا تعتمد على الشهر المعروض)، ولا رجوع لمناسبات مضت.
   const upcomingEvents = useMemo(() => {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-
-    const upcoming = filteredEvents
-      .filter((event) => {
-        const end = event.dateEnd ? new Date(event.dateEnd) : new Date(event.dateStart);
-        return end >= todayStart;
-      })
-      .sort((a, b) => new Date(a.dateStart).getTime() - new Date(b.dateStart).getTime());
-
-    if (upcoming.length > 0) return upcoming.slice(0, 8);
-    return [...monthEvents]
-      .sort((a, b) => new Date(a.dateStart).getTime() - new Date(b.dateStart).getTime())
-      .slice(0, 8);
-  }, [filteredEvents, monthEvents]);
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return serverUpcoming;
+    return serverUpcoming.filter(
+      (event) =>
+        (event.title || "").toLowerCase().includes(q) ||
+        (event.description || "").toLowerCase().includes(q) ||
+        (Array.isArray(event.tags) && event.tags.some((t) => (t || "").toLowerCase().includes(q))),
+    );
+  }, [serverUpcoming, searchQuery]);
 
   const nextMonth = () => {
     setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1));
@@ -164,26 +245,21 @@ export default function CalendarPage() {
   };
 
   const goToToday = () => {
-    const now = new Date();
-    setCurrentDate(now);
-    setSelectedDay(now.getDate());
+    const t = riyadhYmd();
+    setCurrentDate(new Date(t.year, t.month - 1, t.day));
+    setSelectedDay(t.day);
   };
 
-  const formatDate = (date: Date) => {
-    const gregorian = new Intl.DateTimeFormat("ar-SA-u-ca-gregory", {
-      month: "long",
-      year: "numeric",
-    }).format(date);
-
-    const hijri = new Intl.DateTimeFormat("ar-SA-u-ca-islamic", {
-      month: "long",
-      year: "numeric",
-    }).format(date);
-
-    return { gregorian, hijri };
-  };
-
-  const currentDateFormatted = formatDate(currentDate);
+  // الهجري بتقويم أم القرى؛ الشهر الميلادي يغطي شهرين هجريين غالبًا.
+  const currentDateFormatted = useMemo(() => {
+    const first = formatHijriUmmAlQura(monthStart, "month-year");
+    const last = formatHijriUmmAlQura(monthEnd, "month-year");
+    return {
+      gregorian: gregorianMonthYear.format(currentDate),
+      hijri: first === last ? first : `${first.replace(/\s*هـ$/, "")} – ${last}`,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentDate]);
 
   return (
     <DashboardLayout>
@@ -219,29 +295,29 @@ export default function CalendarPage() {
           <StatCard
             icon={<Globe className="h-5 w-5" />}
             title="مناسبات عالمية"
-            subtitle="أحداث وأيام دولية"
-            count={events.filter((e) => e.type === "GLOBAL").length}
+            subtitle="أيام دولية في الشهر"
+            count={stats.global}
             variant="blue"
           />
           <StatCard
             icon={<MapPin className="h-5 w-5" />}
             title="مناسبات وطنية"
-            subtitle="أحداث المملكة والمواسم"
-            count={events.filter((e) => e.type === "NATIONAL").length}
+            subtitle="مواسم وطنية في الشهر"
+            count={stats.national}
             variant="green"
           />
           <StatCard
             icon={<Building2 className="h-5 w-5" />}
             title="مناسبات داخلية"
-            subtitle="اجتماعات وخطط غرفة الأخبار"
-            count={events.filter((e) => e.type === "INTERNAL").length}
+            subtitle="خطط الغرفة في الشهر"
+            count={stats.internal}
             variant="purple"
           />
           <StatCard
             icon={<Star className="h-5 w-5" />}
             title="ذات أولوية عالية"
-            subtitle="تتطلب تغطية خاصة"
-            count={events.filter((e) => e.importance >= 4).length}
+            subtitle="تغطية خاصة في الشهر"
+            count={stats.highPriority}
             variant="orange"
           />
         </div>
@@ -394,7 +470,7 @@ export default function CalendarPage() {
                   )}
                   {view === "week" && (
                     <WeekView
-                      events={monthEvents}
+                      events={filteredEvents}
                       currentDate={currentDate}
                       getImportanceColor={getImportanceColor}
                       getEventTypeLabel={getEventTypeLabel}
@@ -445,35 +521,25 @@ export default function CalendarPage() {
               ) : (
                 <div className="space-y-2.5">
                   {upcomingEvents.map((event) => {
-                    const startDate = new Date(event.dateStart);
-                    const now = new Date();
-                    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-                    const eventDayStart = new Date(
-                      startDate.getFullYear(),
-                      startDate.getMonth(),
-                      startDate.getDate()
-                    );
-                    const diffDays = Math.round(
-                      (eventDayStart.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24)
-                    );
-
+                    const span = eventSpan(event);
+                    const startYmd = span?.start ?? riyadhYmd();
+                    const rawDiff = daysBetween(riyadhYmd(), startYmd);
+                    // مناسبة متعددة الأيام بدأت ولم تنتهِ: «جارية» (تُعامل كاليوم).
+                    const diffDays = Math.max(0, rawDiff);
                     let relativeLabel = "";
-                    if (diffDays === 0) relativeLabel = "اليوم";
-                    else if (diffDays === 1) relativeLabel = "غداً";
-                    else if (diffDays > 1 && diffDays <= 30) relativeLabel = `بعد ${diffDays} يوم`;
+                    if (rawDiff < 0) relativeLabel = "جارية";
+                    else if (rawDiff <= 30) relativeLabel = formatDaysUntilAr(rawDiff);
 
                     return (
                       <Link key={event.id} href={`/dashboard/calendar/events/${event.id}`}>
                         <div className="group flex items-start gap-3 rounded-xl border border-border/60 bg-card p-3 transition-all hover:border-primary/40 hover:bg-muted/30 cursor-pointer">
                           {/* Date Badge */}
                           <div className="flex flex-col items-center justify-center rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1.5 min-w-[52px] text-center shrink-0">
-                            <span className="text-base font-bold leading-none text-foreground">
-                              {startDate.getDate()}
+                            <span className="text-base font-bold leading-none text-foreground tabular-nums">
+                              {startYmd.day}
                             </span>
                             <span className="text-[10px] font-medium text-muted-foreground mt-1">
-                              {startDate.toLocaleDateString("ar-SA-u-ca-gregory", {
-                                month: "short",
-                              })}
+                              {ymdMonthShort(startYmd)}
                             </span>
                           </div>
 
@@ -575,48 +641,17 @@ function MonthView({
   const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
   const blanks = Array.from({ length: firstDayOfMonth }, (_, i) => i);
 
-  const today = new Date();
-  const isToday = (day: number) => {
-    return (
-      day === today.getDate() &&
-      currentDate.getMonth() === today.getMonth() &&
-      currentDate.getFullYear() === today.getFullYear()
-    );
-  };
+  const today = riyadhYmd();
+  const dayYmd = (day: number): Ymd => ({
+    year: currentDate.getFullYear(),
+    month: currentDate.getMonth() + 1,
+    day,
+  });
+  const isToday = (day: number) => sameYmd(dayYmd(day), today);
 
   const getEventsForDay = (day: number) => {
-    return events.filter((event) => {
-      const eventStartDate = new Date(event.dateStart);
-      const eventEndDate = event.dateEnd ? new Date(event.dateEnd) : eventStartDate;
-
-      const dayDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), day);
-
-      const dayStart = new Date(dayDate.getFullYear(), dayDate.getMonth(), dayDate.getDate());
-      const dayEnd = new Date(
-        dayDate.getFullYear(),
-        dayDate.getMonth(),
-        dayDate.getDate(),
-        23,
-        59,
-        59
-      );
-
-      const eventStart = new Date(
-        eventStartDate.getFullYear(),
-        eventStartDate.getMonth(),
-        eventStartDate.getDate()
-      );
-      const eventEnd = new Date(
-        eventEndDate.getFullYear(),
-        eventEndDate.getMonth(),
-        eventEndDate.getDate(),
-        23,
-        59,
-        59
-      );
-
-      return dayStart <= eventEnd && dayEnd >= eventStart;
-    });
+    const target = dayYmd(day);
+    return events.filter((event) => eventCoversDay(event, target));
   };
 
   const dayHeaders = [
@@ -738,7 +773,7 @@ function MonthView({
               <CalendarDays className="h-4 w-4 text-primary" />
               <span>
                 مناسبات يوم {activeDay}{" "}
-                {new Intl.DateTimeFormat("ar-SA-u-ca-gregory", {
+                {new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", {
                   month: "long",
                 }).format(currentDate)}
               </span>
@@ -803,39 +838,12 @@ function WeekView({
     return date;
   });
 
-  const todayDate = new Date();
-  const isToday = (date: Date) => {
-    return (
-      date.getDate() === todayDate.getDate() &&
-      date.getMonth() === todayDate.getMonth() &&
-      date.getFullYear() === todayDate.getFullYear()
-    );
-  };
+  const todayYmd = riyadhYmd();
+  const isToday = (date: Date) => sameYmd(dateToYmd(date), todayYmd);
 
   const getEventsForDay = (date: Date) => {
-    return events.filter((event) => {
-      const eventStartDate = new Date(event.dateStart);
-      const eventEndDate = event.dateEnd ? new Date(event.dateEnd) : eventStartDate;
-
-      const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-      const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59);
-
-      const eventStart = new Date(
-        eventStartDate.getFullYear(),
-        eventStartDate.getMonth(),
-        eventStartDate.getDate()
-      );
-      const eventEnd = new Date(
-        eventEndDate.getFullYear(),
-        eventEndDate.getMonth(),
-        eventEndDate.getDate(),
-        23,
-        59,
-        59
-      );
-
-      return dayStart <= eventEnd && dayEnd >= eventStart;
-    });
+    const target = dateToYmd(date);
+    return events.filter((event) => eventCoversDay(event, target));
   };
 
   const dayNames = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
@@ -990,10 +998,11 @@ function AgendaView({
                   {/* Date Block */}
                   <div className="flex flex-col items-center justify-center rounded-xl border border-border/60 bg-background px-3 py-2 min-w-[60px] text-center shrink-0">
                     <span className="text-lg sm:text-xl font-bold leading-none">
-                      {startDate.getDate()}
+                      {toYmd(event.dateStart)?.day ?? startDate.getDate()}
                     </span>
                     <span className="text-[11px] text-muted-foreground mt-1">
-                      {startDate.toLocaleDateString("ar-SA-u-ca-gregory", {
+                      {startDate.toLocaleDateString("ar-SA-u-ca-gregory-nu-latn", {
+                        timeZone: "Asia/Riyadh",
                         month: "short",
                       })}
                     </span>
@@ -1034,7 +1043,8 @@ function AgendaView({
                       <div className="flex items-center gap-1">
                         <CalendarDays className="h-3.5 w-3.5" />
                         <span>
-                          {startDate.toLocaleDateString("ar-SA-u-ca-gregory", {
+                          {startDate.toLocaleDateString("ar-SA-u-ca-gregory-nu-latn", {
+                            timeZone: "Asia/Riyadh",
                             weekday: "long",
                             year: "numeric",
                             month: "long",
