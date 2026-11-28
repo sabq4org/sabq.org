@@ -123,19 +123,21 @@ export default function CalendarPage() {
   // الشهر المعروض + أسبوع قبله وبعده (لعرض الأسبوع الذي يعبر شهرين).
   const monthStart: Ymd = { year: currentDate.getFullYear(), month: currentDate.getMonth() + 1, day: 1 };
   const monthEnd: Ymd = dateToYmd(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0));
-  const overviewParams = new URLSearchParams({
+  const overviewParams = {
     from: ymdToIso(addDays(monthStart, -7)),
     to: ymdToIso(addDays(monthEnd, 7)),
     statsFrom: ymdToIso(monthStart),
     statsTo: ymdToIso(monthEnd),
     type: typeFilter,
-  });
-  if (debouncedSearch) overviewParams.set("q", debouncedSearch);
+    q: debouncedSearch || undefined,
+  };
 
   // كان الطلب `/api/calendar` بلا معاملات، فيعيد الخادم أقدم 50 مناسبة فقط،
   // فتغيب مناسبات الشهر الحالي و«القادمة». الآن نطلب نطاق الشهر من الخادم.
   const { data, isLoading } = useQuery<CalendarOverview>({
-    queryKey: [`/api/calendar/overview?${overviewParams.toString()}`],
+    // مفتاح هرمي يبدأ بـ"/api/calendar" حتى يبطله الحفظ والحذف
+    // (CalendarEventForm/CalendarEventDetail يبطلان ["/api/calendar"]).
+    queryKey: ["/api/calendar", "overview", overviewParams],
   });
 
   const events = Array.isArray(data?.events) ? data.events : [];
