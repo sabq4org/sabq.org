@@ -247,12 +247,42 @@ export interface AgentRunCard {
   attention: boolean;
 }
 
+// ── المرحلة 3: طلبات التنفيذ ──
+// البوت يجهّز الطلب ببطاقة فيها سطر واحد بما سيفعله، ولا يُنفَّذ شيء إلا بـ«نفّذ» ممن طلبه وبصلاحياته.
+
+export const AGENT_ACTION_STATUSES = ["pending", "running", "executed", "failed", "cancelled", "expired"] as const;
+export type AgentActionStatus = (typeof AGENT_ACTION_STATUSES)[number];
+/** مهلة البطاقة: بعدها لا تُنفَّذ، ويُطلب من البوت من جديد ليقرأ الحالة الحالية. */
+export const AGENT_ACTION_TTL_MS = 15 * 60_000;
+
+export interface AgentActionDTO {
+  id: string;
+  key: string;
+  status: AgentActionStatus;
+  summaryAr: string;
+  details: Array<{ label: string; value: string }>;
+  resultAr: string | null;
+  errorAr: string | null;
+  link: string | null;
+  expiresAt: string;
+  decidedAt: string | null;
+  /** هل يملك المشاهد زرّي «نفّذ» و«إلغاء» (من طلبه فقط، والبطاقة معلقة ولم تنتهِ). */
+  canDecide: boolean;
+}
+
+/** الحالة الفعلية للعرض: المعلقة التي فاتت مهلتها تُعرض منتهية حتى لو لم يُحدَّث صفها بعد. */
+export function effectiveActionStatus(status: AgentActionStatus, expiresAt: Date | string, now = new Date()): AgentActionStatus {
+  if (status === "pending" && new Date(expiresAt).getTime() <= now.getTime()) return "expired";
+  return status;
+}
+
 export interface AgentMessageDTO {
   id: string;
   authorType: "user" | "agent" | "system";
-  kind: "text" | "run" | "error";
+  kind: "text" | "run" | "error" | "action";
   content: string;
   run: (AgentRunCard & { status: AgentRunStatus; meta: string }) | null;
+  action: AgentActionDTO | null;
   createdAt: string;
 }
 
@@ -304,9 +334,12 @@ export function deriveAgentState(input: {
   hasRunningRun: boolean;
   lastRunStatus: AgentRunStatus | null;
   lastRunAttention: boolean;
+  /** طلبات تنفيذ تنتظر «نفّذ» (المرحلة 3). */
+  pendingActions?: number;
 }): AgentDisplayState {
   if (input.hasRunningRun) return "running";
   if (input.consecutiveFailures >= AGENT_MAX_CONSECUTIVE_FAILURES) return "error";
+  if ((input.pendingActions ?? 0) > 0) return "waiting";
   if (input.status === "paused") return "paused";
   if (input.lastRunStatus === "failed") return "error";
   if (input.lastRunAttention) return "waiting";

@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../server/db", () => ({ db: {}, getDatabaseStatus: vi.fn() }));
-vi.mock("../../server/rbac", () => ({ getUserPermissions: vi.fn() }));
+vi.mock("../../server/rbac", () => ({ getUserPermissions: vi.fn(), getEffectiveUserPermissions: vi.fn(), logActivity: vi.fn() }));
+vi.mock("../../server/memoryCache", () => ({ memoryCache: { invalidatePattern: vi.fn() } }));
+vi.mock("../../server/services/commentLoyalty", () => ({ syncCommentPoints: vi.fn() }));
+vi.mock("../../server/services/userAdminService", () => ({
+  UserAdminError: class extends Error {},
+  getUserProfile: vi.fn(),
+  listUsers: vi.fn(),
+  loadActor: vi.fn(),
+  saveUser: vi.fn(),
+}));
 vi.mock("../../server/leaderElection", () => ({ isLeader: () => true }));
 vi.mock("../../server/utils/runtimeDiagnostics", () => ({ runtimeSnapshot: vi.fn() }));
 vi.mock("../../server/ai/gateway", () => ({ aiGateway: {} }));
@@ -9,8 +18,10 @@ vi.mock("../../server/storage", () => ({ storage: {} }));
 vi.mock("../../server/services/staffSystemHealthService", () => ({ listStaffHealthModels: vi.fn(), listStaffHealthBudgets: vi.fn() }));
 import {
   AGENT_CAPABILITIES,
+  AGENT_ACTION_TTL_MS,
   computeNextRunAt,
   deriveAgentState,
+  effectiveActionStatus,
   estimateMonthlyCostUsd,
   isOverBudget,
   isOverDailyLimit,
@@ -31,6 +42,7 @@ import {
   formatSystemHealth,
 } from "../../server/services/agentStudio/capabilities";
 import { CHAT_TOOLS, serializeToolResult, toolsForPermissions } from "../../server/services/agentStudio/chatTools";
+import { CHAT_ACTIONS, actionsForPermissions, getChatAction, matchRole, slugFromEnglish } from "../../server/services/agentStudio/actions";
 
 describe("deriveAgentState", () => {
   const base = { status: "active" as const, consecutiveFailures: 0, hasRunningRun: false, lastRunStatus: null, lastRunAttention: false };
@@ -203,4 +215,58 @@ describe("friendlyRunError", () => {
   it("hides raw SQL", () => expect(friendlyRunError('Failed query: select "status" from "comments"')).not.toContain("select"));
   it("keeps our Arabic timeout text", () => expect(friendlyRunError("انتهت مهلة التشغيل (30 ثانية)")).toBe("انتهت مهلة التشغيل (30 ثانية)"));
   it("maps connection errors", () => expect(friendlyRunError("connect ECONNREFUSED 127.0.0.1")).toBe("تعذر الاتصال بالنظام المطلوب"));
+});
+
+describe("phase 3 actions", () => {
+  it("a pending action is waiting even when the bot is paused", () => {
+    const base = { status: "paused" as const, consecutiveFailures: 0, hasRunningRun: false, lastRunStatus: null, lastRunAttention: false };
+    expect(deriveAgentState({ ...base, pendingActions: 1 })).toBe("waiting");
+    expect(deriveAgentState({ ...base, pendingActions: 0 })).toBe("paused");
+  });
+
+  it("pending past its expiry reads as expired; decided statuses stay", () => {
+    const now = new Date("2026-11-29T12:00:00Z");
+    expect(effectiveActionStatus("pending", new Date(now.getTime() + 1000), now)).toBe("pending");
+    expect(effectiveActionStatus("pending", new Date(now.getTime() - 1), now)).toBe("expired");
+    expect(effectiveActionStatus("executed", new Date(now.getTime() - 1), now)).toBe("executed");
+    expect(AGENT_ACTION_TTL_MS).toBe(15 * 60_000);
+  });
+
+  it("actions are gated by the requester's permissions", () => {
+    expect(actionsForPermissions([]).length).toBe(0);
+    expect(actionsForPermissions(["*"]).length).toBe(CHAT_ACTIONS.length);
+    expect(actionsForPermissions(["comments.moderate"]).map((a) => a.name)).toEqual(["comment_approve", "comment_reject"]);
+    expect(actionsForPermissions(["categories.create"]).map((a) => a.name)).toEqual(["category_create"]);
+    expect(actionsForPermissions(["users.change_role"]).map((a) => a.name)).toEqual(["staff_change_role"]);
+  });
+
+  it("action names never collide with read tools", () => {
+    const tools = new Set(CHAT_TOOLS.map((t) => t.name));
+    for (const a of CHAT_ACTIONS) expect(tools.has(a.name)).toBe(false);
+  });
+
+  it("reject needs a reason; approve needs only the id", () => {
+    expect(getChatAction("comment_reject")!.args.safeParse({ commentId: "c1" }).success).toBe(false);
+    expect(getChatAction("comment_reject")!.args.safeParse({ commentId: "c1", reason: "إساءة" }).success).toBe(true);
+    expect(getChatAction("comment_approve")!.args.safeParse({ commentId: "c1" }).success).toBe(true);
+  });
+
+  it("builds a latin slug from the English name", () => {
+    expect(slugFromEnglish("Artificial Intelligence")).toBe("artificial-intelligence");
+    expect(slugFromEnglish("  Saudi League 2026! ")).toBe("saudi-league-2026");
+    expect(slugFromEnglish("الذكاء")).toBe("");
+  });
+
+  it("matches Arabic role names loosely but prefers exact", () => {
+    const roles = [
+      { id: "1", name: "content_manager", nameAr: "مدير محتوى" },
+      { id: "2", name: "editor", nameAr: "محرر" },
+      { id: "3", name: "system_admin", nameAr: "مدير النظام" },
+    ] as never[];
+    expect(matchRole(roles, "المحرر").map((r: { id: string }) => r.id)).toEqual(["2"]);
+    expect(matchRole(roles, "مدير المحتوى").map((r: { id: string }) => r.id)).toEqual(["1"]);
+    expect(matchRole(roles, "editor").map((r: { id: string }) => r.id)).toEqual(["2"]);
+    expect(matchRole(roles, "مدير").length).toBe(2);
+    expect(matchRole(roles, "ناشر")).toEqual([]);
+  });
 });
