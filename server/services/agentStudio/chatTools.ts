@@ -10,6 +10,23 @@ import { db } from "../../db";
 import { articles, categories, comments } from "@shared/schema";
 import { CAPABILITY_HANDLERS } from "./capabilities";
 
+/** سياق المسؤول الذي يحادث البوت: نطاق الرؤية يطابق /api/admin/articles. */
+export interface ChatToolContext {
+  userId: string;
+  /** false = يرى مقالاته فقط (كاتبًا أو مراسلًا)، كما في قائمة المقالات في اللوحة. */
+  canViewAllArticles: boolean;
+}
+
+/** نفس قاعدة /api/admin/articles (server/routes.ts): من لا يملك رؤية الكل يرى مقالاته فقط. */
+export const VIEW_ALL_ARTICLE_ROLES = ["admin", "system_admin", "editor", "chief_editor", "content_manager"];
+export function canViewAllArticles(perms: string[], role: string | null | undefined): boolean {
+  return perms.includes("*") || perms.includes("articles.view_all") || perms.includes("articles.manage") || VIEW_ALL_ARTICLE_ROLES.includes(role ?? "");
+}
+
+function articleScope(ctx: ChatToolContext) {
+  return ctx.canViewAllArticles ? undefined : or(eq(articles.authorId, ctx.userId), eq(articles.reporterId, ctx.userId));
+}
+
 export interface ChatTool {
   name: string;
   /** وصف للنموذج: متى يستخدمها وماذا تعيد. */
@@ -21,7 +38,7 @@ export interface ChatTool {
   /** صلاحية المسؤول المطلوبة (أي منها يكفي). */
   permissions: string[];
   args: z.ZodType<Record<string, unknown>>;
-  run: (args: Record<string, unknown>) => Promise<unknown>;
+  run: (args: Record<string, unknown>, ctx: ChatToolContext) => Promise<unknown>;
 }
 
 const clip = (t: string | null | undefined, n: number) => {
@@ -102,8 +119,8 @@ const searchArticles: ChatTool = {
       limit: z.coerce.number().int().min(1).max(10).default(5),
     })
     .strip(),
-  run: async (a) => {
-    const conds = [];
+  run: async (a, ctx) => {
+    const conds = [articleScope(ctx)];
     if (a.query) conds.push(or(ilike(articles.title, `%${a.query}%`), ilike(articles.excerpt, `%${a.query}%`)));
     if (a.status) conds.push(eq(articles.status, a.status as string));
     const rows = await db
@@ -120,7 +137,7 @@ const searchArticles: ChatTool = {
       })
       .from(articles)
       .leftJoin(categories, eq(categories.id, articles.categoryId))
-      .where(conds.length ? and(...conds) : undefined)
+      .where(and(...conds))
       .orderBy(desc(sql`coalesce(${articles.publishedAt}, ${articles.updatedAt})`))
       .limit(a.limit as number);
     return rows.map((r) => ({
@@ -178,11 +195,12 @@ const draftsQueue: ChatTool = {
       limit: z.coerce.number().int().min(1).max(10).default(5),
     })
     .strip(),
-  run: async (a) => {
-    const where =
+  run: async (a, ctx) => {
+    const base =
       a.which === "overdue_scheduled"
         ? and(eq(articles.status, "scheduled"), isNotNull(articles.scheduledAt), lt(articles.scheduledAt, new Date(Date.now() - 10 * 60_000)))
         : and(eq(articles.status, "draft"), inArray(articles.reviewStatus, [a.which as string]));
+    const where = and(base, articleScope(ctx));
     const rows = await db
       .select({ title: articles.title, updatedAt: articles.updatedAt, scheduledAt: articles.scheduledAt, articleType: articles.articleType })
       .from(articles)
@@ -200,7 +218,7 @@ const draftsQueue: ChatTool = {
 };
 
 /** القدرات المجدولة متاحة أيضًا كأدوات تعيد ملخصها (للأسئلة العامة عن الحالة). */
-function capabilityTool(name: string, key: string, labelAr: string, description: string, permissions: string[]): ChatTool {
+function capabilityTool(name: string, key: string, labelAr: string, description: string, permissions: string[], needsAllArticles = false): ChatTool {
   return {
     name,
     description,
@@ -208,7 +226,11 @@ function capabilityTool(name: string, key: string, labelAr: string, description:
     labelAr,
     permissions,
     args: z.object({}).strip(),
-    run: async () => (await CAPABILITY_HANDLERS[key]()).card,
+    run: async (_a, ctx) => {
+      // الملخص يغطي مقالات الجميع: لمن لا يرى إلا مقالاته يُرفض بسبب واضح
+      if (needsAllArticles && !ctx.canViewAllArticles) return { error: "هذا الملخص يشمل مواد كل المحررين، وصلاحيتك تقتصر على موادك. استخدم طابور المراجعة أو البحث." };
+      return (await CAPABILITY_HANDLERS[key]()).card;
+    },
   };
 }
 
@@ -221,7 +243,7 @@ export const CHAT_TOOLS: ChatTool[] = [
   capabilityTool("ai_models_health", "ai_ops.models_health", "صحة النماذج", "حالة نماذج الذكاء الاصطناعي (العامل والمتعثر) والميزانيات.", ["agent_studio.view"]),
   capabilityTool("ai_spend_today", "ai_ops.spend_watch", "إنفاق الذكاء", "إنفاق الذكاء الاصطناعي اليوم لكل ميزة وأي قفزة عن المعتاد.", ["agent_studio.view"]),
   capabilityTool("server_health", "ops.system_health", "صحة الخادم", "حالة الخادم: القاعدة وازدحامها والذاكرة والتأخر.", ["agent_studio.view"]),
-  capabilityTool("publishing_digest", "editorial.drafts_digest", "ملخص النشر", "ملخص المسودات والمراجعة والمجدول وما نُشر في 24 ساعة.", ["articles.view", "articles.publish"]),
+  capabilityTool("publishing_digest", "editorial.drafts_digest", "ملخص النشر", "ملخص المسودات والمراجعة والمجدول وما نُشر في 24 ساعة.", ["articles.view", "articles.publish"], true),
 ];
 
 export function getChatTool(name: string): ChatTool | undefined {
