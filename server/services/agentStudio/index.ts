@@ -429,6 +429,10 @@ export async function runCapability(
       .where(and(eq(agentStudioAssignments.agentId, agentId), eq(agentStudioAssignments.capabilityKey, capabilityKey)))
       .limit(1);
     if (!asg || !asg.isEnabled) throw new AgentStudioError(400, "هذه المهمة غير مسندة لهذا البوت");
+    // التشغيل المجدول يعيد فحص الإيقاف لحظة التنفيذ: قد يكون البوت أوقف نفسه أو أُوقف هو أو الاستوديو أثناء الدفعة
+    if (trigger === "schedule" && (agent.status !== "active" || (await isStudioPaused()))) {
+      throw new AgentStudioError(409, "SKIPPED_PAUSED");
+    }
 
     const [run] = await db
       .insert(agentStudioRuns)
@@ -530,6 +534,7 @@ export async function runDueAssignments(now = new Date()): Promise<number> {
       await runCapability(d.agentId, d.capabilityKey, "schedule", null);
       ran++;
     } catch (err) {
+      if (err instanceof AgentStudioError && err.status === 409) continue;
       console.error("[agent-studio] scheduled run failed:", err instanceof Error ? err.message : err);
     }
   }

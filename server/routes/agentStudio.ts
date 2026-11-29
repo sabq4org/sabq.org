@@ -46,14 +46,22 @@ function fail(res: Response, err: unknown, fallback: string) {
 }
 
 function bad(res: Response, err: z.ZodError) {
-  res.status(400).json({ message: err.issues[0]?.message ?? "بيانات غير صالحة" });
+  const issue = err.issues[0];
+  // الحقول غير المعروفة تُرفض صراحة (REVIEW.md A4) بدل تجاهلها بصمت
+  if (issue?.code === "unrecognized_keys") {
+    res.status(400).json({ code: "UNKNOWN_FIELD", message: `حقل غير معروف: ${issue.keys.join("، ")}` });
+    return;
+  }
+  res.status(400).json({ code: "INVALID_BODY", message: issue?.message ?? "بيانات غير صالحة" });
 }
 
-const assignmentSchema = z.object({
-  capabilityKey: z.string().max(64),
-  schedule: z.enum(AGENT_SCHEDULES),
-  isEnabled: z.boolean(),
-});
+const assignmentSchema = z
+  .object({
+    capabilityKey: z.string().max(64),
+    schedule: z.enum(AGENT_SCHEDULES),
+    isEnabled: z.boolean(),
+  })
+  .strict();
 
 const agentFields = {
   name: z.string().trim().min(2, "الاسم قصير").max(80),
@@ -63,11 +71,13 @@ const agentFields = {
   assignments: z.array(assignmentSchema).max(20),
 };
 
-const agentSchema = z.object({
-  ...agentFields,
-  roleDescription: agentFields.roleDescription.default(""),
-  assignments: agentFields.assignments.default([]),
-});
+const agentSchema = z
+  .object({
+    ...agentFields,
+    roleDescription: agentFields.roleDescription.default(""),
+    assignments: agentFields.assignments.default([]),
+  })
+  .strict();
 
 router.get(`${BASE}/overview`, requirePermission(P.view), async (_req, res) => {
   try {
@@ -97,7 +107,12 @@ router.post(`${BASE}/agents`, requirePermission(P.manage), async (req, res) => {
 });
 
 // بلا قيم افتراضية عمدًا: zod 4 يطبق default داخل partial()، فطلب «أوقف» وحده كان سيمسح المهام والوصف
-const patchSchema = z.object(agentFields).partial().extend({ status: z.enum(["active", "paused"]).optional() });
+const patchSchema = z
+  .object(agentFields)
+  .partial()
+  .extend({ status: z.enum(["active", "paused"]).optional() })
+  .strict()
+  .refine((b) => Object.keys(b).length > 0, { message: "لا توجد حقول للتعديل" });
 
 router.patch(`${BASE}/agents/:id`, requirePermission(P.manage), async (req, res) => {
   const parsed = patchSchema.safeParse(req.body);
@@ -110,7 +125,7 @@ router.patch(`${BASE}/agents/:id`, requirePermission(P.manage), async (req, res)
   }
 });
 
-const deleteSchema = z.object({ confirmName: z.string().max(80) });
+const deleteSchema = z.object({ confirmName: z.string().max(80) }).strict();
 
 router.delete(`${BASE}/agents/:id`, requirePermission(P.manage), async (req, res) => {
   const parsed = deleteSchema.safeParse(req.body);
@@ -131,7 +146,7 @@ router.get(`${BASE}/agents/:id/messages`, requirePermission(P.view), async (req,
   }
 });
 
-const messageSchema = z.object({ text: z.string().trim().min(1, "الرسالة فارغة").max(2000) });
+const messageSchema = z.object({ text: z.string().trim().min(1, "الرسالة فارغة").max(2000) }).strict();
 
 router.post(`${BASE}/agents/:id/messages`, requirePermission(P.chat), async (req, res) => {
   const parsed = messageSchema.safeParse(req.body);
@@ -144,7 +159,7 @@ router.post(`${BASE}/agents/:id/messages`, requirePermission(P.chat), async (req
   }
 });
 
-const runSchema = z.object({ capabilityKey: z.string().max(64) });
+const runSchema = z.object({ capabilityKey: z.string().max(64) }).strict();
 
 router.post(`${BASE}/agents/:id/run`, requirePermission(P.chat), async (req, res) => {
   const parsed = runSchema.safeParse(req.body);
@@ -156,7 +171,7 @@ router.post(`${BASE}/agents/:id/run`, requirePermission(P.chat), async (req, res
   }
 });
 
-const settingsSchema = z.object({ paused: z.boolean() });
+const settingsSchema = z.object({ paused: z.boolean() }).strict();
 
 router.patch(`${BASE}/settings`, requirePermission(P.manage), async (req, res) => {
   const parsed = settingsSchema.safeParse(req.body);
