@@ -1,6 +1,6 @@
 // نافذة البوت: إنشاء أو تعديل على خطوتين (الشخصية والدور ← ربط المهام)، وحذف بتأكيد الاسم.
 import { useEffect, useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
@@ -13,7 +13,13 @@ import {
   AGENT_MODELS,
   AGENT_SCHEDULES,
   AGENT_SCHEDULE_LABELS,
+  AGENT_MAX_DAILY_RUN_LIMIT,
+  AGENT_MAX_MONTHLY_BUDGET_USD,
+  DEFAULT_AGENT_DAILY_RUN_LIMIT,
+  DEFAULT_AGENT_MONTHLY_BUDGET_USD,
   DEFAULT_AGENT_MODEL_ID,
+  estimateMonthlyCostUsd,
+  type AgentCostEstimateDTO,
   type AgentDTO,
   type AgentMascot,
   type AgentSchedule,
@@ -28,9 +34,13 @@ interface Draft {
   roleDescription: string;
   modelId: string;
   tasks: Record<string, { on: boolean; schedule: AgentSchedule }>;
+  /** نص الحقل كما يكتبه المسؤول؛ فارغ = بلا سقف. */
+  budget: string;
+  dailyLimit: string;
 }
 
-export const TEMPLATES: { label: string; draft: Omit<Draft, "tasks">; tasks: Record<string, AgentSchedule> }[] = [
+type TemplateDraft = Omit<Draft, "tasks" | "budget" | "dailyLimit">;
+export const TEMPLATES: { label: string; draft: TemplateDraft; tasks: Record<string, AgentSchedule> }[] = [
   {
     label: "مراقب النماذج",
     draft: { name: "مراقب النماذج", avatarKey: "drop", roleDescription: "يتابع صحة نماذج الذكاء والميزانيات وينبهني عند التعثر.", modelId: DEFAULT_AGENT_MODEL_ID },
@@ -46,17 +56,51 @@ export const TEMPLATES: { label: string; draft: Omit<Draft, "tasks">; tasks: Rec
     draft: { name: "مشرف التعليقات", avatarKey: "cloud", roleDescription: "يلخص طابور التعليقات المعلقة والمعلّمة للمراجعة.", modelId: DEFAULT_AGENT_MODEL_ID },
     tasks: { "comments.queue_digest": "h1" },
   },
+  {
+    label: "مراقب المسودات",
+    draft: { name: "مراقب المسودات", avatarKey: "sprout", roleDescription: "يتابع المواد التي تنتظر المراجعة والمجدول، وينبهني إن فات موعد نشر مادة.", modelId: DEFAULT_AGENT_MODEL_ID },
+    tasks: { "editorial.drafts_digest": "h1" },
+  },
+  {
+    label: "مراقب الخادم",
+    draft: { name: "مراقب الخادم", avatarKey: "flame", roleDescription: "يراقب القاعدة والذاكرة والضغط على الخادم وينبهني قبل أن يتعطل شيء.", modelId: DEFAULT_AGENT_MODEL_ID },
+    tasks: { "ops.system_health": "h1" },
+  },
+  {
+    label: "تقرير القراء",
+    draft: { name: "تقرير القراء", avatarKey: "palm", roleDescription: "يلخص لي كل صباح الأكثر قراءة وحجم النشر وتفاعل القراء.", modelId: DEFAULT_AGENT_MODEL_ID },
+    tasks: { "readers.engagement_report": "daily" },
+  },
 ];
 
 function emptyTasks(): Draft["tasks"] {
   return Object.fromEntries(AGENT_CAPABILITIES.map((c) => [c.key, { on: false, schedule: c.defaultSchedule }]));
 }
 
+const limitsDefault = { budget: String(DEFAULT_AGENT_MONTHLY_BUDGET_USD), dailyLimit: String(DEFAULT_AGENT_DAILY_RUN_LIMIT) };
+
 function draftFrom(agent: AgentDTO | null): Draft {
-  if (!agent) return { name: "", avatarKey: "star", roleDescription: "", modelId: DEFAULT_AGENT_MODEL_ID, tasks: emptyTasks() };
+  if (!agent) return { name: "", avatarKey: "star", roleDescription: "", modelId: DEFAULT_AGENT_MODEL_ID, tasks: emptyTasks(), ...limitsDefault };
   const tasks = emptyTasks();
   for (const a of agent.assignments) tasks[a.capabilityKey] = { on: a.isEnabled, schedule: a.schedule };
-  return { name: agent.name, avatarKey: agent.avatarKey, roleDescription: agent.roleDescription, modelId: agent.modelId, tasks };
+  return {
+    name: agent.name,
+    avatarKey: agent.avatarKey,
+    roleDescription: agent.roleDescription,
+    modelId: agent.modelId,
+    tasks,
+    budget: agent.monthlyBudgetUsd == null ? "" : String(agent.monthlyBudgetUsd),
+    dailyLimit: agent.dailyRunLimit == null ? "" : String(agent.dailyRunLimit),
+  };
+}
+
+/** فارغ = بلا سقف (null)؛ غير ذلك رقم ضمن الحد، وإلا undefined (غير صالح). */
+function parseLimit(v: string, max: number, int: boolean): number | null | undefined {
+  const t = v.trim();
+  if (!t) return null;
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0 || n > max || (int && !Number.isInteger(n))) return undefined;
+  return n;
 }
 
 const pill = "h-11 px-5 rounded-full text-[15px] font-semibold transition-colors disabled:opacity-50";
@@ -90,6 +134,16 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
     return [...g.entries()];
   }, []);
   const enabled = AGENT_CAPABILITIES.filter((c) => d.tasks[c.key]?.on);
+  const budget = parseLimit(d.budget, AGENT_MAX_MONTHLY_BUDGET_USD, false);
+  const dailyLimit = parseLimit(d.dailyLimit, AGENT_MAX_DAILY_RUN_LIMIT, true);
+  const limitsValid = budget !== undefined && dailyLimit !== undefined;
+  const { data: estRaw } = useQuery<AgentCostEstimateDTO>({ queryKey: ["/api/admin/agent-studio/cost-estimate"], enabled: open, staleTime: 300_000 });
+  const perMsg = estRaw?.models?.find((m) => m.modelId === d.modelId);
+  const est = estimateMonthlyCostUsd({
+    tasks: enabled.map((c) => ({ capabilityKey: c.key, schedule: d.tasks[c.key].schedule })),
+    chatCostPerMessageUsd: perMsg?.perMessageUsd ?? 0,
+    chatMessagesPerDay: 10,
+  });
 
   const save = useMutation({
     mutationFn: async (startPaused: boolean) => {
@@ -98,6 +152,8 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
         avatarKey: d.avatarKey,
         roleDescription: d.roleDescription.trim(),
         modelId: d.modelId,
+        monthlyBudgetUsd: budget ?? null,
+        dailyRunLimit: dailyLimit ?? null,
         assignments: AGENT_CAPABILITIES.filter((c) => d.tasks[c.key]?.on || agent?.assignments.some((a) => a.capabilityKey === c.key)).map((c) => ({
           capabilityKey: c.key,
           schedule: d.tasks[c.key].schedule,
@@ -160,7 +216,7 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
                       onClick={() => {
                         const tasks = emptyTasks();
                         for (const [k, s] of Object.entries(t.tasks)) tasks[k] = { on: true, schedule: s };
-                        setD({ ...t.draft, tasks });
+                        setD((p) => ({ ...t.draft, tasks, budget: p.budget, dailyLimit: p.dailyLimit }));
                       }}>
                       {t.label}
                     </button>
@@ -192,7 +248,7 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
                   </button>
                 ))}
               </div>
-              <span className="text-[12px] text-[#617183]">مهام المرحلة الأولى لا تستدعي أي نموذج؛ النموذج يُستخدم لفهم رسائلك في المحادثة.</span>
+              <span className="text-[12px] text-[#617183]">المهام المجدولة لا تستدعي أي نموذج؛ النموذج يعمل في المحادثة فقط: يقرأ البيانات بأدواته ويجيب على سؤالك.</span>
             </div>
 
           </div>
@@ -208,7 +264,7 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
             <DialogHeader className="text-right space-y-1 pr-8">
               <span className="text-[13px] text-[#617183]">{d.name} · الخطوة 2 من 2</span>
               <DialogTitle className="text-[24px] font-bold">اربط المهام</DialogTitle>
-              <DialogDescription className="text-[14px] text-[#55667A]">فعّل ما يتولاه البوت ومتى يعمل. كل مهام هذه المرحلة قراءة فقط: البوت يبلغك ولا يغيّر شيئًا.</DialogDescription>
+              <DialogDescription className="text-[14px] text-[#55667A]">فعّل ما يتولاه البوت ومتى يعمل. المهام قراءة فقط: البوت يبلغك ولا يغيّر شيئًا.</DialogDescription>
             </DialogHeader>
 
             {grouped.map(([domain, caps]) => (
@@ -227,7 +283,7 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
                             </span>
                             <span className="text-[13px] leading-6 text-[#617183]">{c.descriptionAr}</span>
                           </span>
-                          <Switch checked={t.on} onCheckedChange={(on) => setD((p) => ({ ...p, tasks: { ...p.tasks, [c.key]: { ...t, on } } }))} aria-label={c.labelAr} />
+                          <Switch dir="ltr" checked={t.on} onCheckedChange={(on) => setD((p) => ({ ...p, tasks: { ...p.tasks, [c.key]: { ...t, on } } }))} aria-label={c.labelAr} />
                         </div>
                         {t.on && (
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -247,18 +303,41 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
               </div>
             ))}
 
+            <div className="flex flex-col gap-2">
+              <span className="text-[13px] font-semibold text-[#55667A]">حدود البوت</span>
+              <div className="overflow-hidden rounded-2xl border border-[#EEF2F6] bg-white">
+                <label className="flex items-center justify-between gap-3 px-4 py-3">
+                  <span className="flex flex-col">
+                    <span className="text-[15px] font-semibold">السقف الشهري بالدولار</span>
+                    <span className="text-[12px] text-[#617183]">يوقف البوت نفسه عند بلوغه. فارغ = بلا سقف.</span>
+                  </span>
+                  <input inputMode="decimal" dir="ltr" value={d.budget} onChange={(e) => set("budget", e.target.value)} aria-label="السقف الشهري بالدولار"
+                    className={`w-24 rounded-xl border px-3 py-2 text-center text-[15px] outline-none focus:border-[#1E9BE6] ${budget === undefined ? "border-[#E5484D]" : "border-[#E3E9F0]"}`} />
+                </label>
+                <label className="flex items-center justify-between gap-3 border-t border-[#EEF2F6] px-4 py-3">
+                  <span className="flex flex-col">
+                    <span className="text-[15px] font-semibold">الحد اليومي</span>
+                    <span className="text-[12px] text-[#617183]">عدد التشغيلات والرسائل في اليوم. فارغ = بلا حد.</span>
+                  </span>
+                  <input inputMode="numeric" dir="ltr" value={d.dailyLimit} onChange={(e) => set("dailyLimit", e.target.value)} aria-label="الحد اليومي"
+                    className={`w-24 rounded-xl border px-3 py-2 text-center text-[15px] outline-none focus:border-[#1E9BE6] ${dailyLimit === undefined ? "border-[#E5484D]" : "border-[#E3E9F0]"}`} />
+                </label>
+              </div>
+            </div>
+
             <div className="flex flex-col gap-1 rounded-2xl bg-[#F4F7FB] px-4 py-3 text-[14px]">
-              <span className="font-semibold">التكلفة المتوقعة</span>
+              <span className="font-semibold">التكلفة المتوقعة: نحو {est.totalUsd.toFixed(2)}$ شهريًا</span>
               <span className="text-[#55667A]">
-                {enabled.length === 0 ? "لا مهام مفعّلة بعد." : `${enabled.length} مهمة مجانية، لا تستدعي نموذج ذكاء: 0$ شهريًا.`}
-                {" "}المحادثة وحدها تُحسب على {model.label} حسب الاستخدام، وتظهر في «اليوم» على البوت.
+                {enabled.length === 0 ? "لا مهام مجدولة مفعّلة." : `${enabled.length} مهمة مجدولة مجانية (0$).`}
+                {" "}المحادثة على {model.label}: نحو {(perMsg?.perMessageUsd ?? 0).toFixed(3)}$ للرسالة
+                {perMsg?.source === "actual" ? ` (متوسط فعلي من ${perMsg.sampleSize} رسالة في آخر 30 يومًا)` : " (تقدير أولي)"}، محسوبة على 10 رسائل يوميًا.
               </span>
             </div>
 
           </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#EEF2F6] bg-white px-6 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-7">
-              <button className={primary} disabled={save.isPending} onClick={() => save.mutate(false)}>{agent ? "احفظ التعديل" : "احفظ وشغّل البوت"}</button>
-              {!agent && <button className={soft} disabled={save.isPending} onClick={() => save.mutate(true)}>احفظ موقوفًا</button>}
+              <button className={primary} disabled={save.isPending || !limitsValid} onClick={() => save.mutate(false)}>{agent ? "احفظ التعديل" : "احفظ وشغّل البوت"}</button>
+              {!agent && <button className={soft} disabled={save.isPending || !limitsValid} onClick={() => save.mutate(true)}>احفظ موقوفًا</button>}
               <button className={ghost} onClick={() => setStep(1)}>رجوع</button>
             </div>
           </div>

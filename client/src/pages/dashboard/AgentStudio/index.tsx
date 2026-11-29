@@ -1,6 +1,6 @@
 // استوديو بوتات سبق (/dashboard/agents) — حسب النموذج المعتمد:
 // شريط الحالة ← قائمة البوتات ← محادثة البوت مع بطاقات التشغيل. على الجوال: القائمة ثم المحادثة.
-// المرحلة الأولى: مهام قراءة فقط؛ لا نشر ولا كتابة على أي نظام آخر.
+// المحادثة تقرأ البيانات بأدوات وتجيب على السؤال نفسه؛ لا نشر ولا كتابة على أي نظام آخر بعد.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -102,15 +102,29 @@ function RunCard({ m, onRetry }: { m: AgentMessageDTO; onRetry?: () => void }) {
 function Chat({ agent, canChat, canManage, onEdit }: { agent: AgentDTO; canChat: boolean; canManage: boolean; onEdit: () => void }) {
   const { toast } = useToast();
   const [draft, setDraft] = useState("");
-  const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const { data: raw, isLoading } = useQuery<AgentMessageDTO[]>({
     queryKey: msgsKey(agent.id),
     refetchInterval: agent.state === "running" ? 2000 : 8000,
   });
   const msgs = Array.isArray(raw) ? raw : [];
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    // تمرير صندوق المحادثة وحده إلى آخره (لا الصفحة)، بعد أن يُرسم المحتوى
+    const el = listRef.current;
+    if (el) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
   }, [msgs.length, agent.id]);
+  // على الجوال تظهر المحادثة بعد أن كانت مخفية (ارتفاعها صفر): نعيد التمرير لآخرها عند ظهورها
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let lastH = el.clientHeight;
+    const ro = new ResizeObserver(() => {
+      if (lastH === 0 && el.clientHeight > 0) el.scrollTop = el.scrollHeight;
+      lastH = el.clientHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: msgsKey(agent.id) });
@@ -156,7 +170,7 @@ function Chat({ agent, canChat, canManage, onEdit }: { agent: AgentDTO; canChat:
             <StateChip state={agent.state} />
           </div>
           <span className="text-[13px] text-[#55667A]">
-            {(agent.state === "idle" ? agent.roleDescription : agent.stateDetail) || "بلا وصف"} · {model} · اليوم {usd(agent.costTodayUsd)}
+            {(agent.state === "idle" && agent.status === "active" ? agent.roleDescription : agent.stateDetail) || "بلا وصف"} · {model} · اليوم {usd(agent.costTodayUsd)} · الشهر {usd(agent.costMonthUsd)}{agent.monthlyBudgetUsd != null ? ` من ${usd(agent.monthlyBudgetUsd)}` : ""}
           </span>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -188,7 +202,7 @@ function Chat({ agent, canChat, canManage, onEdit }: { agent: AgentDTO; canChat:
         )}
       </header>
 
-      <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto px-4 py-6 sm:px-7" aria-live="polite">
+      <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4 py-6 sm:px-7" aria-live="polite">
         {isLoading && <Skeleton className="h-24 w-2/3 rounded-2xl" />}
         {msgs.map((m, i) => {
           const prev = msgs[i - 1];
@@ -228,20 +242,19 @@ function Chat({ agent, canChat, canManage, onEdit }: { agent: AgentDTO; canChat:
         {send.isPending && (
           <div className="flex items-center gap-2.5 self-start">
             <Mascot kind={agent.avatarKey} size={28} state="running" />
-            <span className="as-live text-[13px] text-[#617183]">يكتب…</span>
+            <span className="as-live text-[13px] text-[#617183]">يبحث في البيانات ثم يكتب…</span>
           </div>
         )}
-        <div ref={endRef} />
       </div>
 
       {canChat && (
-        <form className="flex flex-col gap-2.5 bg-[#F4F7FB] px-4 pb-5 pt-3 sm:px-7" onSubmit={(e) => { e.preventDefault(); submit(draft); }}>
+        <form className="flex shrink-0 flex-col gap-2.5 bg-[#F4F7FB] px-4 pb-[max(20px,env(safe-area-inset-bottom))] pt-3 sm:px-7" onSubmit={(e) => { e.preventDefault(); submit(draft); }}>
           {caps.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {caps.map((c) => (
-                <button key={c!.key} type="button" disabled={busy} onClick={() => submit(`شغّل «${c!.labelAr}»`)}
+                <button key={c!.key} type="button" disabled={busy} onClick={() => submit(c!.sampleQuestionAr)}
                   className="h-8 rounded-2xl bg-white px-3.5 text-[13px] text-[#55667A] shadow-[0_1px_3px_rgba(27,43,58,0.06)]">
-                  {c!.labelAr}
+                  {c!.sampleQuestionAr}
                 </button>
               ))}
             </div>
@@ -275,7 +288,12 @@ export default function AgentStudioPage() {
   const [dialog, setDialog] = useState<{ open: boolean; agent: AgentDTO | null }>({ open: false, agent: null });
   const [deleting, setDeleting] = useState<AgentDTO | null>(null);
 
-  const { data: raw, isLoading } = useQuery<AgentStudioOverview>({ queryKey: OVERVIEW_KEY, enabled: canView, refetchInterval: 10_000 });
+  // 5 ثوانٍ أثناء وجود تشغيل نشط، و30 ثانية غير ذلك
+  const { data: raw, isLoading } = useQuery<AgentStudioOverview>({
+    queryKey: OVERVIEW_KEY,
+    enabled: canView,
+    refetchInterval: (q) => ((q.state.data as AgentStudioOverview | undefined)?.counts?.running ? 5_000 : 30_000),
+  });
   const overview = raw ?? null;
   const agents = Array.isArray(overview?.agents) ? overview!.agents : [];
   const current = agents.find((a) => a.id === selectedId) ?? agents[0] ?? null;
@@ -323,11 +341,12 @@ export default function AgentStudioPage() {
   }
 
   return (
-    <DashboardLayout>
+    <DashboardLayout fullBleed>
       <style>{MASCOT_CSS}</style>
-      <div dir="rtl" className="flex min-h-[calc(100vh-64px)] bg-[#F4F7FB] font-[IBM_Plex_Sans_Arabic] text-[#1B2B3A]">
+      {/* ارتفاع ثابت: القائمة والمحادثة تتمرران داخليًا، فيبقى رأس البوت وحقل الكتابة ظاهرين دائمًا */}
+      <div dir="rtl" className="flex h-full min-h-[480px] overflow-hidden bg-[#F4F7FB] font-[IBM_Plex_Sans_Arabic] text-[#1B2B3A]">
         <section aria-label="قائمة البوتات"
-          className={`${mobileChat ? "hidden" : "flex"} w-full flex-col gap-4 border-l border-[#EEF2F6] bg-white px-[18px] py-[22px] md:flex md:w-[360px] md:shrink-0`}>
+          className={`${mobileChat ? "hidden" : "flex"} w-full flex-col gap-4 overflow-y-auto border-l border-[#EEF2F6] bg-white px-[18px] py-[22px] md:flex md:w-[360px] md:shrink-0`}>
           <div className="flex items-center justify-between gap-3">
             <div className="flex flex-col gap-0.5">
               <span className="text-[13px] text-[#617183]">{dayFmt.format(new Date())}</span>
@@ -342,11 +361,12 @@ export default function AgentStudioPage() {
           </div>
 
           {overview && overview.ready && (
-            <div className="flex items-center justify-between rounded-2xl bg-[#F4F7FB] px-3.5 py-2.5 text-[13px]">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl bg-[#F4F7FB] px-3.5 py-2.5 text-[13px]">
               <span className="flex items-center gap-2 font-semibold" style={{ color: overview.paused ? "#55667A" : "#13734E" }}>
                 <span className={`h-2.5 w-2.5 rounded-full ${overview.paused ? "" : "as-live"}`} style={{ background: overview.paused ? "#9AA8B6" : "#2BB673" }} />
                 {overview.paused ? "المهام المجدولة موقوفة" : "الاستوديو يعمل"}
               </span>
+              <span className="text-[12px] text-[#617183] tabular-nums">اليوم {usd(overview.costTodayUsd ?? 0)} · الشهر {usd(overview.costMonthUsd ?? 0)}</span>
               {canManage && (
                 <button className="font-semibold text-[#0B6FA8]" disabled={studioPause.isPending} onClick={() => studioPause.mutate(!overview.paused)}>
                   {overview.paused ? "شغّل الكل" : "أوقف الكل"}
@@ -432,7 +452,7 @@ export default function AgentStudioPage() {
           </div>
         </section>
 
-        <div className={`${mobileChat ? "flex" : "hidden"} min-w-0 flex-1 flex-col md:flex`}>
+        <div className={`${mobileChat ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
           {mobileChat && (
             <button onClick={() => setMobileChat(false)} className="flex items-center gap-1 bg-white px-4 py-2 text-[14px] font-semibold text-[#0B6FA8] md:hidden">
               → البوتات
