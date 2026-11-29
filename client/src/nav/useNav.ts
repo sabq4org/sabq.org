@@ -125,7 +125,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
     icon: Bot,
     subsections: [
       { label: "عُمق", itemIds: ["deep_analysis_manage", "deep_analysis_create", "deep_analysis_public"] },
-      { label: "المساعدون", itemIds: ["ai_staff", "ops_room", "ai_summaries", "ai_headlines"] },
+      { label: "المساعدون", itemIds: ["ai_staff", "agent_studio", "ops_room", "ai_summaries", "ai_headlines"] },
       {
         label: "المختبرات والإعدادات",
         itemIds: ["prompt_studio", "deepseek_lab", "voice_management", "auto_image_settings", "ai_hub"],

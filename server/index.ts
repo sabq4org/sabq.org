@@ -1789,6 +1789,9 @@ if (!(globalThis as any).__sabqServer) {
             // غرفة عمليات سبق الذكية — نبضة التوزيع (تجريبية، القائد فقط)
             const { startOpsRoomJob } = await import("./jobs/opsRoomJob");
             startOpsRoomJob();
+            // استوديو بوتات سبق — المهام المجدولة (القائد فقط)
+            const { startAgentStudioJob } = await import("./jobs/agentStudioJob");
+            startAgentStudioJob();
           } catch (error) {
             console.error("[Server] Error starting AI Hub jobs:", error);
           }

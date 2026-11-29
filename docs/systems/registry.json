@@ -1658,6 +1658,26 @@
       "lastReviewed": "2026-09-05"
     },
     {
+      "id": "agent-studio",
+      "nameAr": "استوديو بوتات سبق",
+      "nameEn": "Agent Studio",
+      "status": "active",
+      "category": "ai",
+      "summary": "بوتات بشخصيات تُسند لها مهام قراءة من كتالوج ثابت، وتُحادَث لتشغيلها، مع جدولة على القائد وإيقاف ذاتي بعد 3 إخفاقات. المرحلة الأولى لا تكتب على أي نظام.",
+      "docPath": "docs/systems/agent-studio/SYSTEM.md",
+      "relatedDocs": [],
+      "pathGlobs": [
+        "shared/agentStudio.ts",
+        "server/services/agentStudio/**",
+        "server/routes/agentStudio.ts",
+        "server/jobs/agentStudioJob.ts",
+        "client/src/pages/dashboard/AgentStudio/**",
+        "migrations/20261129_agent_studio_foundation.sql",
+        "tests/unit/agentStudio.test.ts"
+      ],
+      "lastReviewed": "2026-11-29"
+    },
+    {
       "id": "economy-live",
       "nameAr": "اقتصاد سبق الحي",
       "nameEn": "Economy Live (SAMA data)",

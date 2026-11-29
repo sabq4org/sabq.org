@@ -33,6 +33,7 @@ import edgeMetaRouter from "./edgeMeta";
 import aiPublicStatsRouter from "./aiPublicStats";
 import aiStaffRouter from "./aiStaff";
 import opsRoomRouter from "./opsRoom";
+import agentStudioRouter from "./agentStudio";
 import articleEditLocksRouter from "./articleEditLocks";
 import articleDraftLockRouter from "./articleDraftLock";
 import opinionTicketsRouter from "./opinionTickets";
@@ -203,6 +204,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(aiPublicStatsRouter);
   app.use(aiStaffRouter);
   app.use(opsRoomRouter);
+  app.use(agentStudioRouter);
   app.use(articleEditLocksRouter);
   app.use(opinionTicketsRouter);
   app.use(opinionAuthorWorkspaceRouter);
