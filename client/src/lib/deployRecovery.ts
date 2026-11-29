@@ -18,7 +18,13 @@ import { isChunkErrorMessage } from "./retryImport";
 
 const RELOAD_FLAG = "sabq:deploy-reload-at";
 const RELOAD_COOLDOWN_MS = 30_000;
+const RECOVERY_NAVIGATION_TIMEOUT_MS = 10_000;
 const CACHE_BUST_PARAM = "_dr";
+// location.replace starts navigation asynchronously. Keep this separate from
+// the sessionStorage cooldown: sibling preloads can fail in the same task while
+// the first, real recovery is already in flight.
+let recoveryReloadInProgress = false;
+let recoveryResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 const DYNAMIC_IMPORT_FAILURE_RE =
   /(dynamically imported module|Importing a module script failed|Failed to fetch dynamically imported|error loading dynamically imported module|Loading chunk \d+ failed|Loading CSS chunk)/i;
@@ -40,6 +46,31 @@ function markReloaded(): void {
   }
 }
 
+function clearReloadMarker(): void {
+  try {
+    sessionStorage.removeItem(RELOAD_FLAG);
+  } catch {
+    /* sessionStorage unavailable (private mode / SSR) — best effort only */
+  }
+}
+
+/**
+ * `location.replace` can be canceled by a beforeunload guard. A successful
+ * navigation destroys this document (and its timer); if the timer does run,
+ * this page is still alive and must be allowed to try recovery again.
+ */
+function releaseCanceledRecovery(clearCooldown: boolean): void {
+  if (recoveryResetTimer) clearTimeout(recoveryResetTimer);
+  recoveryResetTimer = setTimeout(() => {
+    recoveryReloadInProgress = false;
+    recoveryResetTimer = null;
+    if (clearCooldown) clearReloadMarker();
+    console.warn(
+      "[deployRecovery] Recovery navigation did not commit; allowing another attempt.",
+    );
+  }, RECOVERY_NAVIGATION_TIMEOUT_MS);
+}
+
 /**
  * Attempt a single cache-busting reload to recover from a chunk-load failure.
  * Returns `true` if a reload was triggered, `false` if blocked by the cooldown
@@ -54,6 +85,12 @@ function markReloaded(): void {
  * without ever triggering more than one reload.
  */
 export function attemptChunkRecoveryReload(reason: string): boolean {
+  if (recoveryReloadInProgress) {
+    // A direct caller such as retryImport must still settle its promise if the
+    // pending navigation never commits. The window listener below separately
+    // suppresses sibling preload events that are covered by this navigation.
+    return false;
+  }
   if (recentlyReloaded()) {
     console.error(
       `[deployRecovery] Reloaded within the last ${RELOAD_COOLDOWN_MS}ms; ` +
@@ -62,10 +99,12 @@ export function attemptChunkRecoveryReload(reason: string): boolean {
     );
     return false;
   }
+  recoveryReloadInProgress = true;
   markReloaded();
   console.warn(
     `[deployRecovery] Stale build detected (${reason}); reloading to fetch the latest deploy.`,
   );
+  releaseCanceledRecovery(true);
   try {
     const url = new URL(window.location.href);
     // One-off cache-buster so the reload misses any stale edge-cached shell and
@@ -83,8 +122,20 @@ function reloadOnce(reason: string): void {
   attemptChunkRecoveryReload(reason);
 }
 
+/**
+ * Automatic refresh for a confirmed new deploy. It bypasses the cooldown but
+ * still coalesces with a recovery navigation that is already in flight.
+ */
+export function attemptConfirmedDeployRecoveryReload(): boolean {
+  if (recoveryReloadInProgress) return false;
+  forceDeployRecoveryReload();
+  return true;
+}
+
 /** User-initiated hard refresh — bypasses the auto-reload cooldown. */
 export function forceDeployRecoveryReload(): void {
+  recoveryReloadInProgress = true;
+  releaseCanceledRecovery(false);
   try {
     const url = new URL(window.location.href);
     url.searchParams.set(CACHE_BUST_PARAM, String(Date.now()));
@@ -121,7 +172,10 @@ export function installDeployRecovery(): void {
     // every lazy chunk that fails in the next 30s: the caller gets `undefined`,
     // WebKit throws the dot-less "undefined is not an object (evaluating
     // '(await t())[n]')", and retryImport never gets a rejection to retry.
-    if (attemptChunkRecoveryReload("vite:preloadError")) {
+    if (
+      recoveryReloadInProgress ||
+      attemptChunkRecoveryReload("vite:preloadError")
+    ) {
       event.preventDefault?.();
     }
   });
