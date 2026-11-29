@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T18:03:05.612Z",
+  "generatedAt": "2026-11-29T17:32:01.372Z",
   "systems": [
     {
       "id": "account-center",
@@ -250,14 +250,16 @@
     },
     {
       "id": "calendar",
-      "fileCount": 6,
+      "fileCount": 14,
       "samplePaths": [
         "server/services/calendarAi.ts",
         "server/routes/calendar.ts",
-        "client/src/pages/CalendarPage.tsx",
-        "client/src/pages/CalendarEventForm.tsx",
-        "client/src/pages/CalendarEventDetail.tsx",
-        "docs/architecture/CALENDAR_SYSTEM.md"
+        "server/services/calendarOverviewParams.ts",
+        "server/services/calendarOverviewService.ts",
+        "server/services/worldDayOccurrences.ts",
+        "server/routes/worldDays.ts",
+        "server/jobs/worldDaysReminder.ts",
+        "shared/occasionDates.ts"
       ]
     },
     {
@@ -290,16 +292,16 @@
     },
     {
       "id": "systems-catalog",
-      "fileCount": 52,
+      "fileCount": 53,
       "samplePaths": [
         "docs/systems/AUDIT-2026-07-17.md",
         "docs/systems/GOVERNANCE.md",
         "docs/systems/README.md",
         "docs/systems/account-center/SYSTEM.md",
         "docs/systems/ads/SYSTEM.md",
+        "docs/systems/agent-studio/SYSTEM.md",
         "docs/systems/ai-hub/RUNTIME_READ_ACCESS.md",
-        "docs/systems/ai-hub/SYSTEM.md",
-        "docs/systems/ai-staff/SYSTEM.md"
+        "docs/systems/ai-hub/SYSTEM.md"
       ]
     },
     {
@@ -373,6 +375,20 @@
       ]
     },
     {
+      "id": "agent-studio",
+      "fileCount": 12,
+      "samplePaths": [
+        "shared/agentStudio.ts",
+        "server/services/agentStudio/actions.ts",
+        "server/services/agentStudio/capabilities.ts",
+        "server/services/agentStudio/chatTools.ts",
+        "server/services/agentStudio/index.ts",
+        "server/routes/agentStudio.ts",
+        "server/jobs/agentStudioJob.ts",
+        "client/src/pages/dashboard/AgentStudio/BotDialog.tsx"
+      ]
+    },
+    {
       "id": "economy-live",
       "fileCount": 41,
       "samplePaths": [
@@ -388,7 +404,7 @@
     },
     {
       "id": "platform-runtime",
-      "fileCount": 40,
+      "fileCount": 44,
       "samplePaths": [
         "server/index.ts",
         "server/bootstrap.ts",
