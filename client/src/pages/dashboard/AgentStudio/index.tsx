@@ -1,6 +1,6 @@
 // استوديو بوتات سبق (/dashboard/agents) — حسب النموذج المعتمد:
 // شريط الحالة ← قائمة البوتات ← محادثة البوت مع بطاقات التشغيل. على الجوال: القائمة ثم المحادثة.
-// المحادثة تقرأ البيانات بأدوات وتجيب على السؤال نفسه؛ لا نشر ولا كتابة على أي نظام آخر بعد.
+// المحادثة تقرأ البيانات بأدوات وتجيب على السؤال نفسه. الأفعال تظهر بطاقة «نفّذ / إلغاء» ولا تُنفَّذ إلا بنقرة ممن طلبها.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -13,6 +13,7 @@ import {
   AGENT_STATE_LABELS,
   AGENT_STUDIO_PERMISSIONS as P,
   getCapability,
+  type AgentActionDTO,
   type AgentDTO,
   type AgentDisplayState,
   type AgentMessageDTO,
@@ -99,6 +100,73 @@ function RunCard({ m, onRetry }: { m: AgentMessageDTO; onRetry?: () => void }) {
   );
 }
 
+function minutesLeft(iso: string): number {
+  return Math.max(1, Math.ceil((new Date(iso).getTime() - Date.now()) / 60_000));
+}
+
+function ActionCard({ a, busy, onDecide }: { a: AgentActionDTO; busy: boolean; onDecide: (d: "confirm" | "cancel") => void }) {
+  const head =
+    a.status === "pending"
+      ? { text: a.canDecide ? "ينتظر قرارك" : "ينتظر قرار من طلبه", fg: "#0B6FA8", dot: "#1E9BE6" }
+      : a.status === "running"
+        ? { text: "جارٍ التنفيذ…", fg: "#0B6FA8", dot: "#1E9BE6" }
+        : a.status === "executed"
+          ? { text: `تمت بنجاح${a.decidedAt ? ` · ${shortTime(a.decidedAt)}` : ""}`, fg: "#13734E", dot: "#2BB673" }
+          : a.status === "failed"
+            ? { text: "لم تتم", fg: "#BF3038", dot: "#E5484D" }
+            : a.status === "cancelled"
+              ? { text: "ألغيته · لم يتغير شيء", fg: "#55667A", dot: "#9AA8B6" }
+              : { text: "انتهت مهلته", fg: "#55667A", dot: "#9AA8B6" };
+  const muted = a.status === "cancelled" || a.status === "expired";
+  return (
+    <section aria-label="طلب تنفيذ" className="w-full max-w-[560px] self-start overflow-hidden rounded-[20px] border border-[#DCE6F0] bg-white shadow-[0_2px_10px_rgba(27,43,58,0.06)] sm:mr-[38px]">
+      <div className="flex items-center gap-2 px-[18px] pt-3.5 text-[13px] font-semibold" style={{ color: head.fg }}>
+        <span className={`h-2 w-2 rounded-full ${a.status === "running" ? "as-live" : ""}`} style={{ background: head.dot }} />
+        {head.text}
+      </div>
+      <p className={`m-0 px-[18px] pb-3 pt-1.5 text-[17px] font-bold leading-[1.6] ${muted ? "text-[#55667A]" : ""}`}>{a.summaryAr}</p>
+      {a.details.length > 0 && (
+        <dl className="m-0 border-t border-[#EEF2F6]">
+          {a.details.map((d, i) => (
+            <div key={i} className="flex gap-3 border-b border-[#EEF2F6] px-[18px] py-2.5 text-[14px] last:border-b-0">
+              <dt className="w-[84px] shrink-0 text-[#55667A]">{d.label}</dt>
+              <dd className="m-0 min-w-0 break-words leading-7">{d.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {a.status === "pending" && a.canDecide && (
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-[#EEF2F6] bg-[#F8FBFE] px-[18px] py-3.5">
+          <button type="button" disabled={busy} onClick={() => onDecide("confirm")}
+            className="h-11 rounded-full bg-[#1E9BE6] px-[26px] text-[15px] font-semibold text-white disabled:opacity-50">نفّذ</button>
+          <button type="button" disabled={busy} onClick={() => onDecide("cancel")}
+            className="h-11 rounded-full border border-[#DCE6F0] bg-white px-[22px] text-[15px] disabled:opacity-50">إلغاء</button>
+          <span className="flex-1 text-left text-[12px] text-[#617183]">بصلاحياتك أنت · تنتهي خلال {minutesLeft(a.expiresAt)} دقيقة</span>
+        </div>
+      )}
+      {a.status === "running" && (
+        <div className="border-t border-[#EEF2F6] bg-[#F8FBFE] px-[18px] py-3.5 text-[14px] text-[#55667A]">ثوانٍ…</div>
+      )}
+      {a.status === "executed" && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-[#E1F1E7] bg-[#F2FAF5] px-[18px] py-3.5 text-[14px]">
+          <span className="flex-1 leading-7">{a.resultAr} سُجّل في سجل التدقيق باسمك.</span>
+          {a.link && <a href={a.link} className="font-semibold text-[#0B6FA8]">افتح</a>}
+        </div>
+      )}
+      {a.status === "failed" && (
+        <div className="mx-[18px] mb-4 mt-1 rounded-[14px] bg-[#FEF3F2] p-3 text-[14px] leading-7 text-[#7A271A]">
+          السبب: {a.errorAr ?? "خطأ غير معروف"}. لم يتغير شيء.
+        </div>
+      )}
+      {a.status === "expired" && (
+        <div className="border-t border-[#EEF2F6] px-[18px] py-3.5 text-[13px] leading-7 text-[#55667A]">
+          مرّت 15 دقيقة دون قرار، فلم يُنفَّذ شيء. اطلبه من جديد ليقرأ البوت الحالة الحالية.
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Chat({ agent, canChat, canManage, onEdit }: { agent: AgentDTO; canChat: boolean; canManage: boolean; onEdit: () => void }) {
   const { toast } = useToast();
   const [draft, setDraft] = useState("");
@@ -142,6 +210,15 @@ function Chat({ agent, canChat, canManage, onEdit }: { agent: AgentDTO; canChat:
     mutationFn: (capabilityKey: string) => apiRequest(`/api/admin/agent-studio/agents/${agent.id}/run`, { method: "POST", body: JSON.stringify({ capabilityKey }) }),
     onSettled: refresh,
     onError: (err: Error) => toast({ title: "تعذر التشغيل", description: err.message, variant: "destructive" }),
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: "confirm" | "cancel" }) =>
+      apiRequest<{ messages: AgentMessageDTO[] }>(`/api/admin/agent-studio/agents/${agent.id}/actions/${id}/decide`, { method: "POST", body: JSON.stringify({ decision }) }),
+    onSuccess: (res) => {
+      if (Array.isArray(res?.messages)) queryClient.setQueryData(msgsKey(agent.id), res.messages);
+    },
+    onSettled: refresh,
+    onError: (err: Error) => toast({ title: "تعذر تنفيذ الطلب", description: err.message, variant: "destructive" }),
   });
   const setStatus = useMutation({
     mutationFn: (status: "active" | "paused") => apiRequest(`/api/admin/agent-studio/agents/${agent.id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
@@ -210,7 +287,9 @@ function Chat({ agent, canChat, canManage, onEdit }: { agent: AgentDTO; canChat:
           return (
             <div key={m.id} className="flex flex-col gap-3.5">
               {newDay && <div className="self-center rounded-[14px] bg-white px-3.5 py-1.5 text-[12px] text-[#55667A] shadow-[0_1px_3px_rgba(27,43,58,0.06)]">{dayFmt.format(new Date(m.createdAt))}</div>}
-              {m.kind === "run" ? (
+              {m.kind === "action" && m.action ? (
+                <ActionCard a={m.action} busy={decide.isPending} onDecide={(decision) => decide.mutate({ id: m.action!.id, decision })} />
+              ) : m.kind === "run" ? (
                 <RunCard m={m} onRetry={canChat && m.run?.status === "failed" ? () => {
                   const key = caps.find((c) => c!.labelAr === m.run!.title)?.key;
                   if (key) run.mutate(key);
