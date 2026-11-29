@@ -19,7 +19,7 @@ import {
   type AgentStudioOverview,
 } from "@shared/agentStudio";
 import { Mascot, MASCOT_CSS } from "./Mascot";
-import { BotDialog, DeleteBotDialog } from "./BotDialog";
+import { BotDialog, DeleteBotDialog, TEMPLATES } from "./BotDialog";
 
 const OVERVIEW_KEY = ["/api/admin/agent-studio/overview"];
 const msgsKey = (id: string) => [`/api/admin/agent-studio/agents/${id}/messages`];
@@ -290,6 +290,24 @@ export default function AgentStudioPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: OVERVIEW_KEY }),
   });
 
+  // البوتات الجاهزة التي لم تُنشأ بعد: نقرة واحدة تنشئها بمهامها وجدولها
+  const missingTemplates = TEMPLATES.filter((t) => !agents.some((a) => a.name === t.draft.name));
+  const addTemplate = useMutation({
+    mutationFn: (t: (typeof TEMPLATES)[number]) =>
+      apiRequest<{ id: string }>("/api/admin/agent-studio/agents", {
+        method: "POST",
+        body: JSON.stringify({
+          ...t.draft,
+          assignments: Object.entries(t.tasks).map(([capabilityKey, schedule]) => ({ capabilityKey, schedule, isEnabled: true })),
+        }),
+      }),
+    onSuccess: (r) => {
+      queryClient.invalidateQueries({ queryKey: OVERVIEW_KEY });
+      if (r?.id) setSelectedId(r.id);
+    },
+    onError: (err: Error) => toast({ title: "تعذر إنشاء البوت", description: err.message, variant: "destructive" }),
+  });
+
   const visible = agents.filter((a) => (!filter || a.state === filter) && (!q.trim() || a.name.includes(q.trim())));
 
   if (authLoading) return <DashboardLayout><Skeleton className="m-6 h-64 rounded-xl" /></DashboardLayout>;
@@ -376,6 +394,22 @@ export default function AgentStudioPage() {
                 <p className="m-0 text-[15px] font-semibold">لا بوتات بعد</p>
                 <p className="m-0 text-[13px] text-[#617183]">ابدأ بمراقب النماذج: يبلغك كل ساعة بالمتعثر منها، ومجاني.</p>
                 {canManage && <button onClick={() => setDialog({ open: true, agent: null })} className="h-11 rounded-full bg-[#1E9BE6] px-5 text-[15px] font-semibold text-white">بوت جديد</button>}
+              </div>
+            )}
+            {canManage && overview?.ready && !filter && missingTemplates.length > 0 && (
+              <div className="order-last mt-3 flex flex-col gap-2 rounded-2xl bg-[#F4F7FB] p-3.5">
+                <span className="text-[13px] font-semibold text-[#55667A]">بوتات جاهزة، أضفها بنقرة</span>
+                {missingTemplates.map((t) => (
+                  <button key={t.label} disabled={addTemplate.isPending} onClick={() => addTemplate.mutate(t)}
+                    className="flex items-center gap-3 rounded-2xl bg-white px-3 py-2.5 text-right hover:bg-[#EAF2F9] disabled:opacity-50">
+                    <Mascot kind={t.draft.avatarKey} size={36} animate={false} />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="text-[14px] font-semibold">{t.label}</span>
+                      <span className="truncate text-[12px] text-[#617183]">{t.draft.roleDescription}</span>
+                    </span>
+                    <span className="shrink-0 text-[13px] font-semibold text-[#0B6FA8]">أضف</span>
+                  </button>
+                ))}
               </div>
             )}
             {visible.map((b) => {
