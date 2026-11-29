@@ -18,3 +18,16 @@ describe("momentByMomentSeo", () => {
     expect(d.endsWith("…")).toBe(true);
   });
 });
+
+import { NEWS_LIST_TITLE, newsListDescription } from "../../shared/momentByMomentSeo";
+
+describe("news list SEO", () => {
+  it("title names today's news", () => {
+    expect(NEWS_LIST_TITLE).toContain("آخر أخبار اليوم");
+  });
+  it("appends latest headline and caps length", () => {
+    expect(newsListDescription("خبر قصير")).toMatch(/أحدث خبر: خبر قصير$/);
+    expect(newsListDescription()).not.toContain("أحدث خبر:");
+    expect(newsListDescription("كلمة ".repeat(80)).length).toBeLessThanOrEqual(160);
+  });
+});
