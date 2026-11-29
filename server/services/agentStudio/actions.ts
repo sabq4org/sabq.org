@@ -9,7 +9,7 @@
  *
  * ممنوع على أي بوت: منح أدوار الإدارة العليا، حذف الحسابات، تغيير دور من طلب، الحذف الجماعي.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db";
 import { articles, categories, comments, insertCategorySchema, users } from "@shared/schema";
@@ -141,7 +141,7 @@ function commentAction(kind: "approve" | "reject"): ChatAction {
       const current = await loadComment(id);
       if (!current) throw new ActionError("التعليق لم يعد موجودًا");
       if (version && commentVersion(current) !== version) {
-        throw new ActionError(`تغيّرت حالة التعليق منذ البطاقة (صار ${STATUS_AR[current.status] ?? current.status})، فلم أنفّذ شيئًا`, true);
+        throw new ActionError(`تغيّر التعليق منذ البطاقة (حالته الآن ${STATUS_AR[current.status] ?? current.status})، فلم أنفّذ شيئًا`, true);
       }
       const [updated] = await db
         .update(comments)
@@ -151,9 +151,17 @@ function commentAction(kind: "approve" | "reject"): ChatAction {
             : { status: "rejected", moderatedBy: ctx.userId, moderatedAt: new Date(), moderationReason: (p.reason as string) || null },
         )
         // ذري: لا يمر إن غيّر أحد الحالة بين القراءة والكتابة
-        .where(and(eq(comments.id, id), eq(comments.status, current.status)))
+        .where(
+          and(
+            eq(comments.id, id),
+            eq(comments.status, current.status),
+            // تعديل النص من لوحة التعليقات يغيّر moderatedAt دون الحالة، فنشترط النسخة كاملة
+            current.moderatedAt ? eq(comments.moderatedAt, current.moderatedAt) : isNull(comments.moderatedAt),
+            eq(comments.content, current.content),
+          ),
+        )
         .returning({ id: comments.id });
-      if (!updated) throw new ActionError("غيّر أحدهم حالة التعليق في اللحظة نفسها، فلم أنفّذ شيئًا", true);
+      if (!updated) throw new ActionError("عدّل أحدهم التعليق في اللحظة نفسها، فلم أنفّذ شيئًا", true);
       syncCommentPoints(id, approve ? "approved" : "rejected");
       await logActivity({
         userId: ctx.userId,
@@ -287,8 +295,8 @@ export function matchRole(roles: ProfileRole[], query: string): ProfileRole[] {
 const changeRole: ChatAction = {
   name: "staff_change_role",
   description:
-    "يجهّز تغيير دور منسوب (مثل: من مدير محتوى إلى ناشر، أو إضافة دور مراسل). يبحث بالاسم أو البريد. إذا وجد أكثر من شخص يعيد القائمة فاسأل المسؤول ثم أعد الطلب بـ userId. لا يمنح أدوار الإدارة العليا.",
-  argsHint: '{"userQuery":"اسم أو بريد","userId":"(اختياري بعد السؤال)","toRole":"اسم الدور الجديد","fromRole":"الدور الذي يُزال (اختياري)"}',
+    "يجهّز تغيير دور منسوب (مثل: من مدير محتوى إلى ناشر) أو إضافة دور إلى أدواره. mode=\"add\" يضيف الدور ويُبقي أدواره الحالية، وmode=\"replace\" يستبدل fromRole (أو دوره الوحيد). إن لم يتضح من كلام المسؤول هل يريد الإضافة أم الاستبدال فاسأله. يبحث بالاسم أو البريد. إذا وجد أكثر من شخص يعيد القائمة فاسأل المسؤول ثم أعد الطلب بـ userId. لا يمنح أدوار الإدارة العليا.",
+  argsHint: '{"userQuery":"اسم أو بريد","userId":"(اختياري بعد السؤال)","toRole":"اسم الدور الجديد","mode":"replace أو add","fromRole":"الدور الذي يُزال عند replace (اختياري)"}',
   labelAr: "تغيير دور منسوب",
   permissions: ["users.change_role"],
   args: z
@@ -297,6 +305,7 @@ const changeRole: ChatAction = {
       userId: z.string().trim().max(64).optional(),
       toRole: z.string().trim().min(2).max(60),
       fromRole: z.string().trim().max(60).optional(),
+      mode: z.enum(["replace", "add"]).optional(),
     })
     .strip(),
   prepare: async (a, ctx) => {
@@ -340,16 +349,21 @@ const changeRole: ChatAction = {
 
     const held = profile.roles.filter((r) => r.assigned);
     let from: ProfileRole | null = null;
-    if (a.fromRole) {
+    const mode = a.mode as "replace" | "add" | undefined;
+    if (mode === "add") {
+      from = null;
+    } else if (a.fromRole) {
       const m = matchRole(held, a.fromRole as string);
       if (m.length !== 1) {
         return { ok: false, messageAr: `${name} ليس لديه دور «${a.fromRole}». أدواره الحالية: ${held.map((r) => r.nameAr).join("، ") || "لا شيء"}` };
       }
       from = m[0];
-    } else if (held.length === 1) {
+    } else if (held.length === 1 && mode === "replace") {
       from = held[0];
+    } else if (held.length === 1) {
+      return { ok: false, messageAr: `${name} لديه دور «${held[0].nameAr}». اسأل المسؤول: هل يُستبدل بـ«${to.nameAr}» (mode=replace) أم يُضاف إليه (mode=add)؟` };
     } else if (held.length > 1) {
-      return { ok: false, messageAr: `${name} لديه أكثر من دور (${held.map((r) => r.nameAr).join("، ")}). اسأل المسؤول: أيها يُستبدل، أم يُضاف الدور الجديد إليها؟` };
+      return { ok: false, messageAr: `${name} لديه أكثر من دور (${held.map((r) => r.nameAr).join("، ")}). اسأل المسؤول: أيها يُستبدل (fromRole)، أم يُضاف الدور الجديد إليها (mode=add)؟` };
     }
     if (from?.isSuperuserRole) return { ok: false, messageAr: "لا يزيل البوت أدوار الإدارة العليا." };
     // إزالة دور لا يملك المسؤول إسناده ترفضها saveUser أيضًا؛ نقولها قبل البطاقة

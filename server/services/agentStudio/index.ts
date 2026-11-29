@@ -1079,17 +1079,23 @@ export async function decideAction(
       return finish({ status: "failed", errorAr: `لم تعد تملك صلاحية «${action.labelAr}»` });
     }
     const actx: ActionContext = { userId: ctx.userId, perms, agentName: agent.name, ip: ctx.ip, userAgent: ctx.userAgent };
-    try {
-      const out = await Promise.race([
-        action.execute(act.payload, actx, act.targetVersion),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 20_000)),
-      ]);
-      return finish({ status: "executed", resultAr: out.resultAr, link: out.link });
-    } catch (err) {
-      if (err instanceof ActionError) return finish({ status: "failed", errorAr: err.message });
-      console.error(`[agent-studio] execute ${act.actionKey} failed:`, err instanceof Error ? err.message : err);
-      return finish({ status: "failed", errorAr: friendlyRunError(err instanceof Error ? err.message : String(err)) });
-    }
+    // لا نعلن الفشل بمهلة والكتابة ما زالت جارية: النتيجة تُسجَّل حين تنتهي فعلًا،
+    // وإن طالت أكثر من 20 ثانية نعيد البطاقة «جارٍ التنفيذ…» وتتحدث وحدها لاحقًا.
+    const settled = action
+      .execute(act.payload, actx, act.targetVersion)
+      .then((out) => finish({ status: "executed", resultAr: out.resultAr, link: out.link }))
+      .catch((err) => {
+        if (err instanceof ActionError) return finish({ status: "failed", errorAr: err.message });
+        console.error(`[agent-studio] execute ${act.actionKey} failed:`, err instanceof Error ? err.message : err);
+        return finish({ status: "failed", errorAr: friendlyRunError(err instanceof Error ? err.message : String(err)) });
+      });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 20_000);
+    });
+    const done = await Promise.race([settled, slow]);
+    if (timer) clearTimeout(timer);
+    return done ?? toActionDTO(claimed, ctx.userId);
   });
 }
 
