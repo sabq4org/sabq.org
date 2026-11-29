@@ -1,6 +1,6 @@
-import type { StepState } from "@shared/userAdmin";
+import { USER_ADMIN_PHONE_ERROR, USER_ADMIN_PHONE_RE, type StepState } from "@shared/userAdmin";
 import type { OverrideItem, ProfileRole, UserProfile } from "./types";
-import { PHONE_RE, STEP_LABELS } from "./format";
+import { STEP_LABELS } from "./format";
 
 export type OverrideMap = Record<string, "allow" | "deny">;
 
@@ -77,8 +77,8 @@ export function statusChanged(profile: UserProfile, s: StatusUi): boolean {
 
 export function phoneError(value: string): string | null {
   const v = value.trim();
-  if (!v || PHONE_RE.test(v)) return null;
-  return "الرقم غير صحيح. اكتبه بصيغة 05XXXXXXXX";
+  if (!v || USER_ADMIN_PHONE_RE.test(v)) return null;
+  return USER_ADMIN_PHONE_ERROR;
 }
 
 export interface DirtyCounts {
@@ -105,8 +105,9 @@ export function countDirty(profile: UserProfile, draft: Draft, base: Draft, step
 /** مشاكل تمنع المراجعة. */
 export function blockingIssues(profile: UserProfile, draft: Draft): string[] {
   const issues: string[] = [];
-  if (phoneError(draft.info.phoneNumber)) issues.push("رقم الجوال غير صحيح");
-  if (!draft.info.firstName.trim() && changedInfoKeys(baseDraft(profile).info, draft.info).includes("firstName")) {
+  const infoKeys = changedInfoKeys(baseDraft(profile).info, draft.info);
+  if (infoKeys.includes("phoneNumber") && phoneError(draft.info.phoneNumber)) issues.push("رقم الجوال غير صحيح");
+  if (!draft.info.firstName.trim() && infoKeys.includes("firstName")) {
     issues.push("الاسم الأول مطلوب");
   }
   if (statusChanged(profile, draft.status) && draft.status.action !== "active" && draft.status.reason.trim().length < 5) {
