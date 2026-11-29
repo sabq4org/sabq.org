@@ -1,12 +1,36 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../../server/db", () => ({ db: {} }));
+vi.mock("../../server/db", () => ({ db: {}, getDatabaseStatus: vi.fn() }));
+vi.mock("../../server/rbac", () => ({ getUserPermissions: vi.fn() }));
+vi.mock("../../server/leaderElection", () => ({ isLeader: () => true }));
+vi.mock("../../server/utils/runtimeDiagnostics", () => ({ runtimeSnapshot: vi.fn() }));
 vi.mock("../../server/ai/gateway", () => ({ aiGateway: {} }));
 vi.mock("../../server/storage", () => ({ storage: {} }));
 vi.mock("../../server/services/staffSystemHealthService", () => ({ listStaffHealthModels: vi.fn(), listStaffHealthBudgets: vi.fn() }));
-import { computeNextRunAt, deriveAgentState, parseRouterDecision, agentSlugBase } from "@shared/agentStudio";
+import {
+  AGENT_CAPABILITIES,
+  computeNextRunAt,
+  deriveAgentState,
+  estimateMonthlyCostUsd,
+  isOverBudget,
+  isOverDailyLimit,
+  parseAgentStep,
+  agentSlugBase,
+  riyadhDayStartUtc,
+  riyadhMonthStartUtc,
+} from "@shared/agentStudio";
 import { friendlyRunError } from "../../server/services/agentStudio";
-import { findSpendSpikes, formatCommentQueue, formatModelsHealth, formatSpend } from "../../server/services/agentStudio/capabilities";
+import {
+  CAPABILITY_HANDLERS,
+  findSpendSpikes,
+  formatCommentQueue,
+  formatDrafts,
+  formatEngagement,
+  formatModelsHealth,
+  formatSpend,
+  formatSystemHealth,
+} from "../../server/services/agentStudio/capabilities";
+import { CHAT_TOOLS, serializeToolResult, toolsForPermissions } from "../../server/services/agentStudio/chatTools";
 
 describe("deriveAgentState", () => {
   const base = { status: "active" as const, consecutiveFailures: 0, hasRunningRun: false, lastRunStatus: null, lastRunAttention: false };
@@ -29,25 +53,85 @@ describe("computeNextRunAt", () => {
     expect(computeNextRunAt("daily", new Date("2026-11-29T03:00:00Z"))?.toISOString()).toBe("2026-11-29T06:00:00.000Z"));
 });
 
-describe("parseRouterDecision", () => {
-  const allowed = ["ai_ops.models_health"];
-  it("accepts a run on an allowed capability", () => {
-    expect(parseRouterDecision('{"action":"run","capability":"ai_ops.models_health","reply":"حاضر"}', allowed)).toEqual({
-      action: "run", capability: "ai_ops.models_health", reply: "حاضر",
+describe("parseAgentStep", () => {
+  const allowed = ["comments_list"];
+  it("accepts a tool call with args", () => {
+    expect(parseAgentStep('{"action":"tool","tool":"comments_list","args":{"status":"pending","limit":1},"reply":"أبحث"}', allowed)).toEqual({
+      type: "tool", tool: "comments_list", args: { status: "pending", limit: 1 }, note: "أبحث",
     });
   });
-  it("never runs a capability outside the bot's list", () => {
-    expect(parseRouterDecision('{"action":"run","capability":"comments.queue_digest","reply":"تم"}', allowed)).toEqual({ action: "answer", reply: "تم" });
+  it("never calls a tool outside the allowed list", () => {
+    const d = parseAgentStep('{"action":"tool","tool":"articles_search","args":{}}', allowed);
+    expect(d.type).toBe("answer");
+  });
+  it("array args become empty object", () => {
+    const d = parseAgentStep('{"action":"tool","tool":"comments_list","args":[1,2]}', allowed);
+    expect(d).toMatchObject({ type: "tool", args: {} });
   });
   it("extracts JSON wrapped in text", () => {
-    expect(parseRouterDecision('ok: {"action":"answer","reply":"أهلًا"} done', allowed)).toEqual({ action: "answer", reply: "أهلًا" });
+    expect(parseAgentStep('ok: {"action":"answer","reply":"أهلًا"} done', allowed)).toEqual({ type: "answer", reply: "أهلًا" });
   });
-  it("broken JSON falls back to text, not a run", () => {
-    const d = parseRouterDecision('{"action":"run", oops', allowed);
-    expect(d.action).toBe("answer");
+  it("broken JSON falls back to text, never a tool call", () => {
+    expect(parseAgentStep('{"action":"tool", oops', allowed).type).toBe("answer");
+  });
+  it("plain text is an answer", () => {
+    expect(parseAgentStep("أقدم تعليق منذ 318 يومًا", allowed)).toEqual({ type: "answer", reply: "أقدم تعليق منذ 318 يومًا" });
   });
   it("empty reply gets a polite fallback", () => {
-    expect(parseRouterDecision("", allowed).reply.length).toBeGreaterThan(0);
+    const d = parseAgentStep("", allowed);
+    expect(d.type === "answer" && d.reply.length > 0).toBe(true);
+  });
+});
+
+describe("chat tools", () => {
+  it("names are unique and every capability tool has a handler", () => {
+    const names = CHAT_TOOLS.map((t) => t.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const c of AGENT_CAPABILITIES) expect(CAPABILITY_HANDLERS[c.key]).toBeTypeOf("function");
+  });
+  it("wildcard sees every tool; no permission sees none", () => {
+    expect(toolsForPermissions(["*"]).length).toBe(CHAT_TOOLS.length);
+    expect(toolsForPermissions([])).toEqual([]);
+  });
+  it("comments moderator sees comment tools only", () => {
+    const names = toolsForPermissions(["comments.view"]).map((t) => t.name);
+    expect(names).toContain("comments_list");
+    expect(names).not.toContain("articles_search");
+    expect(names).not.toContain("ai_spend_today");
+  });
+  it("comments_list args clamp and default", () => {
+    const t = CHAT_TOOLS.find((x) => x.name === "comments_list")!;
+    expect(t.args.parse({})).toMatchObject({ status: "pending", order: "oldest", limit: 5 });
+    expect(t.args.safeParse({ limit: 500 }).success).toBe(false);
+    expect(t.args.safeParse({ status: "deleted" }).success).toBe(false);
+  });
+  it("tool results are capped", () => {
+    const out = serializeToolResult({ x: "a".repeat(10_000) }, 100);
+    expect(out.length).toBeLessThan(120);
+  });
+});
+
+describe("limits and cost", () => {
+  it("budget: null = no cap", () => {
+    expect(isOverBudget(100, null)).toBe(false);
+    expect(isOverBudget(5, 5)).toBe(true);
+    expect(isOverBudget(4.99, 5)).toBe(false);
+  });
+  it("daily limit", () => {
+    expect(isOverDailyLimit(100, 100)).toBe(true);
+    expect(isOverDailyLimit(99, 100)).toBe(false);
+    expect(isOverDailyLimit(10_000, null)).toBe(false);
+  });
+  it("Riyadh day and month starts", () => {
+    const now = new Date("2026-11-30T22:30:00Z"); // 01:30 Dec 1 Riyadh
+    expect(riyadhDayStartUtc(now).toISOString()).toBe("2026-11-30T21:00:00.000Z");
+    expect(riyadhMonthStartUtc(now).toISOString()).toBe("2026-11-30T21:00:00.000Z");
+    expect(riyadhMonthStartUtc(new Date("2026-11-29T10:00:00Z")).toISOString()).toBe("2026-10-31T21:00:00.000Z");
+  });
+  it("monthly estimate: free tasks cost nothing, chat by actual average", () => {
+    expect(estimateMonthlyCostUsd({ tasks: [{ capabilityKey: "ai_ops.models_health", schedule: "m30" }], chatCostPerMessageUsd: 0.003, chatMessagesPerDay: 10 })).toEqual({
+      tasksUsd: 0, chatUsd: 0.9, totalUsd: 0.9,
+    });
   });
 });
 
@@ -86,6 +170,32 @@ describe("capability formatters", () => {
     expect(formatCommentQueue(base).attention).toBe(false);
     expect(formatCommentQueue({ ...base, oldestPendingMinutes: 180 }).lines.join("\n")).toContain("3 ساعة");
     expect(formatCommentQueue({ ...base, flagged: 1 }).attention).toBe(true);
+  });
+  it("comment queue shows days for very old items", () => {
+    const base = { pending: 954, flagged: 1, oldestPendingMinutes: 7628 * 60, last24h: 50, approved24h: 40, rejected24h: 3 };
+    expect(formatCommentQueue(base).lines.join("\n")).toContain("318 يومًا");
+  });
+  it("drafts: overdue scheduled needs attention", () => {
+    const base = { pendingReview: 2, needsChanges: 1, oldestPendingMinutes: 30, scheduledNext24h: [], overdueScheduled: [], published24h: 120 };
+    expect(formatDrafts(base).attention).toBe(false);
+    const late = formatDrafts({ ...base, overdueScheduled: [{ title: "خبر عالق", minutesLate: 45 }] });
+    expect(late.attention).toBe(true);
+    expect(late.summaryAr).toContain("فات موعد");
+    expect(formatDrafts({ ...base, oldestPendingMinutes: 200 }).attention).toBe(true);
+  });
+  it("engagement: drop vs normal", () => {
+    const base = { published24h: 100, avgPublishedPerDay: 110, comments24h: 50, avgCommentsPerDay: 60, top: [{ title: "خبر", views: 1200, comments: 3 }] };
+    expect(formatEngagement(base).attention).toBe(false);
+    expect(formatEngagement(base).lines.join("\n")).toContain("1,200");
+    expect(formatEngagement({ ...base, published24h: 40 }).attention).toBe(true);
+    expect(formatEngagement({ ...base, avgCommentsPerDay: 5, comments24h: 0 }).attention).toBe(false);
+  });
+  it("system health thresholds", () => {
+    const ok = { dbConnected: true, dbProbeMs: 12, poolWaiting: 0, poolTotal: 10, rssMb: 900, maxLoopLagMs: 40, uptimeS: 7200, leader: true, failedBotRunsToday: 0 };
+    expect(formatSystemHealth(ok).attention).toBe(false);
+    expect(formatSystemHealth({ ...ok, dbConnected: false }).summaryAr).toContain("غير متصلة");
+    expect(formatSystemHealth({ ...ok, rssMb: 2100 }).attention).toBe(true);
+    expect(formatSystemHealth({ ...ok, poolWaiting: 8 }).attention).toBe(true);
   });
 });
 

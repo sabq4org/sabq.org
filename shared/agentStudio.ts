@@ -1,7 +1,9 @@
 /**
  * استوديو بوتات سبق (agent-studio) — العقد المشترك بين الخادم والواجهة.
  * المرحلة الأولى: بوتات بشخصيات، محادثة تشغّل مهام القراءة، جدولة بسيطة.
- * لا نشر ولا كتابة على أي نظام آخر في هذه المرحلة — كل القدرات قراءة.
+ * المرحلة الثانية: ميزانية شهرية وحد يومي لكل بوت، كشف التشغيل المنقطع، تقدير التكلفة
+ * من الاستهلاك الفعلي، وثلاث قدرات قراءة جديدة (المسودات، صحة الخادم، تفاعل القراء).
+ * لا نشر ولا كتابة على أي نظام آخر حتى الآن — كل القدرات قراءة.
  */
 
 export const AGENT_STUDIO_PERMISSIONS = {
@@ -74,6 +76,8 @@ export interface AgentCapabilityInfo {
   defaultSchedule: AgentSchedule;
   /** تكلفة تقديرية بالسنت لكل تشغيل (لتقدير الواجهة فقط). */
   estCentsPerRun: number;
+  /** سؤال مقترح يظهر تحت المحادثة لبوت مسندة إليه هذه المهمة. */
+  sampleQuestionAr: string;
 }
 
 export const AGENT_CAPABILITIES: AgentCapabilityInfo[] = [
@@ -87,6 +91,7 @@ export const AGENT_CAPABILITIES: AgentCapabilityInfo[] = [
     free: true,
     defaultSchedule: "h1",
     estCentsPerRun: 0,
+    sampleQuestionAr: "أي نموذج متعثر الآن ولماذا؟",
   },
   {
     key: "ai_ops.spend_watch",
@@ -98,6 +103,43 @@ export const AGENT_CAPABILITIES: AgentCapabilityInfo[] = [
     free: true,
     defaultSchedule: "h3",
     estCentsPerRun: 0,
+    sampleQuestionAr: "وش أكثر ميزة صرفت اليوم؟",
+  },
+  {
+    key: "editorial.drafts_digest",
+    domain: "editorial",
+    labelAr: "المسودات والمراجعة",
+    descriptionAr: "المواد التي تنتظر المراجعة أو التعديل، والمجدول القادم، وأي مادة فات موعد نشرها.",
+    routerHint: "المسودات المعلقة والمواد التي تنتظر المراجعة والمجدولة وما تأخر نشره",
+    kind: "read",
+    free: true,
+    defaultSchedule: "h1",
+    estCentsPerRun: 0,
+    sampleQuestionAr: "وش أقدم مادة تنتظر المراجعة؟",
+  },
+  {
+    key: "readers.engagement_report",
+    domain: "readers",
+    labelAr: "تفاعل القراء",
+    descriptionAr: "الأكثر قراءة مما نُشر في آخر 24 ساعة، وحجم النشر والتعليقات مقارنة بالمعتاد.",
+    routerHint: "الأخبار الأكثر قراءة اليوم وتفاعل القراء والتعليقات وحجم النشر",
+    kind: "read",
+    free: true,
+    defaultSchedule: "daily",
+    estCentsPerRun: 0,
+    sampleQuestionAr: "وش أكثر 3 أخبار قراءة اليوم؟",
+  },
+  {
+    key: "ops.system_health",
+    domain: "ops",
+    labelAr: "صحة الخادم",
+    descriptionAr: "اتصال القاعدة وازدحامها، والذاكرة، ومدة التشغيل، والبوتات التي تعثرت اليوم.",
+    routerHint: "حالة الخادم وقاعدة البيانات والذاكرة والأداء والأعطال",
+    kind: "read",
+    free: true,
+    defaultSchedule: "h1",
+    estCentsPerRun: 0,
+    sampleQuestionAr: "هل الخادم مضغوط الآن؟",
   },
   {
     key: "comments.queue_digest",
@@ -109,6 +151,7 @@ export const AGENT_CAPABILITIES: AgentCapabilityInfo[] = [
     free: true,
     defaultSchedule: "h1",
     estCentsPerRun: 0,
+    sampleQuestionAr: "وش أقدم تعليق معلّق؟",
   },
 ];
 
@@ -133,6 +176,67 @@ export const AGENT_STATE_LABELS: Record<AgentDisplayState, string> = {
 export const AGENT_MAX_CONSECUTIVE_FAILURES = 3;
 /** تشغيل «يعمل» أقدم من هذا يُعدّ منقطعًا. */
 export const AGENT_RUN_STALE_MS = 5 * 60_000;
+
+/** سبب إيقاف البوت كما يُعرض: يدوي، أو آلي بعد الإخفاقات، أو آلي عند بلوغ الميزانية. */
+export type AgentPausedReason = "manual" | "failures" | "budget";
+export const DEFAULT_AGENT_MONTHLY_BUDGET_USD = 5;
+export const DEFAULT_AGENT_DAILY_RUN_LIMIT = 100;
+export const AGENT_MAX_MONTHLY_BUDGET_USD = 500;
+export const AGENT_MAX_DAILY_RUN_LIMIT = 2000;
+
+/** هل بلغ البوت سقفه الشهري؟ null = بلا سقف. */
+export function isOverBudget(spentUsd: number, budgetUsd: number | null | undefined): boolean {
+  return budgetUsd != null && budgetUsd >= 0 && spentUsd >= budgetUsd;
+}
+
+/** هل بلغ البوت حده اليومي من التشغيلات والرسائل؟ null = بلا حد. */
+export function isOverDailyLimit(usedToday: number, limit: number | null | undefined): boolean {
+  return limit != null && limit >= 0 && usedToday >= limit;
+}
+
+const RIYADH_MS = 3 * 3600_000;
+
+/** بداية اليوم بتوقيت الرياض (UTC). */
+export function riyadhDayStartUtc(now: Date = new Date()): Date {
+  const local = new Date(now.getTime() + RIYADH_MS);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - RIYADH_MS);
+}
+
+/** بداية الشهر الميلادي بتوقيت الرياض (UTC). */
+export function riyadhMonthStartUtc(now: Date = new Date()): Date {
+  const local = new Date(now.getTime() + RIYADH_MS);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) - RIYADH_MS);
+}
+
+/**
+ * التكلفة الشهرية المتوقعة لبوت: مهامه المجدولة (بتكلفتها لكل تشغيل) + المحادثة
+ * بمتوسط تكلفة الرسالة الفعلي على نموذجه. دالة نقية تُختبر.
+ */
+export function estimateMonthlyCostUsd(input: {
+  tasks: { capabilityKey: string; schedule: AgentSchedule }[];
+  chatCostPerMessageUsd: number;
+  chatMessagesPerDay: number;
+}): { tasksUsd: number; chatUsd: number; totalUsd: number } {
+  let tasksUsd = 0;
+  for (const t of input.tasks) {
+    const cap = getCapability(t.capabilityKey);
+    if (!cap || cap.free) continue;
+    tasksUsd += (cap.estCentsPerRun / 100) * AGENT_SCHEDULE_RUNS_PER_MONTH[t.schedule];
+  }
+  const chatUsd = Math.max(0, input.chatCostPerMessageUsd) * Math.max(0, input.chatMessagesPerDay) * 30;
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return { tasksUsd: round(tasksUsd), chatUsd: round(chatUsd), totalUsd: round(tasksUsd + chatUsd) };
+}
+
+/** متوسط تكلفة رسالة المحادثة لكل نموذج، من الاستهلاك الفعلي لآخر 30 يومًا. */
+export interface AgentCostEstimateDTO {
+  models: { modelId: string; perMessageUsd: number; sampleSize: number; source: "actual" | "default" }[];
+}
+/** تقدير احتياطي لرسالة واحدة إن لم يوجد استهلاك سابق (برومبت قصير + رد JSON قصير). */
+export const AGENT_DEFAULT_CHAT_COST_USD: Record<string, number> = {
+  "claude-haiku-5-5": 0.003,
+  "claude-sonnet-5-5": 0.012,
+};
 
 /** نتيجة مهمة كما تُخزن وتُعرض في بطاقة التشغيل. */
 export interface AgentRunCard {
@@ -174,6 +278,12 @@ export interface AgentDTO {
   lastActivityAt: string | null;
   nextRunAt: string | null;
   costTodayUsd: number;
+  costMonthUsd: number;
+  monthlyBudgetUsd: number | null;
+  dailyRunLimit: number | null;
+  /** تشغيلات اليوم + رسائل المحادثة اليوم (ما يُحسب على الحد اليومي). */
+  usedToday: number;
+  pausedReason: AgentPausedReason | null;
   consecutiveFailures: number;
   assignments: AgentAssignmentDTO[];
 }
@@ -183,6 +293,8 @@ export interface AgentStudioOverview {
   paused: boolean;
   agents: AgentDTO[];
   counts: Record<Exclude<AgentDisplayState, "idle">, number>;
+  costTodayUsd: number;
+  costMonthUsd: number;
 }
 
 /** يحسب حالة العرض من حقائق البوت — دالة نقية تُختبر. */
@@ -238,30 +350,37 @@ export function agentSlugBase(name: string): string {
   return latin || "bot";
 }
 
-/** قرار موجّه الطلبات كما يُتحقق منه بعد رد النموذج. */
-export type AgentRouterDecision =
-  | { action: "run"; capability: string; reply: string }
-  | { action: "answer"; reply: string };
+/** خطوة البوت في حلقة المحادثة: إما استدعاء أداة قراءة، أو الرد النهائي على المسؤول. */
+export type AgentChatStep =
+  | { type: "tool"; tool: string; args: Record<string, unknown>; note: string }
+  | { type: "answer"; reply: string };
+
+/** أقصى عدد استدعاءات أدوات في رسالة واحدة (ضبط للتكلفة والزمن). */
+export const AGENT_MAX_TOOL_STEPS = 4;
 
 /**
- * يحلل رد النموذج بأمان: أي رد غير صالح أو يختار مهمة خارج مهام البوت يتحول إلى
- * «answer» نصي — لا يُطلق تشغيل من رد غير صالح أبدًا.
+ * يحلل رد النموذج بأمان: أداة خارج المسموح أو JSON غير صالح لا تُنفَّذ أبدًا.
+ * رد بلا JSON يُعامل كجواب نصي (النموذج أجاب مباشرة).
  */
-export function parseRouterDecision(raw: string, allowed: readonly string[]): AgentRouterDecision {
+export function parseAgentStep(raw: string, allowedTools: readonly string[]): AgentChatStep {
   const text = (raw || "").trim();
   const match = text.match(/\{[\s\S]*\}/);
   if (match) {
     try {
       const obj = JSON.parse(match[0]) as Record<string, unknown>;
-      const reply = typeof obj.reply === "string" ? obj.reply.trim().slice(0, 2000) : "";
-      if (obj.action === "run" && typeof obj.capability === "string" && allowed.includes(obj.capability)) {
-        return { action: "run", capability: obj.capability, reply: reply || "حاضر، أبدأ الآن." };
+      const reply = typeof obj.reply === "string" ? obj.reply.trim().slice(0, 4000) : "";
+      if (obj.action === "tool" && typeof obj.tool === "string") {
+        if (allowedTools.includes(obj.tool)) {
+          const args = obj.args && typeof obj.args === "object" && !Array.isArray(obj.args) ? (obj.args as Record<string, unknown>) : {};
+          return { type: "tool", tool: obj.tool, args, note: reply };
+        }
+        return { type: "answer", reply: reply || "لا أملك أداة لهذا الطلب، أو لا تملك صلاحيته." };
       }
-      if (reply) return { action: "answer", reply };
+      if (reply) return { type: "answer", reply };
     } catch {
       // يسقط إلى الرد النصي أدناه
     }
   }
   const fallback = text.replace(/\{[\s\S]*\}/, "").trim();
-  return { action: "answer", reply: fallback.slice(0, 2000) || "لم أفهم الطلب تمامًا. أعد صياغته من فضلك." };
+  return { type: "answer", reply: fallback.slice(0, 4000) || "لم أفهم الطلب تمامًا. أعد صياغته من فضلك." };
 }

@@ -16550,6 +16550,10 @@ export const agentStudioAgents = pgTable("agent_studio_agents", {
   modelId: varchar("model_id", { length: 80 }).notNull().default("claude-haiku-5-5"),
   status: varchar("status", { length: 16 }).notNull().default("active"), // active | paused
   consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  // المرحلة 2: سقف إنفاق شهري (null = بلا سقف) وحد يومي لعدد التشغيلات، وسبب الإيقاف الآلي
+  monthlyBudgetUsd: real("monthly_budget_usd").default(5),
+  dailyRunLimit: integer("daily_run_limit").default(100),
+  pausedReason: varchar("paused_reason", { length: 16 }), // manual | failures | budget
   createdBy: varchar("created_by"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

@@ -1,9 +1,10 @@
 /**
- * استوديو بوتات سبق — خدمة المرحلة الأولى (كل Drizzle هنا وفق ADR-001).
+ * استوديو بوتات سبق — الخدمة (كل Drizzle هنا وفق ADR-001).
  * البوتات وإسناد المهام والتشغيل والمحادثة والجدولة على القائد.
  * القدرات قراءة فقط؛ المحادثة تمر بموجّه طلبات عبر aiGateway بنموذج البوت.
+ * المرحلة 2: سقف شهري وحد يومي لكل بوت، إيقاف آلي بسببه، وكشف التشغيل المنقطع.
  */
-import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import { db } from "../../db";
 import {
   agentStudioAgents,
@@ -11,11 +12,13 @@ import {
   agentStudioMessages,
   agentStudioRuns,
   aiUsageLogs,
+  users,
   type AgentStudioAgentRow,
   type AgentStudioAssignmentRow,
   type AgentStudioRunRow,
 } from "@shared/schema";
 import {
+  AGENT_DEFAULT_CHAT_COST_USD,
   AGENT_MAX_CONSECUTIVE_FAILURES,
   AGENT_MODELS,
   AGENT_RUN_STALE_MS,
@@ -25,7 +28,14 @@ import {
   computeNextRunAt,
   deriveAgentState,
   getCapability,
-  parseRouterDecision,
+  isOverBudget,
+  isOverDailyLimit,
+  parseAgentStep,
+  AGENT_MAX_TOOL_STEPS,
+  riyadhDayStartUtc,
+  riyadhMonthStartUtc,
+  type AgentCostEstimateDTO,
+  type AgentPausedReason,
   type AgentAssignmentDTO,
   type AgentDTO,
   type AgentMascot,
@@ -38,6 +48,9 @@ import {
 import { storage } from "../../storage";
 import { aiGateway } from "../../ai/gateway";
 import { CAPABILITY_HANDLERS } from "./capabilities";
+import { canViewAllArticles, getChatTool, serializeToolResult, toolsForPermissions, type ChatTool, type ChatToolContext } from "./chatTools";
+import { getUserPermissions } from "../../rbac";
+import type { ChatMessage } from "../../ai/gateway/types";
 
 export class AgentStudioError extends Error {
   constructor(public status: number, message: string) {
@@ -47,9 +60,11 @@ export class AgentStudioError extends Error {
 
 const NOT_READY = "الاستوديو غير مهيأ بعد: ملف SQL لم يُنفذ على القاعدة.";
 
+/** 42P01 جدول غير موجود (ملف المرحلة 1)، 42703 عمود غير موجود (ملف المرحلة 2). */
 function isMissingTable(err: unknown): boolean {
   const e = err as { code?: string; cause?: { code?: string } };
-  return e?.code === "42P01" || e?.cause?.code === "42P01";
+  const code = e?.code ?? e?.cause?.code;
+  return code === "42P01" || code === "42703";
 }
 
 async function guard<T>(fn: () => Promise<T>): Promise<T> {
@@ -85,12 +100,42 @@ function iso(d: Date | string | null | undefined): string | null {
   return Number.isNaN(x.getTime()) ? null : x.toISOString();
 }
 
-function riyadhDayStartUtc(now = new Date()): Date {
-  const local = new Date(now.getTime() + 3 * 3600_000);
-  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - 3 * 3600_000);
+export const featureKeyFor = (slug: string) => `agent-studio-${slug}`;
+
+/** إنفاق البوتات على الذكاء (من ai_usage_logs) منذ تاريخ، مفهرسًا بالـslug. */
+async function spendSince(since: Date, slugs?: string[]): Promise<Map<string, number>> {
+  const keys = slugs?.map(featureKeyFor);
+  if (keys && keys.length === 0) return new Map();
+  const rows = await db
+    .select({ featureKey: aiUsageLogs.featureKey, usd: sql<number>`coalesce(sum(${aiUsageLogs.estimatedCostUsd}),0)::float8` })
+    .from(aiUsageLogs)
+    .where(and(gte(aiUsageLogs.createdAt, since), keys ? inArray(aiUsageLogs.featureKey, keys) : sql`${aiUsageLogs.featureKey} like 'agent-studio-%'`))
+    .groupBy(aiUsageLogs.featureKey);
+  return new Map(rows.map((r) => [r.featureKey.replace(/^agent-studio-/, ""), Number(r.usd)]));
 }
 
-export const featureKeyFor = (slug: string) => `agent-studio-${slug}`;
+/** ما يُحسب على الحد اليومي: التشغيلات اليدوية والمجدولة + رسائل المسؤول (تشغيل المحادثة محسوب في رسالته). */
+async function usageToday(agentIds: string[]): Promise<Map<string, number>> {
+  if (agentIds.length === 0) return new Map();
+  const since = riyadhDayStartUtc();
+  const [runs, msgs] = await Promise.all([
+    db
+      .select({ agentId: agentStudioRuns.agentId, n: sql<number>`count(*)::int` })
+      .from(agentStudioRuns)
+      .where(and(inArray(agentStudioRuns.agentId, agentIds), gte(agentStudioRuns.startedAt, since), ne(agentStudioRuns.trigger, "chat")))
+      .groupBy(agentStudioRuns.agentId),
+    db
+      .select({ agentId: agentStudioMessages.agentId, n: sql<number>`count(*)::int` })
+      .from(agentStudioMessages)
+      .where(and(inArray(agentStudioMessages.agentId, agentIds), gte(agentStudioMessages.createdAt, since), eq(agentStudioMessages.authorType, "user")))
+      .groupBy(agentStudioMessages.agentId),
+  ]);
+  const out = new Map<string, number>();
+  for (const r of [...runs, ...msgs]) out.set(r.agentId, (out.get(r.agentId) ?? 0) + Number(r.n));
+  return out;
+}
+
+const usdText = (n: number) => `${(Math.round(n * 100) / 100).toFixed(2)}$`;
 
 function toAssignmentDTO(a: AgentStudioAssignmentRow): AgentAssignmentDTO {
   return {
@@ -111,10 +156,10 @@ export async function getOverview(): Promise<AgentStudioOverview> {
       .orderBy(asc(agentStudioAgents.createdAt));
     const paused = await isStudioPaused();
     if (agents.length === 0) {
-      return { ready: true, paused, agents: [], counts: { running: 0, waiting: 0, error: 0, paused: 0 } };
+      return { ready: true, paused, agents: [], counts: { running: 0, waiting: 0, error: 0, paused: 0 }, costTodayUsd: 0, costMonthUsd: 0 };
     }
     const ids = agents.map((a) => a.id);
-    const [assignments, lastRuns, lastMsgs, costs] = await Promise.all([
+    const [assignments, lastRuns, lastMsgs, costs, monthCosts, used] = await Promise.all([
       db.select().from(agentStudioAssignments).where(inArray(agentStudioAssignments.agentId, ids)),
       db
         .selectDistinctOn([agentStudioRuns.agentId])
@@ -130,11 +175,9 @@ export async function getOverview(): Promise<AgentStudioOverview> {
         .from(agentStudioMessages)
         .where(and(inArray(agentStudioMessages.agentId, ids), inArray(agentStudioMessages.authorType, ["agent", "system"])))
         .orderBy(agentStudioMessages.agentId, desc(agentStudioMessages.createdAt)),
-      db
-        .select({ featureKey: aiUsageLogs.featureKey, usd: sql<number>`coalesce(sum(${aiUsageLogs.estimatedCostUsd}),0)::float8` })
-        .from(aiUsageLogs)
-        .where(and(gte(aiUsageLogs.createdAt, riyadhDayStartUtc()), sql`${aiUsageLogs.featureKey} like 'agent-studio-%'`))
-        .groupBy(aiUsageLogs.featureKey),
+      spendSince(riyadhDayStartUtc()),
+      spendSince(riyadhMonthStartUtc()),
+      usageToday(ids),
     ]);
     const counts = { running: 0, waiting: 0, error: 0, paused: 0 };
     const now = Date.now();
@@ -163,8 +206,15 @@ export async function getOverview(): Promise<AgentStudioOverview> {
         .filter((x) => x.isEnabled && x.nextRunAt)
         .map((x) => new Date(x.nextRunAt as Date).getTime())
         .sort((p, q) => p - q)[0];
+      const costMonthUsd = monthCosts.get(a.slug) ?? 0;
+      const usedToday = used.get(a.id) ?? 0;
+      const pausedReason = (a.status === "paused" ? (a.pausedReason ?? "manual") : null) as AgentPausedReason | null;
       let stateDetail: string = AGENT_STATE_LABELS[state];
-      if (state === "error") {
+      if (state === "paused" && pausedReason === "budget") {
+        stateDetail = `أوقف نفسه: بلغ سقفه الشهري (${usdText(costMonthUsd)} من ${usdText(a.monthlyBudgetUsd ?? 0)})`;
+      } else if (state === "idle" && isOverDailyLimit(usedToday, a.dailyRunLimit)) {
+        stateDetail = `بلغ حده اليومي (${a.dailyRunLimit} تشغيل)؛ يعود منتصف الليل`;
+      } else if (state === "error") {
         stateDetail = a.consecutiveFailures >= AGENT_MAX_CONSECUTIVE_FAILURES
           ? `أوقف نفسه بعد ${a.consecutiveFailures} إخفاقات متتالية`
           : `فشل آخر تشغيل${run?.errorAr ? `: ${run.errorAr}` : ""}`;
@@ -186,12 +236,25 @@ export async function getOverview(): Promise<AgentStudioOverview> {
         lastMessage: msg?.content ?? null,
         lastActivityAt: iso(msg?.createdAt ?? run?.startedAt ?? a.createdAt),
         nextRunAt: a.status === "active" && enabledNext ? new Date(enabledNext).toISOString() : null,
-        costTodayUsd: Number(costs.find((c) => c.featureKey === featureKeyFor(a.slug))?.usd ?? 0),
+        costTodayUsd: costs.get(a.slug) ?? 0,
+        costMonthUsd,
+        monthlyBudgetUsd: a.monthlyBudgetUsd ?? null,
+        dailyRunLimit: a.dailyRunLimit ?? null,
+        usedToday,
+        pausedReason,
         consecutiveFailures: a.consecutiveFailures,
         assignments: asg.map(toAssignmentDTO),
       };
     });
-    return { ready: true, paused, agents: dto, counts };
+    const sum = (xs: number[]) => Math.round(xs.reduce((p, q) => p + q, 0) * 10_000) / 10_000;
+    return {
+      ready: true,
+      paused,
+      agents: dto,
+      counts,
+      costTodayUsd: sum(dto.map((x) => x.costTodayUsd)),
+      costMonthUsd: sum(dto.map((x) => x.costMonthUsd)),
+    };
   });
 }
 
@@ -269,6 +332,9 @@ export interface AgentInput {
   roleDescription: string;
   modelId: string;
   assignments: { capabilityKey: string; schedule: AgentSchedule; isEnabled: boolean }[];
+  /** null = بلا سقف. غير مرسل عند الإنشاء = القيمة الافتراضية من القاعدة. */
+  monthlyBudgetUsd?: number | null;
+  dailyRunLimit?: number | null;
 }
 
 function modelFor(modelId: string) {
@@ -342,6 +408,8 @@ export async function createAgent(input: AgentInput, userId: string): Promise<{ 
         roleDescription: input.roleDescription,
         modelProvider: m.provider,
         modelId: m.modelId,
+        ...(input.monthlyBudgetUsd !== undefined ? { monthlyBudgetUsd: input.monthlyBudgetUsd } : {}),
+        ...(input.dailyRunLimit !== undefined ? { dailyRunLimit: input.dailyRunLimit } : {}),
         createdBy: userId,
       })
       .returning({ id: agentStudioAgents.id });
@@ -373,10 +441,21 @@ export async function updateAgent(
       patch.modelProvider = m.provider;
       patch.modelId = m.modelId;
     }
+    if (input.monthlyBudgetUsd !== undefined) patch.monthlyBudgetUsd = input.monthlyBudgetUsd;
+    if (input.dailyRunLimit !== undefined) patch.dailyRunLimit = input.dailyRunLimit;
     if (input.status !== undefined) {
       patch.status = input.status;
+      patch.pausedReason = input.status === "paused" ? "manual" : null;
       // الاستئناف يصفّر عداد الإخفاقات ليخرج البوت من «متعثر»
-      if (input.status === "active") patch.consecutiveFailures = 0;
+      if (input.status === "active") {
+        patch.consecutiveFailures = 0;
+        // بوت بلغ سقفه لا يُستأنف إلا برفع السقف (في نفس الطلب أو قبله)
+        const budget = input.monthlyBudgetUsd !== undefined ? input.monthlyBudgetUsd : a.monthlyBudgetUsd;
+        const spent = (await spendSince(riyadhMonthStartUtc(), [a.slug])).get(a.slug) ?? 0;
+        if (isOverBudget(spent, budget)) {
+          throw new AgentStudioError(409, `البوت بلغ سقفه الشهري (${usdText(spent)} من ${usdText(budget ?? 0)}). ارفع السقف من ملف البوت ثم استأنفه.`);
+        }
+      }
     }
     await db.update(agentStudioAgents).set(patch).where(eq(agentStudioAgents.id, a.id));
     if (input.assignments) {
@@ -401,7 +480,7 @@ export async function deleteAgent(id: string, confirmName: string, userId: strin
     if (confirmName.trim() !== a.name.trim()) throw new AgentStudioError(400, "الاسم المكتوب لا يطابق اسم البوت");
     await db
       .update(agentStudioAgents)
-      .set({ deletedAt: new Date(), deletedBy: userId, status: "paused", updatedAt: new Date() })
+      .set({ deletedAt: new Date(), deletedBy: userId, status: "paused", pausedReason: "manual", updatedAt: new Date() })
       .where(eq(agentStudioAgents.id, a.id));
     await db
       .update(agentStudioAssignments)
@@ -433,6 +512,8 @@ export async function runCapability(
     if (trigger === "schedule" && (agent.status !== "active" || (await isStudioPaused()))) {
       throw new AgentStudioError(409, "SKIPPED_PAUSED");
     }
+    // تشغيل المحادثة محسوب في رسالة المسؤول التي أطلقته
+    if (trigger !== "chat") await enforceLimits(agent, trigger);
 
     const [run] = await db
       .insert(agentStudioRuns)
@@ -478,7 +559,7 @@ export async function runCapability(
         .where(eq(agentStudioAgents.id, agentId))
         .returning({ n: agentStudioAgents.consecutiveFailures });
       if ((upd?.n ?? 0) >= AGENT_MAX_CONSECUTIVE_FAILURES) {
-        await db.update(agentStudioAgents).set({ status: "paused" }).where(eq(agentStudioAgents.id, agentId));
+        await db.update(agentStudioAgents).set({ status: "paused", pausedReason: "failures" }).where(eq(agentStudioAgents.id, agentId));
         await db.insert(agentStudioMessages).values({
           agentId,
           authorType: "system",
@@ -492,9 +573,141 @@ export async function runCapability(
   });
 }
 
+/**
+ * يفرض الحد اليومي والسقف الشهري قبل أي تشغيل أو رسالة.
+ * السقف: يوقف البوت آليًا مرة واحدة ويكتب السبب في محادثته. الحد اليومي: يرفض دون إيقاف.
+ * المجدول يُتخطى بصمت (409 SKIPPED_*)، واليدوي والمحادثة يعيدان سببًا مفهومًا.
+ */
+async function enforceLimits(agent: AgentStudioAgentRow, trigger: AgentRunTrigger): Promise<void> {
+  const spent = (await spendSince(riyadhMonthStartUtc(), [agent.slug])).get(agent.slug) ?? 0;
+  if (isOverBudget(spent, agent.monthlyBudgetUsd)) {
+    const why = `بلغ سقفه الشهري (${usdText(spent)} من ${usdText(agent.monthlyBudgetUsd ?? 0)})`;
+    const paused = await db
+      .update(agentStudioAgents)
+      .set({ status: "paused", pausedReason: "budget" })
+      .where(and(eq(agentStudioAgents.id, agent.id), eq(agentStudioAgents.status, "active")))
+      .returning({ id: agentStudioAgents.id });
+    if (paused.length > 0) {
+      await db.insert(agentStudioMessages).values({
+        agentId: agent.id,
+        authorType: "system",
+        kind: "error",
+        content: `أوقفت البوت تلقائيًا لأنه ${why}. يعود أول الشهر، أو ارفع السقف من ملف البوت ثم استأنفه.`,
+      });
+    }
+    throw new AgentStudioError(trigger === "schedule" ? 409 : 402, trigger === "schedule" ? "SKIPPED_BUDGET" : `البوت ${why}. ارفع السقف من ملف البوت.`);
+  }
+  const used = (await usageToday([agent.id])).get(agent.id) ?? 0;
+  if (isOverDailyLimit(used, agent.dailyRunLimit)) {
+    throw new AgentStudioError(
+      trigger === "schedule" ? 409 : 429,
+      trigger === "schedule" ? "SKIPPED_LIMIT" : `البوت بلغ حده اليومي (${agent.dailyRunLimit} تشغيل ورسالة). يعود منتصف الليل بتوقيت الرياض، أو ارفع الحد من ملف البوت.`,
+    );
+  }
+}
+
+/**
+ * تشغيل بقي «يعمل» بعد المهلة (أُعيد تشغيل الخادم أو انقطع أثناءه) يُغلق فاشلًا بسبب واضح،
+ * ويُحسب إخفاقًا للبوت. آمن مع نسختين: التحديث مشروط بأن يكون ما زال «يعمل».
+ */
+export async function reapStaleRuns(now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - AGENT_RUN_STALE_MS);
+  const stale = await db
+    .update(agentStudioRuns)
+    .set({ status: "failed", errorAr: "انقطع التشغيل قبل اكتماله (غالبًا أُعيد تشغيل الخادم)", finishedAt: now })
+    .where(and(eq(agentStudioRuns.status, "running"), lt(agentStudioRuns.startedAt, cutoff)))
+    .returning({ agentId: agentStudioRuns.agentId });
+  for (const r of stale) {
+    await db
+      .update(agentStudioAgents)
+      .set({ consecutiveFailures: sql`${agentStudioAgents.consecutiveFailures} + 1` })
+      .where(eq(agentStudioAgents.id, r.agentId));
+  }
+  return stale.length;
+}
+
+/**
+ * متوسط تكلفة رسالة المحادثة لكل نموذج من آخر 30 يومًا: إنفاق البوت كله (كل استدعاءات
+ * حلقة الأدوات) مقسومًا على عدد رسائل المسؤول إليه، ثم يُجمع حسب نموذج البوت الحالي.
+ * (البوابة تسجّل صفًا لكل استدعاء، والرسالة الواحدة قد تستدعي النموذج حتى 5 مرات.)
+ */
+export async function getCostEstimate(): Promise<AgentCostEstimateDTO> {
+  const since = new Date(Date.now() - 30 * 86_400_000);
+  const byModel = new Map<string, { usd: number; msgs: number }>();
+  try {
+    const agents = await db.select({ id: agentStudioAgents.id, slug: agentStudioAgents.slug, modelId: agentStudioAgents.modelId }).from(agentStudioAgents);
+    if (agents.length) {
+      const [spend, msgs] = await Promise.all([
+        spendSince(since, agents.map((a) => a.slug)),
+        db
+          .select({ agentId: agentStudioMessages.agentId, n: sql<number>`count(*)::int` })
+          .from(agentStudioMessages)
+          .where(and(gte(agentStudioMessages.createdAt, since), eq(agentStudioMessages.authorType, "user")))
+          .groupBy(agentStudioMessages.agentId),
+      ]);
+      for (const a of agents) {
+        const cur = byModel.get(a.modelId) ?? { usd: 0, msgs: 0 };
+        cur.usd += spend.get(a.slug) ?? 0;
+        cur.msgs += Number(msgs.find((m) => m.agentId === a.id)?.n ?? 0);
+        byModel.set(a.modelId, cur);
+      }
+    }
+  } catch (err) {
+    console.error("[agent-studio] cost estimate query failed:", err instanceof Error ? err.message : err);
+  }
+  return {
+    models: AGENT_MODELS.map((m) => {
+      const r = byModel.get(m.modelId);
+      // أقل من 5 رسائل لا يكفي لمتوسط موثوق
+      if (r && r.msgs >= 5 && r.usd > 0) return { modelId: m.modelId, perMessageUsd: r.usd / r.msgs, sampleSize: r.msgs, source: "actual" as const };
+      return { modelId: m.modelId, perMessageUsd: AGENT_DEFAULT_CHAT_COST_USD[m.modelId] ?? 0.01, sampleSize: r?.msgs ?? 0, source: "default" as const };
+    }),
+  };
+}
+
+/**
+ * تجدد الميزانية: بوت أوقفه سقفه الشهري يعود آليًا متى صار إنفاق الشهر الحالي دون سقفه
+ * (أول الشهر، أو بعد رفع السقف). لا يلمس الإيقاف اليدوي ولا إيقاف الإخفاقات.
+ */
+export async function resumeBudgetPausedAgents(): Promise<number> {
+  const paused = await db
+    .select()
+    .from(agentStudioAgents)
+    .where(and(eq(agentStudioAgents.status, "paused"), eq(agentStudioAgents.pausedReason, "budget"), isNull(agentStudioAgents.deletedAt)));
+  if (paused.length === 0) return 0;
+  const spend = await spendSince(riyadhMonthStartUtc(), paused.map((a) => a.slug));
+  let n = 0;
+  for (const a of paused) {
+    if (isOverBudget(spend.get(a.slug) ?? 0, a.monthlyBudgetUsd)) continue;
+    const res = await db
+      .update(agentStudioAgents)
+      .set({ status: "active", pausedReason: null, updatedAt: new Date() })
+      .where(and(eq(agentStudioAgents.id, a.id), eq(agentStudioAgents.status, "paused"), eq(agentStudioAgents.pausedReason, "budget")))
+      .returning({ id: agentStudioAgents.id });
+    if (res.length === 0) continue;
+    n++;
+    await db.insert(agentStudioMessages).values({
+      agentId: a.id,
+      authorType: "system",
+      kind: "text",
+      content: "تجددت الميزانية، فاستأنفت عملي ومهامي المجدولة.",
+    });
+  }
+  return n;
+}
+
 /** الجدولة: يطالب ذريًا بكل مهمة مستحقة (آمن مع نسختين) ثم يشغّلها. يُستدعى على القائد. */
 export async function runDueAssignments(now = new Date()): Promise<number> {
   if (await isStudioPaused()) return 0;
+  try {
+    const reaped = await reapStaleRuns(now);
+    if (reaped > 0) console.warn(`[agent-studio] closed ${reaped} interrupted run(s)`);
+    const resumed = await resumeBudgetPausedAgents();
+    if (resumed > 0) console.log(`[agent-studio] resumed ${resumed} bot(s) after budget renewal`);
+  } catch (err) {
+    if (isMissingTable(err)) return 0;
+    throw err;
+  }
   let due: { id: string; agentId: string; capabilityKey: string; schedule: string; nextRunAt: Date | null }[];
   try {
     due = await db
@@ -527,7 +740,8 @@ export async function runDueAssignments(now = new Date()): Promise<number> {
     const claimed = await db
       .update(agentStudioAssignments)
       .set({ nextRunAt: next })
-      .where(and(eq(agentStudioAssignments.id, d.id), eq(agentStudioAssignments.nextRunAt, d.nextRunAt as Date)))
+      // مقارنة بدقة الملّي ثانية: القيمة المقروءة في JS تفقد الميكروثانية إن كُتبت من SQL مباشرة
+      .where(and(eq(agentStudioAssignments.id, d.id), sql`date_trunc('milliseconds', ${agentStudioAssignments.nextRunAt}) = ${d.nextRunAt as Date}`))
       .returning({ id: agentStudioAssignments.id });
     if (claimed.length === 0) continue;
     try {
@@ -542,18 +756,34 @@ export async function runDueAssignments(now = new Date()): Promise<number> {
 }
 
 // ── المحادثة ──
+// حلقة أدوات: النموذج يطلب أداة قراءة بمعطيات ← نشغّلها ← يرى النتيجة ← يطلب أخرى أو يجيب.
+// البوابة لا تدعم استدعاء الأدوات الأصلي، فالبروتوكول JSON يتحقق منه parseAgentStep.
 
-function routerSystemPrompt(agent: AgentStudioAgentRow, caps: { key: string; hint: string }[]): string {
-  const list = caps.length ? caps.map((c) => `- ${c.key}: ${c.hint}`).join("\n") : "- (لا مهام مسندة)";
+function chatSystemPrompt(agent: AgentStudioAgentRow, specialty: string[], tools: ChatTool[]): string {
+  const toolList = tools.length
+    ? tools.map((t) => `- ${t.name}: ${t.description} المعطيات: ${t.argsHint}`).join("\n")
+    : "- (لا أدوات متاحة لصلاحيات هذا المسؤول)";
+  const today = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Riyadh", dateStyle: "full", timeStyle: "short" }).format(new Date());
   return [
-    `أنت «${agent.name}»، بوت في استوديو بوتات صحيفة سبق. تتحدث مع مسؤول الصحيفة بعربية مختصرة وودودة.`,
-    `دورك كما كتبه المسؤول: ${agent.roleDescription || "غير محدد"}`,
-    "مهامك المتاحة (لا تملك غيرها):",
-    list,
-    "إذا طلب المسؤول شيئًا تؤديه إحدى مهامك فشغّلها. لا تخترع أرقامًا أو حقائق عن الصحيفة أبدًا؛ الأرقام تأتي فقط من تشغيل المهام.",
-    "إذا طلب شيئًا خارج مهامك فقل ذلك بوضوح واذكر ما تستطيعه.",
-    'ردك JSON فقط بأحد شكلين: {"action":"run","capability":"<مفتاح المهمة>","reply":"<جملة قصيرة>"} أو {"action":"answer","reply":"<ردك>"}',
-  ].join("\n");
+    `أنت «${agent.name}»، بوت في غرفة عمليات صحيفة سبق، تحادث أحد مسؤولي الصحيفة. الآن في الرياض: ${today}.`,
+    `دورك كما كتبه المسؤول: ${agent.roleDescription || "مساعد عام"}`,
+    specialty.length ? `تخصصك الأساسي: ${specialty.join("، ")}. لكن أجب عن أي سؤال تملك له أداة.` : "",
+    "",
+    "أدواتك (قراءة فقط، تعيد بيانات حقيقية من أنظمة سبق):",
+    toolList,
+    "",
+    "طريقة العمل:",
+    "1. إذا احتجت بيانات لتجيب، اطلب أداة واحدة في كل خطوة، بمعطيات تناسب السؤال تحديدًا (مثلًا: أقدم تعليق معلق = comments_list بـ status pending وorder oldest وlimit 1).",
+    "2. بعد أن ترى النتيجة، أجب على سؤال المسؤول نفسه مباشرة: اذكر التفاصيل المطلوبة (النص، العنوان، الوقت، الرقم)، لا ملخصًا عامًا مكررًا.",
+    "3. إن لم تكفِ النتيجة فاطلب أداة أخرى. لا تكرر الأداة نفسها بالمعطيات نفسها.",
+    "4. لا تخترع أرقامًا أو حقائق أبدًا؛ كل رقم من نتيجة أداة. إذا لم تجد أداة مناسبة فقل ذلك بوضوح واقترح ما تستطيعه.",
+    "5. أنت لا تنفّذ أفعالًا بعد (لا نشر ولا اعتماد ولا حذف). إذا طُلب فعل فاعرض ما وجدته وقل إن التنفيذ يتطلب أن يقوم به المسؤول من الصفحة المختصة الآن.",
+    "6. أسلوبك: عربية مختصرة وودودة، أرقام لاتينية، نقاط عند تعدد العناصر. لا تذكر أسماء الأدوات للمسؤول. حوّل الدقائق إلى ساعات أو أيام حين تكبر.",
+    "",
+    "ردك دائمًا JSON واحد فقط بأحد شكلين:",
+    '{"action":"tool","tool":"<اسم الأداة>","args":{...},"reply":"<ما تبحث عنه بكلمات قليلة>"}',
+    '{"action":"answer","reply":"<جوابك النهائي للمسؤول>"}',
+  ].filter((l) => l !== null).join("\n");
 }
 
 export async function chat(agentId: string, text: string, userId: string): Promise<void> {
@@ -561,55 +791,138 @@ export async function chat(agentId: string, text: string, userId: string): Promi
     const agent = await getAgentOr404(agentId);
     const clean = text.trim().slice(0, 2000);
     if (!clean) throw new AgentStudioError(400, "الرسالة فارغة");
+    // الحدود قبل استدعاء النموذج: الرسالة المرفوضة تُحفظ مع سبب الرفض ولا تستدعي النموذج
+    try {
+      await enforceLimits(agent, "chat");
+    } catch (err) {
+      if (err instanceof AgentStudioError && (err.status === 402 || err.status === 429)) {
+        await db.insert(agentStudioMessages).values({ agentId, authorType: "user", authorId: userId, kind: "text", content: clean });
+        await db.insert(agentStudioMessages).values({ agentId, authorType: "system", kind: "error", content: err.message });
+        return;
+      }
+      throw err;
+    }
     await db.insert(agentStudioMessages).values({ agentId, authorType: "user", authorId: userId, kind: "text", content: clean });
 
-    const asg = await db
-      .select()
-      .from(agentStudioAssignments)
-      .where(and(eq(agentStudioAssignments.agentId, agentId), eq(agentStudioAssignments.isEnabled, true)));
-    const caps = asg
-      .map((a) => getCapability(a.capabilityKey))
-      .filter((c): c is NonNullable<typeof c> => !!c)
-      .map((c) => ({ key: c.key, hint: c.routerHint }));
+    const [asg, perms, [me]] = await Promise.all([
+      db
+        .select()
+        .from(agentStudioAssignments)
+        .where(and(eq(agentStudioAssignments.agentId, agentId), eq(agentStudioAssignments.isEnabled, true))),
+      getUserPermissions(userId),
+      db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1),
+    ]);
+    const toolCtx: ChatToolContext = { userId, canViewAllArticles: canViewAllArticles(perms, me?.role) };
+    const specialty = asg.map((a) => getCapability(a.capabilityKey)?.labelAr).filter((x): x is string => !!x);
+    const tools = toolsForPermissions(perms);
 
+    // سياق المحادثة: آخر الرسائل النصية + ملخصات بطاقات التشغيل (ليفهم «وش أقدمها؟» بعد بطاقة)
     const history = await db
       .select()
       .from(agentStudioMessages)
-      .where(and(eq(agentStudioMessages.agentId, agentId), eq(agentStudioMessages.kind, "text")))
+      .where(and(eq(agentStudioMessages.agentId, agentId), inArray(agentStudioMessages.kind, ["text", "run"]), ne(agentStudioMessages.authorType, "system")))
       .orderBy(desc(agentStudioMessages.createdAt))
-      .limit(8);
+      .limit(10);
     history.reverse();
-    const messages = history.map((m) => ({
-      role: (m.authorType === "user" ? "user" : "assistant") as "user" | "assistant",
-      content: m.content,
-    }));
+    const runIds = history.map((m) => m.runId).filter((x): x is string => !!x);
+    const runs = runIds.length ? await db.select().from(agentStudioRuns).where(inArray(agentStudioRuns.id, runIds)) : [];
+    const convo: ChatMessage[] = [];
+    for (const m of history) {
+      let content = m.content;
+      if (m.kind === "run") {
+        const card = runs.find((r) => r.id === m.runId)?.card as AgentRunCard | null | undefined;
+        if (!card) continue;
+        content = `[نتيجة مهمة «${card.title}»] ${card.summaryAr}\n${card.lines.join("\n")}`;
+      }
+      const role = m.authorType === "user" ? "user" : "assistant";
+      // دمج المتتالي من نفس الدور (Claude يشترط التناوب)
+      const last = convo[convo.length - 1];
+      if (last && last.role === role) last.content += `\n\n${content}`;
+      else convo.push({ role, content });
+    }
+    while (convo.length && convo[0].role !== "user") convo.shift();
 
-    let raw = "";
-    try {
-      const res = await aiGateway.complete({
-        feature: featureKeyFor(agent.slug),
-        userId,
-        model: { provider: agent.modelProvider as "anthropic", modelId: agent.modelId },
-        timeoutMs: 30_000,
-        messages: [{ role: "system", content: routerSystemPrompt(agent, caps) }, ...messages],
-        options: { maxTokens: 600, jsonMode: true },
-      });
-      raw = res.truncated ? "" : res.content;
-    } catch (err) {
-      // التفاصيل التقنية للسجل فقط؛ المحادثة تعرض سببًا مفهومًا
-      console.error("[agent-studio] chat model call failed:", err instanceof Error ? err.message : err);
+    const system: ChatMessage = { role: "system", content: chatSystemPrompt(agent, specialty, tools) };
+    const used: string[] = [];
+    const seen = new Set<string>();
+    const fail = async () => {
       await db.insert(agentStudioMessages).values({
         agentId,
         authorType: "system",
         kind: "error",
         content: "تعذر الوصول إلى نموذج الذكاء الآن. جرّب بعد قليل، أو شغّل المهمة مباشرة من زر «شغّل الآن».",
       });
-      return;
+    };
+
+    let reply: string | null = null;
+    for (let step = 0; step <= AGENT_MAX_TOOL_STEPS && reply === null; step++) {
+      const lastStep = step === AGENT_MAX_TOOL_STEPS;
+      const msgs = lastStep
+        ? [...convo, { role: "user" as const, content: "اكتفِ بما جمعته وأجب الآن بالشكل answer." }]
+        : convo;
+      let raw = "";
+      try {
+        const res = await aiGateway.complete({
+          feature: featureKeyFor(agent.slug),
+          userId,
+          model: { provider: agent.modelProvider as "anthropic", modelId: agent.modelId },
+          timeoutMs: 30_000,
+          messages: [system, ...mergeTail(msgs)],
+          options: { maxTokens: 1200, jsonMode: true, cacheSystemPrompt: true },
+        });
+        raw = res.truncated ? "" : res.content;
+      } catch (err) {
+        console.error("[agent-studio] chat model call failed:", err instanceof Error ? err.message : err);
+        await fail();
+        return;
+      }
+      const decision = parseAgentStep(raw, lastStep ? [] : tools.map((t) => t.name));
+      if (decision.type === "answer") {
+        reply = decision.reply;
+        break;
+      }
+      const tool = getChatTool(decision.tool)!;
+      const key = `${tool.name}:${JSON.stringify(decision.args)}`;
+      let resultText: string;
+      if (seen.has(key)) {
+        resultText = "طلبت هذه الأداة بنفس المعطيات قبل قليل؛ استخدم النتيجة السابقة وأجب.";
+      } else {
+        seen.add(key);
+        const parsed = tool.args.safeParse(decision.args);
+        if (!parsed.success) {
+          resultText = `معطيات غير صالحة: ${parsed.error.issues[0]?.message ?? "خطأ"}. الشكل الصحيح: ${tool.argsHint}`;
+        } else {
+          try {
+            const out = await Promise.race([
+              tool.run(parsed.data, toolCtx),
+              new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 15_000)),
+            ]);
+            resultText = serializeToolResult(out);
+            if (!used.includes(tool.labelAr)) used.push(tool.labelAr);
+          } catch (err) {
+            console.error(`[agent-studio] tool ${tool.name} failed:`, err instanceof Error ? err.message : err);
+            resultText = `تعذرت قراءة البيانات (${friendlyRunError(err instanceof Error ? err.message : String(err))}).`;
+          }
+        }
+      }
+      convo.push({ role: "assistant", content: JSON.stringify({ action: "tool", tool: tool.name, args: decision.args }) });
+      convo.push({ role: "user", content: `[نتيجة ${tool.name}]\n${resultText}` });
     }
-    const decision = parseRouterDecision(raw, caps.map((c) => c.key));
-    await db.insert(agentStudioMessages).values({ agentId, authorType: "agent", kind: "text", content: decision.reply });
-    if (decision.action === "run") {
-      await runCapability(agentId, decision.capability, "chat", userId);
+
+    if (used.length) {
+      await db.insert(agentStudioMessages).values({ agentId, authorType: "system", kind: "text", content: `اطّلع على: ${used.join("، ")}` });
     }
+    await db.insert(agentStudioMessages).values({ agentId, authorType: "agent", kind: "text", content: reply ?? "لم أصل إلى جواب. أعد صياغة طلبك من فضلك." });
   });
+}
+
+/** Claude يشترط أن تبدأ بالمستخدم وتتناوب الأدوار؛ ندمج المتتالي احتياطًا. */
+function mergeTail(msgs: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  for (const m of msgs) {
+    const last = out[out.length - 1];
+    if (last && last.role === m.role) out[out.length - 1] = { role: m.role, content: `${last.content}\n\n${m.content}` };
+    else out.push({ ...m });
+  }
+  return out;
 }

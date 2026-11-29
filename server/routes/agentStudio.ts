@@ -1,7 +1,7 @@
 /**
  * استوديو بوتات سبق — مسارات اللوحة (/api/admin/agent-studio/*).
  * كل مسار خلف requireAuth + صلاحية (المشرفون يمرون بالـwildcard).
- * المرحلة الأولى: لا مسار ينشر أو يكتب على نظام آخر؛ القدرات كلها قراءة.
+ * لا مسار ينشر أو يكتب على نظام آخر؛ القدرات والأدوات كلها قراءة.
  */
 import { Router, type Response } from "express";
 import { z } from "zod";
@@ -9,6 +9,8 @@ import { requireAuth, requirePermission } from "../rbac";
 import {
   AGENT_CAPABILITIES,
   AGENT_MASCOTS,
+  AGENT_MAX_DAILY_RUN_LIMIT,
+  AGENT_MAX_MONTHLY_BUDGET_USD,
   AGENT_MODELS,
   AGENT_SCHEDULES,
   AGENT_STUDIO_PERMISSIONS as P,
@@ -18,6 +20,7 @@ import {
   chat,
   createAgent,
   deleteAgent,
+  getCostEstimate,
   getOverview,
   listMessages,
   runCapability,
@@ -69,6 +72,9 @@ const agentFields = {
   roleDescription: z.string().trim().max(2000),
   modelId: z.string().max(80),
   assignments: z.array(assignmentSchema).max(20),
+  // null = بلا سقف
+  monthlyBudgetUsd: z.number().min(0).max(AGENT_MAX_MONTHLY_BUDGET_USD).nullable(),
+  dailyRunLimit: z.number().int().min(0).max(AGENT_MAX_DAILY_RUN_LIMIT).nullable(),
 };
 
 const agentSchema = z
@@ -76,6 +82,8 @@ const agentSchema = z
     ...agentFields,
     roleDescription: agentFields.roleDescription.default(""),
     assignments: agentFields.assignments.default([]),
+    monthlyBudgetUsd: agentFields.monthlyBudgetUsd.optional(),
+    dailyRunLimit: agentFields.dailyRunLimit.optional(),
   })
   .strict();
 
@@ -85,7 +93,7 @@ router.get(`${BASE}/overview`, requirePermission(P.view), async (_req, res) => {
   } catch (err) {
     // قبل تنفيذ ملف SQL: الواجهة تعرض «غير مهيأ» بدل خطأ عام
     if (err instanceof AgentStudioError && err.status === 503) {
-      res.json({ ready: false, paused: false, agents: [], counts: { running: 0, waiting: 0, error: 0, paused: 0 } });
+      res.json({ ready: false, paused: false, agents: [], counts: { running: 0, waiting: 0, error: 0, paused: 0 }, costTodayUsd: 0, costMonthUsd: 0 });
       return;
     }
     fail(res, err, "تعذر تحميل الاستوديو");
@@ -94,6 +102,14 @@ router.get(`${BASE}/overview`, requirePermission(P.view), async (_req, res) => {
 
 router.get(`${BASE}/catalog`, requirePermission(P.view), (_req, res) => {
   res.json({ capabilities: AGENT_CAPABILITIES, models: AGENT_MODELS });
+});
+
+router.get(`${BASE}/cost-estimate`, requirePermission(P.view), async (_req, res) => {
+  try {
+    res.json(await getCostEstimate());
+  } catch (err) {
+    fail(res, err, "تعذر حساب التقدير");
+  }
 });
 
 router.post(`${BASE}/agents`, requirePermission(P.manage), async (req, res) => {
