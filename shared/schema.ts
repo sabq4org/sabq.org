@@ -16605,8 +16605,33 @@ export const agentStudioMessages = pgTable("agent_studio_messages", {
   kind: varchar("kind", { length: 16 }).notNull().default("text"), // text | run | error
   content: text("content").notNull().default(""),
   runId: varchar("run_id"),
+  actionId: varchar("action_id"), // المرحلة 3: بطاقة طلب تنفيذ (kind = action)
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("idx_agent_studio_messages_agent").on(table.agentId, table.createdAt),
 ]);
 export type AgentStudioMessageRow = typeof agentStudioMessages.$inferSelect;
+
+// المرحلة 3: طلبات التنفيذ. البوت يجهّز الطلب، ولا يُنفَّذ إلا بـ«نفّذ» ممن طلبه وبصلاحياته.
+export const agentStudioActions = pgTable("agent_studio_actions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agentId: varchar("agent_id").notNull().references(() => agentStudioAgents.id),
+  actionKey: varchar("action_key", { length: 48 }).notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  summaryAr: text("summary_ar").notNull(),
+  details: jsonb("details").$type<Array<{ label: string; value: string }>>().notNull(),
+  targetId: varchar("target_id"),
+  targetVersion: text("target_version"),
+  status: varchar("status", { length: 16 }).notNull().default("pending"), // pending | running | executed | failed | cancelled | expired
+  resultAr: text("result_ar"),
+  errorAr: text("error_ar"),
+  link: text("link"),
+  requestedBy: varchar("requested_by").notNull(),
+  decidedBy: varchar("decided_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  decidedAt: timestamp("decided_at"),
+}, (table) => [
+  index("idx_agent_studio_actions_agent").on(table.agentId, table.status),
+]);
+export type AgentStudioActionRow = typeof agentStudioActions.$inferSelect;

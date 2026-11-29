@@ -1,7 +1,8 @@
 /**
  * استوديو بوتات سبق — مسارات اللوحة (/api/admin/agent-studio/*).
  * كل مسار خلف requireAuth + صلاحية (المشرفون يمرون بالـwildcard).
- * لا مسار ينشر أو يكتب على نظام آخر؛ القدرات والأدوات كلها قراءة.
+ * القدرات وأدوات المحادثة قراءة. الكتابة الوحيدة على نظام آخر: طلبات التنفيذ (المرحلة 3)،
+ * ولا تُنفَّذ إلا بـ«نفّذ» ممن طلبها، بصلاحياته، عبر نفس منطق شاشات اللوحة.
  */
 import { Router, type Response } from "express";
 import { z } from "zod";
@@ -19,6 +20,7 @@ import {
   AgentStudioError,
   chat,
   createAgent,
+  decideAction,
   deleteAgent,
   getCostEstimate,
   getOverview,
@@ -156,7 +158,7 @@ router.delete(`${BASE}/agents/:id`, requirePermission(P.manage), async (req, res
 
 router.get(`${BASE}/agents/:id/messages`, requirePermission(P.view), async (req, res) => {
   try {
-    res.json(await listMessages(req.params.id));
+    res.json(await listMessages(req.params.id, 80, userId(req)));
   } catch (err) {
     fail(res, err, "تعذر تحميل المحادثة");
   }
@@ -169,7 +171,7 @@ router.post(`${BASE}/agents/:id/messages`, requirePermission(P.chat), async (req
   if (!parsed.success) return bad(res, parsed.error);
   try {
     await chat(req.params.id, parsed.data.text, userId(req));
-    res.json(await listMessages(req.params.id));
+    res.json(await listMessages(req.params.id, 80, userId(req)));
   } catch (err) {
     fail(res, err, "تعذر إرسال الرسالة");
   }
@@ -184,6 +186,23 @@ router.post(`${BASE}/agents/:id/run`, requirePermission(P.chat), async (req, res
     res.json(await runCapability(req.params.id, parsed.data.capabilityKey, "manual", userId(req)));
   } catch (err) {
     fail(res, err, "تعذر تشغيل المهمة");
+  }
+});
+
+const decideSchema = z.object({ decision: z.enum(["confirm", "cancel"]) }).strict();
+
+router.post(`${BASE}/agents/:id/actions/:actionId/decide`, requirePermission(P.chat), async (req, res) => {
+  const parsed = decideSchema.safeParse(req.body);
+  if (!parsed.success) return bad(res, parsed.error);
+  try {
+    const action = await decideAction(req.params.id, req.params.actionId, parsed.data.decision, {
+      userId: userId(req),
+      ip: req.ip,
+      userAgent: req.get("user-agent") ?? undefined,
+    });
+    res.json({ action, messages: await listMessages(req.params.id, 80, userId(req)) });
+  } catch (err) {
+    fail(res, err, "تعذر تنفيذ الطلب");
   }
 });
 

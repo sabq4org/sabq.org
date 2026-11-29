@@ -3,21 +3,25 @@
  * البوتات وإسناد المهام والتشغيل والمحادثة والجدولة على القائد.
  * القدرات قراءة فقط؛ المحادثة تمر بموجّه طلبات عبر aiGateway بنموذج البوت.
  * المرحلة 2: سقف شهري وحد يومي لكل بوت، إيقاف آلي بسببه، وكشف التشغيل المنقطع.
+ * المرحلة 3: طلبات تنفيذ ببطاقة «نفّذ / إلغاء»؛ التنفيذ بصلاحيات من طلب وبعد تأكيده فقط.
  */
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import { db } from "../../db";
 import {
+  agentStudioActions,
   agentStudioAgents,
   agentStudioAssignments,
   agentStudioMessages,
   agentStudioRuns,
   aiUsageLogs,
   users,
+  type AgentStudioActionRow,
   type AgentStudioAgentRow,
   type AgentStudioAssignmentRow,
   type AgentStudioRunRow,
 } from "@shared/schema";
 import {
+  AGENT_ACTION_TTL_MS,
   AGENT_DEFAULT_CHAT_COST_USD,
   AGENT_MAX_CONSECUTIVE_FAILURES,
   AGENT_MODELS,
@@ -27,6 +31,7 @@ import {
   agentSlugBase,
   computeNextRunAt,
   deriveAgentState,
+  effectiveActionStatus,
   getCapability,
   isOverBudget,
   isOverDailyLimit,
@@ -34,6 +39,8 @@ import {
   AGENT_MAX_TOOL_STEPS,
   riyadhDayStartUtc,
   riyadhMonthStartUtc,
+  type AgentActionDTO,
+  type AgentActionStatus,
   type AgentCostEstimateDTO,
   type AgentPausedReason,
   type AgentAssignmentDTO,
@@ -49,8 +56,9 @@ import { storage } from "../../storage";
 import { aiGateway } from "../../ai/gateway";
 import { CAPABILITY_HANDLERS } from "./capabilities";
 import { canViewAllArticles, getChatTool, serializeToolResult, toolsForPermissions, type ChatTool, type ChatToolContext } from "./chatTools";
-import { getUserPermissions } from "../../rbac";
+import { getEffectiveUserPermissions } from "../../rbac";
 import type { ChatMessage } from "../../ai/gateway/types";
+import { ActionError, actionsForPermissions, getChatAction, type ActionContext, type ChatAction } from "./actions";
 
 export class AgentStudioError extends Error {
   constructor(public status: number, message: string) {
@@ -159,7 +167,7 @@ export async function getOverview(): Promise<AgentStudioOverview> {
       return { ready: true, paused, agents: [], counts: { running: 0, waiting: 0, error: 0, paused: 0 }, costTodayUsd: 0, costMonthUsd: 0 };
     }
     const ids = agents.map((a) => a.id);
-    const [assignments, lastRuns, lastMsgs, costs, monthCosts, used] = await Promise.all([
+    const [assignments, lastRuns, lastMsgs, costs, monthCosts, used, pendingActs] = await Promise.all([
       db.select().from(agentStudioAssignments).where(inArray(agentStudioAssignments.agentId, ids)),
       db
         .selectDistinctOn([agentStudioRuns.agentId])
@@ -178,6 +186,11 @@ export async function getOverview(): Promise<AgentStudioOverview> {
       spendSince(riyadhDayStartUtc()),
       spendSince(riyadhMonthStartUtc()),
       usageToday(ids),
+      db
+        .select({ agentId: agentStudioActions.agentId, summaryAr: agentStudioActions.summaryAr, createdAt: agentStudioActions.createdAt })
+        .from(agentStudioActions)
+        .where(and(inArray(agentStudioActions.agentId, ids), eq(agentStudioActions.status, "pending"), sql`${agentStudioActions.expiresAt} > now()`))
+        .orderBy(desc(agentStudioActions.createdAt)),
     ]);
     const counts = { running: 0, waiting: 0, error: 0, paused: 0 };
     const now = Date.now();
@@ -200,7 +213,9 @@ export async function getOverview(): Promise<AgentStudioOverview> {
               : (run.status as "running" | "succeeded" | "failed")
           : null,
         lastRunAttention: !!card?.attention,
+        pendingActions: pendingActs.filter((x) => x.agentId === a.id).length,
       });
+      const pendingAct = pendingActs.find((x) => x.agentId === a.id);
       if (state !== "idle") counts[state]++;
       const enabledNext = asg
         .filter((x) => x.isEnabled && x.nextRunAt)
@@ -221,7 +236,7 @@ export async function getOverview(): Promise<AgentStudioOverview> {
       } else if (state === "running") {
         stateDetail = `يعمل الآن: ${getCapability(run!.capabilityKey)?.labelAr ?? run!.capabilityKey}`;
       } else if (state === "waiting") {
-        stateDetail = card?.summaryAr ?? stateDetail;
+        stateDetail = pendingAct ? `ينتظر قرارك: ${pendingAct.summaryAr}` : card?.summaryAr ?? stateDetail;
       }
       return {
         id: a.id,
@@ -268,7 +283,7 @@ async function getAgentOr404(id: string): Promise<AgentStudioAgentRow> {
   return a;
 }
 
-export async function listMessages(agentId: string, limit = 80): Promise<AgentMessageDTO[]> {
+export async function listMessages(agentId: string, limit = 80, viewerId?: string): Promise<AgentMessageDTO[]> {
   return guard(async () => {
     await getAgentOr404(agentId);
     const rows = await db
@@ -280,7 +295,10 @@ export async function listMessages(agentId: string, limit = 80): Promise<AgentMe
     rows.reverse();
     const runIds = rows.map((r) => r.runId).filter((x): x is string => !!x);
     const runs = runIds.length ? await db.select().from(agentStudioRuns).where(inArray(agentStudioRuns.id, runIds)) : [];
+    const actionIds = rows.map((r) => r.actionId).filter((x): x is string => !!x);
+    const acts = actionIds.length ? await db.select().from(agentStudioActions).where(inArray(agentStudioActions.id, actionIds)) : [];
     return rows.map((m) => {
+      const act = m.actionId ? acts.find((x) => x.id === m.actionId) : undefined;
       const run = m.runId ? runs.find((r) => r.id === m.runId) : undefined;
       const card = (run?.card ?? null) as AgentRunCard | null;
       const cap = run ? getCapability(run.capabilityKey) : undefined;
@@ -299,10 +317,28 @@ export async function listMessages(agentId: string, limit = 80): Promise<AgentMe
               meta: runMeta(run),
             }
           : null,
+        action: act ? toActionDTO(act, viewerId) : null,
         createdAt: iso(m.createdAt)!,
       };
     });
   });
+}
+
+function toActionDTO(a: AgentStudioActionRow, viewerId?: string): AgentActionDTO {
+  const status = effectiveActionStatus(a.status as AgentActionStatus, a.expiresAt);
+  return {
+    id: a.id,
+    key: a.actionKey,
+    status,
+    summaryAr: a.summaryAr,
+    details: Array.isArray(a.details) ? a.details : [],
+    resultAr: a.resultAr,
+    errorAr: a.errorAr,
+    link: a.link,
+    expiresAt: iso(a.expiresAt)!,
+    decidedAt: iso(a.decidedAt),
+    canDecide: status === "pending" && !!viewerId && viewerId === a.requestedBy,
+  };
 }
 
 function runMeta(run: AgentStudioRunRow): string {
@@ -704,6 +740,7 @@ export async function runDueAssignments(now = new Date()): Promise<number> {
     if (reaped > 0) console.warn(`[agent-studio] closed ${reaped} interrupted run(s)`);
     const resumed = await resumeBudgetPausedAgents();
     if (resumed > 0) console.log(`[agent-studio] resumed ${resumed} bot(s) after budget renewal`);
+    await expireStaleActions();
   } catch (err) {
     if (isMissingTable(err)) return 0;
     throw err;
@@ -759,25 +796,31 @@ export async function runDueAssignments(now = new Date()): Promise<number> {
 // حلقة أدوات: النموذج يطلب أداة قراءة بمعطيات ← نشغّلها ← يرى النتيجة ← يطلب أخرى أو يجيب.
 // البوابة لا تدعم استدعاء الأدوات الأصلي، فالبروتوكول JSON يتحقق منه parseAgentStep.
 
-function chatSystemPrompt(agent: AgentStudioAgentRow, specialty: string[], tools: ChatTool[]): string {
+function chatSystemPrompt(agent: AgentStudioAgentRow, specialty: string[], tools: ChatTool[], actions: ChatAction[]): string {
   const toolList = tools.length
     ? tools.map((t) => `- ${t.name}: ${t.description} المعطيات: ${t.argsHint}`).join("\n")
     : "- (لا أدوات متاحة لصلاحيات هذا المسؤول)";
+  const actionList = actions.length
+    ? actions.map((t) => `- ${t.name}: ${t.description} المعطيات: ${t.argsHint}`).join("\n")
+    : "- (لا يملك هذا المسؤول صلاحية أي فعل متاح للبوت)";
   const today = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Riyadh", dateStyle: "full", timeStyle: "short" }).format(new Date());
   return [
     `أنت «${agent.name}»، بوت في غرفة عمليات صحيفة سبق، تحادث أحد مسؤولي الصحيفة. الآن في الرياض: ${today}.`,
     `دورك كما كتبه المسؤول: ${agent.roleDescription || "مساعد عام"}`,
     specialty.length ? `تخصصك الأساسي: ${specialty.join("، ")}. لكن أجب عن أي سؤال تملك له أداة.` : "",
     "",
-    "أدواتك (قراءة فقط، تعيد بيانات حقيقية من أنظمة سبق):",
+    "أدوات القراءة (تعيد بيانات حقيقية من أنظمة سبق):",
     toolList,
+    "",
+    "أدوات التنفيذ (تُستدعى بالشكل نفسه، لكنها لا تنفّذ: تجهّز بطاقة يراها المسؤول ويضغط فيها «نفّذ» بنفسه):",
+    actionList,
     "",
     "طريقة العمل:",
     "1. إذا احتجت بيانات لتجيب، اطلب أداة واحدة في كل خطوة، بمعطيات تناسب السؤال تحديدًا (مثلًا: أقدم تعليق معلق = comments_list بـ status pending وorder oldest وlimit 1).",
     "2. بعد أن ترى النتيجة، أجب على سؤال المسؤول نفسه مباشرة: اذكر التفاصيل المطلوبة (النص، العنوان، الوقت، الرقم)، لا ملخصًا عامًا مكررًا.",
     "3. إن لم تكفِ النتيجة فاطلب أداة أخرى. لا تكرر الأداة نفسها بالمعطيات نفسها.",
     "4. لا تخترع أرقامًا أو حقائق أبدًا؛ كل رقم من نتيجة أداة. إذا لم تجد أداة مناسبة فقل ذلك بوضوح واقترح ما تستطيعه.",
-    "5. أنت لا تنفّذ أفعالًا بعد (لا نشر ولا اعتماد ولا حذف). إذا طُلب فعل فاعرض ما وجدته وقل إن التنفيذ يتطلب أن يقوم به المسؤول من الصفحة المختصة الآن.",
+    "5. إذا طُلب فعل له أداة تنفيذ: اجلب ما تحتاجه بأدوات القراءة أولًا (مثل id التعليق)، ثم اطلب أداة التنفيذ مرة واحدة، واكتب في reply جملة قصيرة تقدّم البطاقة. لا تقل أبدًا إنك نفّذت؛ المسؤول هو من يضغط «نفّذ». إذا أعادت الأداة سببًا أو سؤالًا فانقله للمسؤول بوضوح ولا تخمّن (خاصة في الأشخاص والأدوار). فعل بلا أداة تنفيذ: قل إنه غير متاح للبوت بعد، ويتم من صفحته في اللوحة.",
     "6. أسلوبك: عربية مختصرة وودودة، أرقام لاتينية، نقاط عند تعدد العناصر. لا تذكر أسماء الأدوات للمسؤول. حوّل الدقائق إلى ساعات أو أيام حين تكبر.",
     "",
     "ردك دائمًا JSON واحد فقط بأحد شكلين:",
@@ -809,27 +852,36 @@ export async function chat(agentId: string, text: string, userId: string): Promi
         .select()
         .from(agentStudioAssignments)
         .where(and(eq(agentStudioAssignments.agentId, agentId), eq(agentStudioAssignments.isEnabled, true))),
-      getUserPermissions(userId),
+      getEffectiveUserPermissions(userId),
       db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1),
     ]);
     const toolCtx: ChatToolContext = { userId, canViewAllArticles: canViewAllArticles(perms, me?.role) };
     const specialty = asg.map((a) => getCapability(a.capabilityKey)?.labelAr).filter((x): x is string => !!x);
     const tools = toolsForPermissions(perms);
+    const actions = actionsForPermissions(perms);
+    const actionCtx: ActionContext = { userId, perms, agentName: agent.name };
 
     // سياق المحادثة: آخر الرسائل النصية + ملخصات بطاقات التشغيل (ليفهم «وش أقدمها؟» بعد بطاقة)
     const history = await db
       .select()
       .from(agentStudioMessages)
-      .where(and(eq(agentStudioMessages.agentId, agentId), inArray(agentStudioMessages.kind, ["text", "run"]), ne(agentStudioMessages.authorType, "system")))
+      .where(and(eq(agentStudioMessages.agentId, agentId), inArray(agentStudioMessages.kind, ["text", "run", "action"]), ne(agentStudioMessages.authorType, "system")))
       .orderBy(desc(agentStudioMessages.createdAt))
       .limit(10);
     history.reverse();
     const runIds = history.map((m) => m.runId).filter((x): x is string => !!x);
     const runs = runIds.length ? await db.select().from(agentStudioRuns).where(inArray(agentStudioRuns.id, runIds)) : [];
+    const histActionIds = history.map((m) => m.actionId).filter((x): x is string => !!x);
+    const histActs = histActionIds.length ? await db.select().from(agentStudioActions).where(inArray(agentStudioActions.id, histActionIds)) : [];
     const convo: ChatMessage[] = [];
     for (const m of history) {
       let content = m.content;
-      if (m.kind === "run") {
+      if (m.kind === "action") {
+        const act = histActs.find((x) => x.id === m.actionId);
+        if (!act) continue;
+        const st = effectiveActionStatus(act.status as AgentActionStatus, act.expiresAt);
+        content = `[بطاقة تنفيذ: ${act.summaryAr} — الحالة: ${ACTION_STATUS_AR[st]}${act.errorAr ? ` (${act.errorAr})` : ""}]`;
+      } else if (m.kind === "run") {
         const card = runs.find((r) => r.id === m.runId)?.card as AgentRunCard | null | undefined;
         if (!card) continue;
         content = `[نتيجة مهمة «${card.title}»] ${card.summaryAr}\n${card.lines.join("\n")}`;
@@ -842,7 +894,8 @@ export async function chat(agentId: string, text: string, userId: string): Promi
     }
     while (convo.length && convo[0].role !== "user") convo.shift();
 
-    const system: ChatMessage = { role: "system", content: chatSystemPrompt(agent, specialty, tools) };
+    const system: ChatMessage = { role: "system", content: chatSystemPrompt(agent, specialty, tools, actions) };
+    let pendingActionId: string | null = null;
     const used: string[] = [];
     const seen = new Set<string>();
     const fail = async () => {
@@ -876,10 +929,23 @@ export async function chat(agentId: string, text: string, userId: string): Promi
         await fail();
         return;
       }
-      const decision = parseAgentStep(raw, lastStep ? [] : tools.map((t) => t.name));
+      const decision = parseAgentStep(raw, lastStep ? [] : [...tools.map((t) => t.name), ...actions.map((t) => t.name)]);
       if (decision.type === "answer") {
         reply = decision.reply;
         break;
+      }
+      const action = getChatAction(decision.tool);
+      if (action) {
+        const outcome = await proposeAction(agent, action, decision.args, actionCtx);
+        if (outcome.actionId) {
+          pendingActionId = outcome.actionId;
+          used.push(`تجهيز طلب: ${action.labelAr}`);
+          reply = decision.note || "جهّزت الطلب. راجعه، ثم اضغط «نفّذ» إن كان صحيحًا.";
+          break;
+        }
+        convo.push({ role: "assistant", content: JSON.stringify({ action: "tool", tool: action.name, args: decision.args }) });
+        convo.push({ role: "user", content: `[نتيجة ${action.name}]\n${outcome.messageAr}` });
+        continue;
       }
       const tool = getChatTool(decision.tool)!;
       const key = `${tool.name}:${JSON.stringify(decision.args)}`;
@@ -913,7 +979,128 @@ export async function chat(agentId: string, text: string, userId: string): Promi
       await db.insert(agentStudioMessages).values({ agentId, authorType: "system", kind: "text", content: `اطّلع على: ${used.join("، ")}` });
     }
     await db.insert(agentStudioMessages).values({ agentId, authorType: "agent", kind: "text", content: reply ?? "لم أصل إلى جواب. أعد صياغة طلبك من فضلك." });
+    if (pendingActionId) {
+      await db.insert(agentStudioMessages).values({ agentId, authorType: "agent", kind: "action", content: "", actionId: pendingActionId });
+    }
   });
+}
+
+// ── طلبات التنفيذ ──
+
+const ACTION_STATUS_AR: Record<AgentActionStatus, string> = {
+  pending: "تنتظر «نفّذ»",
+  running: "جارٍ التنفيذ",
+  executed: "نُفّذت",
+  failed: "لم تتم",
+  cancelled: "ألغاها المسؤول",
+  expired: "انتهت مهلتها دون تنفيذ",
+};
+
+/** يجهّز البطاقة: prepare يقرأ ويتحقق ولا يغيّر شيئًا؛ السبب عند الامتناع يعود للنموذج. */
+async function proposeAction(
+  agent: AgentStudioAgentRow,
+  action: ChatAction,
+  rawArgs: Record<string, unknown>,
+  ctx: ActionContext,
+): Promise<{ actionId: string | null; messageAr: string }> {
+  const parsed = action.args.safeParse(rawArgs);
+  if (!parsed.success) {
+    return { actionId: null, messageAr: `معطيات غير صالحة: ${parsed.error.issues[0]?.message ?? "خطأ"}. الشكل الصحيح: ${action.argsHint}` };
+  }
+  let prep;
+  try {
+    prep = await action.prepare(parsed.data, ctx);
+  } catch (err) {
+    console.error(`[agent-studio] prepare ${action.name} failed:`, err instanceof Error ? err.message : err);
+    return { actionId: null, messageAr: `تعذر تجهيز الطلب (${friendlyRunError(err instanceof Error ? err.message : String(err))}).` };
+  }
+  if (!prep.ok) return { actionId: null, messageAr: prep.messageAr };
+  const [row] = await db
+    .insert(agentStudioActions)
+    .values({
+      agentId: agent.id,
+      actionKey: action.name,
+      payload: prep.payload,
+      summaryAr: prep.summaryAr,
+      details: prep.details,
+      targetId: prep.targetId,
+      targetVersion: prep.targetVersion,
+      requestedBy: ctx.userId,
+      expiresAt: new Date(Date.now() + AGENT_ACTION_TTL_MS),
+    })
+    .returning({ id: agentStudioActions.id });
+  return { actionId: row.id, messageAr: "" };
+}
+
+export interface DecideContext {
+  userId: string;
+  ip?: string;
+  userAgent?: string;
+}
+
+/** «نفّذ» أو «إلغاء» ممن طلب فقط. المطالبة ذرية فلا يُنفَّذ الطلب مرتين مع نقرتين أو نسختين. */
+export async function decideAction(
+  agentId: string,
+  actionId: string,
+  decision: "confirm" | "cancel",
+  ctx: DecideContext,
+): Promise<AgentActionDTO> {
+  return guard(async () => {
+    const agent = await getAgentOr404(agentId);
+    const [act] = await db
+      .select()
+      .from(agentStudioActions)
+      .where(and(eq(agentStudioActions.id, actionId), eq(agentStudioActions.agentId, agentId)))
+      .limit(1);
+    if (!act) throw new AgentStudioError(404, "الطلب غير موجود");
+    if (act.requestedBy !== ctx.userId) throw new AgentStudioError(403, "هذا الطلب لا يقرره إلا من طلبه");
+    const now = new Date();
+    if (effectiveActionStatus(act.status as AgentActionStatus, act.expiresAt, now) === "expired" && act.status === "pending") {
+      await db.update(agentStudioActions).set({ status: "expired" }).where(and(eq(agentStudioActions.id, act.id), eq(agentStudioActions.status, "pending")));
+      throw new AgentStudioError(409, "انتهت مهلة الطلب دون تنفيذ. اطلبه من البوت من جديد ليقرأ الحالة الحالية.");
+    }
+    const [claimed] = await db
+      .update(agentStudioActions)
+      .set({ status: decision === "cancel" ? "cancelled" : "running", decidedBy: ctx.userId, decidedAt: now })
+      .where(and(eq(agentStudioActions.id, act.id), eq(agentStudioActions.status, "pending"), sql`${agentStudioActions.expiresAt} > now()`))
+      .returning();
+    if (!claimed) throw new AgentStudioError(409, "قُرر هذا الطلب من قبل");
+    if (decision === "cancel") return toActionDTO(claimed, ctx.userId);
+
+    const finish = async (values: Partial<AgentStudioActionRow>) => {
+      const [row] = await db.update(agentStudioActions).set(values).where(eq(agentStudioActions.id, act.id)).returning();
+      return toActionDTO(row, ctx.userId);
+    };
+    const action = getChatAction(act.actionKey);
+    if (!action) return finish({ status: "failed", errorAr: "هذا النوع من الطلبات لم يعد متاحًا" });
+    // صلاحيات لحظة التنفيذ لا لحظة الطلب
+    const perms = await getEffectiveUserPermissions(ctx.userId);
+    if (!perms.includes("*") && !action.permissions.some((c) => perms.includes(c))) {
+      return finish({ status: "failed", errorAr: `لم تعد تملك صلاحية «${action.labelAr}»` });
+    }
+    const actx: ActionContext = { userId: ctx.userId, perms, agentName: agent.name, ip: ctx.ip, userAgent: ctx.userAgent };
+    try {
+      const out = await Promise.race([
+        action.execute(act.payload, actx, act.targetVersion),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 20_000)),
+      ]);
+      return finish({ status: "executed", resultAr: out.resultAr, link: out.link });
+    } catch (err) {
+      if (err instanceof ActionError) return finish({ status: "failed", errorAr: err.message });
+      console.error(`[agent-studio] execute ${act.actionKey} failed:`, err instanceof Error ? err.message : err);
+      return finish({ status: "failed", errorAr: friendlyRunError(err instanceof Error ? err.message : String(err)) });
+    }
+  });
+}
+
+/** يُغلق الطلبات التي فاتت مهلتها (العرض يعاملها منتهية قبل ذلك أيضًا). */
+export async function expireStaleActions(): Promise<number> {
+  const rows = await db
+    .update(agentStudioActions)
+    .set({ status: "expired" })
+    .where(and(eq(agentStudioActions.status, "pending"), lt(agentStudioActions.expiresAt, new Date())))
+    .returning({ id: agentStudioActions.id });
+  return rows.length;
 }
 
 /** Claude يشترط أن تبدأ بالمستخدم وتتناوب الأدوار؛ ندمج المتتالي احتياطًا. */
