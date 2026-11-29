@@ -30,7 +30,7 @@ interface Draft {
   tasks: Record<string, { on: boolean; schedule: AgentSchedule }>;
 }
 
-const TEMPLATES: { label: string; draft: Omit<Draft, "tasks">; tasks: Record<string, AgentSchedule> }[] = [
+export const TEMPLATES: { label: string; draft: Omit<Draft, "tasks">; tasks: Record<string, AgentSchedule> }[] = [
   {
     label: "مراقب النماذج",
     draft: { name: "مراقب النماذج", avatarKey: "drop", roleDescription: "يتابع صحة نماذج الذكاء والميزانيات وينبهني عند التعثر.", modelId: DEFAULT_AGENT_MODEL_ID },
@@ -125,10 +125,11 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent dir="rtl" className="max-w-[640px] max-h-[92vh] overflow-y-auto rounded-[22px] border-0 bg-white p-0 font-[IBM_Plex_Sans_Arabic] text-[#1B2B3A]">
+      <DialogContent dir="rtl" className="flex max-h-[calc(100dvh-32px)] w-[calc(100%-24px)] max-w-[640px] flex-col gap-0 overflow-hidden rounded-[22px] border-0 bg-white p-0 font-[IBM_Plex_Sans_Arabic] text-[#1B2B3A]">
         {step === 1 ? (
-          <div className="flex flex-col gap-5 p-6 sm:p-7">
-            <DialogHeader className="text-right space-y-1">
+          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-6 sm:p-7">
+            <DialogHeader className="text-right space-y-1 pr-8">
               <span className="text-[13px] text-[#617183]">{agent ? "ملف البوت · الخطوة 1 من 2" : "الخطوة 1 من 2"}</span>
               <DialogTitle className="text-[24px] font-bold">{agent ? "تعديل البوت" : "بوت جديد"}</DialogTitle>
               <DialogDescription className="sr-only">اختر الشخصية والاسم والدور والنموذج</DialogDescription>
@@ -194,15 +195,17 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
               <span className="text-[12px] text-[#617183]">مهام المرحلة الأولى لا تستدعي أي نموذج؛ النموذج يُستخدم لفهم رسائلك في المحادثة.</span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+          </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#EEF2F6] bg-white px-6 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-7">
               <button className={primary} disabled={!canNext} onClick={() => setStep(2)}>التالي: اربط المهام</button>
               <button className={ghost} onClick={onClose}>إلغاء</button>
               {agent && <button className={`${pill} mr-auto bg-transparent text-[#BF3038] hover:bg-[#FDECEC]`} onClick={() => onDelete(agent)}>حذف البوت</button>}
             </div>
           </div>
         ) : (
-          <div className="flex flex-col gap-5 p-6 sm:p-7">
-            <DialogHeader className="text-right space-y-1">
+          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-6 sm:p-7">
+            <DialogHeader className="text-right space-y-1 pr-8">
               <span className="text-[13px] text-[#617183]">{d.name} · الخطوة 2 من 2</span>
               <DialogTitle className="text-[24px] font-bold">اربط المهام</DialogTitle>
               <DialogDescription className="text-[14px] text-[#55667A]">فعّل ما يتولاه البوت ومتى يعمل. كل مهام هذه المرحلة قراءة فقط: البوت يبلغك ولا يغيّر شيئًا.</DialogDescription>
@@ -252,7 +255,8 @@ export function BotDialog({ open, agent, onClose, onSaved, onDelete }: {
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+          </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#EEF2F6] bg-white px-6 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-7">
               <button className={primary} disabled={save.isPending} onClick={() => save.mutate(false)}>{agent ? "احفظ التعديل" : "احفظ وشغّل البوت"}</button>
               {!agent && <button className={soft} disabled={save.isPending} onClick={() => save.mutate(true)}>احفظ موقوفًا</button>}
               <button className={ghost} onClick={() => setStep(1)}>رجوع</button>
@@ -286,7 +290,7 @@ export function DeleteBotDialog({ agent, onClose, onDeleted, onPauseInstead }: {
   });
   return (
     <Dialog open={!!agent} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent dir="rtl" className="max-w-[460px] rounded-[22px] border-0 bg-white p-6 font-[IBM_Plex_Sans_Arabic] text-[#1B2B3A]">
+      <DialogContent dir="rtl" className="w-[calc(100%-24px)] max-w-[460px] rounded-[22px] border-0 bg-white p-6 font-[IBM_Plex_Sans_Arabic] text-[#1B2B3A]">
         {agent && (
           <div className="flex flex-col gap-4">
             <div className="flex items-center gap-3">
