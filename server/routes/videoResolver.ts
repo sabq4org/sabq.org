@@ -51,10 +51,31 @@ type ErrorWithCause = Error & {
   cause?: unknown;
 };
 
+const EXPECTED_UPSTREAM_CONNECT_CODES = new Set([
+  "ETIMEDOUT",
+  "ENETUNREACH",
+  "ECONNRESET",
+  "ECONNREFUSED",
+]);
+
 function errorCode(error: unknown): string | undefined {
   if (!error || typeof error !== "object") return undefined;
   const code = (error as ErrorWithCause).code;
   return typeof code === "string" ? code : undefined;
+}
+
+function upstreamTransportCodes(error: unknown): string[] {
+  if (!error || typeof error !== "object") return [];
+  if (error instanceof AggregateError) return error.errors.flatMap(upstreamTransportCodes);
+  const code = errorCode(error);
+  return code ? [code] : [];
+}
+
+/** Classify only exact undici connect failures before response headers arrive. */
+export function isExpectedUpstreamFetchFailure(error: unknown): boolean {
+  if (!(error instanceof TypeError) || error.message !== "fetch failed") return false;
+  const codes = upstreamTransportCodes((error as ErrorWithCause).cause);
+  return codes.length > 0 && codes.every(code => EXPECTED_UPSTREAM_CONNECT_CODES.has(code));
 }
 
 /**
@@ -98,6 +119,15 @@ function streamErrorContext(error: unknown): Record<string, string | undefined> 
     message: typed?.message,
     code: errorCode(typed),
     causeCode: errorCode(typed?.cause),
+  };
+}
+
+function fetchErrorContext(error: unknown): Record<string, unknown> {
+  const typed = error instanceof Error ? error as ErrorWithCause : undefined;
+  return {
+    name: typed?.name,
+    message: typed?.message,
+    causeCodes: upstreamTransportCodes(typed?.cause),
   };
 }
 
@@ -250,6 +280,15 @@ router.get("/api/video/stream/:tweetId", async (req: Request, res: ExpressRespon
     await pipeVideoToResponse(nodeStream, res);
   } catch (err: unknown) {
     if (downstreamClosed) return;
+
+    if (!res.headersSent && isExpectedUpstreamFetchFailure(err)) {
+      console.error("[VideoResolver] upstream media fetch failed before headers", {
+        tweetId,
+        ...fetchErrorContext(err),
+      });
+      sendVideoProxyError(res, "تعذر بث الفيديو");
+      return;
+    }
 
     if (isExpectedUpstreamStreamEnd(err)) {
       console.error("[VideoResolver] upstream media stream ended early", {
