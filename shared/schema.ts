@@ -16536,3 +16536,73 @@ export const seoWeeklyReports = pgTable("seo_weekly_reports", {
 });
 
 export type SeoWeeklyReportRow = typeof seoWeeklyReports.$inferSelect;
+
+// ── استوديو بوتات سبق (agent-studio) — shared/agentStudio.ts ──
+// إضافي ومعزول: بوتات بشخصيات، ومهامها المجدولة، وتشغيلاتها، ومحادثتها.
+// لا حذف فعلي للبوتات: deleted_at يخفيه ويوقف مهامه ويبقي سجله.
+export const agentStudioAgents = pgTable("agent_studio_agents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  slug: varchar("slug", { length: 64 }).notNull().unique(),
+  name: varchar("name", { length: 80 }).notNull(),
+  avatarKey: varchar("avatar_key", { length: 24 }).notNull().default("star"),
+  roleDescription: text("role_description").notNull().default(""),
+  modelProvider: varchar("model_provider", { length: 24 }).notNull().default("anthropic"),
+  modelId: varchar("model_id", { length: 80 }).notNull().default("claude-haiku-5-5"),
+  status: varchar("status", { length: 16 }).notNull().default("active"), // active | paused
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  deletedAt: timestamp("deleted_at"),
+  deletedBy: varchar("deleted_by"),
+});
+export type AgentStudioAgentRow = typeof agentStudioAgents.$inferSelect;
+
+export const agentStudioAssignments = pgTable("agent_studio_assignments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agentId: varchar("agent_id").notNull().references(() => agentStudioAgents.id),
+  capabilityKey: varchar("capability_key", { length: 64 }).notNull(),
+  schedule: varchar("schedule", { length: 16 }).notNull().default("manual"), // AGENT_SCHEDULES
+  isEnabled: boolean("is_enabled").notNull().default(true),
+  nextRunAt: timestamp("next_run_at"),
+  lastRunAt: timestamp("last_run_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("idx_agent_studio_assignments_agent_cap").on(table.agentId, table.capabilityKey),
+  index("idx_agent_studio_assignments_due").on(table.isEnabled, table.nextRunAt),
+]);
+export type AgentStudioAssignmentRow = typeof agentStudioAssignments.$inferSelect;
+
+export const agentStudioRuns = pgTable("agent_studio_runs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agentId: varchar("agent_id").notNull().references(() => agentStudioAgents.id),
+  capabilityKey: varchar("capability_key", { length: 64 }).notNull(),
+  trigger: varchar("trigger", { length: 16 }).notNull(), // manual | schedule | chat
+  status: varchar("status", { length: 16 }).notNull().default("running"), // running | succeeded | failed
+  card: jsonb("card").$type<Record<string, unknown> | null>(),
+  errorAr: text("error_ar"),
+  modelId: varchar("model_id", { length: 80 }),
+  tokensIn: integer("tokens_in").notNull().default(0),
+  tokensOut: integer("tokens_out").notNull().default(0),
+  costUsd: real("cost_usd").notNull().default(0),
+  requestedBy: varchar("requested_by"),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  finishedAt: timestamp("finished_at"),
+}, (table) => [
+  index("idx_agent_studio_runs_agent").on(table.agentId, table.startedAt),
+]);
+export type AgentStudioRunRow = typeof agentStudioRuns.$inferSelect;
+
+export const agentStudioMessages = pgTable("agent_studio_messages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agentId: varchar("agent_id").notNull().references(() => agentStudioAgents.id),
+  authorType: varchar("author_type", { length: 16 }).notNull(), // user | agent | system
+  authorId: varchar("author_id"),
+  kind: varchar("kind", { length: 16 }).notNull().default("text"), // text | run | error
+  content: text("content").notNull().default(""),
+  runId: varchar("run_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_agent_studio_messages_agent").on(table.agentId, table.createdAt),
+]);
+export type AgentStudioMessageRow = typeof agentStudioMessages.$inferSelect;
