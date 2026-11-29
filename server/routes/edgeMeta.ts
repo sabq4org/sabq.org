@@ -83,7 +83,7 @@ import { getPublicEditorialModifiedAt } from "../utils/editorialDates";
 import { getSeoCacheGeneration } from "../services/seoCacheInvalidation";
 
 import { seoProjectionCacheMiddleware } from "../middleware/seoProjectionCache";
-import { MOMENT_BY_MOMENT_TITLE, momentByMomentDescription } from "@shared/momentByMomentSeo";
+import { MOMENT_BY_MOMENT_TITLE, momentByMomentDescription, NEWS_LIST_TITLE, newsListDescription } from "@shared/momentByMomentSeo";
 
 const router = Router();
 
@@ -1139,7 +1139,7 @@ const LOCALIZED_STATIC_PAGES: Record<
   "/rss": { title: "خلاصات RSS — سبق", desc: "خلاصات RSS لأخبار صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/developers": { title: "المطورون — سبق", desc: "موارد المطورين على صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/advertise": { title: "أعلن معنا — سبق", desc: "فرص الإعلان على صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/news": { title: "آخر الأخبار — سبق", desc: "تصفح أحدث الأخبار العاجلة والمستجدات على صحيفة سبق الإلكترونية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
+  // "/news" is a ROUTE_HANDLERS entry (live description + crawlable links).
   "/newsletter": { title: "النشرة الإخبارية — سبق", desc: "اشترك في نشرة سبق الإخبارية لتصلك أهم الأخبار والمستجدات يوميًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/infath": { title: "مزادات إنفاذ العقارية هذا الأسبوع — سبق", desc: "جدول المزادات العقارية التي يشرف عليها مركز الإسناد والتصفية «إنفاذ» هذا الأسبوع: المواعيد والمدن والأصول وحصاد المبيعات، محدثًا أسبوعيًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/ai": { title: "iFox — مساعد سبق الذكي", desc: "iFox هو مساعد سبق الذكي للأخبار والمعلومات والإجابات الفورية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
@@ -1524,6 +1524,18 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         MOMENT_BY_MOMENT_TITLE,
         momentByMomentDescription(links[0]?.title),
         buildLinkListHtml("آخر الأخبار لحظة بلحظة", links),
+      );
+    },
+  },
+  {
+    pattern: /^\/news$/,
+    handle: async () => {
+      const links = await latestArticleLinks(40);
+      return arabicHubMeta(
+        "/news",
+        NEWS_LIST_TITLE,
+        newsListDescription(links[0]?.title),
+        buildLinkListHtml("آخر الأخبار على سبق", links),
       );
     },
   },
