@@ -204,3 +204,8 @@
 - **تقليص أخطاء 500/503 في `web-next/lib/seoBundle.ts`:** إعادة محاولة سريعة واحدة (150ms، بمهلة 2.2s لكل محاولة ضمن مهلة 5s في Pages) على ردود 502/503/504 العابرة الناتجة عن تغيّر `seoCacheGeneration` أثناء النشر، مع كاش `last-good` محدود في الذاكرة (300 إدخال، 10 دقائق) يُستخدم فقط عند فشل الأصل بـ 5xx/مهلة، ويُحذف فوراً عند أي 404 حقيقي حتى لا يعود مقال مؤرشف/مسحوب.
 - **نقل `/opinion/:slug` و`/reporter/:slug` و`/muqtarab/:angleSlug` و`/muqtarab/:angleSlug/topic/:topicSlug` إلى `web-next` SSR:** أُضيفت نقاط `seo-bundle` لها في `server/routes/edgeMeta.ts` (مغطاة بـ `seoProjectionCacheMiddleware`)، وأُنشئت صفحاتها في `web-next/app/`، وربُطت في `isSsrPath` و`hasUsableSsrHtml` داخل `functions/_middleware.js`.
 - الحارس: `tests/unit/seoBundleResilience.test.ts`.
+
+## توحيد الأرشفة الثلاثية (AR / EN / UR) — 2026-11-30
+- **مراكز اكتشاف الأردية وروابط اللغات:** نُقل `/ur` إلى معالج ديناميكي يحقن `semanticHtml` بأقسام الأردية وآخر 60 خبراً وروابط النسخ الشقيقة، وحُدّث `/ur/category/:slug` لحقن آخر 40 خبراً في القسم. أُضيف رابط `/ur` في `web-next/components/SiteFooter.tsx` و`ur` في `hreflang` الرئيسيات الثلاث، وصُحِّح `BreadcrumbList` للأردية في `ArticleView.tsx`.
+- **حافة Pages (`functions/_middleware.js`):** أُضيف `isIndexNowKeyPath` لتمرير `/{INDEXNOW_KEY}.txt` إلى الـ API، وحذف JSON-LD وRSS العربي على `/en*` و`/ur*` مع حقن RSS الموافق للغة، ودعم `?page=N` لـ `/en|ur/category/:slug`، وتوطين صفحة `410 Gone`.
+- **خرائط الأقسام وRSS و301:** أُضيفت أقسام `en_categories` و`ur_categories` النشطة إلى `sitemap-categories.xml` (`categories_v2`)، وخلاصات `/api/rss/ur/articles(.json)` و`/api/rss/en/articles.json`، وتحويل 301 للمسارات المكررة `/ar/privacy|terms|accessibility-statement`. الحارس: `tests/unit/trilingualEdgeSeo.test.ts`.

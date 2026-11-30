@@ -147,6 +147,9 @@ const containsArabic = (s: string) => ARABIC_RE.test(s);
 const LEGACY_ROOT_REDIRECTS: Record<string, string> = {
   "/saudia": "/category/saudi",
   "/collection/latest-news": "/",
+  "/ar/privacy": "/privacy",
+  "/ar/terms": "/terms",
+  "/ar/accessibility-statement": "/accessibility-statement",
 };
 
 // Fast structural test: can this path EVER produce a redirect or gone=true?
@@ -1183,12 +1186,9 @@ const LOCALIZED_STATIC_PAGES: Record<
   // /daily-brief) are ROUTE_HANDLERS below, NOT here (a static entry wins).
   "/categories": { title: "التصنيفات — سبق", desc: "استكشف تصنيفات الأخبار في صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/privacy": { title: "سياسة الخصوصية — سبق", desc: "سياسة خصوصية صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/ar/privacy": { title: "سياسة الخصوصية — سبق", desc: "سياسة خصوصية صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/terms": { title: "شروط الاستخدام — سبق", desc: "شروط استخدام صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/ar/terms": { title: "شروط الاستخدام — سبق", desc: "شروط استخدام صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/contact": { title: "اتصل بنا — سبق", desc: "تواصل مع فريق صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/accessibility-statement": { title: "بيان إمكانية الوصول — سبق", desc: "بيان إمكانية الوصول في صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/ar/accessibility-statement": { title: "بيان إمكانية الوصول — سبق", desc: "بيان إمكانية الوصول في صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/shorts": { title: "أخبار قصيرة — سبق", desc: "أخبار سريعة ومختصرة من صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/rss": { title: "خلاصات RSS — سبق", desc: "خلاصات RSS لأخبار صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/developers": { title: "المطورون — سبق", desc: "موارد المطورين على صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
@@ -1198,7 +1198,8 @@ const LOCALIZED_STATIC_PAGES: Record<
   "/infath": { title: "مزادات إنفاذ العقارية هذا الأسبوع — سبق", desc: "جدول المزادات العقارية التي يشرف عليها مركز الإسناد والتصفية «إنفاذ» هذا الأسبوع: المواعيد والمدن والأصول وحصاد المبيعات، محدثًا أسبوعيًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/ai": { title: "iFox — مساعد سبق الذكي", desc: "iFox هو مساعد سبق الذكي للأخبار والمعلومات والإجابات الفورية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   // Urdu
-  "/ur": { title: "سبق نیوز — اے آئی سے چلنے والا اسمارٹ نیوز پلیٹ فارم", desc: "سبق نیوز — ایک اسمارٹ، اے آئی سے چلنے والا نیوز پلیٹ فارم جو تازہ ترین خبریں فراہم کرتا ہے۔", locale: "ur_PK", siteName: "سبق نیوز" },
+  // "/ur" intentionally NOT here: it has a dynamic ROUTE_HANDLERS entry that
+  // injects the UR discovery-hub links (staticPageMeta wins over handlers).
   "/ur/news": { title: "تازہ خبریں — سبق نیوز", desc: "سبق نیوز پر تازہ ترین خبریں اور بریکنگ نیوز پڑھیں۔", locale: "ur_PK", siteName: "سبق نیوز" },
 };
 
@@ -1763,17 +1764,78 @@ const ROUTE_HANDLERS: RouteHandler[] = [
           "Sabq News — a smart, AI-powered news platform delivering the latest from Saudi Arabia and the world.",
         image: BRAND_OG_IMAGE,
         canonical: `${SITE_URL}/en`,
-        robots: "index,follow",
+        robots: "index, follow, max-image-preview:large",
         type: "website",
         locale: "en_US",
         siteName: "Sabq News",
-        // الرئيسيتان بديلتان لغويًا: يربط جوجل النسخة الإنجليزية بسلطة العربية.
         hreflang: [
           { lang: "ar", href: SITE_URL },
           { lang: "en", href: `${SITE_URL}/en` },
+          { lang: "ur", href: `${SITE_URL}/ur` },
           { lang: "x-default", href: SITE_URL },
         ],
         semanticHtml: [sections, latest].filter(Boolean).join("") || undefined,
+      };
+    },
+  },
+  // Urdu homepage — mirrors /en above so UR categories and latest articles are
+  // directly crawlable from /ur instead of relying solely on sitemaps.
+  {
+    pattern: /^\/ur$/,
+    handle: async () => {
+      const [rows, cats] = await Promise.all([
+        db
+          .select({
+            slug: urArticles.slug,
+            englishSlug: urArticles.englishSlug,
+            title: urArticles.title,
+          })
+          .from(urArticles)
+          .where(eq(urArticles.status, "published"))
+          .orderBy(desc(urArticles.publishedAt))
+          .limit(60),
+        db
+          .select({ name: urCategories.name, slug: urCategories.slug })
+          .from(urCategories)
+          .where(eq(urCategories.status, "active"))
+          .orderBy(urCategories.displayOrder)
+          .limit(25),
+      ]);
+      const sections = buildLinkListHtml(
+        "سبق نیوز کے زمرے",
+        cats.map((c) => ({
+          href: `/ur/category/${c.slug}`,
+          title: c.name || "",
+        })),
+      );
+      const latest = buildLinkListHtml(
+        "سبق نیوز کی تازہ ترین خبریں",
+        rows.map((r) => ({
+          href: `/ur/article/${r.englishSlug || r.slug}`,
+          title: r.title || "",
+        })),
+      );
+      const editions = buildLinkListHtml("دیگر زبانیں", [
+        { href: "/", title: "سبق العربية" },
+        { href: "/en", title: "Sabq English" },
+      ]);
+      return {
+        title: "سبق نیوز — اے آئی سے چلنے والا اسمارٹ نیوز پلیٹ فارم",
+        description:
+          "سبق نیوز — ایک اسمارٹ، اے آئی سے چلنے والا نیوز پلیٹ فارم جو تازہ ترین خبریں فراہم کرتا ہے۔",
+        image: BRAND_OG_IMAGE,
+        canonical: `${SITE_URL}/ur`,
+        robots: "index, follow, max-image-preview:large",
+        type: "website",
+        locale: "ur_PK",
+        siteName: "سبق نیوز",
+        hreflang: [
+          { lang: "ar", href: SITE_URL },
+          { lang: "en", href: `${SITE_URL}/en` },
+          { lang: "ur", href: `${SITE_URL}/ur` },
+          { lang: "x-default", href: SITE_URL },
+        ],
+        semanticHtml: [sections, latest, editions].filter(Boolean).join("") || undefined,
       };
     },
   },
@@ -2122,6 +2184,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
       const slug = safeDecode(m[1]);
       const [row] = await db
         .select({
+          id: urCategories.id,
           name: urCategories.name,
           description: urCategories.description,
           heroImageUrl: urCategories.heroImageUrl,
@@ -2131,14 +2194,31 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         .where(eq(urCategories.slug, slug))
         .limit(1);
       if (!row) return null;
+      const sectionArticles = await db
+        .select({
+          slug: urArticles.slug,
+          englishSlug: urArticles.englishSlug,
+          title: urArticles.title,
+        })
+        .from(urArticles)
+        .where(and(eq(urArticles.categoryId, row.id), eq(urArticles.status, "published")))
+        .orderBy(desc(urArticles.publishedAt))
+        .limit(40);
       return {
         title: `${row.name} | سبق`,
         description: trunc(row.description || `تازہ ترین خبریں: ${row.name}`, 220),
         image: row.heroImageUrl ? abs(row.heroImageUrl) : BRAND_OG_IMAGE,
         canonical: `${SITE_URL}/ur/category/${row.slug}`,
-        robots: "index,follow",
+        robots: "index, follow, max-image-preview:large",
         type: "website",
         locale: "ur_PK",
+        semanticHtml: buildLinkListHtml(
+          `تازہ ترین خبریں: ${row.name}`,
+          sectionArticles.map((r) => ({
+            href: `/ur/article/${r.englishSlug || r.slug}`,
+            title: r.title || "",
+          })),
+        ),
       };
     },
   },

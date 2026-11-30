@@ -15,7 +15,7 @@ export async function generateMetadata({
   const { slug } = await params;
   const bundle = await getArticleSeoBundle(slug, "ur");
   if (!bundle) {
-    return { title: "غير موجود", robots: { index: false, follow: true } };
+    return { title: "صفحہ نہیں ملا", robots: { index: false, follow: true } };
   }
   return articleMetadata(bundle.meta);
 }

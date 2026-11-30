@@ -54,12 +54,13 @@ export function ArticleView({
   const timezoneLabel = lang === "en" ? "Riyadh time" : lang === "ur" ? "ریاض کا وقت" : "بتوقيت الرياض";
   const aiImageLabel = lang === "en" ? "AI-generated image" : lang === "ur" ? "مصنوعی ذہانت سے تیار کردہ تصویر" : "صورة مولدة بالذكاء الاصطناعي";
   const siteUrl = process.env.PUBLIC_SITE_URL || "https://sabq.org";
+  const homeUrl = lang === "en" ? `${siteUrl}/en` : lang === "ur" ? `${siteUrl}/ur` : siteUrl;
   const breadcrumbItems = [
     {
       "@type": "ListItem",
       position: 1,
       name: lang === "en" ? "Home" : lang === "ur" ? "سرورق" : "الرئيسية",
-      item: lang === "en" ? `${siteUrl}/en` : siteUrl,
+      item: homeUrl,
     },
     ...(bundle.category && bundle.categoryHref
       ? [

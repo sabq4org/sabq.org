@@ -43,7 +43,9 @@
 - [فهرس خدمات الوكلاء (مخطط سبق المحلي)](https://sabq.org/.well-known/agent-index.json)
 - [Sitemap](https://sabq.org/sitemap.xml)
 - [Google News sitemap](https://sabq.org/sitemap-news.xml): آخر 48 ساعة
-- [RSS](https://sabq.org/api/rss/articles) · [JSON Feed](https://sabq.org/api/rss/articles.json)
+- [RSS (العربية)](https://sabq.org/api/rss/articles) · [JSON Feed (العربية)](https://sabq.org/api/rss/articles.json)
+- [RSS (English)](https://sabq.org/api/rss/en/articles) · [JSON Feed (English)](https://sabq.org/api/rss/en/articles.json)
+- [RSS (اردو)](https://sabq.org/api/rss/ur/articles) · [JSON Feed (اردو)](https://sabq.org/api/rss/ur/articles.json)
 
 ## Optional
 

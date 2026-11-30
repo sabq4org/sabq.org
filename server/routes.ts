@@ -26202,20 +26202,42 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
   app.get("/sitemap-categories.xml", async (_req, res) => {
     try {
       const baseUrl = "https://sabq.org";
-      const catsXml = await getOrBuildSitemapXml('categories', 30 * 60 * 1000, async () => {
-        const activeCats = await db.execute(sql`
-          SELECT c.slug, c.english_slug FROM categories c
-          WHERE c.status = 'visible'
-          AND EXISTS (SELECT 1 FROM articles a WHERE a.category_id = c.id AND a.status = 'published' LIMIT 1)
-          ORDER BY c.display_order
-        `);
+      const catsXml = await getOrBuildSitemapXml('categories_v2', 30 * 60 * 1000, async () => {
+        const [activeCats, activeEnCats, activeUrCats] = await Promise.all([
+          db.execute(sql`
+            SELECT c.slug, c.english_slug FROM categories c
+            WHERE c.status = 'visible'
+            AND EXISTS (SELECT 1 FROM articles a WHERE a.category_id = c.id AND a.status = 'published' LIMIT 1)
+            ORDER BY c.display_order
+          `),
+          db.execute(sql`
+            SELECT c.slug FROM en_categories c
+            WHERE c.status = 'active'
+            AND EXISTS (SELECT 1 FROM en_articles a WHERE a.category_id = c.id AND a.status = 'published' LIMIT 1)
+            ORDER BY c.display_order
+          `),
+          db.execute(sql`
+            SELECT c.slug FROM ur_categories c
+            WHERE c.status = 'active'
+            AND EXISTS (SELECT 1 FROM ur_articles a WHERE a.category_id = c.id AND a.status = 'published' LIMIT 1)
+            ORDER BY c.display_order
+          `),
+        ]);
         const catRows: any[] = (activeCats as any).rows || activeCats;
+        const enCatRows: any[] = (activeEnCats as any).rows || activeEnCats;
+        const urCatRows: any[] = (activeUrCats as any).rows || activeUrCats;
 
         let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
         xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
         for (const cat of catRows) {
           const catSlug = cat.english_slug || cat.slug;
           xml += `  <url><loc>${baseUrl}/category/${encodeURIComponent(catSlug)}</loc><changefreq>hourly</changefreq><priority>0.6</priority></url>\n`;
+        }
+        for (const cat of enCatRows) {
+          if (cat.slug) xml += `  <url><loc>${baseUrl}/en/category/${encodeURIComponent(cat.slug)}</loc><changefreq>hourly</changefreq><priority>0.6</priority></url>\n`;
+        }
+        for (const cat of urCatRows) {
+          if (cat.slug) xml += `  <url><loc>${baseUrl}/ur/category/${encodeURIComponent(cat.slug)}</loc><changefreq>hourly</changefreq><priority>0.6</priority></url>\n`;
         }
         xml += '</urlset>';
         return xml;
