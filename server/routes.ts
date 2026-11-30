@@ -28292,7 +28292,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         .leftJoin(urCategories, eq(urArticles.categoryId, urCategories.id))
         .leftJoin(users, eq(urArticles.authorId, users.id))
         .leftJoin(reporterAlias, eq(urArticles.reporterId, reporterAlias.id))
-        .where(eq(urArticles.slug, req.params.slug))
+        .where(or(eq(urArticles.slug, req.params.slug), eq(urArticles.englishSlug, req.params.slug)))
         .limit(1);
 
       if (!results || results.length === 0) {
@@ -28405,7 +28405,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       const articleResults = await db
         .select()
         .from(urArticles)
-        .where(eq(urArticles.slug, req.params.slug))
+        .where(or(eq(urArticles.slug, req.params.slug), eq(urArticles.englishSlug, req.params.slug)))
         .limit(1);
       
       if (!articleResults || articleResults.length === 0) {
@@ -28467,7 +28467,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       const articleResults = await db
         .select()
         .from(urArticles)
-        .where(eq(urArticles.slug, req.params.slug))
+        .where(or(eq(urArticles.slug, req.params.slug), eq(urArticles.englishSlug, req.params.slug)))
         .limit(1);
       
       if (!articleResults || articleResults.length === 0) {
