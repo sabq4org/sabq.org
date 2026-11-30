@@ -9,12 +9,17 @@ import { activityLogs, articles, editorialNotifications, users } from "@shared/s
 const state = vi.hoisted(() => ({
   db: null as any,
   emails: [] as Array<{ to: string; subject: string; text?: string }>,
+  emailFails: 0,
 }));
 
 vi.mock("../../server/db", () => ({ get db() { return state.db; } }));
 vi.mock("../../server/services/email", () => ({
   sendEmailNotification: async (options: { to: string; subject: string; text?: string }) => {
     state.emails.push(options);
+    if (state.emailFails > 0) {
+      state.emailFails--;
+      return { success: false };
+    }
     return { success: true };
   },
 }));
@@ -60,6 +65,7 @@ describe.skipIf(!url)("writer unsent-draft reminder against PostgreSQL", () => {
     for (const table of [users, articles, editorialNotifications, activityLogs]) await pool.query(ddlFor(table));
     state.db = drizzle(pool);
     state.emails = [];
+    state.emailFails = 0;
     await pool.query(`INSERT INTO users (id, email, first_name, role) VALUES
       ('w1', 'w1@test.local', 'سارة', 'opinion_author'),
       ('w2', 'w2@test.local', 'خالد', 'opinion_author'),
@@ -146,5 +152,38 @@ describe.skipIf(!url)("writer unsent-draft reminder against PostgreSQL", () => {
     expect((await reminders()).map((r) => r.article_id)).toEqual(["new"]);
     await runWriterDraftReminderTick(new Date(NOW.getTime() + 25 * 3600_000));
     expect((await reminders()).map((r) => r.article_id)).toEqual(["new", "old"]);
+  });
+
+  it("a failed notification insert leaves no marker, so the next tick reminds once", async () => {
+    await addArticle("a1", "w1", hoursAgo(25));
+    await pool.query(`ALTER TABLE editorial_notifications ADD CONSTRAINT block_insert CHECK (false) NOT VALID`);
+    await runWriterDraftReminderTick(NOW);
+    expect((await pool.query(`SELECT count(*)::int AS n FROM activity_logs`)).rows[0].n).toBe(0);
+    expect(state.emails).toEqual([]);
+
+    await pool.query(`ALTER TABLE editorial_notifications DROP CONSTRAINT block_insert`);
+    await runWriterDraftReminderTick(new Date(NOW.getTime() + 3600_000));
+    expect(await reminders()).toEqual([{ article_id: "a1", user_id: "w1", delivery_status: "sent" }]);
+    await runWriterDraftReminderTick(new Date(NOW.getTime() + 2 * 3600_000));
+    expect((await reminders()).length).toBe(1);
+    expect(state.emails.length).toBe(1);
+  });
+
+  it("retries a failed email without a second notification, then gives up as failed after 3 tries", async () => {
+    await addArticle("a1", "w1", hoursAgo(25));
+    state.emailFails = 1;
+    await runWriterDraftReminderTick(NOW);
+    expect(await reminders()).toEqual([{ article_id: "a1", user_id: "w1", delivery_status: "failed" }]);
+
+    await runWriterDraftReminderTick(new Date(NOW.getTime() + 3600_000));
+    expect(await reminders()).toEqual([{ article_id: "a1", user_id: "w1", delivery_status: "sent" }]);
+    expect(state.emails.length).toBe(2);
+
+    await addArticle("b1", "w2", hoursAgo(25));
+    state.emailFails = 10;
+    for (let h = 0; h < 5; h++) await runWriterDraftReminderTick(new Date(NOW.getTime() + h * 3600_000));
+    const row = (await pool.query(`SELECT delivery_status, delivery_error FROM editorial_notifications WHERE article_id = 'b1'`)).rows;
+    expect(row).toEqual([{ delivery_status: "failed", delivery_error: "email_attempts:3" }]);
+    expect(state.emails.filter((e) => e.to === "w2@test.local").length).toBe(3);
   });
 });
