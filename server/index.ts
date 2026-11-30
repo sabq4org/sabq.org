@@ -1751,6 +1751,8 @@ if (!(globalThis as any).__sabqServer) {
             startMeetingRemindersJob();
             const { startWriterDraftReminderJob } = await import("./jobs/writerDraftReminderJob");
             startWriterDraftReminderJob();
+            const { startPublisherTokenExpiryJob } = await import("./jobs/publisherTokenExpiryJob");
+            startPublisherTokenExpiryJob();
             const { startWriterVoicePurgeJob } = await import("./jobs/writerVoicePurgeJob");
             startWriterVoicePurgeJob();
             const { startSeoWeeklyJob } = await import("./jobs/seoWeeklyJob");

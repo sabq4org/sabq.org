@@ -67,6 +67,10 @@ import {
   hashBotPublisherToken,
   issueBotPublisherToken,
   revokeBotPublisherToken,
+  revokeBotPublisherTokens,
+  shouldTouchLastUsed,
+  LAST_USED_TOUCH_INTERVAL_MS,
+  MAX_BATCH_REVOKE,
 } from "../../server/services/botPublisherTokenService";
 
 const user = {
@@ -228,5 +232,33 @@ describe("bot publisher token service", () => {
     await expect(revokeBotPublisherToken("token-1")).resolves.toBe(true);
     await expect(revokeBotPublisherToken("token-1")).resolves.toBe(false);
     expect(state.updateValues[0]).toHaveProperty("revokedAt");
+  });
+
+  it("throttles lastUsedAt writes to once per 5 minutes per token", async () => {
+    const now = new Date("2026-11-30T20:00:00.000Z");
+    expect(shouldTouchLastUsed(null, now)).toBe(true);
+    expect(shouldTouchLastUsed(new Date(now.getTime() - 60_000), now)).toBe(false);
+    expect(shouldTouchLastUsed(new Date(now.getTime() - LAST_USED_TOUCH_INTERVAL_MS), now)).toBe(true);
+
+    state.selects.push([{ token: { ...tokenRow, lastUsedAt: new Date(Date.now() - 30_000) }, user }]);
+    await expect(authenticatePublisherToken("botpub_test-secret-value-123456789")).resolves.not.toBeNull();
+    expect(state.updateValues).toHaveLength(0);
+
+    state.selects.push([{ token: { ...tokenRow, lastUsedAt: new Date(Date.now() - 10 * 60_000) }, user }]);
+    await authenticatePublisherToken("botpub_test-secret-value-123456789");
+    expect(state.updateValues).toHaveLength(1);
+    expect(state.updateValues[0]).toHaveProperty("lastUsedAt");
+  });
+
+  it("batch-revokes only active tokens, dedupes ids, and caps the batch", async () => {
+    await expect(revokeBotPublisherTokens([])).resolves.toEqual([]);
+    expect(state.updateValues).toHaveLength(0);
+
+    state.updateRows.push([{ id: "a" }]);
+    await expect(revokeBotPublisherTokens(["a", "a", "b"])).resolves.toEqual(["a"]);
+    expect(state.updateValues[0]).toHaveProperty("revokedAt");
+
+    const tooMany = Array.from({ length: MAX_BATCH_REVOKE + 1 }, (_, i) => `t${i}`);
+    await expect(revokeBotPublisherTokens(tooMany)).rejects.toMatchObject({ code: "INVALID_INPUT", status: 400 });
   });
 });
