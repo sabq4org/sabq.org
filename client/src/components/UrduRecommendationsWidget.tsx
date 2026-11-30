@@ -2,8 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Sparkles, Clock, MessageSquare } from "lucide-react";
 import { Link } from "wouter";
-import { formatDistanceToNow } from "date-fns";
-import { arSA } from "date-fns/locale";
+import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 import { getObjectPosition } from "@/lib/imageUtils";
 
 interface UrduRecommendationsWidgetProps {
@@ -34,12 +33,9 @@ export function UrduRecommendationsWidget({
       </CardHeader>
       <CardContent className="p-0">
         <div className="divide-y">
-          {articles.map((article, index) => {
+          {articles.map((article) => {
             const timeAgo = article.publishedAt
-              ? formatDistanceToNow(new Date(article.publishedAt), {
-                  addSuffix: true,
-                  locale: arSA,
-                })
+              ? formatUrduTimeAgo(article.publishedAt)
               : null;
 
             return (
@@ -66,15 +62,6 @@ export function UrduRecommendationsWidget({
                       ) : (
                         <div className="w-full h-full bg-gradient-to-br from-primary/20 via-accent/20 to-primary/10" />
                       )}
-                      {/* Number Badge */}
-                      <div className="absolute bottom-1 right-1">
-                        <Badge 
-                          variant="secondary" 
-                          className="h-5 px-1.5 text-xs font-bold bg-background/90 backdrop-blur-sm"
-                        >
-                          {index + 1}
-                        </Badge>
-                      </div>
                     </div>
 
                     {/* Content */}
