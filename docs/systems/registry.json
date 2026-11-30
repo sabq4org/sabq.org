@@ -1,7 +1,7 @@
 {
   "$schemaNote": "Machine-readable catalog of Sabq product systems. Consumed by scripts/systems-inventory.mjs and /api/admin/systems-catalog. aiFeatureKeys must be exclusive (one system owner) to avoid double-counting.",
   "version": 2,
-  "updatedAt": "2026-10-28",
+  "updatedAt": "2026-11-29",
   "systems": [
     {
       "id": "account-center",
@@ -144,7 +144,7 @@
       "owners": [
         "sports"
       ],
-      "lastReviewed": "2026-09-15"
+      "lastReviewed": "2026-11-26"
     },
     {
       "id": "editorial",
@@ -253,11 +253,52 @@
         "client/src/components/OpinionAuthorSelect.tsx",
         "server/services/reportersAdminService.ts",
         "server/routes/opinionWriters.ts",
+        "server/routes/opinionWriterFiles.ts",
+        "server/services/opinionWriterFilesService.ts",
+        "shared/opinionWriterFiles.ts",
+        "client/src/pages/opinion-author/WriterFilesPage.tsx",
+        "client/src/pages/dashboard/OpinionWriterFilesAdminPage.tsx",
+        "client/src/components/meetings/UpcomingMeetingNotice.tsx",
+        "client/src/components/meetings/meetingNoticeTiming.ts",
+        "migrations/20261123_opinion_writer_files.sql",
+        "shared/writerVoice.ts",
+        "server/routes/writerVoice.ts",
+        "server/services/writerVoiceService.ts",
+        "server/jobs/writerVoicePurgeJob.ts",
+        "client/src/hooks/useVoiceRecorder.ts",
+        "client/src/pages/opinion-author/WriterVoicePage.tsx",
+        "client/src/pages/dashboard/OpinionWriterVoicesAdminPage.tsx",
+        "migrations/20261125_opinion_writer_voices.sql",
+        "tests/unit/writerVoice.test.ts",
+        "tests/unit/opinionWriterFiles.test.ts",
+        "shared/opinionWriterFeedback.ts",
+        "server/routes/opinionWriterFeedback.ts",
+        "server/services/opinionWriterFeedbackService.ts",
+        "shared/opinionWriterAnnouncements.ts",
+        "server/routes/opinionWriterAnnouncements.ts",
+        "server/services/opinionWriterAnnouncementsService.ts",
+        "client/src/pages/opinion-author/WriterAnnouncementsBoard.tsx",
+        "client/src/pages/opinion-author/WriterHomeParts.tsx",
+        "client/src/pages/dashboard/OpinionWriterAnnouncementsAdminPage.tsx",
+        "client/src/pages/dashboard/OpinionWriterAnnouncementTrackingPage.tsx",
+        "migrations/20261124_opinion_writer_announcements.sql",
+        "tests/unit/opinionWriterAnnouncements.test.ts",
+        "client/src/pages/opinion-author/WriterFeedbackPage.tsx",
+        "client/src/pages/dashboard/OpinionWriterFeedbackAdminPage.tsx",
+        "migrations/20261123_opinion_writer_feedback.sql",
+        "tests/unit/opinionWriterFeedback.test.ts",
         "server/routes/authorsPublic.ts",
         "server/routes/reporterMediaLicense.ts",
         "server/routes/reportersAdmin.ts",
         "client/src/pages/AuthorArticlesPage.tsx",
         "client/src/pages/OpinionPage.tsx",
+        "server/routes/opinionFront.ts",
+        "server/services/opinionFrontService.ts",
+        "shared/opinionFront.ts",
+        "tests/unit/opinionFront.test.ts",
+        "server/services/writerPageService.ts",
+        "shared/writerPage.ts",
+        "tests/unit/writerPage.test.ts",
         "client/src/pages/OpinionDetailPage.tsx",
         "client/src/components/public/OpinionCard.tsx",
         "client/src/pages/ArticlesManagement.tsx",
@@ -283,6 +324,35 @@
         "e2e/fixtures/dashboard-session.*",
         "client/src/components/ui/sidebar.tsx",
         "client/src/pages/dashboard/NewsroomPulseDashboard.tsx",
+        "client/src/pages/dashboard/ContentDutyPage.tsx",
+        "client/src/components/dashboard/content-duty/**",
+        "client/src/hooks/useContentDuty.ts",
+        "client/src/lib/contentDuty.ts",
+        "shared/contentDuty.ts",
+        "server/routes/contentDuty.ts",
+        "server/services/contentDuty/**",
+        "server/jobs/staffActivityCleanup.ts",
+        "migrations/20261122_content_duty_room.sql",
+        "tests/unit/contentDutyLogic.test.ts",
+        "tests/unit/contentDutyRoute.test.ts",
+        "shared/contentDutyAlerts.ts",
+        "server/jobs/dutyAlertsJob.ts",
+        "server/services/alertWebhook.ts",
+        "server/routes/botDeskDuty.ts",
+        "migrations/20261123_content_duty_alerts.sql",
+        "tests/unit/contentDutyAlerts.test.ts",
+        "tests/unit/contentDutyAlertsReplay.test.ts",
+        "tests/unit/contentDutyAlertDelivery.test.ts",
+        "tests/unit/contentDutyAlertsEngine.test.ts",
+        "tests/unit/contentDutyBotService.test.ts",
+        "tests/unit/botDeskDuty.test.ts",
+        "tests/fixtures/contentDutyActivityReplay.json",
+        "shared/dutyChat.ts",
+        "server/routes/dutyChat.ts",
+        "migrations/20261126_duty_chat.sql",
+        "client/src/hooks/useDutyChat.ts",
+        "client/src/components/dashboard/duty-chat/**",
+        "tests/unit/dutyChat.test.ts",
         "client/src/components/NewsMap.tsx",
         "client/src/components/NewsMapHudhud.tsx",
         "client/src/lib/hudhudMap.ts",
@@ -299,6 +369,12 @@
         "server/routes/liveNews.ts",
         "client/src/pages/MomentByMoment.tsx",
         "tests/unit/liveNewsVisibility.integration.test.ts",
+        "server/routes/enLiveNews.ts",
+        "server/services/enLiveNewsService.ts",
+        "server/services/enLiveNewsFormat.ts",
+        "client/src/pages/en/EnglishMomentByMoment.tsx",
+        "tests/unit/enLiveNewsFormat.test.ts",
+        "tests/unit/enLiveNews.integration.test.ts",
         "client/src/pages/AnnouncementsList.tsx",
         "client/src/pages/AnnouncementEditor.tsx",
         "client/src/pages/AnnouncementDetail.tsx",
@@ -315,6 +391,11 @@
         "tests/unit/publisherCreditCharge.integration.test.ts",
         "server/services/publisherInsightsService.ts",
         "server/services/publisherRenewalService.ts",
+        "server/routes/publisherCampaigns.ts",
+        "server/services/publisherCampaignService.ts",
+        "shared/publisherCampaigns.ts",
+        "tests/unit/publisherCampaigns.test.ts",
+        "migrations/20261118_publisher_campaigns.sql",
         "tests/unit/publisherRenewal.test.ts",
         "tests/unit/publisherRenewal.integration.test.ts",
         "tests/unit/publisherInsights.integration.test.ts",
@@ -323,6 +404,12 @@
         "client/src/pages/admin/publishers/**",
         "client/src/components/admin/publishers/**",
         "client/src/pages/publisher/**",
+        "client/src/pages/publisher-register/**",
+        "server/routes/publisherApplications.ts",
+        "server/services/publisherApplicationService.ts",
+        "server/services/publisherApplicationEmails.ts",
+        "shared/publisherApplications.ts",
+        "tests/unit/publisherApplications.test.ts",
         "client/src/components/publisher/**",
         "server/services/articleSlugService.ts",
         "tests/unit/articleSlugService.test.ts",
@@ -399,8 +486,14 @@
         "server/services/articleReadOverlay.ts",
         "tests/unit/articleReadOverlay.test.ts",
         "server/routes/botDrafts.ts",
+        "server/routes/enBotDrafts.ts",
         "server/services/botDraftsService.ts",
+        "server/services/enBotDraftsService.ts",
         "server/services/botDraftPublishEffects.ts",
+        "server/services/enBotDraftPublishEffects.ts",
+        "tests/unit/enBotDrafts.test.ts",
+        "tests/unit/enBotDrafts.integration.test.ts",
+        "migrations/20261110_en_bot_publish_operations.sql",
         "shared/botDrafts.ts",
         "shared/publishFirst.ts",
         "server/services/publishFirstService.ts",
@@ -481,9 +574,55 @@
         "shared/enAutoTranslate.ts",
         "server/services/enAutoTranslateService.ts",
         "server/services/enArticleTranslationService.ts",
+        "server/services/urArticleTranslationService.ts",
+        "shared/urTranslation.ts",
+        "server/routes/articleTranslations.ts",
+        "client/src/components/admin/TranslateArticleDialog.tsx",
+        "tests/unit/urTranslation.test.ts",
+        "tests/unit/urTranslation.integration.test.ts",
+        "shared/enArticleImageText.ts",
+        "server/services/enArticleImageTextService.ts",
+        "tests/unit/enArticleImageText.test.ts",
+        "shared/enSearch.ts",
+        "server/routes/enSearch.ts",
+        "server/services/enSearchService.ts",
+        "client/src/pages/en/EnglishSearchPage.tsx",
+        "tests/unit/enSearch.test.ts",
+        "tests/unit/enSearch.integration.test.ts",
         "server/jobs/enAutoTranslateJob.ts",
         "server/routes/enAutoTranslate.ts",
-        "tests/unit/enAutoTranslate.test.ts"
+        "tests/unit/enAutoTranslate.test.ts",
+        "client/src/lib/editorPresencePolicy.ts",
+        "client/src/hooks/useEditorPresence.ts",
+        "client/src/components/admin/EditorPresenceBar.tsx",
+        "server/services/editorPresenceGuard.ts",
+        "tests/unit/editorPresence.test.ts",
+        "shared/enDeskOverview.ts",
+        "server/services/enDeskOverviewService.ts",
+        "server/routes/enDashboardStats.ts",
+        "shared/enDashboardAccess.ts",
+        "client/src/pages/en/EnglishDashboard.tsx",
+        "client/src/pages/en/EnglishDashboardAnalytics.tsx",
+        "tests/unit/enDeskOverview.test.ts",
+        "tests/unit/enDashboardAccess.test.ts",
+        "server/services/botEditorReads.ts",
+        "server/services/botEditorWrites.ts",
+        "server/services/enHomepageOrder.ts",
+        "server/services/botEditorAudit.ts",
+        "server/services/botEditorOperationsAudit.ts",
+        "server/services/botEditorMedia.ts",
+        "shared/botEditorWrites.ts",
+        "shared/botEditorLifecycle.ts",
+        "migrations/20261118_bot_editor_english_history.sql",
+        "tests/unit/botEditor*.test.ts",
+        "server/routes/botNewsEditor.ts",
+        "server/services/botEditorHistory.ts",
+        "migrations/20261118_en_article_edit_locks.sql",
+        "server/services/botEditor*.ts",
+        "server/services/enArticleEditLocksSchema.ts",
+        "client/src/hooks/useEnglishArticleEditLock.ts",
+        "tests/unit/botNewsEditor.test.ts",
+        "migrations/20261118_bot_editor_search_indexes.sql"
       ],
       "aiFeatureKeys": [
         "content-tools",
@@ -526,6 +665,7 @@
         "image-focal-point",
         "editor-social-post",
         "editor-fact-check",
+        "editorial-edit",
         "editorial-edit-fallback",
         "editorial-email-analysis",
         "editorial-content-improvement",
@@ -535,7 +675,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-11-07"
+      "lastReviewed": "2026-11-30"
     },
     {
       "id": "ifox",
@@ -624,7 +764,7 @@
       "owners": [
         "ai"
       ],
-      "lastReviewed": "2026-10-10"
+      "lastReviewed": "2026-11-09"
     },
     {
       "id": "muqtarab",
@@ -793,6 +933,9 @@
         "tests/unit/mediaSubjectRanking.integration.test.ts",
         "server/services/media*.ts",
         "server/services/newsImageStorageService.ts",
+        "server/services/imageRelocationService.ts",
+        "server/jobs/imageRelocationJob.ts",
+        "tests/unit/imageRelocationService.test.ts",
         "server/routes/mediaLibrary.ts",
         "server/routes/mediaStoreRoutes.ts",
         "client/src/pages/dashboard/MediaLibrary.tsx",
@@ -809,7 +952,7 @@
       "owners": [
         "content"
       ],
-      "lastReviewed": "2026-10-31"
+      "lastReviewed": "2026-11-11"
     },
     {
       "id": "sports-tournaments",
@@ -916,7 +1059,7 @@
       "owners": [
         "sports"
       ],
-      "lastReviewed": "2026-11-06"
+      "lastReviewed": "2026-11-17"
     },
     {
       "id": "push-notifications",
@@ -946,14 +1089,16 @@
         "server/utils/httpPressure.ts",
         "tests/unit/httpPressure.test.ts",
         "sabq app ios/sabq/Services/PushNotifications.swift",
-        "tests/unit/apnsBroadcastBatch.test.ts"
+        "tests/unit/apnsBroadcastBatch.test.ts",
+        "server/services/botEditorPush.ts",
+        "migrations/2026-11-18-bot-editor-push-deliveries.sql"
       ],
       "aiFeatureKeys": [],
       "dashboardPath": "/dashboard/notification-admin",
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-10-31"
+      "lastReviewed": "2026-11-18"
     },
     {
       "id": "ads",
@@ -1079,7 +1224,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-10-25"
+      "lastReviewed": "2026-11-29"
     },
     {
       "id": "seo-ssr",
@@ -1095,12 +1240,23 @@
         "docs/technical-seo-p3-ssr-completion-2026-06-03.md"
       ],
       "pathGlobs": [
+        "server/routes/sitemapIndex.ts",
+        "tests/unit/sitemapIndex.test.ts",
+        "shared/seoWeekly.ts",
+        "server/services/seoWeeklyService.ts",
+        "server/routes/seoWeekly.ts",
+        "server/jobs/seoWeeklyJob.ts",
+        "client/src/pages/dashboard/SeoWeeklyReport.tsx",
+        "tests/unit/seoWeekly.test.ts",
+        "migrations/20261124_seo_weekly_reports.sql",
         "server/seoInjector.ts",
         "server/middleware/slugRedirect.ts",
         "server/routes/edgeMeta.ts",
         "server/utils/noindexPaths.ts",
         "web-next/**",
         "functions/_middleware.js",
+        "client/public/_routes.json",
+        "scripts/verify-pages-static-assets.mjs",
         "web-next/lib/articleMetadata.ts",
         "server/services/archiveSeo.ts",
         "server/utils/apiListingRobots.ts",
@@ -1142,7 +1298,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-10-31"
+      "lastReviewed": "2026-11-24"
     },
     {
       "id": "comments",
@@ -1210,6 +1366,13 @@
       "pathGlobs": [
         "server/services/calendarAi.ts",
         "server/routes/calendar.ts",
+        "server/services/calendarOverview*.ts",
+        "server/services/worldDayOccurrences.ts",
+        "server/routes/worldDays.ts",
+        "server/jobs/worldDaysReminder.ts",
+        "shared/occasionDates.ts",
+        "client/src/pages/dashboard/WorldDaysManagement.tsx",
+        "client/src/components/dashboard/UpcomingWorldDaysWidget.tsx",
         "client/src/pages/CalendarPage.tsx",
         "client/src/pages/CalendarEventForm.tsx",
         "client/src/pages/CalendarEventDetail.tsx",
@@ -1222,7 +1385,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-07-17"
+      "lastReviewed": "2026-11-28"
     },
     {
       "id": "mawaeed",
@@ -1420,7 +1583,7 @@
         "editorial",
         "platform"
       ],
-      "lastReviewed": "2026-11-03"
+      "lastReviewed": "2026-11-18"
     },
     {
       "id": "sahraa-tv-block",
@@ -1501,6 +1664,26 @@
       "lastReviewed": "2026-09-05"
     },
     {
+      "id": "agent-studio",
+      "nameAr": "استوديو بوتات سبق",
+      "nameEn": "Agent Studio",
+      "status": "active",
+      "category": "ai",
+      "summary": "بوتات بشخصيات تُسند لها مهام قراءة من كتالوج ثابت، وتُحادَث لتشغيلها، مع جدولة على القائد وإيقاف ذاتي بعد 3 إخفاقات. المرحلة الأولى لا تكتب على أي نظام.",
+      "docPath": "docs/systems/agent-studio/SYSTEM.md",
+      "relatedDocs": [],
+      "pathGlobs": [
+        "shared/agentStudio.ts",
+        "server/services/agentStudio/**",
+        "server/routes/agentStudio.ts",
+        "server/jobs/agentStudioJob.ts",
+        "client/src/pages/dashboard/AgentStudio/**",
+        "migrations/20261129_agent_studio_foundation.sql",
+        "tests/unit/agentStudio.test.ts"
+      ],
+      "lastReviewed": "2026-11-29"
+    },
+    {
       "id": "economy-live",
       "nameAr": "اقتصاد سبق الحي",
       "nameEn": "Economy Live (SAMA data)",
@@ -1570,8 +1753,12 @@
         "client/src/lib/earlyErrorBuffer.ts",
         "client/src/lib/sentryInit.ts",
         "client/src/lib/sentryNoiseFilter.ts",
+        "client/src/lib/deployRecovery.ts",
+        "client/src/lib/retryImport.ts",
+        "client/src/lib/buildVersion.ts",
         "tests/unit/earlyErrorBuffer.test.ts",
         "tests/unit/sentryNoiseFilter.test.ts",
+        "tests/unit/retryImport.test.ts",
         "shared/schema.ts",
         "Dockerfile",
         ".github/workflows/**",
@@ -1582,7 +1769,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-11-08"
+      "lastReviewed": "2026-11-29"
     },
     {
       "id": "mobile-analytics",
@@ -1612,6 +1799,34 @@
         "platform"
       ],
       "lastReviewed": "2026-09-13"
+    },
+    {
+      "id": "irab",
+      "nameAr": "أعرِب — إعراب الجمل",
+      "nameEn": "Irab (Arabic sentence parsing)",
+      "status": "active",
+      "category": "engagement",
+      "summary": "صفحة عامة /irab تعرب الجملة العربية كلمة كلمة بقراءتين مستقلتين من الذكاء الاصطناعي ثم مطابقتهما، بهوية مستقلة عن سبق.",
+      "docPath": "docs/systems/irab/SYSTEM.md",
+      "relatedDocs": [
+        "docs/systems/ai-hub/SYSTEM.md"
+      ],
+      "pathGlobs": [
+        "client/public/irab/**",
+        "server/routes/irab.ts",
+        "server/services/irabService.ts",
+        "shared/irab.ts",
+        "tests/unit/irab.test.ts",
+        "docs/systems/irab/**"
+      ],
+      "aiFeatureKeys": [
+        "irab"
+      ],
+      "dashboardPath": null,
+      "owners": [
+        "platform"
+      ],
+      "lastReviewed": "2026-11-27"
     }
   ]
 }

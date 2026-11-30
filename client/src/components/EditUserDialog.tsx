@@ -404,8 +404,9 @@ export function EditUserDialog({ open, onOpenChange, userId }: EditUserDialogPro
         });
       }
 
-      // Only update staff data if at least one field has a value
-      if (bioAr || bio || titleAr || title) {
+      // له صفحة كاتب: نرسل دائمًا حتى يُحفظ المسح (حقل فارغ = حذف الصفة/السيرة).
+      // بلا صفحة: لا ننشئها إلا إن كُتب شيء.
+      if (staffData || bioAr || bio || titleAr || title) {
         await apiRequest(`/api/admin/users/${userId}/staff`, {
           method: "PATCH",
           body: JSON.stringify({ bioAr, bio, titleAr, title }),
@@ -1001,8 +1002,8 @@ export function EditUserDialog({ open, onOpenChange, userId }: EditUserDialogPro
 
                 {/* Article Editor Permissions Section */}
                 <FormSection
-                  title="صلاحيات محرر المقالات"
-                  description="تخصيص صلاحيات المحرر لهذا المستخدم"
+                  title="صلاحيات التحرير والنشر"
+                  description="تخصيص صلاحيات المقالات والنشر على X لهذا المستخدم"
                   icon={Shield}
                 >
                   <div className="space-y-3" data-testid="article-editor-permissions">

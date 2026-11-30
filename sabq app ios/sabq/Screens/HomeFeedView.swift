@@ -21,6 +21,13 @@ struct LoyaltyBannerState: Equatable {
 }
 
 struct HomeFeedView: View {
+    /// Keep the edition stable while the home feed refreshes behind the reader.
+    private struct ReelsEdition: Identifiable {
+        let id = UUID()
+        let articles: [Article]
+    }
+
+    @State private var reelsEdition: ReelsEdition?
     private static let scrollTopID = "home-feed-top"
     /// مرساة قسم "آخر الأخبار" — شريط "أخبار جديدة" يقفز إليها كي يرى
     /// المستخدم الأخبار الطازجة فوراً بدل القفز لأعلى الصفحة (الهيدر).
@@ -95,6 +102,10 @@ struct HomeFeedView: View {
     private static let loyaltyLastNudgeDateKey = "sabq_loyalty_last_nudge_at"
     private static let nudgeIntervalDays: Int = 5
 
+    /// الرئيسية بأقل بطاقات (اعتماد المالك 2026-11-24) على الهاتف وعمود Duo؛
+    /// رئيسية Duo مفتوحًا بعمودين (2026-10-18) تبقى بشكلها.
+    private var refresh: Bool { !homeSpreadLayout }
+
     private var isContentReady: Bool {
         !articlesStore.allArticles.isEmpty || !articlesStore.featuredArticles.isEmpty
     }
@@ -125,6 +136,9 @@ struct HomeFeedView: View {
         // ScrollView فيتعطّل سحب التحديث (.refreshable) بالكامل على iOS.
         // منع السحب الأفقي يتم بتقييد عرض الأبناء داخل القائمة نفسها.
         .frame(maxWidth: .infinity)
+        .fullScreenCover(item: $reelsEdition) { edition in
+            NewsReelsView(articles: edition.articles)
+        }
         .task { await economyStore.loadSnapshotIfNeeded(maxAge: 300) }
     }
 
@@ -183,7 +197,7 @@ struct HomeFeedView: View {
                     if let ticker = breakingTicker, !ticker.headlines.isEmpty {
                         BreakingTickerBar(headlines: ticker.headlines)
 
-                    } else if !articlesStore.breakingNews.isEmpty {
+                    } else if !refresh, !articlesStore.breakingNews.isEmpty {
                         breakingNewsSection
 
                     }
@@ -193,25 +207,20 @@ struct HomeFeedView: View {
                     // مدخل الرياضة تحت الهيرو كما في الويب (SportsPortalStrip): أهم مباراة الآن أو اليوم.
                     // الهاتف: من حافة إلى حافة كالويب؛ عمود Duo: بطاقة بهوامش الصفحة
                     // فاصل الأقسام مسافة 24 لا خط: 16 من العمود + 8 هنا.
-                    SportsPortalStrip()
-                        .padding(.bottom, SabqLayout.space8)
-
-                    // الاقتصاد الحي: «أين أنفق السعوديون…» أو «السعوديون في شهر بالأرقام»
-                    // عند نشرة جديدة — يختفي ذاتيًا بلا بيانات (نقل الويب #1493–#1506).
-                    // الشرط هنا لا داخل البلوك: Group بمحتوى EmptyView لا يشغّل .task
-                    // ولا يجب أن يحجز فراغ VStack عندما لا بيانات.
-                    if EconomyFormat.homeMode(economyStore.snapshot) != .hidden {
-                        EconomyHomeBlock()
+                    // «اليوم»: الرياضة والاقتصاد والبطولات في سطح واحد بفواصل رفيعة
+                    // بدل ثلاث بطاقات متتالية (اعتماد المالك 2026-11-24). كل شريحة
+                    // تختفي ذاتيًا بلا بيانات؛ الاقتصاد مشروط هنا كي لا يشغّل .task فارغًا.
+                    HomeTodayGroup {
+                        SportsPortalStrip()
+                        if EconomyFormat.homeMode(economyStore.snapshot) != .hidden {
+                            EconomyHomeBlock()
+                        }
+                        WorldCupHomeStrip()
+                        AsianCupHomeStrip()
+                        KingsCupHomeStrip()
+                        RoshnHomeStrip()
                     }
-
-                    // بطاقات البطولات تأتي بعد بطاقة الاقتصاد، وتختفي ذاتيًا بلا بيانات.
-                    WorldCupHomeStrip()
-
-                    AsianCupHomeStrip()
-
-                    KingsCupHomeStrip()
-
-                    RoshnHomeStrip()
+                    .padding(.top, SabqLayout.space8)
 
                     // رحلة معرفية: ولاء + مقاييس قراءة + HealthKit (خطوات/نوم)
                     if authStore.isLoggedIn {
@@ -242,6 +251,7 @@ struct HomeFeedView: View {
                     }
                     } // homeFeedReplacement
                 }
+                .environment(\.homeRefresh, refresh)
                 .frame(width: max(0, container.size.width - SabqLayout.pageMargin * 2), alignment: .leading)
                 .padding(.horizontal, SabqLayout.pageMargin)
                 // 18 + مسافة العمود (20) التي كان VStack يحجزها بعد مرساة التمرير
@@ -290,10 +300,21 @@ struct HomeFeedView: View {
             }
             // شريط "⬆️ X أخبار جديدة" عائم أسفل الشاشة فوق شريط التبويبات —
             // في الأعلى كان يغطي زر البحث في رأس الرئيسية. يسمح باللمس فقط
-            // عندما يظهر الشريط.
+            // عندما يظهر الشريط. يسبقه تلاشي ناعم يمنع تداخل العناوين مع التبويبات.
             .overlay(alignment: .bottom) {
-                newArticlesBanner(proxy: scrollProxy)
-                    .allowsHitTesting(articlesStore.newArticlesCount > 0)
+                ZStack(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [SabqTheme.background.opacity(0), SabqTheme.background.opacity(0.92)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 68)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+
+                    newArticlesBanner(proxy: scrollProxy)
+                        .allowsHitTesting(articlesStore.newArticlesCount > 0)
+                }
             }
             // استطلاع خفيف لإشارة إبطال الكاش (نفس نمط الويب):
             // GET /api/cache-invalidation/check كل 30ث — وجلب الرئيسية فقط
@@ -607,9 +628,9 @@ struct HomeFeedView: View {
                                         .frame(width: 10, height: 10)
                                         .overlay(
                                             Circle()
-                                                .stroke(SabqTheme.background, lineWidth: 2)
+                                                .stroke(SabqTheme.surface, lineWidth: 2)
                                         )
-                                        .padding(10)
+                                        .padding(7)
                                 }
                             }
                     }
@@ -630,8 +651,16 @@ struct HomeFeedView: View {
 
     private func headerIcon(_ systemName: String) -> some View {
         Image(systemName: systemName)
-            .font(SabqType.sectionHeading.font.weight(.regular))
-            .foregroundStyle(SabqTheme.textPrimary)
+            .font(SabqType.rowTitle.font.weight(.medium))
+            .foregroundStyle(SabqTheme.textSecondary)
+            .frame(width: 36, height: 36)
+            .background {
+                if !refresh {
+                    Circle()
+                        .fill(SabqTheme.surface)
+                        .overlay(Circle().strokeBorder(SabqTheme.cardBorder, lineWidth: 0.75))
+                }
+            }
             .frame(width: SabqLayout.touchTarget, height: SabqLayout.touchTarget)
             .contentShape(Rectangle())
     }
@@ -641,6 +670,9 @@ struct HomeFeedView: View {
     /// خبر العاجل المعروض في بطاقته (حين لا يعمل شريط اللوحة). يُستبعد من
     /// «آخر الأخبار» فقط؛ الهيرو يعرضه أيضًا.
     private var displayedBreakingArticle: Article? {
+        // على الهاتف لا سطر عاجل فوق البارز: الخبر العاجل يحمل وسم «عاجل» في
+        // البارز نفسه، والشريط العلوي لشريط لوحة التحكم وحده (طلب المالك 2026-11-24).
+        if refresh { return nil }
         if let ticker = breakingTicker, !ticker.headlines.isEmpty { return nil }
         return articlesStore.breakingNews.first
     }
@@ -673,12 +705,14 @@ struct HomeFeedView: View {
                         textStyle: SabqType.rowTitle.uiTextStyle
                     )
                 }
-                .padding(.horizontal, SabqLayout.space16)
-                .padding(.vertical, SabqLayout.space12)
-                .background(
-                    RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                        .fill(SabqTheme.breaking.opacity(0.07))
-                )
+                .padding(.horizontal, refresh ? 0 : SabqLayout.space16)
+                .padding(.vertical, refresh ? SabqLayout.space4 : SabqLayout.space12)
+                .background {
+                    if !refresh {
+                        RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
+                            .fill(SabqTheme.breaking.opacity(0.07))
+                    }
+                }
             }
             .buttonStyle(.plain)
         }
@@ -715,8 +749,10 @@ struct HomeFeedView: View {
             FeaturedCarousel(
                 articles: heroArticles,
                 isBookmarked: { bookmarksStore.isBookmarked($0.id) },
-                onBookmark: { bookmarksStore.toggle($0.id, article: $0) }
+                onBookmark: { bookmarksStore.toggle($0.id, article: $0) },
+                edgeToEdge: refresh
             )
+            .padding(.horizontal, refresh ? -SabqLayout.pageMargin : 0)
         }
     }
 
@@ -997,7 +1033,24 @@ struct HomeFeedView: View {
                 title: articlesStore.selectedCategory?.title ?? "آخر الأخبار",
                 lazy: true
             ) {
-                EmptyView()
+                if UIDevice.current.userInterfaceIdiom == .phone,
+                   articlesStore.selectedCategory == nil, !articles.isEmpty {
+                    Button {
+                        reelsEdition = ReelsEdition(articles: articles)
+                    } label: {
+                        Label("Reels", systemImage: "play.rectangle.on.rectangle")
+                            .font(SabqType.metaEmphasis.font)
+                            .foregroundStyle(SabqTheme.primary)
+                            .padding(.horizontal, refresh ? 0 : SabqLayout.space12)
+                            .padding(.vertical, SabqLayout.space4)
+                            .background(refresh ? Color.clear : SabqTheme.primary.opacity(0.1), in: Capsule())
+                            .frame(minHeight: SabqLayout.touchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Reels، تصفّح آخر الأخبار بالصور")
+                    .accessibilityIdentifier("home.newsReels")
+                }
             } content: {
                 ForEach(Array(articles.enumerated()), id: \.element.id) { index, article in
                     if index > 0 {

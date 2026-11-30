@@ -15,6 +15,11 @@ import { generateCalendarEventIdeas, generateArticleDraft } from "../services/ca
 import { createNotification } from "../notificationEngine";
 import { authorizeAssignmentWrite } from "../services/calendarAssignmentService";
 import {
+  getCalendarOverview,
+  parseRangeParam,
+  parseTypeFilter,
+} from "../services/calendarOverviewService";
+import {
   insertCalendarEventSchema,
   updateCalendarEventSchema,
   insertCalendarAssignmentSchema,
@@ -22,6 +27,7 @@ import {
   updateCalendarAssignmentSchema,
 } from "@shared/schema";
 import { paginationOrReject } from "../utils/pagination";
+import { toPublicProfile } from "../utils/publicUser";
 
 export function registerCalendarRoutes(app: Express) {
   // ============================================================
@@ -98,7 +104,8 @@ export function registerCalendarRoutes(app: Express) {
         status: status || undefined,
       });
       
-      res.json(assignments);
+      // storage joins the whole `users` row for assignedByUser.
+      res.json(assignments.map((a) => ({ ...a, assignedByUser: toPublicProfile(a.assignedByUser) ?? undefined })));
     } catch (error) {
       console.error("خطأ في جلب المهام:", error);
       res.status(500).json({ message: "حدث خطأ في جلب المهام" });
@@ -106,6 +113,32 @@ export function registerCalendarRoutes(app: Express) {
   });
 
   // News Analytics Endpoint - Smart statistics and insights
+
+  // GET /api/calendar/overview?from=YYYY-MM-DD&to=YYYY-MM-DD[&statsFrom&statsTo&type&q]
+  // عرض شهر تقويم سبق: مناسبات النطاق + القادمة + أعداد البطاقات (بتوقيت الرياض).
+  // يجب أن يسبق /api/calendar/:id حتى لا يُقرأ "overview" كمعرّف.
+  app.get("/api/calendar/overview", requireAuth, async (req: any, res) => {
+    try {
+      const from = parseRangeParam(req.query.from);
+      const to = parseRangeParam(req.query.to);
+      if (!from || !to) {
+        return res.status(400).json({ message: "from و to مطلوبان بصيغة YYYY-MM-DD" });
+      }
+      const overview = await getCalendarOverview({
+        from,
+        to,
+        statsFrom: parseRangeParam(req.query.statsFrom) ?? undefined,
+        statsTo: parseRangeParam(req.query.statsTo) ?? undefined,
+        type: parseTypeFilter(req.query.type),
+        search: typeof req.query.q === "string" ? req.query.q.slice(0, 120) : undefined,
+      });
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(overview);
+    } catch (error) {
+      console.error("خطأ في جلب عرض التقويم:", error);
+      res.status(500).json({ message: "حدث خطأ في جلب عرض التقويم" });
+    }
+  });
 
   // GET /api/calendar/:id - تفاصيل حدث
   app.get("/api/calendar/:id", async (req: any, res) => {
@@ -337,7 +370,8 @@ export function registerCalendarRoutes(app: Express) {
     try {
       const { id } = req.params;
       const assignments = await storage.getCalendarAssignments({ eventId: id });
-      res.json(assignments);
+      // storage joins the whole `users` row for assignedByUser.
+      res.json(assignments.map((a) => ({ ...a, assignedByUser: toPublicProfile(a.assignedByUser) ?? undefined })));
     } catch (error) {
       console.error("خطأ في جلب المهام:", error);
       res.status(500).json({ message: "حدث خطأ في جلب المهام" });

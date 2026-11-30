@@ -81,6 +81,7 @@ const EXEMPT_PATHS = [
   "/api/email-agent/webhook",  // SendGrid inbound parse webhook
   "/api/correspondent-applications",  // Public reporter registration form
   "/api/opinion-author-applications",  // Public opinion author registration form
+  "/api/publisher-applications",  // Public publisher (agency) registration form
   "/api/accessibility/track",  // Accessibility tracking for anonymous users
   // NOTE: Do NOT add a broad "/api/articles/" prefix here. EXEMPT_PATHS uses
   // startsWith matching, so a prefix would silently disable CSRF on every
@@ -155,6 +156,9 @@ const EXEMPT_REGEX = [
   // Muqtarab public topic view counter only; the signed-in topic comment POST
   // under the same /topics/:id/ prefix stays protected.
   /^\/api\/muqtarab\/topics\/[^/]+\/view$/,
+  // «أعرِب»: إعراب جملة للعموم. لا يقرأ الجلسة ولا يغيّر بيانات مستخدم، والحماية
+  // من الإسراف بحد لكل IP وسقف يومي في irabService.
+  /^\/api\/irab$/,
 ];
 
 export function isCsrfExemptRequest(

@@ -9,6 +9,7 @@
 // ----------------------------------------------------------------------------
 
 import crypto from "node:crypto";
+import { isLegacyNashr, legacyArabicWrite, recordLegacyArabicAudit } from "./botEditorLegacyAudit";
 import { and, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { draftLockBlocksUser, draftLockedMessage } from "@shared/draftLock";
 import { db } from "../db";
@@ -38,6 +39,7 @@ import {
 } from "@shared/botDrafts";
 import { resolveUniqueArticleSlug } from "./articleSlugService";
 import { logArticleEvent } from "./articleEventsService";
+import { chargePublishInTx, publisherHasUsableCredit, PUBLISHER_NO_CREDITS_MESSAGE } from "./publisherCreditService";
 import { recordArticleSave } from "./articleHistoryService";
 import { matchesArticleVersion } from "./articleWriteVersion";
 import {
@@ -50,6 +52,7 @@ import {
 } from "./breakingNewsService";
 import { generateEnglishSlug } from "../utils/slugTransliterator";
 import { sanitizeArticleHtml } from "../utils/sanitizeArticleHtml";
+import { cleanBotArticleHtml } from "../utils/botArticleHtml";
 import { buildEditorialMetadataUpdate } from "../utils/editorialDatesSql";
 import { logActivity, getUserRoleNames } from "../rbac";
 import { memoryCache } from "../memoryCache";
@@ -360,11 +363,13 @@ export function normalizeDraftContent(
   content: string,
   format?: "html" | "text",
   imageUrls?: string[],
+  options: { rtl?: boolean } = {},
 ): string {
   const trimmed = (content ?? "").trim();
   const isHtml = format ? format === "html" : HTML_TAG_RE.test(trimmed);
   if (isHtml) {
-    const rewritten = transformImgTags(sanitizeArticleHtml(trimmed), rewriteImgTag);
+    // فقرات فارغة و`text-align: right` لا تُحفظ من البوت (انظر utils/botArticleHtml). rtl=false للإنجليزية.
+    const rewritten = transformImgTags(cleanBotArticleHtml(sanitizeArticleHtml(trimmed), options), rewriteImgTag);
     return appendBotDraftBodyImages(rewritten, imageUrls);
   }
   const paragraphs = trimmed
@@ -504,7 +509,7 @@ export function buildBotDraftScheduleUpdate(publishAt: Date, now: Date): BotDraf
 
 export type BotDraftLifecycleBlock = {
   httpStatus: 404 | 409;
-  code: "not_found" | "not_published" | "not_scheduled";
+  code: "not_found" | "not_published" | "not_scheduled" | "not_archived";
   message: string;
   details?: { status: string };
 };
@@ -551,6 +556,24 @@ export function botDraftScheduledBlock(
   return null;
 }
 
+/** استعادة مادة `source=bot` المؤرشفة فقط. غيرها 404 أو 409. */
+export function botDraftArchivedBlock(
+  row: { source?: string | null; status: string } | null,
+): BotDraftLifecycleBlock | null {
+  if (!row || row.source !== BOT_DRAFT_SOURCE) {
+    return { httpStatus: 404, code: "not_found", message: "المسودة غير موجودة" };
+  }
+  if (row.status !== "archived") {
+    return {
+      httpStatus: 409,
+      code: "not_archived",
+      message: "الاستعادة تعمل على مادة مؤرشفة فقط",
+      details: { status: row.status },
+    };
+  }
+  return null;
+}
+
 /**
  * أرشفة ناعمة مثل `POST /api/admin/articles/:id/archive`:
  * `status=archived` و`reviewStatus=null`. الصف يبقى ويمكن للمحرر استعادته لمسودة.
@@ -586,6 +609,25 @@ export function buildBotDraftRescheduleUpdate(
  * حتى لا يلتقطها `publishScheduledArticles`.
  */
 export function buildBotDraftUnscheduleUpdate(now: Date): {
+  status: "draft";
+  publishType: "instant";
+  scheduledAt: null;
+  updatedAt: Date;
+} {
+  return {
+    status: "draft",
+    publishType: "instant",
+    scheduledAt: null,
+    updatedAt: now,
+  };
+}
+
+/**
+ * استعادة المؤرشف مثل `POST /api/admin/articles/:id/restore`: تعود `draft` دائمًا
+ * ولو كانت منشورة قبل الأرشفة، فالنشر من جديد قرار صريح. `scheduledAt` يُصفَّر
+ * حتى لا يلتقطها `publishScheduledArticles`.
+ */
+export function buildBotDraftRestoreUpdate(now: Date): {
   status: "draft";
   publishType: "instant";
   scheduledAt: null;
@@ -1100,6 +1142,20 @@ async function ensurePublishReceiptPrivileges(tx: any, needsReceipt: boolean): P
 // العمليات
 // ────────────────────────────────────────────────────────────────────
 
+/** مركز تنبيهات «مكتب سبق» + إشعار: مسودة بوت بانتظار قرار. مرة واحدة لكل مسودة، ولا يؤخّر الرد. */
+function notifyDeskOfBotDraft(bot: BotIdentity, row: { id: string; title: string }): void {
+  void import("./staffDeskEventsService")
+    .then(({ recordBotNewsDraftEvent }) =>
+      recordBotNewsDraftEvent({
+        articleId: row.id,
+        title: row.title,
+        botName: bot.personal?.name?.trim() || bot.personal?.label?.trim() || botDraftsPublisherDisplayName(bot.name),
+        actorUserId: bot.personal?.userId ?? null,
+      }),
+    )
+    .catch((error) => console.error("[BotDrafts] desk draft event failed:", error));
+}
+
 export async function createBotDraft(
   bot: BotIdentity,
   input: BotDraftCreateInput,
@@ -1113,7 +1169,8 @@ export async function createBotDraft(
   const now = new Date();
   const normalizedExcerpt = input.excerpt?.trim() || null;
 
-  const [row] = await db
+  const create = async (executor: typeof db) => {
+  const [created] = await executor
     .insert(articles)
     .values({
       title: input.title,
@@ -1168,10 +1225,22 @@ export async function createBotDraft(
       displayOrder: Math.floor(now.getTime() / 1000),
     })
     .returning();
+  return created;
+  };
+  const row = isLegacyNashr(bot) ? await db.transaction(async tx => {
+    const created = await create(tx as unknown as typeof db);
+    await recordLegacyArabicAudit(tx, null, created, "created");
+    return created;
+  }) : await create(db);
 
   invalidateAdminListCaches();
   await recordEvent(row.id, authorId, "created", `أنشأ البوت «${bot.name}» مسودة`, bot, input.clientReference, ctx, row);
   console.log(`[BotDrafts] created draft ${row.id} by bot=${bot.name}`);
+  // بوت لا ينشر بنفسه (توكن البيئة مثل قروك، أو توكن شخصي بلا صلاحية نشر): المسودة
+  // تنتظر محرراً، فيُنبَّه المكتب الآن. من يملك النشر ينشر بعد لحظات ويصل إشعار النشر.
+  if (!bot.personal || !bot.personal.capabilities.includes("publish")) {
+    notifyDeskOfBotDraft(bot, row);
+  }
   return toBotDraftResponse(row, category?.slug ?? null);
 }
 
@@ -1482,6 +1551,20 @@ async function updatePublishedArticle(
   if (patch.categoryId !== undefined) contentPatch.categoryId = patch.categoryId;
   if (input.imageUrl !== undefined) contentPatch.imageUrl = input.imageUrl;
   if (input.riskLabel !== undefined) contentPatch.riskLabel = input.riskLabel;
+  // تعديل خبر منشور: يُمنع فقط ما أدخله هذا التعديل من الكلمات المحظورة.
+  const { denyBannedWords } = await import("./publishBannedWordsService");
+  const banned = await denyBannedWords({
+    userId: bot.personal?.userId ?? null,
+    nextStatus: "published",
+    content: { ...existing, ...patch },
+    previous: existing,
+    articleId: existing.id,
+    actorLabel: bot.personal ? "نشر سبق" : `bot:${bot.name}`,
+    surface: "bot",
+  });
+  if (banned) {
+    throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", bannedWords: banned.bannedWords });
+  }
   const plan = await maybePlanPublishedRevision({
     existingStatus: existing.status,
     existing,
@@ -1710,11 +1793,14 @@ export async function markBotDraftReady(
   const lock = await findActiveEditLock(articleId, bot, existing);
   if (lock) throw editLockError(lock);
 
-  const [row] = await db
+  const row = await legacyArabicWrite(bot, articleId, "ready", async executor => {
+    const [saved] = await executor
     .update(articles)
     .set({ status: BOT_DRAFT_READY_STATUS, updatedAt: new Date() })
     .where(and(eq(articles.id, articleId), eq(articles.status, BOT_DRAFT_STATUS), eq(articles.source, BOT_DRAFT_SOURCE), personalOwnershipWhere(bot)))
     .returning();
+    return saved;
+  });
   if (!row) {
     throw new BotDraftError(409, "not_a_draft", "تغيّرت حالة المادة أثناء التعليم", { status: "unknown" });
   }
@@ -1732,6 +1818,8 @@ export async function markBotDraftReady(
     existing,
   );
   console.log(`[BotDrafts] marked ready ${row.id} by bot=${bot.name}`);
+  // «جاهزة للنشر» تسليم صريح للمحرر: يُنبَّه المكتب إن لم يُنبَّه عند الإنشاء (منع التكرار في الحدث).
+  notifyDeskOfBotDraft(bot, row);
   return toBotDraftResponse(row, await categorySlugFor(row.categoryId));
 }
 
@@ -1770,6 +1858,19 @@ async function throwIfEditLocked(
  * ونافذة الوكالة. تفويض البوت هو توكن Bearer على صف `source=bot` فقط.
  */
 async function assertBotDraftBylineMayPublish(bot: BotIdentity, row: ArticleRow): Promise<void> {
+  // الكلمات المحظورة من النشر تسبق كل استثناء: الرسالة نفسها التي في اللوحة.
+  const { denyBannedWords } = await import("./publishBannedWordsService");
+  const banned = await denyBannedWords({
+    userId: bot.personal?.userId ?? null,
+    nextStatus: "published",
+    content: row,
+    articleId: row.id,
+    actorLabel: bot.personal ? "نشر سبق" : `bot:${bot.name}`,
+    surface: "bot",
+  });
+  if (banned) {
+    throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", bannedWords: banned.bannedWords });
+  }
   if (isPersonalBotNewspaperNews(bot, row)) return;
   const [{ assertMediaLicenseAllowsSubmission }, { resolveContentBylineUserId }] = await Promise.all([
     import("./mediaLicenseService"),
@@ -1802,12 +1903,13 @@ function releasableWhere(articleId: string, bot: BotIdentity) {
 export async function recordBotReviewerVerdict(
   articleId: string,
   input: { verdict: string; reviewerName: string; note?: string | null },
+  bot?: BotIdentity,
 ) {
   const existing = await findBotArticle(articleId);
   if (!existing) throw new BotDraftError(404, "not_found", "المسودة غير موجودة");
-  const saved = await recordReviewerVerdict({ articleId, ...input });
+  const saved = await recordReviewerVerdict({ articleId, ...input }, !!bot && isLegacyNashr(bot));
   if (!saved.ok) {
-    throw new BotDraftError(saved.notFound ? 404 : 422, "validation_error", saved.message);
+    throw new BotDraftError("notFound" in saved && saved.notFound ? 404 : 422, "validation_error", saved.message);
   }
   return {
     articleId,
@@ -1816,6 +1918,11 @@ export async function recordBotReviewerVerdict(
     note: saved.verdict.note,
     verdictAt: saved.verdict.verdictAt.toISOString(),
   };
+}
+
+/** رصيد الوكالة منتهٍ: الرسالة نفسها التي تعرضها لوحة الناشر. */
+function publisherNoCreditsError(): BotDraftError {
+  return new BotDraftError(403, "forbidden_action", PUBLISHER_NO_CREDITS_MESSAGE, { reason: "no_credits" });
 }
 
 export async function publishBotDraft(
@@ -1883,8 +1990,20 @@ export async function publishBotDraft(
     articleWriteStarted = true;
     const [updated] = await tx.update(articles).set(publishPatch).where(eq(articles.id, articleId)).returning();
     if (!updated) throw new BotDraftError(409, "not_a_draft", "تغيّرت حالة المادة أثناء النشر", { status: "unknown" });
+    if (isLegacyNashr(bot)) await recordLegacyArabicAudit(tx, lockedArticle, updated, "published");
     if (isBreakingNewsType(updated.newsType)) {
       clearedBreaking = await clearOtherBreakingArticles(updated.id, tx);
+    }
+    // خبر وكالة: الخصم داخل معاملة النشر نفسها كما في اللوحة. بلا رصيد تتراجع
+    // المعاملة كلها ولا يُنشر الخبر. الخصم اللاحق في آثار النشر يجد «already_charged».
+    if (updated.publisherId) {
+      const charge = await chargePublishInTx(tx, {
+        publisherId: updated.publisherId,
+        articleId,
+        performedBy: bot.personal?.userId ?? null,
+        note: updated.title,
+      });
+      if (charge === "no_credits") throw publisherNoCreditsError();
     }
     row = updated;
     const [category] = await tx.select({ slug: categories.slug }).from(categories).where(eq(categories.id, row.categoryId ?? "")).limit(1);
@@ -2010,6 +2129,10 @@ export async function scheduleBotDraft(
   throwIfNotReleasable(existing);
   await throwIfEditLocked(articleId, bot, existing);
   await assertBotDraftBylineMayPublish(bot, existing);
+  // خبر وكالة بلا رصيد صالح الآن لا يُجدول. الفحص لا يحجز رصيداً؛ الخصم الفعلي عند موعد النشر.
+  if (existing!.publisherId) {
+    if (!await publisherHasUsableCredit(existing!.publisherId)) throw publisherNoCreditsError();
+  }
 
   const now = new Date();
   const patch: BotDraftScheduleUpdate & { englishSlug?: string } = buildBotDraftScheduleUpdate(publishAt, now);
@@ -2021,7 +2144,10 @@ export async function scheduleBotDraft(
     sourceMetadata: { ...existing!.sourceMetadata, publisherTokenId: bot.personal.tokenId, scheduleFailure: undefined },
   });
 
-  const [row] = await db.update(articles).set(patch).where(releasableWhere(articleId, bot)).returning();
+  const row = await legacyArabicWrite(bot, articleId, "scheduled", async executor => {
+    const [saved] = await executor.update(articles).set(patch).where(releasableWhere(articleId, bot)).returning();
+    return saved;
+  });
   if (!row) {
     throw new BotDraftError(409, "not_a_draft", "تغيّرت حالة المادة أثناء الجدولة", { status: "unknown" });
   }
@@ -2127,11 +2253,14 @@ export async function rescheduleBotDraft(
     sourceMetadata: { ...existing!.sourceMetadata, publisherTokenId: bot.personal.tokenId, scheduleFailure: undefined },
   });
 
-  const [row] = await db
+  const row = await legacyArabicWrite(bot, articleId, "rescheduled", async executor => {
+    const [saved] = await executor
     .update(articles)
     .set(patch)
     .where(and(eq(articles.id, articleId), eq(articles.source, BOT_DRAFT_SOURCE), eq(articles.status, "scheduled"), personalOwnershipWhere(bot)))
     .returning();
+    return saved;
+  });
   if (!row) {
     throw new BotDraftError(409, "not_scheduled", "تغيّرت حالة المادة أثناء تغيير الموعد", { status: "unknown" });
   }
@@ -2169,11 +2298,14 @@ export async function unscheduleBotDraft(
 
   const now = new Date();
   const patch = buildBotDraftUnscheduleUpdate(now);
-  const [row] = await db
+  const row = await legacyArabicWrite(bot, articleId, "unscheduled", async executor => {
+    const [saved] = await executor
     .update(articles)
     .set(patch)
     .where(and(eq(articles.id, articleId), eq(articles.source, BOT_DRAFT_SOURCE), eq(articles.status, "scheduled"), personalOwnershipWhere(bot)))
     .returning();
+    return saved;
+  });
   if (!row) {
     throw new BotDraftError(409, "not_scheduled", "تغيّرت حالة المادة أثناء إلغاء الجدولة", { status: "unknown" });
   }
@@ -2193,6 +2325,49 @@ export async function unscheduleBotDraft(
     existing!,
   );
   console.log(`[BotDrafts] unscheduled ${row.id} by bot=${bot.name}`);
+  return toBotDraftResponse(row, await categorySlugFor(row.categoryId));
+}
+
+/**
+ * استعادة مادة مؤرشفة إلى `draft`. نفس صلاحية الأرشفة، ولا تنشر شيئًا.
+ */
+export async function restoreBotDraft(
+  bot: BotIdentity,
+  articleId: string,
+  ctx: BotRequestContext = {},
+): Promise<BotDraftResponse> {
+  assertPersonalCapability(bot, "archive");
+  const existing = await findBotArticle(articleId, bot);
+  throwLifecycleBlock(botDraftArchivedBlock(existing));
+  await throwIfEditLocked(articleId, bot, existing);
+
+  const now = new Date();
+  const patch = buildBotDraftRestoreUpdate(now);
+  const [row] = await db
+    .update(articles)
+    .set(patch)
+    .where(and(eq(articles.id, articleId), eq(articles.source, BOT_DRAFT_SOURCE), eq(articles.status, "archived"), personalOwnershipWhere(bot)))
+    .returning();
+  if (!row) {
+    throw new BotDraftError(409, "not_archived", "تغيّرت حالة المادة أثناء الاستعادة", { status: "unknown" });
+  }
+
+  invalidateAdminListCaches();
+  const { queueBotDraftRestoreEffects } = await import("./botDraftPublishEffects");
+  queueBotDraftRestoreEffects(row, bot.name);
+  await recordEvent(
+    row.id,
+    row.authorId,
+    "updated",
+    `استعاد البوت «${bot.name}» الخبر من الأرشيف وأعاده مسودة`,
+    bot,
+    existing!.sourceMetadata?.clientReference,
+    ctx,
+    row,
+    existing!,
+    "restored",
+  );
+  console.log(`[BotDrafts] restored ${row.id} by bot=${bot.name}`);
   return toBotDraftResponse(row, await categorySlugFor(row.categoryId));
 }
 
@@ -2292,7 +2467,10 @@ async function recordEvent(
   };
   // تعديلات البوت تمر بسجل النسخ نفسه الذي يمر به المحرر: نسخة كاملة وقيم قبل وبعد
   // لكل حقل (الصورة ومصدرها والمتن…)، لا وصف الحدث وحده. الحذف يبقى حدثًا فقط.
-  const history =
+  const alreadyAudited = isLegacyNashr(bot) && (action === "created" || action === "published"
+    || summary.includes("المسودة جاهزة للنشر") || summary.includes("جدول البوت")
+    || summary.includes("موعد النشر") || summary.includes("الجدولة وأعاد"));
+  const history = alreadyAudited ? Promise.resolve(null) :
     action === "deleted" && activityAction !== "archived"
       ? logArticleEvent({ articleId, eventType: action, actorId, summary, metadata })
       : recordArticleSave({ before: oldValue ?? null, after: newValue, actorId, summary, metadata });

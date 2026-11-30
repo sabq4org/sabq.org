@@ -32,9 +32,12 @@ import { activeSocialTransport, publerProvider } from "./publerApiClient";
 import { notifyAuthorOfSocialPostStatus } from "../editorialNotifications";
 import {
   buildDeskSocialProposalAlertEmail,
+  buildDeskSocialProposalAlertUrl,
+  clipDeskAlertExcerpt,
   getDeskBotAlertRecipients,
   isMeaningfulProposalTextChange,
   sendDeskAlertEmails,
+  sendDeskAlertWebhook,
 } from "../deskBotAlerts";
 import {
   notifyStaffAdminsOfSocialFailure,
@@ -431,6 +434,34 @@ export async function updateEditablePost(postId: string, input: UpdatePostInput)
     throw new SocialPublishValidationError("تعذر التعديل — المنشور دخل مرحلة النشر", 409);
   }
   return updated;
+}
+
+/** حالات يقبل فيها «مكتب سبق» تعديل نص المقترح قبل نشره (PATCH bot-desk/social/posts/:id) */
+export const DESK_TEXT_EDITABLE_POST_STATUSES = ["draft", "scheduled"] as const;
+
+export function isDeskTextEditableStatus(status: string): boolean {
+  return (DESK_TEXT_EDITABLE_POST_STATUSES as readonly string[]).includes(status);
+}
+
+/**
+ * يعدّل عمود النص وحده (+ updatedAt) لمسودة أو مجدول. لا يمس الرابط ولا الصورة ولا
+ * الوسائط ولا الموعد ولا الحالة، ولا يطلق أي إشعار أو جدولة أو نشر. العامل يقرأ
+ * claimed.text من الصف لحظة النشر، فالنص المعدّل هو الذي يخرج.
+ * شرط الحالة داخل WHERE يمنع سباق «تعديل أثناء التقاط العامل» — null يعني أن
+ * الحالة تغيّرت بين القراءة والكتابة.
+ */
+export async function updateDeskPostText(postId: string, text: string): Promise<SocialPost | null> {
+  const [updated] = await db
+    .update(socialPosts)
+    .set({ text: text.trim(), updatedAt: new Date() })
+    .where(
+      and(
+        eq(socialPosts.id, postId),
+        inArray(socialPosts.status, [...DESK_TEXT_EDITABLE_POST_STATUSES]),
+      ),
+    )
+    .returning();
+  return updated ?? null;
 }
 
 export function assertValidScheduleTime(scheduledAt: Date): void {
@@ -1285,12 +1316,22 @@ export async function notifyDeskOfAuthorSocialProposal(input: {
   authorUserId: string;
   authorName?: string | null;
   isUpdate?: boolean;
+  /** editor = مقترح محرر من «نشر سبق»: الصياغة «من محرر» بدل «من كاتب رأي». */
+  proposer?: "author" | "editor";
 }): Promise<void> {
+  const isEditor = input.proposer === "editor";
   let senderName = input.authorName?.trim() || "";
   let senderRole = "opinion_author";
   try {
-    const recipients = await getDeskBotAlertRecipients();
-    if (recipients.length > 0 && !senderName) {
+    let recipients: string[] = [];
+    try {
+      recipients = await getDeskBotAlertRecipients();
+    } catch (recipientErr) {
+      console.error(`${LOG_PREFIX} فشل جلب مستلمي تنبيه مقترح كاتب الرأي:`, recipientErr);
+    }
+
+    const webhookConfigured = Boolean(process.env.DESK_ALERT_WEBHOOK_URL?.trim());
+    if ((recipients.length > 0 || webhookConfigured) && !senderName) {
       try {
         const rows = await db
           .select({
@@ -1314,7 +1355,24 @@ export async function notifyDeskOfAuthorSocialProposal(input: {
         // Ignore user lookup failure; use default label
       }
     }
+    const resolvedAuthorName =
+      senderName && senderName !== "كاتب رأي" ? senderName : null;
     if (!senderName) senderName = "كاتب رأي";
+
+    const dashboardUrl = buildDeskSocialProposalAlertUrl({ proposalKind: "author" });
+    const webhookPromise = sendDeskAlertWebhook(
+      {
+        type: "social_proposal",
+        id: input.post.id,
+        title: input.articleTitle?.trim() || clipDeskAlertExcerpt(input.post.text || "", 120),
+        author: resolvedAuthorName,
+        url: dashboardUrl,
+      },
+      { logPrefix: "[SocialPublish AuthorProposal]" },
+    ).catch((err) => {
+      console.warn(`${LOG_PREFIX} فشل إرسال webhook مقترح كاتب الرأي:`, err);
+      return false;
+    });
 
     if (recipients.length > 0) {
       const emailPayload = buildDeskSocialProposalAlertEmail({
@@ -1325,10 +1383,20 @@ export async function notifyDeskOfAuthorSocialProposal(input: {
         text: input.post.text,
         articleTitle: input.articleTitle,
         articleUrl: input.articleUrl,
+        dashboardUrl,
         isUpdate: input.isUpdate,
+        ...(isEditor
+          ? {
+              headline: input.isUpdate
+                ? `تحديث مقترح تغريدة من محرر: ${senderName}`
+                : `مقترح تغريدة جديد من محرر: ${senderName}`,
+            }
+          : {}),
       });
       await sendDeskAlertEmails(recipients, emailPayload, "[SocialPublish AuthorProposal]");
     }
+
+    await webhookPromise;
   } catch (err) {
     console.error(`${LOG_PREFIX} فشل إرسال تنبيه مقترح كاتب الرأي:`, err);
   }
@@ -1342,6 +1410,9 @@ export async function notifyDeskOfAuthorSocialProposal(input: {
       text: input.post.text,
       isUpdate: input.isUpdate,
       excludeUserId: input.authorUserId,
+      ...(isEditor && !input.isUpdate
+        ? { titleOverride: `مقترح تغريدة من محرر: ${senderName || "محرر"}` }
+        : {}),
     });
   } catch (pushErr) {
     console.error(`${LOG_PREFIX} فشل دفع إشعار مقترح كاتب الرأي لتطبيق الديسك:`, pushErr);
@@ -1379,6 +1450,8 @@ export interface PendingSocialProposalItem {
   publisherId: string | null;
   isAuthorProposal: boolean;
   isAgencyProposal: boolean;
+  /** مقترح محرر من «نشر سبق» (يُعرض ضمن kind=author). */
+  isEditorProposal: boolean;
   articleId: string | null;
   articleTitle: string | null;
   articleUrl: string | null;
@@ -1464,8 +1537,13 @@ export async function listPendingSocialProposalsForDesk(
         ((r.articleAuthorId && r.post.createdByUserId === r.articleAuthorId) ||
           (r.articleSubmitterId && r.post.createdByUserId === r.articleSubmitterId)),
     );
-    if (!isAgency && !isAuthor) continue;
-    if (kind === "author" && !isAuthor) continue;
+    // مقترح محرر من «نشر سبق» بلا صلاحية نشر فوري: منشور لخبر عليه requestedAt
+    // بلا وكالة (editorTweetService). يُعرض ضمن نوع author حتى لا يتغير عقد التطبيق.
+    const isEditor = Boolean(
+      !isAgency && !isAuthor && r.post.articleId && r.post.requestedAt,
+    );
+    if (!isAgency && !isAuthor && !isEditor) continue;
+    if (kind === "author" && !isAuthor && !isEditor) continue;
     if (kind === "agency" && !isAgency) continue;
 
     const createdByName = fullName(r.creatorFirst, r.creatorLast);
@@ -1492,7 +1570,7 @@ export async function listPendingSocialProposalsForDesk(
       scheduledAt: r.post.scheduledAt ? new Date(r.post.scheduledAt).toISOString() : null,
       publishedAt: r.post.publishedAt ? new Date(r.post.publishedAt).toISOString() : null,
       lastError: r.post.lastError ?? null,
-      authorName: isAuthor ? createdByName : null,
+      authorName: isAuthor || isEditor ? createdByName : null,
       agencyName,
       proposerName: isAgency ? agencyName ?? createdByName : createdByName,
       createdByUserId: r.post.createdByUserId,
@@ -1507,6 +1585,7 @@ export async function listPendingSocialProposalsForDesk(
       publisherId: r.post.publisherId ?? null,
       isAuthorProposal: isAuthor,
       isAgencyProposal: isAgency,
+      isEditorProposal: isEditor,
       articleId: r.post.articleId ?? null,
       articleTitle: r.articleTitle ?? null,
       articleUrl,

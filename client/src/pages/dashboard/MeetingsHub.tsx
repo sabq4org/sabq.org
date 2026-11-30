@@ -2,7 +2,7 @@
 // اجتماعات صوتية مع مشاركة شاشة داخل اللوحة: المباشر الآن في المقدمة،
 // ثم المجدولة والمنتهية حديثاً. الإنشاء عبر حوار بأنماط الوصول الأربعة.
 
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -34,9 +34,13 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
+import { isWriterOnly } from "@/lib/writerAudience";
+import { MinutesArchivePanel } from "@/components/meetings/MinutesArchivePanel";
+import { OpenTasksPanel } from "@/components/meetings/OpenTasksPanel";
+import { InviteePicker } from "@/components/meetings/InviteePicker";
 import {
   Building2, CalendarClock, Check, FileText, Headphones, Link2, ListChecks, Loader2,
-  Lock, Mic, Plus, Radio, Search, Trash2, UsersRound, X,
+  Lock, Mic, Plus, Radio, Trash2, UsersRound, X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -72,9 +76,19 @@ type MeetingsResponse = {
   configured: boolean;
 };
 
+type FormStaff = {
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+  department: string | null;
+  departmentId: string | null;
+  roles: string[];
+};
+
 type FormOptions = {
   departments: { id: string; nameAr: string }[];
-  staff: { userId: string; name: string; avatarUrl: string | null; department: string | null }[];
+  roleGroups?: { id: string; label: string }[];
+  staff: FormStaff[];
 };
 
 const ACCESS_META: Record<
@@ -100,15 +114,28 @@ function initialsOf(name: string): string {
   return name.trim().slice(0, 2);
 }
 
+// كاتب الرأي (دون أدوار أخرى) يرى صفحة اجتماعاته الهادئة (المرحلة 4 من خطة لوحة الكاتب).
+const WriterMeetingsPage = lazy(() => import("@/pages/opinion-author/WriterMeetingsPage"));
+
 export default function MeetingsHub() {
+  const { user } = useAuth();
+  if (isWriterOnly(user)) {
+    return (
+      <Suspense fallback={null}>
+        <WriterMeetingsPage />
+      </Suspense>
+    );
+  }
+  return <MeetingsHubStaff />;
+}
+
+function MeetingsHubStaff() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
-  const [minutesMeeting, setMinutesMeeting] = useState<MeetingListItem | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<MeetingListItem | null>(null);
-  const [purgeOpen, setPurgeOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
   const { data: dataRaw, isLoading } = useQuery({
     queryKey: ["/api/meetings"],
@@ -118,7 +145,8 @@ export default function MeetingsHub() {
   const live = Array.isArray(data?.live) ? data.live : [];
   const upcoming = Array.isArray(data?.upcoming) ? data.upcoming : [];
   const recent = Array.isArray(data?.recent) ? data.recent : [];
-  const totalCount = live.length + upcoming.length + recent.length;
+  // المنتهية ذات المحضر انتقلت إلى «أرشيف المحاضر»؛ تبقى هنا المنتهية بلا محضر فقط
+  const recentWithoutMinutes = recent.filter((m) => !m.minutesEnabled);
 
   const canCreate =
     user?.permissions?.includes("*") ||
@@ -140,23 +168,13 @@ export default function MeetingsHub() {
     mutationFn: (id: string) => apiRequest(`/api/meetings/${id}`, { method: "DELETE" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/meetings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/meetings-archive"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/meetings-archive/open-tasks"] });
       setDeleteTarget(null);
       toast({ title: "تم حذف الاجتماع" });
     },
     onError: (e: Error) =>
       toast({ title: "تعذر الحذف", description: e.message, variant: "destructive" }),
-  });
-
-  const purgeMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ deleted: number }>("/api/meetings", { method: "DELETE" }),
-    onSuccess: (r) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/meetings"] });
-      setPurgeOpen(false);
-      toast({ title: "تم مسح الاجتماعات", description: `حُذف ${r?.deleted ?? 0} اجتماعاً` });
-    },
-    onError: (e: Error) =>
-      toast({ title: "تعذر المسح", description: e.message, variant: "destructive" }),
   });
 
   return (
@@ -169,26 +187,11 @@ export default function MeetingsHub() {
             description="اجتماعات صوتية مع مشاركة شاشة — بهوية دليل المنسوبين وتحكم كامل بالدخول"
             titleTestId="text-meetings-title"
             actions={
-              canCreate || (canManage && totalCount > 0) ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  {canManage && totalCount > 0 ? (
-                    <Button
-                      variant="outline"
-                      className="text-destructive border-destructive/40 hover:bg-destructive/10"
-                      onClick={() => setPurgeOpen(true)}
-                      data-testid="button-purge-meetings"
-                    >
-                      <Trash2 className="ml-1 h-4 w-4" />
-                      مسح الكل
-                    </Button>
-                  ) : null}
-                  {canCreate ? (
-                    <Button onClick={() => setCreateOpen(true)} data-testid="button-new-meeting">
-                      <Plus className="ml-1 h-4 w-4" />
-                      اجتماع جديد
-                    </Button>
-                  ) : null}
-                </div>
+              canCreate ? (
+                <Button onClick={() => setCreateOpen(true)} data-testid="button-new-meeting">
+                  <Plus className="ml-1 h-4 w-4" />
+                  اجتماع جديد
+                </Button>
               ) : undefined
             }
           />
@@ -294,7 +297,7 @@ export default function MeetingsHub() {
                   </span>
                 )}
                 action={(m) => (
-                  <div className="flex items-center gap-2">
+                  <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                     {m.hostUserId === user?.id ? (
                       <>
                         <HostRsvpSummary meeting={m} />
@@ -341,30 +344,22 @@ export default function MeetingsHub() {
                 )}
               />
 
-              {/* المنتهية حديثاً */}
-              {recent.length ? (
+              {/* أرشيف دائم للمحاضر + المهام المفتوحة (بدل «انتهت خلال الأسبوع») */}
+              <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+                <MinutesArchivePanel onDelete={(m) => setDeleteTarget({ id: m.id, title: m.title })} />
+                <OpenTasksPanel />
+              </div>
+
+              {/* المنتهية بلا محضر — تبقى أسبوعاً للرجوع إلى تفاصيلها */}
+              {recentWithoutMinutes.length ? (
                 <MeetingRows
-                  title="انتهت خلال الأسبوع"
+                  title="انتهت خلال الأسبوع بلا محضر"
                   empty=""
-                  items={recent}
+                  items={recentWithoutMinutes}
                   muted
                   right={(m) => (
-                    <span className="flex items-center gap-2">
-                      {m.minutesEnabled ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 gap-1 text-xs"
-                          onClick={() => setMinutesMeeting(m)}
-                          data-testid={`button-minutes-${m.id}`}
-                        >
-                          <FileText className="h-3.5 w-3.5" />
-                          المحضر
-                        </Button>
-                      ) : null}
-                      <span className="min-w-[70px] text-xs tabular-nums text-muted-foreground">
-                        {formatTime(m.endedAt)}
-                      </span>
+                    <span className="min-w-[70px] text-xs tabular-nums text-muted-foreground">
+                      {formatTime(m.endedAt)}
                     </span>
                   )}
                   action={(m) => (
@@ -424,36 +419,6 @@ export default function MeetingsHub() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={purgeOpen} onOpenChange={setPurgeOpen}>
-        <AlertDialogContent dir="rtl">
-          <AlertDialogHeader>
-            <AlertDialogTitle>مسح كل الاجتماعات؟</AlertDialogTitle>
-            <AlertDialogDescription>
-              سيُحذف جميع الاجتماعات ({totalCount}) من النظام نهائياً — مناسب لتنظيف البيانات التجريبية.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2 sm:flex-row-reverse sm:justify-start">
-            <AlertDialogCancel>إلغاء</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={purgeMutation.isPending}
-              onClick={(e) => {
-                e.preventDefault();
-                purgeMutation.mutate();
-              }}
-              data-testid="button-confirm-purge-meetings"
-            >
-              {purgeMutation.isPending ? <Loader2 className="ml-1 h-4 w-4 animate-spin" /> : null}
-              مسح الكل
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {minutesMeeting ? (
-        <MinutesDialog meeting={minutesMeeting} onClose={() => setMinutesMeeting(null)} />
-      ) : null}
-
       {createOpen ? (
         <CreateMeetingDialog
           onClose={() => setCreateOpen(false)}
@@ -507,14 +472,15 @@ function MeetingRows({
           <div
             key={m.id}
             className={cn(
-              "flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 last:border-b-0",
+              // الجوال: العنوان أولاً بعرض كامل، ثم سطر البيانات، ثم الأزرار — لا عمود ضيق يكسر العنوان كلمة كلمة
+              "flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3 last:border-b-0",
               muted && "opacity-70",
             )}
           >
             {right?.(m)}
             <button
               type="button"
-              className="min-w-[160px] flex-1 text-right text-sm font-medium hover:text-primary"
+              className="order-first w-full text-right text-sm font-medium hover:text-primary sm:order-none sm:w-auto sm:min-w-[160px] sm:flex-1"
               onClick={() => setLocation(`/dashboard/meetings/${m.id}`)}
             >
               {m.title}
@@ -698,12 +664,6 @@ function RsvpGroup({
 // حوار إنشاء الاجتماع
 // ────────────────────────────────────────────────────────────────────
 
-const ACCESS_OPTIONS: { value: MeetingListItem["accessType"]; label: string; icon: LucideIcon }[] = [
-  { value: "all", label: "جميع المنسوبين", icon: UsersRound },
-  { value: "department", label: "إدارة محددة", icon: Building2 },
-  { value: "selected", label: "أعضاء محددون", icon: ListChecks },
-  { value: "link", label: "رابط دعوة", icon: Link2 },
-];
 
 function CreateMeetingDialog({
   onClose,
@@ -715,13 +675,16 @@ function CreateMeetingDialog({
   const { toast } = useToast();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [accessType, setAccessType] = useState<MeetingListItem["accessType"]>("all");
-  const [departmentId, setDepartmentId] = useState("");
+  const { user } = useAuth();
+  // «جميع المنسوبين» أو مزيج من فئات أدوار وإدارات وأسماء؛ لا شيء مختار = بالرابط فقط
+  const [everyone, setEveryone] = useState(true);
+  const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
+  const [selectedDepartments, setSelectedDepartments] = useState<string[]>([]);
   const [memberIds, setMemberIds] = useState<string[]>([]);
-  const [memberSearch, setMemberSearch] = useState("");
   const [requireApproval, setRequireApproval] = useState(true);
   const [muteOnJoin, setMuteOnJoin] = useState(true);
-  const [minutesEnabled, setMinutesEnabled] = useState(false);
+  // «أمين المحضر» مفعّل افتراضياً (قرار أبو محمد 2026-11-17) — يطفئه المضيف من المفتاح أدناه
+  const [minutesEnabled, setMinutesEnabled] = useState(true);
   const [schedule, setSchedule] = useState(false);
   const [scheduledAt, setScheduledAt] = useState("");
   const [durationMinutes, setDurationMinutes] = useState("30");
@@ -731,12 +694,11 @@ function CreateMeetingDialog({
   const options = (optionsRaw ?? null) as FormOptions | null;
   const departments = Array.isArray(options?.departments) ? options.departments : [];
   const staff = Array.isArray(options?.staff) ? options.staff : [];
+  const roleGroupOptions = Array.isArray(options?.roleGroups) ? options.roleGroups : [];
 
-  const filteredStaff = useMemo(() => {
-    const q = memberSearch.trim();
-    if (!q) return staff;
-    return staff.filter((s) => s.name.includes(q) || (s.department ?? "").includes(q));
-  }, [staff, memberSearch]);
+  const pickedAnything =
+    selectedGroups.length > 0 || selectedDepartments.length > 0 || memberIds.length > 0;
+  const accessType: MeetingListItem["accessType"] = everyone ? "all" : pickedAnything ? "selected" : "link";
 
   const createMutation = useMutation({
     mutationFn: async () =>
@@ -746,8 +708,10 @@ function CreateMeetingDialog({
           title,
           description: description || undefined,
           accessType,
-          departmentId: accessType === "department" ? departmentId : undefined,
-          memberIds: accessType === "selected" ? memberIds : undefined,
+          memberIds: accessType === "selected" && memberIds.length ? memberIds : undefined,
+          roleGroups: accessType === "selected" && selectedGroups.length ? selectedGroups : undefined,
+          departmentIds:
+            accessType === "selected" && selectedDepartments.length ? selectedDepartments : undefined,
           requireApproval,
           muteOnJoin,
           minutesEnabled,
@@ -764,11 +728,7 @@ function CreateMeetingDialog({
     onError: (e: Error) => toast({ title: "تعذر إنشاء الاجتماع", description: e.message, variant: "destructive" }),
   });
 
-  const valid =
-    title.trim().length >= 3 &&
-    (accessType !== "department" || departmentId) &&
-    (accessType !== "selected" || memberIds.length > 0) &&
-    (!schedule || scheduledAt);
+  const valid = title.trim().length >= 3 && (!schedule || scheduledAt);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -843,105 +803,20 @@ function CreateMeetingDialog({
             ) : null}
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold">من يستطيع الدخول؟</label>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {ACCESS_OPTIONS.map((opt) => {
-                const Icon = opt.icon;
-                const selected = accessType === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setAccessType(opt.value)}
-                    className={cn(
-                      "flex flex-col items-center gap-1 rounded-lg border px-2 py-3 text-xs transition-colors",
-                      selected
-                        ? "border-primary bg-primary/10 font-bold text-primary ring-1 ring-primary"
-                        : "border-border text-muted-foreground hover:border-primary/40",
-                    )}
-                    data-testid={`button-access-${opt.value}`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-            {accessType === "link" ? (
-              <p className="text-[11px] leading-5 text-muted-foreground">
-                يُنشأ رابط دعوة تشاركه مع من تريد — غير المسجَّلين يدخلون كضيوف بعد موافقتك.
-              </p>
-            ) : null}
-          </div>
-
-          {accessType === "department" ? (
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold">الإدارة</label>
-              <Select value={departmentId} onValueChange={setDepartmentId}>
-                <SelectTrigger data-testid="select-meeting-department">
-                  <SelectValue placeholder="اختر الإدارة" />
-                </SelectTrigger>
-                <SelectContent>
-                  {departments.map((d) => (
-                    <SelectItem key={d.id} value={d.id}>{d.nameAr}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : null}
-
-          {accessType === "selected" ? (
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold">
-                الأعضاء <span className="font-normal text-muted-foreground">({memberIds.length} مختار)</span>
-              </label>
-              <div className="relative">
-                <Search className="absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="ابحث بالاسم أو الإدارة"
-                  className="pr-9"
-                />
-              </div>
-              <div className="max-h-44 overflow-y-auto rounded-lg border border-border">
-                {filteredStaff.map((s) => {
-                  const selected = memberIds.includes(s.userId);
-                  return (
-                    <button
-                      key={s.userId}
-                      type="button"
-                      onClick={() =>
-                        setMemberIds((prev) =>
-                          selected ? prev.filter((id) => id !== s.userId) : [...prev, s.userId],
-                        )
-                      }
-                      className={cn(
-                        "flex w-full items-center gap-2 border-b border-border px-3 py-2 text-right text-sm last:border-b-0",
-                        selected ? "bg-primary/10" : "hover:bg-muted/50",
-                      )}
-                    >
-                      <Avatar className="h-7 w-7">
-                        {s.avatarUrl ? <AvatarImage src={s.avatarUrl} alt="" /> : null}
-                        <AvatarFallback className="text-[10px]">{initialsOf(s.name)}</AvatarFallback>
-                      </Avatar>
-                      <span className="flex-1">
-                        {s.name}
-                        {s.department ? (
-                          <span className="mr-1 text-xs text-muted-foreground">· {s.department}</span>
-                        ) : null}
-                      </span>
-                      {selected ? <Badge className="text-[10px]">مختار</Badge> : null}
-                    </button>
-                  );
-                })}
-                {filteredStaff.length === 0 ? (
-                  <div className="px-3 py-6 text-center text-xs text-muted-foreground">لا نتائج</div>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
+          <InviteePicker
+            staff={staff}
+            departments={departments}
+            roleGroups={roleGroupOptions}
+            hostUserId={user?.id ?? null}
+            everyone={everyone}
+            onEveryoneChange={setEveryone}
+            selectedGroups={selectedGroups}
+            onGroupsChange={setSelectedGroups}
+            selectedDepartments={selectedDepartments}
+            onDepartmentsChange={setSelectedDepartments}
+            memberIds={memberIds}
+            onMembersChange={setMemberIds}
+          />
 
           <div className="space-y-2.5">
             <ToggleRow
@@ -959,7 +834,7 @@ function CreateMeetingDialog({
               testId="switch-mute-on-join"
             />
             <ToggleRow
-              title="أمين المحضر (تفريغ آلي)"
+              title="مُدوِّن سبق AI (تفريغ آلي)"
               subtitle="يُفرَّغ الحديث آلياً ويصلك محضر منظم للمراجعة بعد الاجتماع — يظهر تنبيه للمشاركين"
               checked={minutesEnabled}
               onChange={setMinutesEnabled}
@@ -1047,230 +922,3 @@ function ToggleRow({
   );
 }
 
-// ────────────────────────────────────────────────────────────────────
-// حوار المحضر — المضيف يراجع المسودة ويحررها ويعتمدها؛ المشارك يرى
-// المحضر المعتمد فقط (سياسة معتمدة: التفريغ الخام للمضيف حصراً)
-// ────────────────────────────────────────────────────────────────────
-
-type MinutesData = {
-  summary: string;
-  decisions: string[];
-  actionItems: Array<{ task: string; owner: string | null; due: string | null }>;
-  deferred: string[];
-};
-
-type MinutesResponse = {
-  minutesEnabled: boolean;
-  minutesStatus: string;
-  minutes: MinutesData | null;
-  isHost: boolean;
-  stats?: { segments: number; speakers: number };
-};
-
-function MinutesDialog({ meeting, onClose }: { meeting: MeetingListItem; onClose: () => void }) {
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<MinutesData | null>(null);
-
-  const { data: dataRaw, isLoading } = useQuery({
-    queryKey: [`/api/meetings/${meeting.id}/minutes`],
-  });
-  const data = (dataRaw ?? null) as MinutesResponse | null;
-  const minutes = draft ?? data?.minutes ?? null;
-  const status = data?.minutesStatus ?? "none";
-  const isHost = Boolean(data?.isHost);
-  const editable = isHost && status === "draft";
-
-  const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: [`/api/meetings/${meeting.id}/minutes`] });
-    queryClient.invalidateQueries({ queryKey: ["/api/meetings"] });
-  };
-
-  const regenerate = useMutation({
-    mutationFn: () => apiRequest(`/api/meetings/${meeting.id}/minutes/regenerate`, { method: "POST" }),
-    onSuccess: () => {
-      setDraft(null);
-      invalidate();
-      toast({ title: "تم توليد المحضر" });
-    },
-    onError: (e: Error) =>
-      toast({ title: "تعذر التوليد", description: e.message, variant: "destructive" }),
-  });
-
-  const approve = useMutation({
-    mutationFn: async () => {
-      if (draft) {
-        await apiRequest(`/api/meetings/${meeting.id}/minutes`, {
-          method: "PATCH",
-          body: JSON.stringify(draft),
-        });
-      }
-      return apiRequest<{ emailsSent: number }>(`/api/meetings/${meeting.id}/minutes/approve`, {
-        method: "POST",
-      });
-    },
-    onSuccess: (r) => {
-      invalidate();
-      toast({ title: "اعتُمد المحضر", description: `أُرسل بالبريد إلى ${r?.emailsSent ?? 0} مشارك` });
-    },
-    onError: (e: Error) =>
-      toast({ title: "تعذر الاعتماد", description: e.message, variant: "destructive" }),
-  });
-
-  const statusLine = (() => {
-    if (!data?.minutesEnabled) return "لم يُفعَّل أمين المحضر لهذا الاجتماع";
-    switch (status) {
-      case "recording":
-        return "جارٍ التفريغ…";
-      case "generating":
-        return "جارٍ توليد المحضر…";
-      case "failed":
-        return "تعذر توليد المحضر — جرّب إعادة التوليد";
-      case "none":
-        return "لم يبدأ التفريغ بعد";
-      case "draft":
-        return isHost ? "مسودة بانتظار مراجعتك واعتمادك" : "المحضر قيد المراجعة لدى المضيف";
-      case "approved":
-        return "محضر معتمد";
-      default:
-        return status;
-    }
-  })();
-
-  const editList = (key: "decisions" | "deferred", value: string) => {
-    if (!minutes) return;
-    setDraft({ ...minutes, [key]: value.split("\n").map((s) => s.trim()).filter(Boolean) });
-  };
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-[640px]" dir="rtl">
-        <DialogHeader className="text-right">
-          <DialogTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5 text-primary" />
-            محضر: {meeting.title}
-          </DialogTitle>
-        </DialogHeader>
-
-        {isLoading ? (
-          <div className="flex items-center justify-center py-10">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Badge variant={status === "approved" ? "default" : "secondary"}>{statusLine}</Badge>
-              {isHost && data?.stats ? (
-                <span className="text-xs text-muted-foreground">
-                  {data.stats.segments} مقطع تفريغ · {data.stats.speakers} متحدث
-                </span>
-              ) : null}
-            </div>
-
-            {minutes && (isHost || status === "approved") ? (
-              <>
-                <div className="space-y-1.5">
-                  <div className="text-sm font-semibold">الملخص</div>
-                  {editable ? (
-                    <Textarea
-                      value={minutes.summary}
-                      onChange={(e) => setDraft({ ...minutes, summary: e.target.value })}
-                      rows={4}
-                    />
-                  ) : (
-                    <p className="text-sm leading-7 text-muted-foreground">{minutes.summary || "—"}</p>
-                  )}
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-sm font-semibold">القرارات {editable ? "(سطر لكل قرار)" : ""}</div>
-                  {editable ? (
-                    <Textarea
-                      value={minutes.decisions.join("\n")}
-                      onChange={(e) => editList("decisions", e.target.value)}
-                      rows={Math.max(3, minutes.decisions.length + 1)}
-                    />
-                  ) : minutes.decisions.length ? (
-                    <ul className="list-disc space-y-1 pr-5 text-sm text-muted-foreground">
-                      {minutes.decisions.map((d, i) => (
-                        <li key={i}>{d}</li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">—</p>
-                  )}
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-sm font-semibold">المهام</div>
-                  {minutes.actionItems.length ? (
-                    <ul className="space-y-1.5 text-sm">
-                      {minutes.actionItems.map((a, i) => (
-                        <li key={i} className="rounded-md border border-border bg-muted/30 px-3 py-2">
-                          {a.task}
-                          {a.owner ? <span className="font-semibold"> — {a.owner}</span> : null}
-                          {a.due ? (
-                            <span className="text-xs text-muted-foreground"> (الموعد: {a.due})</span>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">—</p>
-                  )}
-                </div>
-
-                {minutes.deferred.length || editable ? (
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-semibold">نقاط مؤجلة {editable ? "(سطر لكل نقطة)" : ""}</div>
-                    {editable ? (
-                      <Textarea
-                        value={minutes.deferred.join("\n")}
-                        onChange={(e) => editList("deferred", e.target.value)}
-                        rows={Math.max(2, minutes.deferred.length + 1)}
-                      />
-                    ) : (
-                      <ul className="list-disc space-y-1 pr-5 text-sm text-muted-foreground">
-                        {minutes.deferred.map((d, i) => (
-                          <li key={i}>{d}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ) : null}
-              </>
-            ) : null}
-
-            {isHost && data?.minutesEnabled ? (
-              <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-3">
-                {(status === "failed" || status === "draft") ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={regenerate.isPending}
-                    onClick={() => regenerate.mutate()}
-                    data-testid="button-minutes-regenerate"
-                  >
-                    {regenerate.isPending ? <Loader2 className="ml-1 h-4 w-4 animate-spin" /> : null}
-                    إعادة التوليد
-                  </Button>
-                ) : null}
-                {status === "draft" ? (
-                  <Button
-                    size="sm"
-                    disabled={approve.isPending}
-                    onClick={() => approve.mutate()}
-                    data-testid="button-minutes-approve"
-                  >
-                    {approve.isPending ? <Loader2 className="ml-1 h-4 w-4 animate-spin" /> : null}
-                    اعتماد وتوزيع بالبريد
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}

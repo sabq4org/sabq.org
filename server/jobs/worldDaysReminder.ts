@@ -1,89 +1,88 @@
 import { isLeader } from "../leaderElection";
 import cron from "../leaderCron";
 import { storage } from "../storage";
+import { selectUpcomingWorldDays, worldDayOccurrence } from "../services/worldDayOccurrences";
+import type { WorldDay } from "@shared/schema";
+import {
+  addDays,
+  formatGregorianAr,
+  riyadhStartOfDay,
+  riyadhYmd,
+  toYmd,
+  type Ymd,
+} from "@shared/occasionDates";
 
 const LOG_PREFIX = "[WorldDaysReminder]";
 
-function calculateReminderDate(eventDate: Date, reminderType: string): Date {
-  const reminderDate = new Date(eventDate);
-  // Set to start of day (00:01) so reminders are due when the day begins
-  reminderDate.setHours(0, 1, 0, 0);
-  
-  switch (reminderType) {
-    case "week_before":
-      reminderDate.setDate(reminderDate.getDate() - 7);
-      break;
-    case "day_before":
-      reminderDate.setDate(reminderDate.getDate() - 1);
-      break;
-    case "same_day":
-      // Keep the same date
-      break;
-  }
-  
-  return reminderDate;
+const REMINDER_OFFSETS: Record<string, number> = {
+  week_before: 7,
+  day_before: 1,
+  same_day: 0,
+};
+
+/** 00:01 بتوقيت الرياض في يوم التذكير (قبل الموعد بـ offset أيام). */
+function calculateReminderDate(occurrence: Ymd, reminderType: string): Date {
+  const reminderDay = addDays(occurrence, -(REMINDER_OFFSETS[reminderType] ?? 0));
+  return new Date(riyadhStartOfDay(reminderDay).getTime() + 60 * 1000);
 }
 
-function getStartOfDay(date: Date): Date {
-  const startOfDay = new Date(date);
-  startOfDay.setHours(0, 0, 0, 0);
-  return startOfDay;
+/** نفس يوم الرياض (تذكيرات قديمة جُدولت 00:01 UTC أي 03:01 الرياض، فلا تتكرر). */
+function sameRiyadhDay(a: Date, b: Date): boolean {
+  const x = toYmd(a);
+  const y = toYmd(b);
+  return !!x && !!y && x.year === y.year && x.month === y.month && x.day === y.day;
+}
+
+/**
+ * المناسبات الهجرية: event_date/month/day نسخة من الموعد القادم الميلادي (للشاشات العامة
+ * القديمة التي تقرأ هذه الأعمدة). بعد مرور الموعد تُحدَّث إلى موعد السنة الهجرية التالية.
+ */
+async function refreshHijriAnchors(allDays: WorldDay[]) {
+  for (const day of allDays) {
+    if (day.recurrenceCalendar !== "hijri") continue;
+    const occ = worldDayOccurrence(day);
+    if (!occ.next || !occ.nextIso || occ.nextIso === String(day.eventDate).slice(0, 10)) continue;
+    await storage.updateWorldDay(day.id, { eventDate: occ.nextIso, month: occ.next.month, day: occ.next.day });
+    console.log(`${LOG_PREFIX} Moved hijri occasion ${day.nameAr} to ${occ.nextIso}`);
+  }
 }
 
 async function createRemindersForUpcomingDays() {
   try {
     console.log(`${LOG_PREFIX} Checking for upcoming world days...`);
-    
-    const upcomingDays = await storage.getUpcomingWorldDays(30);
-    const today = getStartOfDay(new Date());
-    
+
+    const allDays = await storage.getAllWorldDays({ isActive: true });
+    try {
+      await refreshHijriAnchors(allDays);
+    } catch (error) {
+      console.error(`${LOG_PREFIX} Error refreshing hijri dates:`, error);
+    }
+    const upcomingDays = selectUpcomingWorldDays(allDays, 30);
+    const todayStart = riyadhStartOfDay(riyadhYmd());
+
     for (const worldDay of upcomingDays) {
-      const eventDate = new Date(worldDay.eventDate);
-      eventDate.setHours(0, 0, 0, 0);
-      
+      // الموعد القادم (هذه السنة أو القادمة)، لا التاريخ المخزَّن في event_date.
+      // كان الكود يستخدم event_date، فلا تُنشأ تذكيرات لمناسبة سنوية مخزّنة بسنة
+      // ماضية، ولا تتكرر التذكيرات في السنة التالية (التحقق كان بالنوع فقط).
+      const occurrence = toYmd(worldDay.nextOccurrence);
+      if (!occurrence) continue;
+
       const existingReminders = await storage.getWorldDayReminders(worldDay.id);
-      const existingTypes = new Set(existingReminders.map(r => r.reminderType));
-      
-      // Create week_before reminder if not exists and reminder date is today or in the future
-      if (!existingTypes.has("week_before")) {
-        const weekBeforeDate = calculateReminderDate(eventDate, "week_before");
-        if (weekBeforeDate >= today) {
-          await storage.createWorldDayReminder({
-            worldDayId: worldDay.id,
-            reminderType: "week_before",
-            scheduledFor: weekBeforeDate,
-            status: "pending",
-          });
-          console.log(`${LOG_PREFIX} Created week_before reminder for ${worldDay.nameAr} (scheduled: ${weekBeforeDate.toISOString()})`);
-        }
-      }
-      
-      // Create day_before reminder if not exists and reminder date is today or in the future
-      if (!existingTypes.has("day_before")) {
-        const dayBeforeDate = calculateReminderDate(eventDate, "day_before");
-        if (dayBeforeDate >= today) {
-          await storage.createWorldDayReminder({
-            worldDayId: worldDay.id,
-            reminderType: "day_before",
-            scheduledFor: dayBeforeDate,
-            status: "pending",
-          });
-          console.log(`${LOG_PREFIX} Created day_before reminder for ${worldDay.nameAr} (scheduled: ${dayBeforeDate.toISOString()})`);
-        }
-      }
-      
-      // Create same_day reminder if not exists and reminder date is today or in the future
-      if (!existingTypes.has("same_day")) {
-        const sameDayDate = calculateReminderDate(eventDate, "same_day");
-        if (sameDayDate >= today) {
-          await storage.createWorldDayReminder({
-            worldDayId: worldDay.id,
-            reminderType: "same_day",
-            scheduledFor: sameDayDate,
-            status: "pending",
-          });
-          console.log(`${LOG_PREFIX} Created same_day reminder for ${worldDay.nameAr} (scheduled: ${sameDayDate.toISOString()})`);
-        }
+
+      for (const reminderType of Object.keys(REMINDER_OFFSETS)) {
+        const scheduledFor = calculateReminderDate(occurrence, reminderType);
+        if (scheduledFor < todayStart) continue;
+        const exists = existingReminders.some(
+          (r) => r.reminderType === reminderType && sameRiyadhDay(new Date(r.scheduledFor), scheduledFor),
+        );
+        if (exists) continue;
+        await storage.createWorldDayReminder({
+          worldDayId: worldDay.id,
+          reminderType,
+          scheduledFor,
+          status: "pending",
+        });
+        console.log(`${LOG_PREFIX} Created ${reminderType} reminder for ${worldDay.nameAr} (scheduled: ${scheduledFor.toISOString()})`);
       }
     }
   } catch (error) {
@@ -107,18 +106,12 @@ async function processPendingReminders() {
           continue;
         }
         
-        // Format date with Arabic month names and English numerals (Gregorian calendar)
-        const eventDateObj = new Date(worldDay.eventDate);
-        const months = [
-          "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
-          "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
-        ];
-        const days = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
-        const dayName = days[eventDateObj.getDay()];
-        const dayNum = eventDateObj.getDate().toString().padStart(2, '0');
-        const month = months[eventDateObj.getMonth()];
-        const year = eventDateObj.getFullYear();
-        const eventDateFormatted = `${dayName}، ${dayNum} ${month} ${year}`;
+        // تاريخ الموعد الذي يخصه التذكير (يوم التذكير + الإزاحة)، بأرقام لاتينية.
+        const reminderDay = toYmd(new Date(reminder.scheduledFor));
+        const occurrence = reminderDay
+          ? addDays(reminderDay, REMINDER_OFFSETS[reminder.reminderType] ?? 0)
+          : toYmd(worldDay.eventDate);
+        const eventDateFormatted = occurrence ? formatGregorianAr(occurrence, { weekday: true }) : "";
         
         let notificationTitle = "";
         let notificationMessage = "";
@@ -158,7 +151,7 @@ async function processPendingReminders() {
   }
 }
 
-async function runWorldDaysReminderJob() {
+export async function runWorldDaysReminderJob() {
   console.log(`${LOG_PREFIX} 🔄 Running world days reminder job...`);
   await createRemindersForUpcomingDays();
   await processPendingReminders();

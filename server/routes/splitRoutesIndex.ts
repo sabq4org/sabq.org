@@ -7,6 +7,10 @@ import unpublishedArticleGuardRouter from "./unpublishedArticleGuard";
 import articleSummaryAudioRouter from "./articleSummaryAudio";
 import audioBulletinRouter from "./audioBulletin";
 import enAutoTranslateRouter from "./enAutoTranslate";
+import articleTranslationsRouter from "./articleTranslations";
+import enArticleSeoRouter from "./enArticleSeo";
+import enArticleViewsRouter from "./enArticleViews";
+import enArticleDeletionRouter from "./enArticleDeletion";
 import userDashboardThemeRouter from "./userDashboardTheme";
 import adminActivityLogsRouter from "./adminActivityLogs";
 import keywordFollowingRouter from "./keywordFollowing";
@@ -15,6 +19,7 @@ import newsMapRouter from "./newsMap";
 import trendingKeywordsRouter from "./trendingKeywords";
 import socialFollowingRouter from "./socialFollowing";
 import liveNewsRouter from "./liveNews";
+import enLiveNewsRouter from "./enLiveNews";
 import setupRouter from "./setup";
 import smartInterestsRouter from "./smartInterests";
 import homepageRouter from "./homepage";
@@ -29,27 +34,42 @@ import edgeMetaRouter from "./edgeMeta";
 import aiPublicStatsRouter from "./aiPublicStats";
 import aiStaffRouter from "./aiStaff";
 import opsRoomRouter from "./opsRoom";
+import agentStudioRouter from "./agentStudio";
 import articleEditLocksRouter from "./articleEditLocks";
 import articleDraftLockRouter from "./articleDraftLock";
 import opinionTicketsRouter from "./opinionTickets";
 import opinionAuthorWorkspaceRouter from "./opinionAuthorWorkspace";
 import opinionWritersRouter from "./opinionWriters";
+import opinionWriterFilesRouter from "./opinionWriterFiles";
+import writerVoiceRouter from "./writerVoice";
+import opinionWriterFeedbackRouter from "./opinionWriterFeedback";
+import opinionWriterAnnouncementsRouter from "./opinionWriterAnnouncements";
+import opinionReaderExtrasRouter from "./opinionReaderExtras";
+import opinionFrontRouter from "./opinionFront";
+import opinionSlotChangeRouter from "./opinionSlotChange";
 import authorsPublicRouter from "./authorsPublic";
 import reporterMediaLicenseRouter from "./reporterMediaLicense";
 import reporterArticleListRouter from "./reporterArticleList";
 import sabqPlusPreviewRouter from "./sabqPlusPreview";
 import nationalDayBlockRouter from "./nationalDayBlock";
 import staffProfilesRouter from "./staffProfiles";
+import publicBylineRouter from "./publicByline";
 import meetingsRouter from "./meetingsRoutes";
 import meetingMinutesRouter from "./meetingMinutesRoutes";
+import meetingArchiveRouter from "./meetingArchiveRoutes";
 import botDraftsRouter from "./botDrafts";
+import enBotDraftsRouter from "./enBotDrafts";
+import enSearchRouter from "./enSearch";
+import enDashboardStatsRouter from "./enDashboardStats";
 import botDeskRouter from "./botDesk";
-import staffAppMobileRouter from "./staffAppMobile";
+import botDeskDutyRouter from "./botDeskDuty";
+import staffAppMobileRouter, { deskWebRouter } from "./staffAppMobile";
 import mobileEditorialRouter from "./mobileEditorial";
 import botPublisherTokensRouter from "./botPublisherTokens";
 import botSocialRouter from "./botSocial";
 import publishFirstRouter from "./publishFirst";
 import articleHistoryRouter from "./articleHistory";
+import smartEditRunsRouter from "./smartEditRuns";
 import articleEditRequestsRouter from "./articleEditRequests";
 import reportersAdminRouter from "./reportersAdmin";
 import replyPolishRouter from "./replyPolish";
@@ -62,6 +82,7 @@ import muqtarabWriterRouter from "./muqtarabWriter";
 import { registerAnnouncementRoutes } from "./announcements";
 import { registerShortsRoutes } from "./shorts";
 import { registerCalendarRoutes } from "./calendar";
+import coverageRouter from "./coverage";
 import { registerTaskRoutes } from "./tasks";
 import { registerWalletRoutes } from "./wallet";
 import { registerWorldCupRoutes } from "./worldCup";
@@ -96,10 +117,14 @@ import gcFantasyRouter from "./gcFantasy";
 import rslPredictionsRouter from "./rslPredictions";
 import mediaLibraryRouter from "./mediaLibrary";
 import logoLibraryRouter from "./logoLibrary";
+import userAdminRouter from "./userAdmin";
 import socialPublishingRouter from "./socialPublishing";
 import promptStudioRouter from "./promptStudio";
 import articleViewStatsRouter from "./articleViewStats";
 import articleResurfaceRouter from "./articleResurface";
+import titleChecksRouter from "./titleChecks";
+import { storage } from "../storage";
+import { installTitleCheckStorageHooks } from "../services/titleConsistencyHooks";
 import articlePrClientReportRouter from "./articlePrClientReport";
 import keywordRouter from "./keywordRoutes";
 import editorAlertsRouter from "./editorAlerts";
@@ -110,6 +135,8 @@ import surveysRouter from "./surveys";
 import correspondentApplicationsRouter from "./correspondentApplications";
 import promoteCorrespondentRouter from "./promoteCorrespondent";
 import publisherPortalRouter from "./publisherPortal";
+import publisherCampaignsRouter from "./publisherCampaigns";
+import publisherApplicationsRouter from "./publisherApplications";
 import smartBlocksRouter from "./smartBlocks";
 import sahraaTvBlockRouter from "./sahraaTvBlock";
 import wcNumbersReportRouter from "./wcNumbersReport";
@@ -125,8 +152,13 @@ import editorialImagesRouter from "./editorialImages";
 import infographicStudioRouter from "./infographicStudio";
 import videoResolverRouter from "./videoResolver";
 import mawaeedRouter from "./mawaeed";
+import publishBannedWordsRouter from "./publishBannedWords";
+import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
 import servicePagesRouter from "./servicePages";
+import contentDutyRouter from "./contentDuty";
+import dutyChatRouter from "./dutyChat";
+import irabRouter from "./irab";
 
 /**
  * Registers all route modules that were split out of the monolithic server/routes.ts.
@@ -144,6 +176,10 @@ export function registerSplitRoutes(app: Express) {
   app.use(systemSettingsRouter);
   app.use(audioBulletinRouter);
   app.use(enAutoTranslateRouter);
+  app.use(articleTranslationsRouter);
+  app.use(enArticleSeoRouter);
+  app.use(enArticleViewsRouter);
+  app.use(enArticleDeletionRouter);
   app.use(userDashboardThemeRouter);
   app.use(aiHubRouter);
   app.use(editAndGenerateStreamRouter);
@@ -155,6 +191,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(trendingKeywordsRouter);
   app.use(socialFollowingRouter);
   app.use(liveNewsRouter);
+  app.use(enLiveNewsRouter);
   app.use(setupRouter);
   app.use(smartInterestsRouter);
   app.use(homepageRouter);
@@ -169,24 +206,43 @@ export function registerSplitRoutes(app: Express) {
   app.use(aiPublicStatsRouter);
   app.use(aiStaffRouter);
   app.use(opsRoomRouter);
+  app.use(agentStudioRouter);
   app.use(articleEditLocksRouter);
   app.use(opinionTicketsRouter);
   app.use(opinionAuthorWorkspaceRouter);
   app.use(opinionWritersRouter);
+  app.use(opinionWriterFilesRouter);
+  app.use(writerVoiceRouter);
+  app.use(opinionWriterFeedbackRouter);
+  app.use(opinionWriterAnnouncementsRouter);
+  app.use(opinionReaderExtrasRouter);
+  app.use(opinionFrontRouter);
+  app.use(opinionSlotChangeRouter);
   app.use(authorsPublicRouter);
   app.use(reporterMediaLicenseRouter);
   app.use(reporterArticleListRouter);
   app.use(sabqPlusPreviewRouter);
   app.use(nationalDayBlockRouter);
   app.use(staffProfilesRouter);
+  app.use(publicBylineRouter);
   app.use(meetingsRouter);
   app.use(meetingMinutesRouter);
+  app.use(meetingArchiveRouter);
+  // النسخة الإنجليزية أولاً حتى لا يلتقط راوتر العربية المسار /en كمعرّف مادة.
+  app.use(enBotDraftsRouter);
+  // بحث القارئ في النسخة الإنجليزية — GET /api/en/search (en_articles المنشورة فقط)
+  app.use(enSearchRouter);
+  app.use(enDashboardStatsRouter);
   // مسودات البوتات (نشر سبق / Grok) — /api/internal/bot-drafts، Bearer لكل بوت، draft فقط
   app.use(botDraftsRouter);
   // بوت الديسك (استفسارات المساهمين + مقترحات النشر الاجتماعي) — /api/internal/bot-desk، Bearer botpub_*
   app.use(botDeskRouter);
+  // «عين المناوبة» — /api/internal/bot-desk/duty/*، قراءة فقط، superuser أو content_duty.monitor
+  app.use(botDeskDutyRouter);
   // تطبيق الديسك للمنسوبين (Sabq Desk iOS — com.sabq.desk) — /api/v1/staff، Bearer جلسة عضو + 2FA إلزامي
   app.use("/api/v1/staff", staffAppMobileRouter);
+  // «مكتب سبق» على الويب (sabq.org/desk) — الواجهة نفسها بجلسة الويب (Passport + CSRF)، لا Bearer
+  app.use("/api/desk", deskWebRouter);
   // لوحة المراسل والمشرف في تطبيق «سبق» (iOS) — /api/v1/editorial، Bearer جلسة عضو + 2FA إلزامي
   app.use("/api/v1/editorial", mobileEditorialRouter);
   app.use(botPublisherTokensRouter);
@@ -194,11 +250,15 @@ export function registerSplitRoutes(app: Express) {
   app.use(botSocialRouter);
   app.use(publishFirstRouter);
   app.use(articleHistoryRouter);
+  // سجل «تحرير وتوليد شامل» (للمسؤول ومدير النظام)
+  app.use(smartEditRunsRouter);
   app.use(articleEditRequestsRouter);
   app.use(reportersAdminRouter);
   app.use(replyPolishRouter);
   app.use(correspondentApplicationsRouter);
   app.use(promoteCorrespondentRouter);
+  app.use(publisherCampaignsRouter);
+  app.use(publisherApplicationsRouter);
   app.use(publisherPortalRouter);
   app.use(deployWebhooksRouter);
   app.use(mailersendWebhookRouter);
@@ -209,6 +269,8 @@ export function registerSplitRoutes(app: Express) {
   registerAnnouncementRoutes(app);
   registerShortsRoutes(app);
   registerCalendarRoutes(app);
+  // خطط التغطية ورابط الاشتراك في «تقويم سبق» (المرحلة 3، docs/systems/calendar/SYSTEM.md)
+  app.use(coverageRouter);
   registerTaskRoutes(app);
   registerWalletRoutes(app);
   registerWorldCupRoutes(app);
@@ -244,10 +306,14 @@ export function registerSplitRoutes(app: Express) {
   app.use(rslPredictionsRouter);
   app.use(mediaLibraryRouter);
   app.use(logoLibraryRouter);
+  app.use(userAdminRouter);
   app.use(socialPublishingRouter);
   app.use(promptStudioRouter);
   app.use(articleViewStatsRouter);
   app.use(articleResurfaceRouter);
+  // فحص الظل لتطابق العنوان مع المتن (مطفأ افتراضياً): القائمة + ربط حفظ storage.
+  app.use(titleChecksRouter);
+  installTitleCheckStorageHooks(storage);
   app.use(articlePrClientReportRouter);
   app.use(keywordRouter);
   app.use(editorAlertsRouter);
@@ -275,6 +341,12 @@ export function registerSplitRoutes(app: Express) {
   // معالج استخراج ومعاينة روابط الفيديو (YouTube, Dailymotion, X/Twitter)
   app.use(videoResolverRouter);
   app.use(mawaeedRouter);
+  app.use(publishBannedWordsRouter);
+  app.use(seoWeeklyRouter);
   app.use(infathRouter);
   app.use(servicePagesRouter);
+  app.use(contentDutyRouter);
+  app.use(dutyChatRouter);
+  // «أعرِب»: إعراب الجمل للعموم (docs/systems/irab/SYSTEM.md)
+  app.use(irabRouter);
 }

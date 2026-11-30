@@ -35,6 +35,7 @@ const EnAiArticleStats = lazy(() =>
 import { EnglishRecommendationsWidget } from "@/components/EnglishRecommendationsWidget";
 import { EnglishFooter } from "@/components/en/EnglishFooter";
 import { ImageWithCaption } from "@/components/ImageWithCaption";
+import { getEnHeroImageText } from "@shared/enArticleImageText";
 import { DigitalPassportButton } from "@/components/passport/DigitalPassportButton";
 import { FocusReader, FocusReaderTrigger } from "@/components/FocusReader";
 import { PassportTrustBadge } from "@/components/passport/PassportTrustBadge";
@@ -162,11 +163,23 @@ export default function EnglishArticleDetail() {
     };
   }, []);
 
-  // Track article view via POST request (works even when GET is cached by CDN)
+  // Count a view after 10s of foreground reading, like the Arabic page;
+  // the server also de-dupes per visitor.
   useEffect(() => {
-    if (article?.id) {
-      fetch(apiUrl(`/api/en/articles/${article.id}/view`), { method: 'POST' }).catch(() => {});
-    }
+    if (!article?.id) return;
+    const articleId = article.id;
+    let elapsed = 0;
+    let lastTick = Date.now();
+    const intervalId = setInterval(() => {
+      const now = Date.now();
+      if (document.visibilityState === "visible") elapsed += now - lastTick;
+      lastTick = now;
+      if (elapsed >= 10000) {
+        clearInterval(intervalId);
+        fetch(apiUrl(`/api/en/articles/${articleId}/view`), { method: "POST" }).catch(() => {});
+      }
+    }, 1000);
+    return () => clearInterval(intervalId);
   }, [article?.id]);
 
   useAnalyticsPageMetadata(article?.title ? `${article.title} | Sabq` : isLoading ? null : "Article Not Found | Sabq");
@@ -321,13 +334,15 @@ export default function EnglishArticleDetail() {
               const heroImageAsset = mediaAssets?.find(
                 (asset: any) => asset.displayOrder === 0
               );
+              // English rows keep the caption in `seo` (no media-asset row).
+              const heroText = getEnHeroImageText((article as any).seo, article.title);
               
               return (
                 <ImageWithCaption
                   imageUrl={article.imageUrl}
-                  altText={heroImageAsset?.altText || article.title}
+                  altText={heroImageAsset?.altText || heroText.alt}
                   captionHtml={heroImageAsset?.captionHtml}
-                  captionPlain={heroImageAsset?.captionPlain}
+                  captionPlain={heroImageAsset?.captionPlain || heroText.caption || undefined}
                   sourceName={heroImageAsset?.sourceName}
                   sourceUrl={heroImageAsset?.sourceUrl}
                   relatedArticleSlugs={heroImageAsset?.relatedArticleSlugs}

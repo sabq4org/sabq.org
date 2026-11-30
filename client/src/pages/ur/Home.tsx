@@ -13,7 +13,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCanonical } from "@/hooks/useCanonical";
 import { useAnalyticsPageMetadata } from "@/hooks/use-analytics";
 import type { UrArticleWithDetails } from "@shared/schema";
-import { formatDistanceToNow } from "date-fns";
+import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 
 // Helper function to check if article is new (published within last 3 hours)
 const isNewArticle = (publishedAt: Date | string | null | undefined) => {
@@ -37,9 +37,16 @@ export default function UrduHome() {
 
   // Smart blocks: disabled on public homepage (dashboard only).
 
-  // Separate featured and regular articles
-  const featuredArticles = articles.filter(article => article.isFeatured && article.status === "published");
-  const regularArticles = articles.filter(article => !article.isFeatured && article.status === "published");
+  // Hero: featured stories from the last 3 days; when there are none, the newest story.
+  // An old featured flag (e.g. from 2025) must not keep a year-old story on top.
+  const published = articles.filter(article => article.status === "published");
+  const heroCutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  const recentFeatured = published.filter(
+    article => article.isFeatured && article.publishedAt && new Date(article.publishedAt).getTime() >= heroCutoff,
+  );
+  const featuredArticles = recentFeatured.length > 0 ? recentFeatured : published.slice(0, 1);
+  const heroIds = new Set(featuredArticles.map(article => article.id));
+  const regularArticles = published.filter(article => !heroIds.has(article.id));
 
   if (articlesLoading) {
     return (
@@ -99,7 +106,7 @@ export default function UrduHome() {
                   <div className="dark:divide-y">
                     {regularArticles.map((article) => {
                       const timeAgo = article.publishedAt
-                        ? formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true })
+                        ? formatUrduTimeAgo(article.publishedAt)
                         : null;
 
                       return (
@@ -122,12 +129,6 @@ export default function UrduHome() {
                                       />
                                     ) : (
                                       <div className="w-full h-full bg-gradient-to-br from-primary/20 via-accent/20 to-primary/10" />
-                                    )}
-                                    {isNewArticle(article.publishedAt) && (
-                                      <div className="absolute top-1 left-1 bg-emerald-500 text-white px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5">
-                                        <Flame className="h-2.5 w-2.5" />
-                                        نیا
-                                      </div>
                                     )}
                                   </div>
 
@@ -255,7 +256,7 @@ export default function UrduHome() {
                             {article.publishedAt && (
                               <div className="flex items-center gap-1">
                                 <Clock className="h-3 w-3" />
-                                <span>{formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true })}</span>
+                                <span>{formatUrduTimeAgo(article.publishedAt)}</span>
                               </div>
                             )}
                             <div className="flex items-center gap-1">
@@ -297,7 +298,7 @@ export default function UrduHome() {
       <footer className="border-t bg-card mt-16">
         <div className="container mx-auto px-4 py-8">
           <div className="text-center text-sm text-muted-foreground">
-            <p>&copy; 2025 Sabq Smart. تمام حقوق محفوظ ہیں</p>
+            <p>&copy; {new Date().getFullYear()} سبق۔ تمام حقوق محفوظ ہیں</p>
           </div>
         </div>
       </footer>

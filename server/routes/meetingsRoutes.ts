@@ -11,6 +11,7 @@
 
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
+import { MEETING_ROLE_GROUP_IDS, type MeetingRoleGroupId } from "@shared/meetingInvitees";
 import { isAuthenticated } from "../auth";
 import { userHasPermission } from "../rbac";
 import {
@@ -31,7 +32,6 @@ import {
   markParticipantLeft,
   meetingsDisabledMessage,
   muteParticipantMic,
-  purgeAllMeetings,
   removeParticipantFromRoom,
   requestGuestJoin,
   requestJoin,
@@ -195,25 +195,6 @@ router.get(
   },
 );
 
-// مسح كل الاجتماعات — قبل /:id حتى لا يُلتقط المسار كمعرّف؛ meetings.manage فقط
-router.delete(
-  "/api/meetings",
-  isAuthenticated,
-  async (req: Request, res: Response) => {
-    try {
-      if (!(await hasPerm(req, "meetings.manage"))) {
-        return res.status(403).json({ message: "مسح الكل يحتاج صلاحية إدارة الاجتماعات" });
-      }
-      const userId = (req.user as { id: string }).id;
-      const result = await purgeAllMeetings(userId);
-      res.json({ ok: true, ...result });
-    } catch (error) {
-      console.error("[Meetings] purge error:", error);
-      res.status(500).json({ message: "تعذر مسح الاجتماعات" });
-    }
-  },
-);
-
 router.get(
   "/api/meetings/form-options",
   isAuthenticated,
@@ -235,16 +216,19 @@ const agendaItemSchema = z.object({
   done: z.boolean().optional(),
 });
 
-const createMeetingSchema = z
+export const createMeetingSchema = z
   .object({
     title: z.string().trim().min(3, "العنوان قصير").max(120),
     description: z.string().trim().max(500).optional(),
     accessType: z.enum(["all", "department", "selected", "link"]),
     departmentId: z.string().optional(),
     memberIds: z.array(z.string()).max(200).optional(),
+    roleGroups: z.array(z.enum(MEETING_ROLE_GROUP_IDS as [MeetingRoleGroupId, ...MeetingRoleGroupId[]])).max(10).optional(),
+    departmentIds: z.array(z.string()).max(50).optional(),
     requireApproval: z.boolean().default(true),
     muteOnJoin: z.boolean().default(true),
-    minutesEnabled: z.boolean().default(false),
+    // مفعّل افتراضياً حين يُغفل الحقل (2026-11-17)؛ false صريحة تُحترم
+    minutesEnabled: z.boolean().default(true),
     scheduledAt: z.coerce.date().nullable().optional(),
     durationMinutes: z.number().int().positive().max(480).nullable().optional(),
     agenda: z.array(agendaItemSchema).max(40).optional(),
@@ -252,9 +236,12 @@ const createMeetingSchema = z
   .refine((v) => v.accessType !== "department" || Boolean(v.departmentId), {
     message: "اختر الإدارة المستهدفة",
   })
-  .refine((v) => v.accessType !== "selected" || (v.memberIds?.length ?? 0) > 0, {
-    message: "اختر عضواً واحداً على الأقل",
-  });
+  .refine(
+    (v) =>
+      v.accessType !== "selected" ||
+      (v.memberIds?.length ?? 0) + (v.roleGroups?.length ?? 0) + (v.departmentIds?.length ?? 0) > 0,
+    { message: "اختر فئة أو عضواً واحداً على الأقل" },
+  );
 
 const updateMeetingSchema = z.object({
   title: z.string().trim().min(3, "العنوان قصير").max(120).optional(),
@@ -312,6 +299,8 @@ router.get(
         ...meeting,
         agenda: Array.isArray(meeting.agenda) ? meeting.agenda : [],
         inviteToken: isHost ? meeting.inviteToken : null,
+        // المسودة للمضيف وحده — القاعدة نفسها في GET /api/meetings/:id/minutes
+        minutes: isHost || meeting.minutesStatus === "approved" ? meeting.minutes : null,
         isHost,
         host,
         attendance: {

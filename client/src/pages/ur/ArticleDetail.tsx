@@ -25,8 +25,7 @@ import {
   Archive,
   Zap,
 } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
-import { arSA } from "date-fns/locale";
+import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 import type { UrArticleWithDetails } from "@shared/schema";
 import DOMPurify from "isomorphic-dompurify";
 const UrAiArticleStats = lazy(() => 
@@ -230,7 +229,7 @@ export default function UrduArticleDetail() {
 
             {/* Title Section */}
             <header className="mb-8">
-              <h1 className="text-4xl md:text-5xl font-bold mb-4 leading-loose" data-testid="text-article-title">
+              <h1 className="text-[1.7rem] md:text-4xl font-bold mb-4 leading-[1.6]" data-testid="text-article-title">
                 {article.title}
               </h1>
               {article.subtitle && (
@@ -267,7 +266,7 @@ export default function UrduArticleDetail() {
                 <Clock className="w-4 h-4" />
                 {article.publishedAt ? (
                   <time dateTime={article.publishedAt.toString()} data-testid="text-publish-date">
-                    {formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true, locale: arSA })}
+                    {formatUrduTimeAgo(article.publishedAt)}
                   </time>
                 ) : (
                   <span>مسودہ</span>
