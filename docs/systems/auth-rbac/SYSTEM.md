@@ -1,6 +1,6 @@
 # المصادقة والصلاحيات (`auth-rbac`)
 
-> آخر مراجعة: 2026-11-29 (معالجة TokenError في OAuth الويب) | المالك: platform
+> آخر مراجعة: 2026-11-30 (صفحة توكنات نشر سبق: إبطال جماعي، تنبيه الانتهاء، تخفيف كتابة آخر استخدام) | المالك: platform
 
 ## الغرض
 مصادقة الويب (Passport) وموبايل (Bearer member session) + طبقتا RBAC (DB + constants).
@@ -105,6 +105,8 @@
 - خدمة `botPublisherTokenService` تعيد فحص حالة الحساب وRBAC والمنع الفردي وبوابة الوكالة عند كل طلب. التوكن يُستخدم في Bot Drafts وفي Bot Desk (`/api/internal/bot-desk/*` حيث يخضع لصلاحيات RBAC الحية لمالك التوكن في التذاكر والنشر الاجتماعي)، ولا يصلح لـBot Social الخدمي أو عضوية `/api/v1`.
 - `GET /api/internal/bot-drafts/me` يعيد هوية المستخدم وقدراته الحالية. الخدمة الخلفية المستقلة للتطبيق تتحقق من تطابق البريد وتحفظ تجزئة الجلسة فقط؛ توكن المستخدم في Keychain، ولا يصل إلى النموذج.
 - ترحيل إضافي `migrations/20260929_bot_publisher_tokens.sql` يجب تطبيقه قبل تفعيل الربط. لا يتطلب نقل جلسات أو حذف بيانات.
+- 2026-11-30: الصفحة تجمع التوكنات حسب الحساب وتفتح على «النشطة» (المبطلة والمنتهية في «السجل»)، بأرقام لاتينية وتواريخ ميلادية بتوقيت الرياض. القائمة تعيد `issuedByName` و`publishedLast30Days` (عدّ المقالات المنشورة خلال 30 يومًا بحسب `articles.source_metadata->>'publisherTokenId'`، و`null` عند الفشل). `POST /api/admin/bot-publisher-tokens/revoke-batch` `{ids}` (حتى 50) يبطل النشط منها ويسجل كل إبطال في سجل النشاط. `last_used_at` يُكتب مرة كل 5 دقائق على الأكثر لكل توكن (`shouldTouchLastUsed`).
+- تنبيه الانتهاء: `server/jobs/publisherTokenExpiryJob.ts` يوميًا 09:00 الرياض على القائد → `publisherTokenExpiryAlertsService`: تنبيه في `notifications_inbox` (نوع `publisher_token_expiry`) لمن أصدر التوكن (برابط الصفحة) ولصاحب الحساب (بلا رابط) عند 14 يومًا ثم 3 أيام. منع التكرار عبر `activity_logs` (`publisher_token_expiry_alert` + `new_value.stage`). توكن عمره ≤14 يومًا يأخذ تنبيه 3 أيام فقط. بلا SQL.
 
 
 ## إصلاحات صيد الأخطاء — 2026-10-09

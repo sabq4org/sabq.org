@@ -5,7 +5,9 @@ import {
   BotPublisherTokenError,
   issueBotPublisherToken,
   listBotPublisherTokens,
+  MAX_BATCH_REVOKE,
   revokeBotPublisherToken,
+  revokeBotPublisherTokens,
   rotateBotPublisherToken,
 } from "../services/botPublisherTokenService";
 import { issueBotPublisherTokenSchema } from "@shared/botPublisherTokens";
@@ -13,6 +15,9 @@ import { issueBotPublisherTokenSchema } from "@shared/botPublisherTokens";
 const router = Router();
 const base = "/api/admin/bot-publisher-tokens";
 const rotateSchema = issueBotPublisherTokenSchema.omit({ email: true });
+const revokeBatchSchema = z.object({
+  ids: z.array(z.string().trim().min(1).max(64)).min(1).max(MAX_BATCH_REVOKE),
+});
 
 function requestUserId(req: Request): string {
   return (req.user as { id: string }).id;
@@ -77,6 +82,32 @@ router.post(base, async (req, res) => {
   } catch (error) {
     if (error instanceof z.ZodError) {
       res.status(400).json({ code: "INVALID_INPUT", message: "بيانات التوكن غير صالحة", issues: error.issues });
+      return;
+    }
+    sendServiceError(res, error);
+  }
+});
+
+// إبطال جماعي (مثل التوكنات المهملة). مسجّل قبل `/:id/revoke` ولا يتعارض معه.
+router.post(`${base}/revoke-batch`, async (req, res) => {
+  try {
+    const { ids } = revokeBatchSchema.parse(req.body ?? {});
+    const revoked = await revokeBotPublisherTokens(ids);
+    const revokedAt = new Date().toISOString();
+    for (const id of revoked) {
+      await bestEffortAudit({
+        userId: requestUserId(req),
+        action: "bot_publisher_token_revoked",
+        entityType: "bot_publisher_token",
+        entityId: id,
+        newValue: { revokedAt },
+        metadata: { batch: true },
+      });
+    }
+    res.json({ revoked, skipped: ids.filter((id) => !revoked.includes(id)) });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      res.status(400).json({ code: "INVALID_INPUT", message: "قائمة التوكنات غير صالحة", issues: error.issues });
       return;
     }
     sendServiceError(res, error);

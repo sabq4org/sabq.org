@@ -1,9 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import { getEffectiveUserPermissions, getRoleAssignmentAuthority, getUserRoleNames } from "../rbac";
 import { canAssignRole } from "@shared/rbac-constants";
 import {
+  articles,
   canUserLogin,
   botPublisherTokens,
   users,
@@ -25,6 +27,17 @@ import {
 } from "./publisherPortalService";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** «آخر استخدام» يُكتب مرة كل 5 دقائق على الأكثر لكل توكن بدل كل طلب، لتخفيف الكتابة على Neon. */
+export const LAST_USED_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+/** نافذة عدّاد المواد المنشورة عبر كل توكن في صفحة التوكنات. */
+export const TOKEN_USAGE_WINDOW_DAYS = 30;
+/** سقف الإبطال الجماعي في طلب واحد. */
+export const MAX_BATCH_REVOKE = 50;
+
+export function shouldTouchLastUsed(lastUsedAt: Date | null | undefined, now: Date = new Date()): boolean {
+  if (!lastUsedAt) return true;
+  return now.getTime() - new Date(lastUsedAt).getTime() >= LAST_USED_TOUCH_INTERVAL_MS;
+}
 
 export class BotPublisherTokenError extends Error {
   constructor(
@@ -59,6 +72,10 @@ export type BotPublisherTokenListItem = {
   revokedAt: Date | null;
   createdAt: Date;
   lastUsedAt: Date | null;
+  /** اسم من أصدر التوكن (null إن لم يُسجَّل أو حُذف حسابه). */
+  issuedByName: string | null;
+  /** المواد المنشورة عبر هذا التوكن خلال آخر 30 يومًا؛ null إن تعذر الحساب. */
+  publishedLast30Days: number | null;
 };
 
 type RequiredIssuer =
@@ -185,9 +202,10 @@ export async function authenticatePublisherToken(rawToken: string): Promise<BotP
     .limit(1);
 
   const principal = await principalFromTokenRow(row ?? null);
-  if (principal) {
+  if (principal && shouldTouchLastUsed(row?.token.lastUsedAt)) {
     // Usage telemetry must never contain the raw credential. A failed telemetry
     // write must not turn a valid authenticated request into a 5xx response.
+    // Throttled: one write per token per 5 minutes instead of one per request.
     void db
       .update(botPublisherTokens)
       .set({ lastUsedAt: new Date() })
@@ -274,13 +292,48 @@ export async function issueBotPublisherToken(input: IssueOptions): Promise<Issue
   return toIssuedToken(row, user, rawToken);
 }
 
-export async function listBotPublisherTokens(): Promise<BotPublisherTokenListItem[]> {
-  const rows = await db
-    .select({ token: botPublisherTokens, user: users })
-    .from(botPublisherTokens)
-    .innerJoin(users, eq(botPublisherTokens.userId, users.id))
-    .orderBy(sql`${botPublisherTokens.createdAt} DESC`);
-  return rows.map(({ token, user }) => ({
+/**
+ * عدد المواد المنشورة عبر كل توكن منذ `since`. كل مادة ينشئها البوت أو ينشرها تحفظ
+ * `sourceMetadata.publisherTokenId`. يقرأ فقط المواد المنشورة في النافذة (فهرس published_at).
+ * يعيد null عند الفشل حتى لا تُعرض «0» خاطئة.
+ */
+export async function countPublishedArticlesByToken(since: Date): Promise<Map<string, number> | null> {
+  try {
+    const tokenIdExpr = sql<string>`${articles.sourceMetadata}->>'publisherTokenId'`;
+    const rows = await db
+      .select({ tokenId: tokenIdExpr, count: sql<number>`count(*)::int` })
+      .from(articles)
+      .where(
+        and(
+          eq(articles.status, "published"),
+          gte(articles.publishedAt, since),
+          sql`${articles.sourceMetadata}->>'publisherTokenId' IS NOT NULL`,
+        ),
+      )
+      .groupBy(tokenIdExpr);
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      if (row.tokenId) counts.set(row.tokenId, Number(row.count) || 0);
+    }
+    return counts;
+  } catch {
+    console.error("[BotPublisherTokens] usage count failed");
+    return null;
+  }
+}
+
+export async function listBotPublisherTokens(now: Date = new Date()): Promise<BotPublisherTokenListItem[]> {
+  const issuer = alias(users, "issuer");
+  const [rows, usage] = await Promise.all([
+    db
+      .select({ token: botPublisherTokens, user: users, issuer: { id: issuer.id, firstName: issuer.firstName, lastName: issuer.lastName, email: issuer.email } })
+      .from(botPublisherTokens)
+      .innerJoin(users, eq(botPublisherTokens.userId, users.id))
+      .leftJoin(issuer, eq(botPublisherTokens.issuedBy, issuer.id))
+      .orderBy(sql`${botPublisherTokens.createdAt} DESC`),
+    countPublishedArticlesByToken(new Date(now.getTime() - TOKEN_USAGE_WINDOW_DAYS * DAY_MS)),
+  ]);
+  return rows.map(({ token, user, issuer: issuedBy }) => ({
     id: token.id,
     userId: user.id,
     email: user.email ?? "",
@@ -291,6 +344,8 @@ export async function listBotPublisherTokens(): Promise<BotPublisherTokenListIte
     revokedAt: token.revokedAt,
     createdAt: token.createdAt,
     lastUsedAt: token.lastUsedAt,
+    issuedByName: issuedBy && issuedBy.id ? displayName({ ...issuedBy, id: issuedBy.id }) : null,
+    publishedLast30Days: usage ? (usage.get(token.id) ?? 0) : null,
   }));
 }
 
@@ -301,6 +356,21 @@ export async function revokeBotPublisherToken(tokenId: string): Promise<boolean>
     .where(and(eq(botPublisherTokens.id, tokenId), isNull(botPublisherTokens.revokedAt)))
     .returning({ id: botPublisherTokens.id });
   return Boolean(row);
+}
+
+/** إبطال عدة توكنات نشطة دفعة واحدة؛ يعيد معرفات ما أُبطل فعلًا (المبطل مسبقًا يُتجاهل). */
+export async function revokeBotPublisherTokens(tokenIds: string[]): Promise<string[]> {
+  const ids = Array.from(new Set(tokenIds.filter((id) => typeof id === "string" && id.length > 0)));
+  if (ids.length === 0) return [];
+  if (ids.length > MAX_BATCH_REVOKE) {
+    throw new BotPublisherTokenError(`الحد الأقصى ${MAX_BATCH_REVOKE} توكنًا في المرة`, "INVALID_INPUT");
+  }
+  const rows = await db
+    .update(botPublisherTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(inArray(botPublisherTokens.id, ids), isNull(botPublisherTokens.revokedAt)))
+    .returning({ id: botPublisherTokens.id });
+  return rows.map((row) => row.id);
 }
 
 export async function rotateBotPublisherToken(

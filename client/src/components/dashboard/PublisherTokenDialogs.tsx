@@ -37,7 +37,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { formatArabicInteger } from "@/lib/publisherTokenDisplay";
+import { formatInteger, formatRiyadhDate } from "@/lib/publisherTokenDisplay";
 import {
   BOT_PUBLISHER_TOKEN_DEFAULT_EXPIRY_DAYS,
   BOT_PUBLISHER_TOKEN_MAX_EXPIRY_DAYS,
@@ -54,6 +54,8 @@ export type PublisherTokenRecord = {
   revokedAt: string | null;
   createdAt: string;
   lastUsedAt: string | null;
+  issuedByName?: string | null;
+  publishedLast30Days?: number | null;
 };
 
 export type IssuedPublisherToken = {
@@ -83,7 +85,7 @@ function previewExpiryDate(daysValue: string): string | null {
   const days = parsedExpiryDays(daysValue);
   if (days == null) return null;
   const target = new Date(Date.now() + days * 86_400_000);
-  return new Intl.DateTimeFormat("ar-SA", { dateStyle: "medium" }).format(target);
+  return formatRiyadhDate(target);
 }
 
 function extractUserSuggestions(raw: unknown): UserSuggestion[] {
@@ -191,7 +193,7 @@ export function IssuePublisherTokenDialog({
     if (days == null) {
       toast({
         title: "مدة غير صالحة",
-        description: `اختر مدة بين يوم و${formatArabicInteger(BOT_PUBLISHER_TOKEN_MAX_EXPIRY_DAYS)} يومًا.`,
+        description: `اختر مدة بين يوم و${formatInteger(BOT_PUBLISHER_TOKEN_MAX_EXPIRY_DAYS)} يومًا.`,
         variant: "destructive",
       });
       return;
@@ -302,7 +304,7 @@ export function IssuePublisherTokenDialog({
                     aria-label={`${days} يومًا`}
                     onClick={() => setExpiresInDays(String(days))}
                   >
-                    {formatArabicInteger(days)} يوم
+                    {formatInteger(days)} يوم
                   </Button>
                 );
               })}
@@ -484,7 +486,7 @@ export function TokenActionConfirmDialog({
     if (days == null) {
       toast({
         title: "مدة غير صالحة",
-        description: `اختر مدة بين يوم و${formatArabicInteger(BOT_PUBLISHER_TOKEN_MAX_EXPIRY_DAYS)} يومًا.`,
+        description: `اختر مدة بين يوم و${formatInteger(BOT_PUBLISHER_TOKEN_MAX_EXPIRY_DAYS)} يومًا.`,
         variant: "destructive",
       });
       return;
@@ -566,7 +568,7 @@ export function TokenActionConfirmDialog({
                       aria-pressed={selected}
                       onClick={() => setRotateDays(String(days))}
                     >
-                      {formatArabicInteger(days)} يوم
+                      {formatInteger(days)} يوم
                     </Button>
                   );
                 })}

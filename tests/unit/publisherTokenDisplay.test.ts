@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountInitial,
   countPublisherTokenFilters,
+  formatInteger,
+  formatRiyadhDate,
+  formatRiyadhDateTime,
+  groupPublisherTokensByAccount,
+  tokenCountPhrase,
+  usagePhrase,
   expiryPhrase,
   isStalePublisherToken,
   lastUsedPhrase,
@@ -30,19 +37,19 @@ function token(overrides: Partial<{
 
 describe("publisher token display", () => {
   it("phrases expiry in Riyadh calendar days and months", () => {
-    expect(expiryPhrase("2026-12-12T20:00:00.000Z", now)).toBe("بعد ١٢ يومًا");
+    expect(expiryPhrase("2026-12-12T20:00:00.000Z", now)).toBe("بعد 12 يومًا");
     expect(expiryPhrase("2026-12-01T20:00:00.000Z", now)).toBe("بعد يوم");
     expect(expiryPhrase("2026-12-02T20:00:00.000Z", now)).toBe("بعد يومين");
-    expect(expiryPhrase("2026-12-05T20:00:00.000Z", now)).toBe("بعد ٥ أيام");
+    expect(expiryPhrase("2026-12-05T20:00:00.000Z", now)).toBe("بعد 5 أيام");
     expect(expiryPhrase("2026-11-30T20:30:00.000Z", now)).toBe("اليوم");
     expect(expiryPhrase("2026-11-30T19:00:00.000Z", now)).toBe("منتهٍ");
-    expect(expiryPhrase("2027-02-28T20:00:00.000Z", now)).toBe("بعد ٣ أشهر");
+    expect(expiryPhrase("2027-02-28T20:00:00.000Z", now)).toBe("بعد 3 أشهر");
   });
 
   it("phrases last use, and treats a missing use as unused", () => {
     expect(lastUsedPhrase(null, now)).toBe("لم يُستخدم");
     expect(lastUsedPhrase("2026-11-30T18:00:00.000Z", now)).toBe("اليوم");
-    expect(lastUsedPhrase("2026-08-30T20:00:00.000Z", now)).toBe("منذ ٣ أشهر");
+    expect(lastUsedPhrase("2026-08-30T20:00:00.000Z", now)).toBe("منذ 3 أشهر");
   });
 
   it("marks a live token as expiring within 14 Riyadh days", () => {
@@ -83,15 +90,15 @@ describe("publisher token display", () => {
       token({ revokedAt: "2026-11-01T00:00:00.000Z" }),
     ];
     expect(countPublisherTokenFilters(rows, now)).toEqual({
-      all: 4,
       active: 3,
       expiring: 1,
       stale: 1,
-      other: 1,
+      history: 1,
     });
+    expect(rows.filter((r) => publisherTokenMatchesFilter(r, "active", now))).toHaveLength(3);
     expect(rows.filter((r) => publisherTokenMatchesFilter(r, "expiring", now))).toHaveLength(1);
     expect(rows.filter((r) => publisherTokenMatchesFilter(r, "stale", now))).toHaveLength(1);
-    expect(rows.filter((r) => publisherTokenMatchesFilter(r, "other", now))).toHaveLength(1);
+    expect(rows.filter((r) => publisherTokenMatchesFilter(r, "history", now))).toHaveLength(1);
   });
 
   it("sorts tokens by createdAt, expiry, and lastUsedAt", () => {
@@ -101,5 +108,41 @@ describe("publisher token display", () => {
     expect(sortPublisherTokens([a, b, c], "created_desc").map((r) => r.id)).toEqual(["c", "b", "a"]);
     expect(sortPublisherTokens([a, b, c], "expiry_asc").map((r) => r.id)).toEqual(["b", "c", "a"]);
     expect(sortPublisherTokens([a, b, c], "last_used_desc").map((r) => r.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("uses Latin digits and Gregorian Riyadh dates", () => {
+    expect(formatInteger(19)).toBe("19");
+    expect(formatRiyadhDate("2027-02-21T09:06:00.000Z")).toBe("2027-02-21");
+    expect(formatRiyadhDateTime("2027-02-21T09:06:00.000Z")).toBe("2027-02-21 12:06");
+    // 22:30 UTC is already the next day in Riyadh
+    expect(formatRiyadhDate("2026-11-30T22:30:00.000Z")).toBe("2026-12-01");
+    expect(formatRiyadhDateTime(null)).toBe("—");
+    expect(formatRiyadhDate("not a date")).toBe("—");
+    expect(expiryPhrase("2026-12-12T20:00:00.000Z", now)).not.toMatch(/[\u0660-\u0669]/);
+  });
+
+  it("phrases usage and token counts with correct Arabic number agreement", () => {
+    expect(usagePhrase(0)).toBe("لم ينشر خلال 30 يومًا");
+    expect(usagePhrase(1)).toBe("نشر مادة واحدة خلال 30 يومًا");
+    expect(usagePhrase(2)).toBe("نشر مادتين خلال 30 يومًا");
+    expect(usagePhrase(7)).toBe("نشر 7 مواد خلال 30 يومًا");
+    expect(usagePhrase(42)).toBe("نشر 42 مادة خلال 30 يومًا");
+    expect(tokenCountPhrase(1)).toBe("توكن واحد");
+    expect(tokenCountPhrase(2)).toBe("توكنان");
+    expect(tokenCountPhrase(3)).toBe("3 توكنات");
+    expect(tokenCountPhrase(11)).toBe("11 توكنًا");
+  });
+
+  it("groups tokens by account in list order", () => {
+    const rows = [
+      { id: "1", userId: "a", name: "صحيفة سبق", email: "a@x" },
+      { id: "2", userId: "b", name: "عين المناوبة", email: "b@x" },
+      { id: "3", userId: "a", name: "صحيفة سبق", email: "a@x" },
+    ];
+    const groups = groupPublisherTokensByAccount(rows);
+    expect(groups.map((g) => g.userId)).toEqual(["a", "b"]);
+    expect(groups[0].tokens.map((t) => t.id)).toEqual(["1", "3"]);
+    expect(accountInitial("صحيفة سبق")).toBe("ص");
+    expect(accountInitial("  ")).toBe("؟");
   });
 });
