@@ -1,12 +1,13 @@
 // ألوان «مكتب سبق» على الويب كما في النموذج المعتمد (2026-11-30): أرضية حجرية دافئة،
-// أبيض للأسطح، أزرق سبق للأفعال والمحدد فقط، وأرقام IBM Plex Mono. فاتح فقط.
+// أبيض للأسطح، أزرق سبق للأفعال والمحدد فقط، وأرقام IBM Plex Mono، مع وضع داكن اختياري.
 
 export const DESK_FONTS_HREF =
   "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap";
 
 export const DESK_CSS = `
-.dsk{--bg:#F7F4EE;--paper:#FFFFFF;--ink:#27241D;--ink2:#56524B;--ink3:#6F6B63;--line:#ECE7DD;--line2:#DAD6CD;--tint:#EFEBE2;--blue:#1E9BE6;--soft:#E6F4FD;--link:#0B6FA8;--amber:#946000;--amberbg:#FFF6E5;--green:#13734E;--greenbg:#E8F6EF;--red:#BF3038;--redbg:#FDECEC;
+.dsk{--bg:#F7F4EE;--paper:#FFFFFF;--ink:#27241D;--ink2:#56524B;--ink3:#6F6B63;--line:#ECE7DD;--line2:#DAD6CD;--tint:#EFEBE2;--blue:#1E9BE6;--soft:#E6F4FD;--link:#0B6FA8;--amber:#946000;--amberbg:#FFF6E5;--green:#13734E;--greenbg:#E8F6EF;--red:#BF3038;--redbg:#FDECEC;--floor:#F3EFE7;--rowhover:#FCFBF8;--bubbleme:#EAF7FF;--lblbg:rgba(255,255,255,.94);--unreadbg:#FBFDFF;--delbg:#FDECEC;--delink:#8E2228;--insbg:#E8F6EF;--insink:#0F5C3E;
   min-height:100vh;background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;display:flex;align-items:stretch;direction:rtl;color-scheme:light}
+.dsk.dark{--bg:#151412;--paper:#1E1D1A;--ink:#F4F1EA;--ink2:#B8B3A8;--ink3:#8B867C;--line:#2D2B26;--line2:#3D3A33;--tint:#272520;--blue:#2BA6F0;--soft:rgba(43,166,240,.14);--link:#5CC0FF;--amber:#F0B347;--amberbg:rgba(240,179,71,.14);--green:#38C18B;--greenbg:rgba(56,193,139,.14);--red:#F0646C;--redbg:rgba(240,100,108,.15);--floor:#191815;--rowhover:#24221E;--bubbleme:rgba(43,166,240,.16);--lblbg:rgba(30,29,26,.94);--unreadbg:rgba(43,166,240,.08);--delbg:rgba(240,100,108,.18);--delink:#FF9EA4;--insbg:rgba(56,193,139,.18);--insink:#7BE4B9;color-scheme:dark}
 .dsk *{box-sizing:border-box}
 .dsk a{color:var(--link)}
 .dsk button{font:inherit;color:inherit}
@@ -43,7 +44,7 @@ export const DESK_CSS = `
 .dsk-pill.green{background:var(--greenbg);color:var(--green)}
 .dsk-pill.red{background:var(--redbg);color:var(--red)}
 .dsk-row{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:start;padding:14px 18px;border:0;border-bottom:1px solid var(--line);background:transparent;cursor:pointer}
-.dsk-row:hover{background:#FCFBF8}
+.dsk-row:hover{background:var(--rowhover)}
 .dsk-row.sel{background:var(--soft);box-shadow:inset -3px 0 0 var(--blue)}
 .dsk-row .t{font-size:15px;font-weight:600;line-height:1.6}
 .dsk-row .s{font-size:13px;color:var(--ink2);line-height:1.6}
@@ -61,20 +62,28 @@ export const DESK_CSS = `
 .dsk-empty{padding:40px 20px;text-align:center;color:var(--ink3);font-size:14px}
 .dsk-err{padding:12px 16px;border-radius:14px;background:var(--redbg);color:var(--red);font-size:14px}
 .dsk-ok{padding:12px 16px;border-radius:14px;background:var(--greenbg);color:var(--green);font-size:14px}
-.dsk-floor{position:relative;min-width:760px;height:520px;border-radius:26px;overflow:hidden;background-color:#F3EFE7;background-image:radial-gradient(circle,rgba(111,107,99,.22) 1px,transparent 1.2px);background-size:22px 22px;box-shadow:inset 0 0 0 1px var(--line)}
+.dsk-floor{position:relative;min-width:760px;height:520px;border-radius:26px;overflow:hidden;background-color:var(--floor);background-image:radial-gradient(circle,rgba(111,107,99,.22) 1px,transparent 1.2px);background-size:22px 22px;box-shadow:inset 0 0 0 1px var(--line)}
 .dsk-agent{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:8px;border:0;background:transparent;padding:0;cursor:pointer}
-.dsk-st{position:relative;width:64px;height:64px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(39,36,29,.08),0 10px 24px rgba(39,36,29,.06)}
+.dsk-st{position:relative;width:64px;height:64px;border-radius:50%;background:var(--paper);display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(39,36,29,.08),0 10px 24px rgba(39,36,29,.06)}
 .dsk-st .dsk-ring{position:absolute;inset:-7px;border-radius:50%;border:1.5px dashed var(--line2)}
 .dsk-st.working .dsk-ring{border:2px solid rgba(30,155,230,.55);animation:dskPulse 2.2s ease-out infinite}
 .dsk-st.waiting .dsk-ring{border:1.5px solid rgba(19,115,78,.45)}
 .dsk-st.sel{box-shadow:0 0 0 3px var(--blue),0 10px 24px rgba(30,155,230,.25)}
-.dsk-lbl{background:rgba(255,255,255,.94);border-radius:14px;padding:8px 12px;box-shadow:0 1px 2px rgba(39,36,29,.06);min-width:150px;max-width:190px;text-align:start;display:flex;flex-direction:column;gap:2px}
+.dsk-lbl{background:var(--lblbg);border-radius:14px;padding:8px 12px;box-shadow:0 1px 2px rgba(39,36,29,.06);min-width:150px;max-width:190px;text-align:start;display:flex;flex-direction:column;gap:2px}
 .dsk-flow{stroke-dasharray:1.2 2.4;animation:dskFlow 1.6s linear infinite}
-.dsk-hub{width:112px;height:112px;border-radius:50%;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 0 0 10px rgba(30,155,230,.08),0 10px 30px rgba(39,36,29,.08);animation:dskBreathe 3.2s ease-in-out infinite}
-.dsk-drawer-bg{position:fixed;inset:0;background:rgba(39,36,29,.18);z-index:60}
-.dsk-drawer{position:fixed;top:0;bottom:0;left:0;width:min(440px,100vw);background:var(--paper);z-index:61;box-shadow:0 0 40px rgba(39,36,29,.15);display:flex;flex-direction:column}
+.dsk-hub{width:112px;height:112px;border-radius:50%;background:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 0 0 10px rgba(30,155,230,.08),0 10px 30px rgba(39,36,29,.08);animation:dskBreathe 3.2s ease-in-out infinite}
+.dsk-room-compact{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 16px}
+.dsk-drawer-bg{position:fixed;inset:0;background:rgba(39,36,29,.28);z-index:60}
+.dsk-drawer{position:fixed;top:0;bottom:0;left:0;width:min(440px,100vw);background:var(--paper);z-index:61;box-shadow:0 0 40px rgba(39,36,29,.22);display:flex;flex-direction:column}
+.dsk-notif-item{display:flex;gap:12px;width:100%;text-align:start;padding:14px 20px;border:0;border-bottom:1px solid var(--line);background:transparent;cursor:pointer}
+.dsk-notif-item:hover{background:var(--rowhover)}
+.dsk-notif-item.unread{background:var(--unreadbg)}
+.dsk-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 16px;border-radius:16px;background:var(--amberbg);color:var(--ink);border:1px solid var(--line2)}
+.dsk-toast{position:fixed;bottom:20px;inset-inline-start:50%;transform:translateX(50%);z-index:70;background:var(--ink);color:var(--paper);padding:10px 18px;border-radius:999px;font-size:14px;font-weight:500;box-shadow:0 10px 28px rgba(0,0,0,.22);display:flex;align-items:center;gap:10px}
+.dsk-search{width:100%;max-width:260px;min-height:36px;border:1px solid var(--line2);border-radius:999px;background:var(--paper);padding:6px 14px;font:inherit;font-size:14px;color:var(--ink)}
+.dsk-calm{padding:28px 24px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
 .dsk-bubble{max-width:80%;padding:10px 14px;border-radius:18px;font-size:15px;line-height:1.8;white-space:pre-wrap}
-.dsk-bubble.me{background:#EAF7FF;align-self:flex-start}
+.dsk-bubble.me{background:var(--bubbleme);align-self:flex-start}
 .dsk-bubble.them{background:var(--tint);align-self:flex-end}
 .dsk-bar{height:6px;border-radius:999px;background:var(--tint);overflow:hidden}
 .dsk-bar > span{display:block;height:100%;border-radius:999px;background:var(--blue)}
@@ -82,8 +91,8 @@ export const DESK_CSS = `
 .dsk-slot{border-radius:14px;padding:10px 12px;background:var(--paper);border:1px solid var(--line);text-align:start;cursor:pointer;display:flex;flex-direction:column;gap:4px;width:100%}
 .dsk-slot.missing{background:transparent;border-style:dashed;color:var(--ink3)}
 .dsk-slot.sel{border-color:var(--blue);box-shadow:0 0 0 2px var(--soft)}
-.dsk del{background:#FDECEC;color:#8E2228;text-decoration:line-through}
-.dsk ins{background:#E8F6EF;color:#0F5C3E;text-decoration:none}
+.dsk del{background:var(--delbg);color:var(--delink);text-decoration:line-through}
+.dsk ins{background:var(--insbg);color:var(--insink);text-decoration:none}
 .dsk-mobile-nav{display:none}
 .dsk-agent-grid{display:none}
 @keyframes dskPulse{0%{transform:scale(.92);opacity:1}100%{transform:scale(1.35);opacity:0}}

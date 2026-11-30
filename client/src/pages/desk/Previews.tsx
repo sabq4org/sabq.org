@@ -63,6 +63,16 @@ function NoteBox({
   onSubmit: (text: string) => void;
 }) {
   const [text, setText] = useState("");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <label style={{ fontSize: 13, color: "var(--ink2)" }}>
@@ -84,40 +94,152 @@ function NoteBox({
   );
 }
 
+function PublishConfirm({
+  prompt,
+  warning,
+  confirm = "تأكيد النشر",
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  prompt: string;
+  warning?: string | null;
+  confirm?: string;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
+  return (
+    <div className="dsk-confirm" role="region" aria-label={prompt}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 200px" }}>
+        <strong style={{ fontSize: 14 }}>{prompt}</strong>
+        {warning && <span style={{ fontSize: 13, color: "var(--amber)" }}>{warning}</span>}
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="button" className="dsk-btn sm pri" disabled={busy} onClick={onConfirm} autoFocus>
+          {confirm} <span className="dsk-kbd">P</span>
+        </button>
+        <button type="button" className="dsk-btn sm ghost" disabled={busy} onClick={onCancel}>إلغاء</button>
+      </div>
+    </div>
+  );
+}
+
+const SCHEDULE_PRESETS: Array<[string, number]> = [
+  ["+15 د", 15],
+  ["+30 د", 30],
+  ["+1 س", 60],
+  ["+2 س", 120],
+];
+
+function nextFreeSlotIso(scheduledTimes: string[]): string {
+  const taken = scheduledTimes.map((t) => Date.parse(t)).filter(Number.isFinite);
+  const now = Date.now();
+  const base = Math.ceil((now + 10 * 60_000) / (15 * 60_000)) * (15 * 60_000);
+  for (let i = 0; i < 96; i++) {
+    const candidate = base + i * 15 * 60_000;
+    const clash = taken.some((t) => Math.abs(t - candidate) < 10 * 60_000);
+    if (!clash) return new Date(candidate).toISOString();
+  }
+  return new Date(base).toISOString();
+}
+
 function ScheduleBox({
   initial,
   busy,
   confirm = "جدول",
+  scheduledTimes = [],
   onCancel,
   onSubmit,
 }: {
   initial: string | null;
   busy: boolean;
   confirm?: string;
+  scheduledTimes?: string[];
   onCancel: () => void;
   onSubmit: (iso: string) => void;
 }) {
   const [value, setValue] = useState(toLocalInput(initial));
   const iso = fromLocalInput(value);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
+  const conflictIso = iso
+    ? scheduledTimes.find((t) => {
+        const diff = Math.abs(Date.parse(t) - Date.parse(iso));
+        return Number.isFinite(diff) && diff < 10 * 60_000;
+      }) ?? null
+    : null;
+
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-      <input
-        type="datetime-local"
-        className="dsk-input mono"
-        style={{ maxWidth: 240 }}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        aria-label="موعد الجدولة"
-      />
-      <button type="button" className="dsk-btn sm pri" disabled={busy || !iso} onClick={() => iso && onSubmit(iso)}>
-        {confirm}
-      </button>
-      <button type="button" className="dsk-btn sm ghost" onClick={onCancel}>إلغاء</button>
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        {SCHEDULE_PRESETS.map(([label, mins]) => (
+          <button
+            key={label}
+            type="button"
+            className="dsk-chip"
+            style={{ minHeight: 30, fontSize: 13 }}
+            onClick={() => setValue(toLocalInput(new Date(Date.now() + mins * 60_000).toISOString()))}
+          >
+            {label}
+          </button>
+        ))}
+        {scheduledTimes.length > 0 && (
+          <button
+            type="button"
+            className="dsk-chip"
+            style={{ minHeight: 30, fontSize: 13 }}
+            onClick={() => setValue(toLocalInput(nextFreeSlotIso(scheduledTimes)))}
+          >
+            أقرب خانة فاضية
+          </button>
+        )}
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <input
+          type="datetime-local"
+          className="dsk-input mono"
+          style={{ maxWidth: 240 }}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          aria-label="موعد الجدولة"
+        />
+        <button type="button" className="dsk-btn sm pri" disabled={busy || !iso} onClick={() => iso && onSubmit(iso)}>
+          {confirm}
+        </button>
+        <button type="button" className="dsk-btn sm ghost" onClick={onCancel}>إلغاء</button>
+      </div>
+      {conflictIso && (
+        <span className="dsk-pill amber" style={{ alignSelf: "flex-start" }}>
+          قريب من تغريدة مجدولة الساعة {clock(conflictIso)}
+        </span>
+      )}
     </div>
   );
 }
 
-function useAction(onDone: () => void) {
+function useAction(onDone: (message: string) => void) {
   const after = useAfterAction();
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -130,7 +252,7 @@ function useAction(onDone: () => void) {
     onSuccess: (message) => {
       setOk(message);
       after();
-      onDone();
+      onDone(message);
     },
     onError: (e) => setError(errorText(e)),
   });
@@ -139,9 +261,19 @@ function useAction(onDone: () => void) {
 
 // ── التغريدة ────────────────────────────────────────────────────────
 
-export function SocialPreview({ id, caps, onDone }: { id: string; caps: StaffCapabilities; onDone: () => void }) {
+export function SocialPreview({
+  id,
+  caps,
+  scheduledTimes = [],
+  onDone,
+}: {
+  id: string;
+  caps: StaffCapabilities;
+  scheduledTimes?: string[];
+  onDone: (message: string) => void;
+}) {
   const q = useQuery({ queryKey: ["desk", "social", id], queryFn: () => deskGet<DeskSocialDetail>(`/social/${id}`) });
-  const [mode, setMode] = useState<"none" | "schedule" | "reject">("none");
+  const [mode, setMode] = useState<"none" | "confirm-publish" | "schedule" | "reject">("none");
   const act = useAction(onDone);
   useEffect(() => setMode("none"), [id]);
 
@@ -181,7 +313,7 @@ export function SocialPreview({ id, caps, onDone }: { id: string; caps: StaffCap
               type="button"
               className="dsk-btn pri"
               disabled={act.busy || !preview.valid}
-              onClick={() => act.run(async () => (await deskSend("POST", `/social/${id}/publish`, {}), "أُرسلت للنشر"))}
+              onClick={() => setMode("confirm-publish")}
             >
               انشر الآن <span className="dsk-kbd">P</span>
             </button>
@@ -198,10 +330,19 @@ export function SocialPreview({ id, caps, onDone }: { id: string; caps: StaffCap
           )}
         </div>
       )}
+      {mode === "confirm-publish" && (
+        <PublishConfirm
+          prompt="تأكيد نشر التغريدة الآن؟"
+          busy={act.busy}
+          onCancel={() => setMode("none")}
+          onConfirm={() => act.run(async () => (await deskSend("POST", `/social/${id}/publish`, {}), "أُرسلت للنشر"))}
+        />
+      )}
       {mode === "schedule" && (
         <ScheduleBox
           initial={null}
           busy={act.busy}
+          scheduledTimes={scheduledTimes}
           onCancel={() => setMode("none")}
           onSubmit={(iso) => act.run(async () => (await deskSend("POST", `/social/${id}/schedule`, { scheduledAt: iso }), `جُدولت ${clock(iso)}`))}
         />
@@ -268,13 +409,13 @@ function PrepProgress({ id, onFinish }: { id: string; onFinish: () => void }) {
   );
 }
 
-export function OpinionPreview({ id, caps, onDone }: { id: string; caps: StaffCapabilities; onDone: () => void }) {
+export function OpinionPreview({ id, caps, onDone }: { id: string; caps: StaffCapabilities; onDone: (message: string) => void }) {
   const detail = useQuery({ queryKey: ["desk", "opinion", id], queryFn: () => deskGet<DeskOpinionDetail>(`/opinion/${id}`) });
   const content = useQuery({
     queryKey: ["desk", "opinion-content", id],
     queryFn: () => deskGet<DeskOpinionContent>(`/opinion/${id}/content`),
   });
-  const [mode, setMode] = useState<"none" | "schedule" | "return" | "title" | "prep">("none");
+  const [mode, setMode] = useState<"none" | "confirm-publish" | "schedule" | "return" | "title" | "prep">("none");
   const [title, setTitle] = useState("");
   const act = useAction(onDone);
   const after = useAfterAction();
@@ -363,7 +504,7 @@ export function OpinionPreview({ id, caps, onDone }: { id: string; caps: StaffCa
               type="button"
               className="dsk-btn"
               disabled={act.busy}
-              onClick={() => act.run(async () => (await deskSend("POST", `/opinion/${id}/publish`, {}), "نُشر المقال"))}
+              onClick={() => setMode("confirm-publish")}
             >
               انشر الآن <span className="dsk-kbd">P</span>
             </button>
@@ -374,6 +515,14 @@ export function OpinionPreview({ id, caps, onDone }: { id: string; caps: StaffCa
             </button>
           )}
         </div>
+      )}
+      {mode === "confirm-publish" && (
+        <PublishConfirm
+          prompt="تأكيد نشر مقال الرأي الآن؟"
+          busy={act.busy}
+          onCancel={() => setMode("none")}
+          onConfirm={() => act.run(async () => (await deskSend("POST", `/opinion/${id}/publish`, {}), "نُشر المقال"))}
+        />
       )}
       {mode === "schedule" && (
         <ScheduleBox
@@ -402,12 +551,12 @@ export function OpinionPreview({ id, caps, onDone }: { id: string; caps: StaffCa
 
 // ── خبر المراسل ─────────────────────────────────────────────────────
 
-export function NewsPreview({ id, onDone }: { id: string; onDone: () => void }) {
+export function NewsPreview({ id, onDone }: { id: string; onDone: (message: string) => void }) {
   const q = useQuery({
     queryKey: ["desk", "news-item", id],
     queryFn: () => deskGet<{ article: StaffNewsPreview }>(`/news/${id}`),
   });
-  const [mode, setMode] = useState<"none" | "schedule" | "return">("none");
+  const [mode, setMode] = useState<"none" | "confirm-publish" | "schedule" | "return">("none");
   const act = useAction(onDone);
   useEffect(() => setMode("none"), [id]);
 
@@ -437,7 +586,7 @@ export function NewsPreview({ id, onDone }: { id: string; onDone: () => void }) 
             type="button"
             className="dsk-btn pri"
             disabled={act.busy}
-            onClick={() => act.run(async () => (await deskSend("POST", `/news/${id}/publish`, { expectedUpdatedAt }), "نُشر الخبر"))}
+            onClick={() => setMode("confirm-publish")}
           >
             انشر <span className="dsk-kbd">P</span>
           </button>
@@ -451,6 +600,15 @@ export function NewsPreview({ id, onDone }: { id: string; onDone: () => void }) 
             حرّر في المحرر
           </a>
         </div>
+      )}
+      {mode === "confirm-publish" && (
+        <PublishConfirm
+          prompt="تأكيد نشر الخبر الآن؟"
+          warning={a.lockedBy ? `تنبيه: يحرره الآن ${a.lockedBy}. تأكد قبل النشر.` : null}
+          busy={act.busy}
+          onCancel={() => setMode("none")}
+          onConfirm={() => act.run(async () => (await deskSend("POST", `/news/${id}/publish`, { expectedUpdatedAt }), "نُشر الخبر"))}
+        />
       )}
       {mode === "schedule" && (
         <ScheduleBox
@@ -515,7 +673,7 @@ function Diff({ before, after }: { before: string; after: string }) {
   );
 }
 
-export function EditRequestPreview({ id, onDone }: { id: string; onDone: () => void }) {
+export function EditRequestPreview({ id, onDone }: { id: string; onDone: (message: string) => void }) {
   const q = useQuery({
     queryKey: ["desk", "edit-request", id],
     queryFn: () => deskGet<DeskEditRequestDetail>(`/news/edit-requests/${id}`),
@@ -657,15 +815,17 @@ export function PreviewPane({
   kind,
   id,
   caps,
+  scheduledTimes,
   onDone,
 }: {
   kind: PreviewKind | null;
   id: string | null;
   caps: StaffCapabilities;
-  onDone: () => void;
+  scheduledTimes?: string[];
+  onDone: (message: string) => void;
 }) {
   if (!kind || !id) return <div className="dsk-empty">اختر مادة من القائمة لتراها هنا.</div>;
-  if (kind === "social") return <SocialPreview key={id} id={id} caps={caps} onDone={onDone} />;
+  if (kind === "social") return <SocialPreview key={id} id={id} caps={caps} scheduledTimes={scheduledTimes} onDone={onDone} />;
   if (kind === "opinion") return <OpinionPreview key={id} id={id} caps={caps} onDone={onDone} />;
   if (kind === "news") return <NewsPreview key={id} id={id} onDone={onDone} />;
   return <EditRequestPreview key={id} id={id} onDone={onDone} />;
