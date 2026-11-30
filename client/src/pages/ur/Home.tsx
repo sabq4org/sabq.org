@@ -13,7 +13,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCanonical } from "@/hooks/useCanonical";
 import { useAnalyticsPageMetadata } from "@/hooks/use-analytics";
 import type { UrArticleWithDetails } from "@shared/schema";
-import { formatDistanceToNow } from "date-fns";
+import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 
 // Helper function to check if article is new (published within last 3 hours)
 const isNewArticle = (publishedAt: Date | string | null | undefined) => {
@@ -99,7 +99,7 @@ export default function UrduHome() {
                   <div className="dark:divide-y">
                     {regularArticles.map((article) => {
                       const timeAgo = article.publishedAt
-                        ? formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true })
+                        ? formatUrduTimeAgo(article.publishedAt)
                         : null;
 
                       return (
@@ -169,7 +169,7 @@ export default function UrduHome() {
                                       {timeAgo && (
                                         <span className="flex items-center gap-1">
                                           <Clock className="h-3 w-3" />
-                                          <span dir="ltr">{timeAgo}</span>
+                                          {timeAgo}
                                         </span>
                                       )}
                                       <span className="flex items-center gap-1">
@@ -249,7 +249,7 @@ export default function UrduHome() {
                             {article.publishedAt && (
                               <div className="flex items-center gap-1">
                                 <Clock className="h-3 w-3" />
-                                <span dir="ltr">{formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true })}</span>
+                                <span>{formatUrduTimeAgo(article.publishedAt)}</span>
                               </div>
                             )}
                             <div className="flex items-center gap-1">
