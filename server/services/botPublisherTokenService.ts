@@ -6,6 +6,7 @@ import { getEffectiveUserPermissions, getRoleAssignmentAuthority, getUserRoleNam
 import { canAssignRole } from "@shared/rbac-constants";
 import {
   articles,
+  enArticles,
   canUserLogin,
   botPublisherTokens,
   users,
@@ -293,27 +294,29 @@ export async function issueBotPublisherToken(input: IssueOptions): Promise<Issue
 }
 
 /**
- * عدد المواد المنشورة عبر كل توكن منذ `since`. كل مادة ينشئها البوت أو ينشرها تحفظ
- * `sourceMetadata.publisherTokenId`. يقرأ فقط المواد المنشورة في النافذة (فهرس published_at).
- * يعيد null عند الفشل حتى لا تُعرض «0» خاطئة.
+ * عدد المواد المنشورة عبر كل توكن منذ `since`، عربيًا وإنجليزيًا. المادة العربية تحفظ
+ * `articles.source_metadata.publisherTokenId`، والإنجليزية `en_articles.seo_metadata.publisherTokenId`.
+ * يقرأ فقط المواد المنشورة في النافذة (فهارس published_at). يعيد null عند الفشل حتى لا تُعرض «0» خاطئة.
  */
 export async function countPublishedArticlesByToken(since: Date): Promise<Map<string, number> | null> {
   try {
-    const tokenIdExpr = sql<string>`${articles.sourceMetadata}->>'publisherTokenId'`;
-    const rows = await db
-      .select({ tokenId: tokenIdExpr, count: sql<number>`count(*)::int` })
-      .from(articles)
-      .where(
-        and(
-          eq(articles.status, "published"),
-          gte(articles.publishedAt, since),
-          sql`${articles.sourceMetadata}->>'publisherTokenId' IS NOT NULL`,
-        ),
-      )
-      .groupBy(tokenIdExpr);
+    const arTokenId = sql<string>`${articles.sourceMetadata}->>'publisherTokenId'`;
+    const enTokenId = sql<string>`${enArticles.seoMetadata}->>'publisherTokenId'`;
+    const [arRows, enRows] = await Promise.all([
+      db
+        .select({ tokenId: arTokenId, count: sql<number>`count(*)::int` })
+        .from(articles)
+        .where(and(eq(articles.status, "published"), gte(articles.publishedAt, since), sql`${arTokenId} IS NOT NULL`))
+        .groupBy(arTokenId),
+      db
+        .select({ tokenId: enTokenId, count: sql<number>`count(*)::int` })
+        .from(enArticles)
+        .where(and(eq(enArticles.status, "published"), gte(enArticles.publishedAt, since), sql`${enTokenId} IS NOT NULL`))
+        .groupBy(enTokenId),
+    ]);
     const counts = new Map<string, number>();
-    for (const row of rows) {
-      if (row.tokenId) counts.set(row.tokenId, Number(row.count) || 0);
+    for (const row of [...arRows, ...enRows]) {
+      if (row.tokenId) counts.set(row.tokenId, (counts.get(row.tokenId) ?? 0) + (Number(row.count) || 0));
     }
     return counts;
   } catch {

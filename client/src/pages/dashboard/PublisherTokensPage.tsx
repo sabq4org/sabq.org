@@ -73,6 +73,8 @@ import {
 } from "@/lib/publisherTokenDisplay";
 
 const TOKENS_QUERY_PATH = ["/api/admin/bot-publisher-tokens"];
+/** يطابق MAX_BATCH_REVOKE في الخادم. */
+const BULK_REVOKE_CHUNK = 50;
 
 const VIEW_FILTERS: Array<{ id: PublisherTokenViewFilter; label: string }> = [
   { id: "active", label: "النشطة" },
@@ -240,23 +242,32 @@ export default function PublisherTokensPage() {
   });
 
   const bulkRevokeMutation = useMutation({
-    mutationFn: (ids: string[]) =>
-      apiRequest("/api/admin/bot-publisher-tokens/revoke-batch", {
-        method: "POST",
-        body: JSON.stringify({ ids }),
-      }) as Promise<{ revoked: string[]; skipped: string[] }>,
+    // الخادم يقبل 50 معرفًا في الطلب؛ نقسم الاختيار إلى دفعات متتالية.
+    mutationFn: async (ids: string[]) => {
+      const revoked: string[] = [];
+      for (let i = 0; i < ids.length; i += BULK_REVOKE_CHUNK) {
+        const result = (await apiRequest("/api/admin/bot-publisher-tokens/revoke-batch", {
+          method: "POST",
+          body: JSON.stringify({ ids: ids.slice(i, i + BULK_REVOKE_CHUNK) }),
+        })) as { revoked?: string[] } | null;
+        revoked.push(...(result?.revoked ?? []));
+      }
+      return { revoked };
+    },
     onSuccess: (result) => {
       setBulkOpen(false);
       queryClient.invalidateQueries({ queryKey: TOKENS_QUERY_PATH });
       const count = result?.revoked?.length ?? 0;
       toast({ title: count === 1 ? "أُبطل توكن واحد" : `أُبطل ${tokenCountPhrase(count)}` });
     },
-    onError: (error: unknown) =>
+    onError: (error: unknown) => {
+      queryClient.invalidateQueries({ queryKey: TOKENS_QUERY_PATH });
       toast({
         title: "تعذر الإبطال",
         description: error instanceof Error ? error.message : "حدث خطأ غير متوقع.",
         variant: "destructive",
-      }),
+      });
+    },
   });
 
   function openBulkRevoke() {

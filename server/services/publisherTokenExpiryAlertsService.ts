@@ -6,7 +6,7 @@
 // التنبيه لأن المستخدم يستطيع مسح تنبيهاته.
 // توكن عمره أصلًا ≤14 يومًا لا يأخذ تنبيه الـ14 يومًا (يُنبَّه عند 3 أيام فقط).
 
-import { and, eq, gt, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import { db } from "../db";
 import { activityLogs, botPublisherTokens, notificationsInbox, users } from "@shared/schema";
 import { notificationBus } from "../notificationBus";
@@ -18,7 +18,8 @@ const RIYADH_OFFSET_MS = 3 * 60 * 60 * 1000;
 const DAY_MS = 86_400_000;
 const FIRST_STAGE_DAYS = 14;
 const FINAL_STAGE_DAYS = 3;
-const MAX_PER_TICK = 100;
+/** حد أمان فقط: النافذة 15 يومًا محدودة أصلًا، والحد يُطبق بعد ترتيب الأقرب انتهاءً. */
+const MAX_CANDIDATES = 1000;
 
 export type TokenExpiryStage = "14d" | "3d";
 
@@ -102,7 +103,8 @@ export async function runPublisherTokenExpiryAlertsTick(now: Date = new Date()):
           lte(botPublisherTokens.expiresAt, horizon),
         ),
       )
-      .limit(MAX_PER_TICK);
+      .orderBy(asc(botPublisherTokens.expiresAt))
+      .limit(MAX_CANDIDATES);
 
     const due = candidates
       .map((row) => ({ row, stage: tokenExpiryStage(row, now) }))

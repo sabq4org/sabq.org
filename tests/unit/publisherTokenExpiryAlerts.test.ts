@@ -11,6 +11,7 @@ function query(rows: unknown[]) {
     from: () => builder,
     innerJoin: () => builder,
     where: () => builder,
+    orderBy: () => builder,
     limit: () => Promise.resolve(rows),
     then: (resolve: (value: unknown) => unknown, reject?: (error: unknown) => unknown) =>
       Promise.resolve(rows).then(resolve, reject),
