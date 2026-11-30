@@ -24,6 +24,19 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth, hasPermission } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { cn } from "@/lib/utils";
+import {
+  expiryPhrase,
+  formatArabicInteger,
+  lastUsedPhrase,
+  publisherTokenInView,
+  publisherTokenMatchesQuery,
+  publisherTokenStatus,
+  publisherTokenStatusLabel,
+  summarizePublisherTokens,
+  type PublisherTokenViewFilter,
+} from "@/lib/publisherTokenDisplay";
+import { BOT_PUBLISHER_TOKEN_DEFAULT_EXPIRY_DAYS, BOT_PUBLISHER_TOKEN_MAX_EXPIRY_DAYS } from "@shared/botPublisherTokens";
 
 type PublisherToken = {
   id: string;
@@ -48,6 +61,12 @@ type IssuedToken = {
 };
 
 const TOKENS_QUERY_KEY = ["/api/admin/bot-publisher-tokens"];
+const EXPIRY_PRESETS = [30, 90, 180, 365] as const;
+const VIEW_FILTERS: Array<{ id: PublisherTokenViewFilter; label: string }> = [
+  { id: "all", label: "الكل" },
+  { id: "active", label: "النشطة" },
+  { id: "other", label: "غيرها" },
+];
 
 function asTokenList(value: unknown): PublisherToken[] {
   if (Array.isArray(value)) return value as PublisherToken[];
@@ -65,12 +84,21 @@ function formatDate(value?: string | null): string {
     : new Intl.DateTimeFormat("ar-SA", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
-function statusMeta(token: PublisherToken): { label: string; variant: "default" | "secondary" | "destructive" } {
-  if (token.revokedAt) return { label: "ملغى", variant: "destructive" };
-  if (new Date(token.expiresAt).getTime() <= Date.now()) {
-    return { label: "منتهي", variant: "secondary" };
-  }
-  return { label: "نشط", variant: "default" };
+function parsedExpiryDays(value: string): number | null {
+  const days = Number(value);
+  if (!Number.isInteger(days) || days < 1 || days > BOT_PUBLISHER_TOKEN_MAX_EXPIRY_DAYS) return null;
+  return days;
+}
+
+function SummaryStat({ label, value, warn }: { label: string; value: number; warn?: boolean }) {
+  return (
+    <div className="rounded-xl border bg-card px-4 py-3">
+      <div className={cn("text-2xl font-semibold tabular-nums", warn && value > 0 ? "text-amber-700 dark:text-amber-300" : "text-foreground")} dir="ltr">
+        {formatArabicInteger(value)}
+      </div>
+      <div className="mt-1 text-sm text-muted-foreground">{label}</div>
+    </div>
+  );
 }
 
 export default function PublisherTokensPage() {
@@ -80,11 +108,13 @@ export default function PublisherTokensPage() {
   const allowed = hasPermission(user, "system.manage_settings");
   const [email, setEmail] = useState("");
   const [label, setLabel] = useState("");
-  const [expiresInDays, setExpiresInDays] = useState("");
+  const [expiresInDays, setExpiresInDays] = useState(String(BOT_PUBLISHER_TOKEN_DEFAULT_EXPIRY_DAYS));
   const [issuedToken, setIssuedToken] = useState<IssuedToken | null>(null);
   const [copied, setCopied] = useState(false);
   const [showToken, setShowToken] = useState(false);
   const [confirmation, setConfirmation] = useState<{ action: "revoke" | "rotate"; token: PublisherToken } | null>(null);
+  const [query, setQuery] = useState("");
+  const [viewFilter, setViewFilter] = useState<PublisherTokenViewFilter>("all");
 
   const tokensQuery = useQuery({
     queryKey: TOKENS_QUERY_KEY,
@@ -92,14 +122,19 @@ export default function PublisherTokensPage() {
     enabled: allowed,
   });
   const tokens = useMemo(() => asTokenList(tokensQuery.data), [tokensQuery.data]);
+  const summary = useMemo(() => summarizePublisherTokens(tokens), [tokens]);
+  const visibleTokens = useMemo(
+    () => tokens.filter((token) => publisherTokenInView(publisherTokenStatus(token), viewFilter) && publisherTokenMatchesQuery(token, query)),
+    [tokens, viewFilter, query],
+  );
 
   const issueMutation = useMutation({
-    mutationFn: () => apiRequest("/api/admin/bot-publisher-tokens", {
+    mutationFn: (input: { email: string; label: string; expiresInDays: number }) => apiRequest("/api/admin/bot-publisher-tokens", {
       method: "POST",
       body: JSON.stringify({
-        email: email.trim(),
-        ...(label.trim() ? { label: label.trim() } : {}),
-        ...(expiresInDays.trim() ? { expiresInDays: Number(expiresInDays) } : {}),
+        email: input.email,
+        ...(input.label ? { label: input.label } : {}),
+        expiresInDays: input.expiresInDays,
       }),
     }) as Promise<IssuedToken>,
     onSuccess: (result) => {
@@ -108,7 +143,7 @@ export default function PublisherTokensPage() {
       setShowToken(false);
       setEmail("");
       setLabel("");
-      setExpiresInDays("");
+      setExpiresInDays(String(BOT_PUBLISHER_TOKEN_DEFAULT_EXPIRY_DAYS));
       queryClient.invalidateQueries({ queryKey: TOKENS_QUERY_KEY });
       toast({ title: "صدر التوكن", description: "سيظهر التوكن مرة واحدة فقط. انسخه واحفظه في مكان آمن." });
     },
@@ -142,6 +177,20 @@ export default function PublisherTokensPage() {
     }
   }
 
+  function submitIssue() {
+    const days = parsedExpiryDays(expiresInDays);
+    if (!email.trim() || issueMutation.isPending) return;
+    if (days == null) {
+      toast({
+        title: "مدة غير صالحة",
+        description: `اختر مدة بين يوم و${formatArabicInteger(BOT_PUBLISHER_TOKEN_MAX_EXPIRY_DAYS)} يومًا.`,
+        variant: "destructive",
+      });
+      return;
+    }
+    issueMutation.mutate({ email: email.trim(), label: label.trim(), expiresInDays: days });
+  }
+
   if (!allowed) {
     return <DashboardLayout><div className="p-8 text-center" dir="rtl"><AlertCircle className="mx-auto mb-4 h-12 w-12 text-amber-500" /><h2 className="mb-2 text-2xl font-bold">لا تملك صلاحية الوصول</h2><p className="text-muted-foreground">إدارة توكنات النشر متاحة لمن يملك صلاحية إدارة إعدادات النظام.</p></div></DashboardLayout>;
   }
@@ -159,11 +208,10 @@ export default function PublisherTokensPage() {
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Plus className="h-4 w-4" />إصدار توكن لحساب موجود</CardTitle></CardHeader>
           <CardContent>
             <form
-              className="grid gap-4 md:grid-cols-[1.3fr_1fr_180px_auto] md:items-end"
+              className="grid gap-4 md:grid-cols-[1.3fr_1fr_240px_auto] md:items-start"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!email.trim() || issueMutation.isPending) return;
-                issueMutation.mutate();
+                submitIssue();
               }}
             >
               <div className="space-y-2">
@@ -177,12 +225,42 @@ export default function PublisherTokensPage() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="publisher-token-expiry">مدة الصلاحية بالأيام</Label>
-                <Input id="publisher-token-expiry" type="number" min="1" max="365" value={expiresInDays} onChange={(event) => setExpiresInDays(event.target.value)} placeholder="90" dir="ltr" />
+                <Input
+                  id="publisher-token-expiry"
+                  type="number"
+                  min="1"
+                  max={BOT_PUBLISHER_TOKEN_MAX_EXPIRY_DAYS}
+                  value={expiresInDays}
+                  onChange={(event) => setExpiresInDays(event.target.value)}
+                  dir="ltr"
+                  inputMode="numeric"
+                />
+                <div className="flex flex-wrap gap-1">
+                  {EXPIRY_PRESETS.map((days) => {
+                    const selected = expiresInDays === String(days);
+                    return (
+                      <Button
+                        key={days}
+                        type="button"
+                        size="sm"
+                        variant={selected ? "default" : "outline"}
+                        aria-pressed={selected}
+                        aria-label={`${days} يومًا`}
+                        onClick={() => setExpiresInDays(String(days))}
+                      >
+                        {days}
+                      </Button>
+                    );
+                  })}
+                </div>
               </div>
-              <Button type="submit" disabled={!email.trim() || issueMutation.isPending}>
-                {issueMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                إصدار التوكن
-              </Button>
+              <div className="space-y-2">
+                <Label className="invisible hidden select-none md:block" aria-hidden="true">إصدار</Label>
+                <Button type="submit" disabled={!email.trim() || issueMutation.isPending}>
+                  {issueMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                  إصدار التوكن
+                </Button>
+              </div>
             </form>
           </CardContent>
         </Card>
@@ -196,6 +274,7 @@ export default function PublisherTokensPage() {
               <p className="text-sm text-emerald-900/80 dark:text-emerald-100/80">
                 {issuedToken.user.email} · {issuedToken.label || "بدون وصف"}
               </p>
+              <p className="font-mono text-xs text-muted-foreground" dir="ltr">{issuedToken.tokenPrefix}</p>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <Input value={showToken ? issuedToken.token : "•".repeat(issuedToken.token.length)} readOnly dir="ltr" className="font-mono text-xs" aria-label="التوكن الجديد" />
                 <Button type="button" variant="outline" onClick={() => setShowToken((value) => !value)}>
@@ -207,13 +286,19 @@ export default function PublisherTokensPage() {
                   {copied ? "تم النسخ" : "نسخ التوكن"}
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">احفظه في مدير أسرار آمن؛ لن تعاد قيمته الكاملة من القائمة.</p>
+              <p className="text-xs text-muted-foreground">احفظه في مدير أسرار آمن؛ لن تعاد قيمته الكاملة من القائمة. البادئة أعلاه هي ما يبقى ظاهرًا في الصف.</p>
             </CardContent>
           </Card>
         ) : null}
 
+        <div className="grid gap-3 sm:grid-cols-3">
+          <SummaryStat label="نشطة" value={summary.active} />
+          <SummaryStat label="تنتهي خلال ١٤ يومًا" value={summary.expiringSoon} warn />
+          <SummaryStat label="لم تُستخدم منذ ٣٠ يومًا" value={summary.stale} />
+        </div>
+
         <Card>
-          <CardHeader className="flex-row items-center justify-between">
+          <CardHeader className="flex-row items-center justify-between gap-3">
             <CardTitle className="text-base">التوكنات المصدرة</CardTitle>
             <Button variant="ghost" size="sm" onClick={() => void tokensQuery.refetch()} disabled={tokensQuery.isFetching}>
               <RefreshCw className={`h-4 w-4 ${tokensQuery.isFetching ? "animate-spin" : ""}`} />
@@ -221,35 +306,97 @@ export default function PublisherTokensPage() {
             </Button>
           </CardHeader>
           <CardContent className="p-0">
+            <div className="flex flex-col gap-3 border-b px-4 py-3 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1 space-y-1">
+                <Label htmlFor="publisher-token-search" className="sr-only">بحث في التوكنات</Label>
+                <Input
+                  id="publisher-token-search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="ابحث بالاسم أو البريد أو الوصف"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1" role="group" aria-label="تصفية الحالة">
+                {VIEW_FILTERS.map((filter) => (
+                  <Button
+                    key={filter.id}
+                    type="button"
+                    size="sm"
+                    variant={viewFilter === filter.id ? "default" : "outline"}
+                    aria-pressed={viewFilter === filter.id}
+                    onClick={() => setViewFilter(filter.id)}
+                  >
+                    {filter.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
             {tokensQuery.isLoading ? (
               <div className="space-y-3 p-6"><Skeleton className="h-12" /><Skeleton className="h-12" /><Skeleton className="h-12" /></div>
             ) : tokensQuery.isError ? (
               <div className="p-6 text-sm text-destructive">تعذر تحميل التوكنات. أعد المحاولة.</div>
             ) : tokens.length === 0 ? (
               <div className="p-8 text-center text-sm text-muted-foreground">لا توجد توكنات مصدرة حتى الآن.</div>
+            ) : visibleTokens.length === 0 ? (
+              <div className="p-8 text-center text-sm text-muted-foreground">لا توجد توكنات مطابقة.</div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[850px] text-sm">
+                <table className="w-full min-w-[920px] text-sm">
                   <thead className="border-b bg-muted/40 text-right text-xs text-muted-foreground">
-                    <tr><th className="px-4 py-3 font-medium">المستخدم</th><th className="px-4 py-3 font-medium">الوصف</th><th className="px-4 py-3 font-medium">الانتهاء</th><th className="px-4 py-3 font-medium">آخر استخدام</th><th className="px-4 py-3 font-medium">الحالة</th><th className="px-4 py-3 font-medium">إجراءات</th></tr>
+                    <tr>
+                      <th className="px-4 py-3 font-medium">المستخدم</th>
+                      <th className="px-4 py-3 font-medium">الوصف</th>
+                      <th className="px-4 py-3 font-medium">الانتهاء</th>
+                      <th className="px-4 py-3 font-medium">آخر استخدام</th>
+                      <th className="px-4 py-3 font-medium">الحالة</th>
+                      <th className="px-4 py-3 font-medium">إجراءات</th>
+                    </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {tokens.map((token) => {
-                      const status = statusMeta(token);
+                    {visibleTokens.map((token) => {
+                      const status = publisherTokenStatus(token);
+                      const statusLabel = publisherTokenStatusLabel(status);
                       const busy = actionMutation.isPending && actionMutation.variables?.id === token.id;
                       return (
-                        <tr key={token.id} className="align-middle">
-                          <td className="px-4 py-4"><div className="font-medium">{token.name || "—"}</div><div className="font-mono text-xs text-muted-foreground" dir="ltr">{token.email}</div></td>
-                          <td className="px-4 py-4">{token.label || "—"}</td>
-                          <td className="px-4 py-4 text-muted-foreground">{formatDate(token.expiresAt)}</td>
-                          <td className="px-4 py-4 text-muted-foreground">{formatDate(token.lastUsedAt)}</td>
-                          <td className="px-4 py-4"><Badge variant={status.variant}>{status.label}</Badge></td>
+                        <tr key={token.id} className={cn("align-middle", status === "expiring" && "bg-amber-50/70 dark:bg-amber-950/20")}>
+                          <td className="px-4 py-4">
+                            <div className="font-medium">{token.name || "—"}</div>
+                            <div className="font-mono text-xs text-muted-foreground" dir="ltr">{token.email}</div>
+                          </td>
+                          <td className="px-4 py-4">
+                            <div>{token.label || "—"}</div>
+                            <div className="font-mono text-xs text-muted-foreground" dir="ltr">{token.tokenPrefix}</div>
+                          </td>
+                          <td className="px-4 py-4">
+                            <div className="font-medium">{expiryPhrase(token.expiresAt)}</div>
+                            <div className="text-xs text-muted-foreground">{formatDate(token.expiresAt)}</div>
+                          </td>
+                          <td className="px-4 py-4">
+                            <div className="font-medium">{lastUsedPhrase(token.lastUsedAt)}</div>
+                            <div className="text-xs text-muted-foreground">{formatDate(token.lastUsedAt)}</div>
+                          </td>
+                          <td className="px-4 py-4">
+                            <Badge
+                              variant={status === "revoked" ? "destructive" : status === "expired" ? "secondary" : "default"}
+                              className={status === "expiring" ? "border-transparent bg-amber-100 text-amber-950 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-100" : undefined}
+                            >
+                              {statusLabel}
+                            </Badge>
+                          </td>
                           <td className="px-4 py-4">
                             <div className="flex gap-2">
-                              {status.label === "نشط" ? <>
-                                <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmation({ action: "rotate", token })}><RefreshCw className="h-3.5 w-3.5" />تدوير</Button>
-                                <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" disabled={busy} onClick={() => setConfirmation({ action: "revoke", token })}><XCircle className="h-3.5 w-3.5" />إبطال</Button>
-                              </> : <span className="text-xs text-muted-foreground">لا إجراءات</span>}
+                              {status === "active" || status === "expiring" ? (
+                                <>
+                                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmation({ action: "rotate", token })}>
+                                    <RefreshCw className="h-3.5 w-3.5" />تدوير
+                                  </Button>
+                                  <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" disabled={busy} onClick={() => setConfirmation({ action: "revoke", token })}>
+                                    <XCircle className="h-3.5 w-3.5" />إبطال
+                                  </Button>
+                                </>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">لا إجراءات</span>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -264,7 +411,36 @@ export default function PublisherTokensPage() {
       </div>
 
       <AlertDialog open={!!confirmation} onOpenChange={(open) => !open && setConfirmation(null)}>
-        <AlertDialogContent dir="rtl"><AlertDialogHeader><AlertDialogTitle>{confirmation?.action === "revoke" ? "إبطال التوكن؟" : "تدوير التوكن؟"}</AlertDialogTitle><AlertDialogDescription>{confirmation?.action === "revoke" ? "سيُمنع هذا التوكن من العمل فورًا ولا يمكن التراجع عن الإبطال." : "سيُبطل التوكن الحالي ويصدر توكنًا جديدًا. سيظهر التوكن الجديد مرة واحدة فقط."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter className="flex-row-reverse gap-2"><AlertDialogCancel disabled={actionMutation.isPending}>إلغاء</AlertDialogCancel><AlertDialogAction disabled={actionMutation.isPending} onClick={(event) => { event.preventDefault(); if (confirmation) actionMutation.mutate({ id: confirmation.token.id, action: confirmation.action }); }}>{actionMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : confirmation?.action === "revoke" ? "إبطال التوكن" : "تدوير التوكن"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader className="text-right sm:text-right">
+            <AlertDialogTitle>{confirmation?.action === "revoke" ? "إبطال التوكن؟" : "تدوير التوكن؟"}</AlertDialogTitle>
+            {confirmation ? (
+              <div className="space-y-1 text-sm">
+                <p className="font-medium text-foreground">{confirmation.token.name || "—"}</p>
+                <p className="text-muted-foreground" dir="ltr">{confirmation.token.email}</p>
+                <p className="text-foreground">{confirmation.token.label || "بدون وصف"}</p>
+                <p className="font-mono text-xs text-muted-foreground" dir="ltr">{confirmation.token.tokenPrefix}</p>
+              </div>
+            ) : null}
+            <AlertDialogDescription>
+              {confirmation?.action === "revoke"
+                ? "سيُمنع هذا التوكن من العمل فورًا ولا يمكن التراجع عن الإبطال."
+                : "سيُبطل التوكن الحالي ويصدر توكنًا جديدًا. سيظهر التوكن الجديد مرة واحدة فقط."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="flex-row-reverse gap-2">
+            <AlertDialogCancel disabled={actionMutation.isPending}>إلغاء</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={actionMutation.isPending}
+              onClick={(event) => {
+                event.preventDefault();
+                if (confirmation) actionMutation.mutate({ id: confirmation.token.id, action: confirmation.action });
+              }}
+            >
+              {actionMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : confirmation?.action === "revoke" ? "إبطال التوكن" : "تدوير التوكن"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
       </AlertDialog>
     </DashboardLayout>
   );
