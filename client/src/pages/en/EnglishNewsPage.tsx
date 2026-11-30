@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { EnglishLayout } from "@/components/en/EnglishLayout";
+import { EnglishFooter } from "@/components/en/EnglishFooter";
 import { useAnalyticsPageMetadata } from "@/hooks/use-analytics";
 import { EnglishNewsAnalyticsHero } from "@/components/en/EnglishNewsAnalyticsHero";
 import { EnglishAIInsightsPanel } from "@/components/en/EnglishAIInsightsPanel";
@@ -59,7 +60,7 @@ export default function EnglishNewsPage() {
 
   // Fetch articles
   const { data: articlesRaw, isLoading: articlesLoading } = useQuery<EnArticle[]>({
-    queryKey: ["/api/en/articles"],
+    queryKey: ["/api/en/articles", { limit: 60 }],
   });
   const articles = Array.isArray(articlesRaw) ? articlesRaw : [];
 
@@ -309,6 +310,7 @@ export default function EnglishNewsPage() {
           </>
         )}
       </main>
+      <EnglishFooter />
     </EnglishLayout>
   );
 }

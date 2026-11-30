@@ -45,7 +45,7 @@ export default function LanguageSwitcher() {
           <span>{EDITIONS.find((e) => e.key === current)?.code}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[8rem] bg-white">
+      <DropdownMenuContent align="end" className="min-w-[8rem]">
         {others.map((edition) => (
           <DropdownMenuItem
             key={edition.key}

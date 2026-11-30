@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Eye, Heart, Bookmark, FileText } from "lucide-react";
 import { Link } from "wouter";
 import { EnglishLayout } from "@/components/en/EnglishLayout";
+import { EnglishFooter } from "@/components/en/EnglishFooter";
 import type { EnCategory } from "@shared/schema";
 
 interface EnCategoryWithStats extends EnCategory {
@@ -29,7 +30,7 @@ export default function EnglishCategoriesListPage() {
 
   return (
     <EnglishLayout>
-      <main className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1">
         <div className="mb-8">
           <h1 className="text-3xl md:text-4xl font-bold mb-2" data-testid="heading-categories">
             Categories
@@ -173,7 +174,8 @@ export default function EnglishCategoriesListPage() {
               ))}
           </div>
         )}
-      </main>
+      </div>
+      <EnglishFooter />
     </EnglishLayout>
   );
 }

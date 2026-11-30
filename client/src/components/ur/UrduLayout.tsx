@@ -37,9 +37,9 @@ export function UrduLayout({ children }: UrduLayoutProps) {
   });
 
   return (
-    <div className="min-h-screen bg-background" dir="rtl" lang="ur">
+    <div className="min-h-screen flex flex-col bg-background" dir="rtl" lang="ur">
       <UrduHeader user={user} />
-      <main>{children}</main>
+      <main className="flex-1 flex flex-col">{children}</main>
     </div>
   );
 }

@@ -20,6 +20,7 @@ import trendingKeywordsRouter from "./trendingKeywords";
 import socialFollowingRouter from "./socialFollowing";
 import liveNewsRouter from "./liveNews";
 import enLiveNewsRouter from "./enLiveNews";
+import urLiveNewsRouter from "./urLiveNews";
 import setupRouter from "./setup";
 import smartInterestsRouter from "./smartInterests";
 import homepageRouter from "./homepage";
@@ -60,6 +61,7 @@ import meetingArchiveRouter from "./meetingArchiveRoutes";
 import botDraftsRouter from "./botDrafts";
 import enBotDraftsRouter from "./enBotDrafts";
 import enSearchRouter from "./enSearch";
+import urSearchRouter from "./urSearch";
 import enDashboardStatsRouter from "./enDashboardStats";
 import botDeskRouter from "./botDesk";
 import botDeskDutyRouter from "./botDeskDuty";
@@ -192,6 +194,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(socialFollowingRouter);
   app.use(liveNewsRouter);
   app.use(enLiveNewsRouter);
+  app.use(urLiveNewsRouter);
   app.use(setupRouter);
   app.use(smartInterestsRouter);
   app.use(homepageRouter);
@@ -232,6 +235,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(enBotDraftsRouter);
   // بحث القارئ في النسخة الإنجليزية — GET /api/en/search (en_articles المنشورة فقط)
   app.use(enSearchRouter);
+  // بحث القارئ في النسخة الأوردية — GET /api/ur/search (ur_articles المنشورة فقط)
+  app.use(urSearchRouter);
   app.use(enDashboardStatsRouter);
   // مسودات البوتات (نشر سبق / Grok) — /api/internal/bot-drafts، Bearer لكل بوت، draft فقط
   app.use(botDraftsRouter);

@@ -64,7 +64,7 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
 
   return (
     <>
-      <div className="relative w-full overflow-hidden rounded-lg bg-card">
+      <div className="relative w-full overflow-hidden rounded-xl border border-border/60 shadow-sm bg-card">
         <div className="embla overflow-hidden" ref={emblaRef}>
           <div className="embla__container flex">
             {articles.map((article) => (
@@ -240,6 +240,8 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
           {articles.slice(0, 3).map((article, index) => (
             <button
               key={index}
+              type="button"
+              aria-label={`View featured story ${index + 1}: ${article.title}`}
               className={`relative flex-shrink-0 w-16 h-12 sm:w-20 sm:h-14 rounded-md overflow-hidden border-2 transition-all ${
                 index === selectedIndex
                   ? "border-primary"

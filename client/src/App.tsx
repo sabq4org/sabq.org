@@ -419,6 +419,11 @@ const UrduCategoryPage = lazy(() => retryImport(() => import("@/pages/ur/Categor
 const UrduArticleDetail = lazy(() => retryImport(() => import("@/pages/ur/ArticleDetail")));
 const UrduCategoriesListPage = lazy(() => retryImport(() => import("@/pages/ur/UrduCategoriesListPage")));
 const UrduNewsPage = lazy(() => retryImport(() => import("@/pages/ur/UrduNewsPage")));
+const UrduMomentByMoment = lazy(() => retryImport(() => import("@/pages/ur/UrduMomentByMoment")));
+const UrduSearchPage = lazy(() => retryImport(() => import("@/pages/ur/UrduSearchPage")));
+const UrduAboutPage = lazy(() => retryImport(() => import("@/pages/ur/UrduAboutPage")));
+const UrduPrivacyPage = lazy(() => retryImport(() => import("@/pages/ur/UrduPrivacyPage")));
+const UrduTermsPage = lazy(() => retryImport(() => import("@/pages/ur/UrduTermsPage")));
 const UrduDashboard = lazy(() => retryImport(() => import("@/pages/ur/dashboard/Dashboard")));
 const UrduArticlesPage = lazy(() => retryImport(() => import("@/pages/ur/dashboard/ArticlesPage")));
 const UrduArticleEditor = lazy(() => retryImport(() => import("@/pages/ur/dashboard/ArticleEditor")));
@@ -734,10 +739,18 @@ function Router() {
         {/* Urdu Version Routes */}
         <Route path="/ur">{() => <LazyRoute component={UrduHome} />}</Route>
         <Route path="/ur/news">{() => <LazyRoute component={UrduNewsPage} />}</Route>
+        <Route path="/ur/moment-by-moment">{() => <LazyRoute component={UrduMomentByMoment} />}</Route>
+        <Route path="/ur/search">{() => <LazyRoute component={UrduSearchPage} />}</Route>
         <Route path="/ur/categories">{() => <LazyRoute component={UrduCategoriesListPage} />}</Route>
         <Route path="/ur/category/:slug">{() => <LazyRoute component={UrduCategoryPage} />}</Route>
         <Route path="/ur/article/:slug/passport">{() => <LazyRoute component={UrduArticlePassport} />}</Route>
         <Route path="/ur/article/:slug">{() => <LazyRoute component={UrduArticleDetail} />}</Route>
+        <Route path="/ur/about">{() => <LazyRoute component={UrduAboutPage} />}</Route>
+        <Route path="/ur/privacy">{() => <LazyRoute component={UrduPrivacyPage} />}</Route>
+        <Route path="/ur/terms">{() => <LazyRoute component={UrduTermsPage} />}</Route>
+        <Route path="/ur/profile">{() => <Redirect to="/profile" />}</Route>
+        <Route path="/ur/settings/:section">{() => <Redirect to="/settings/notifications" />}</Route>
+        <Route path="/ur/settings">{() => <Redirect to="/settings" />}</Route>
         <Route path="/ur/dashboard/articles/new">{() => <LazyRoute component={UrduArticleEditor} />}</Route>
         <Route path="/ur/dashboard/articles/:id/edit">{() => <LazyRoute component={UrduArticleEditor} />}</Route>
         <Route path="/ur/dashboard/articles">{() => <LazyRoute component={UrduArticlesPage} />}</Route>
