@@ -238,6 +238,16 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(meAfterEnable.twoFactorEnabled, true)
     }
 
+    func testCountsUsesTheContractPath() async throws {
+        let (client, transport, _) = makeClient([
+            .init(status: 200, body: #"{"inbox":{"tickets":1,"social":0,"total":1},"badge":1}"#),
+        ], session: liveSession)
+        let counts = try await client.counts()
+        XCTAssertEqual(transport.lastRequest?.url?.path, "/api/v1/staff/counts")
+        XCTAssertEqual(transport.lastRequest?.httpMethod, "GET")
+        XCTAssertEqual(counts.badge, 1)
+    }
+
     func testSystemEndpointsUseTheContractPaths() async throws {
         let (client, transport, _) = makeClient([
             .init(status: 200, body: Fixtures.systemHealth),
@@ -299,6 +309,31 @@ final class ClientTests: XCTestCase {
             if case .validation = error {} else { XCTFail("\(error)") }
         }
         XCTAssertNil(transport.lastRequest, "a blank note never reaches the server")
+    }
+
+    func testUpdateOpinionTitleSendsOneCleanLine() async throws {
+        let reply = #"{"article":{"id":"a1","title":"عنوان جديد للمقال","titleEdited":true}}"#
+        let (client, transport, _) = makeClient([.init(status: 200, body: reply)], session: liveSession)
+        let result = try await client.updateOpinionTitle(id: "a1", title: "  عنوان جديد\n للمقال ",
+                                                         expectedTitle: "عنوان الكاتب")
+        XCTAssertEqual(transport.lastRequest?.httpMethod, "PATCH")
+        XCTAssertEqual(transport.lastRequest?.url?.path, "/api/v1/staff/opinion/a1/title")
+        XCTAssertEqual(jsonObject(transport.lastRequest?.httpBody)["title"] as? String, "عنوان جديد للمقال")
+        XCTAssertEqual(jsonObject(transport.lastRequest?.httpBody)["expectedTitle"] as? String, "عنوان الكاتب")
+        XCTAssertEqual(result.article.titleEdited, true)
+        XCTAssertEqual(DeskDeepLink(url: URL(string: "sabqdesk://morning-digest")!), .morningDigest)
+        XCTAssertEqual(DeskDeepLink(pushPayload: ["type": "desk.morning_digest"]), .morningDigest)
+    }
+
+    func testUpdateOpinionTitleRejectsShortTitleLocally() async throws {
+        let (client, transport, _) = makeClient([], session: liveSession)
+        do {
+            _ = try await client.updateOpinionTitle(id: "a1", title: " ab ")
+            XCTFail("expected validation error")
+        } catch let error as StaffAPIError {
+            if case .validation = error {} else { XCTFail("\(error)") }
+        }
+        XCTAssertNil(transport.lastRequest, "a too-short title never reaches the server")
     }
 
     func testPrepareStartsAndPollsTheJob() async throws {

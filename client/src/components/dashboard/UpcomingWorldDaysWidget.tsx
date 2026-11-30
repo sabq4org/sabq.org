@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { WorldDay } from "@shared/schema";
+import { formatGregorianAr, toYmd } from "@shared/occasionDates";
 
 // Extended type with calculated fields from API
 type UpcomingWorldDay = WorldDay & {
@@ -50,17 +51,9 @@ function getDaysLabel(daysUntil: number): string {
 }
 
 function formatGregorianDate(dateStr: string): string {
-  const date = new Date(dateStr);
-  const months = [
-    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
-    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
-  ];
-  const days = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
-  const dayName = days[date.getDay()];
-  const day = date.getDate().toString().padStart(2, '0');
-  const month = months[date.getMonth()];
-  const year = date.getFullYear();
-  return `${dayName}، ${day} ${month} ${year}`;
+  // nextOccurrence يصل YYYY-MM-DD (يوم الرياض) ويُقرأ حرفيًا دون انزلاق منطقة زمنية.
+  const ymd = toYmd(dateStr);
+  return ymd ? formatGregorianAr(ymd, { weekday: true }) : dateStr;
 }
 
 interface UpcomingWorldDaysWidgetProps {

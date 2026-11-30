@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import Redis from 'ioredis';
 import { isEnglishSports } from './services/sportsLang';
 import { createRedisSubscription } from './utils/redisSubscription';
+import { redisRetryDelay } from "./utils/redisRetry";
 
 interface CacheEntry<T> {
   data: T;
@@ -213,10 +214,7 @@ export const sseConnectionManager = new SSEConnectionManager();
   try {
     const opts = {
       maxRetriesPerRequest: 3,
-      retryStrategy(times: number) {
-        if (times > 5) return null;
-        return Math.min(times * 200, 2000);
-      },
+      retryStrategy: redisRetryDelay,
       enableReadyCheck: false,
       connectTimeout: 5000,
       lazyConnect: false,
@@ -505,6 +503,16 @@ export class MemoryCache {
 }
 
 export const memoryCache = new MemoryCache();
+
+/**
+ * مفاتيح تتبّع المشاهدات (منع التكرار لكل زائر، العدّاد الساعي، كتم التنبيه).
+ *
+ * كانت في memoryCache المشترك (5000 مدخل): كل مشاهدة محسوبة تضيف مفتاحًا،
+ * فعند ذروة العاجل يمتلئ السقف ويطرد evictForSpace الأقدم — وهو كاش المحتوى
+ * الذي يعتمد عليه withCache — فتنزل القراءات إلى القاعدة في أسوأ وقت
+ * (تدقيق 2026-11-10). القيم هنا boolean/رقم، فسقف واسع رخيص.
+ */
+export const viewTrackingCache = new MemoryCache(100_000, 'viewTracking');
 
 export const CACHE_TTL = {
   SHORT: 2 * 60 * 1000,        // 2 minutes - for frequently changing data

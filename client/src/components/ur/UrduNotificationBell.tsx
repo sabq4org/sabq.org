@@ -21,9 +21,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import { formatDistanceToNow } from "date-fns";
-import { ar } from "date-fns/locale";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { formatUrduTimeAgo } from "@shared/urRelativeTime";
+import { apiRequest, apiUrl, queryClient } from "@/lib/queryClient";
 import { Link } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -115,7 +114,7 @@ export function UrduNotificationBell() {
   const { data, isLoading } = useQuery<NotificationsResponse>({
     queryKey: ["/api/me/notifications", "ur"],
     queryFn: async () => {
-      const response = await fetch("/api/me/notifications?limit=20&unreadOnly=true&language=ur", {
+      const response = await fetch(apiUrl("/api/me/notifications?limit=20&unreadOnly=true&language=ur"), {
         credentials: "include",
       });
       if (!response.ok) {
@@ -273,10 +272,7 @@ export function UrduNotificationBell() {
                           {/* Type Badge & Time */}
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs text-muted-foreground whitespace-nowrap">
-                              {formatDistanceToNow(new Date(notification.createdAt), {
-                                addSuffix: true,
-                                locale: ar,
-                              })}
+                              {formatUrduTimeAgo(new Date(notification.createdAt))}
                             </span>
                             <Badge 
                               variant="outline" 

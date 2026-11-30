@@ -6,6 +6,7 @@ import {
   stableLocalDraftKey,
 } from "@/lib/articleAutosave";
 import { useArticleServerAutosave } from "@/hooks/useArticleServerAutosave";
+import { OpinionExtrasEditorPanel } from "@/components/opinion/OpinionExtrasEditorPanel";
 /* eslint-disable no-console, no-restricted-syntax -- legacy debt, predates the
    guardrails: 93 console.log (stripped from prod by vite esbuild.pure) and 14
    raw fetch('/api') callsites. Both get fixed properly as pieces are extracted
@@ -112,6 +113,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { BannedWordNotice, type BannedWordBlock } from "@/components/editor/BannedWordNotice";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { SeoPreview } from "@/components/SeoPreview";
 import { useToast } from "@/hooks/use-toast";
@@ -150,9 +152,17 @@ import { OpinionAuthorSelect } from "@/components/OpinionAuthorSelect";
 import { MEDIA_LICENSE_DASHBOARD_WARNING, MEDIA_LICENSE_REQUIRED_MESSAGE } from "@shared/mediaLicense";
 import { useMediaLicenseGate } from "@/hooks/useMediaLicenseGate";
 import {
-  WriterEditorialNoticesAside,
   WriterEditorialNoticesMobile,
 } from "@/components/WriterEditorialNotices";
+import {
+  WriterEditorCanvas,
+  WriterEditorNoteCard,
+  WriterEditorTopBar,
+  WriterMobileReadinessBar,
+  WriterSubmitRail,
+  highlightPassageInEditor,
+} from "@/components/writer/editor/WriterEditorChrome";
+import { buildWriterReadiness, findQuotedPassage, formatWriterSlot } from "@/lib/writerSubmitReadiness";
 import { ImageFocalPointPicker } from "@/components/ImageFocalPointPicker";
 import { SmartLinksPanel } from "@/components/SmartLinksPanel";
 import { MediaLibraryPicker } from "@/components/dashboard/MediaLibraryPicker";
@@ -173,6 +183,7 @@ import {
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { WriterDayPicker } from "@/pages/opinion-author/WriterPriorityRail";
+import { WriterUnsentDraftDialog, type WriterUnsentDraftState } from "@/components/writer/editor/WriterUnsentDraftDialog";
 import { AIImageGeneratorDialog } from "@/components/AIImageGeneratorDialog";
 import { OpenAIImageGeneratorDialog } from "@/components/OpenAIImageGeneratorDialog";
 import { InfographicGeneratorDialog } from "@/components/InfographicGeneratorDialog";
@@ -199,8 +210,10 @@ import {
 import { generateSlug } from "@/lib/slug";
 import { cn } from "@/lib/utils";
 import { ArticleEditRequestsBanner } from "@/components/articles/ArticleEditRequests";
+import { EditorTitleCheckNotice } from "@/components/articles/TitleCheckBadge";
 import { isAvifFile, transcodeAvifInBrowser } from "@/lib/browserImageTranscode";
 import { uploadNewsImage, newsImageUploadLabel, NEWS_IMAGE_MAX_BYTES, type NewsImageUploadProgress } from "@/lib/newsImageUpload";
+import { displayTimeZone } from "@/lib/displayTimeZone";
 
 // تعطيل مؤقت لحاجز توثيق حقوق الصورة عند النشر.
 // غيّر القيمة إلى true لإعادة الخطوة دون استرجاع الكود المحذوف.
@@ -704,7 +717,8 @@ export default function ArticleEditor() {
 
   // Fetch media assets for this article
   const { data: mediaAssetsRaw, refetch: refetchMediaAssets } = useQuery<any[]>({
-    queryKey: ["/api/articles", article?.id, "media-assets"],
+    // fresh: قائمة المرفقات في المحرر تُقرأ بلا كاش، فلا يعود مرفق حُذف للتو
+    queryKey: ["/api/articles", article?.id, "media-assets", { fresh: "1" }],
     enabled: !isNewArticle && !!article?.id,
   });
   const mediaAssets = Array.isArray(mediaAssetsRaw) ? mediaAssetsRaw : [];
@@ -740,6 +754,7 @@ export default function ArticleEditor() {
   // بوابة اليوم الأسبوعي: كاتب رأي بلا يوم محدد يختاره من حوار في مكانه
   // (دون مغادرة المحرر وفقدان المسودة)، ثم يُستكمل الإرسال تلقائياً.
   const { data: writerOwnSchedule } = useQuery<{
+    banner?: { weekday: number; publishTime: string; nextPublishAt: string } | null;
     canChoose?: boolean;
     dayLoads?: number[];
     activeArticle?: {
@@ -761,6 +776,17 @@ export default function ArticleEditor() {
       writerOwnSchedule?.activeArticle &&
       (isNewArticle || writerOwnSchedule.activeArticle.id !== id),
   );
+
+  // ملاحظة المحرر لكاتب الرأي: إن اقتبست جملة من المقال نظلّل فقرتها مرة عند الفتح.
+  // يُعاد التظليل بعد كل تغيير في النص لأن المحرر قد يعيد رسم الفقرة فيسقط الصنف.
+  useEffect(() => {
+    if (!isOpinionAuthor || reviewStatus !== "needs_changes" || !reviewNotes || !editorInstance) return;
+    const timer = window.setTimeout(() => {
+      const passage = findQuotedPassage(reviewNotes, editorInstance.getText());
+      if (passage) highlightPassageInEditor(editorInstance, passage, { scroll: false });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [isOpinionAuthor, reviewStatus, reviewNotes, editorInstance, content]);
 
   const handleSubmitForReviewGated = () => {
     if (hasBlockingActiveOpinionArticle && writerOwnSchedule?.activeArticle) {
@@ -786,7 +812,9 @@ export default function ArticleEditor() {
   useEffect(() => {
     if (!showDayGate) return;
     // ثبّت الكاتب يومه من داخل الحوار — أغلقه، وأكمل الإرسال إن كان قد بدأه
-    if (writerOwnSchedule && writerOwnSchedule.canChoose === false) {
+    // بعد التثبيت يعيد /api/opinion-author/schedule «banner» بلا canChoose (undefined لا false)،
+    // فكان الشرط === false لا يتحقق: تبقى نافذة اليوم مفتوحة ولا يُرسل المقال رغم تثبيت اليوم.
+    if (writerOwnSchedule && !writerOwnSchedule.canChoose) {
       const shouldSubmit = dayGateContinueRef.current;
       dayGateContinueRef.current = false;
       setShowDayGate(false);
@@ -1605,6 +1633,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     }
   };
 
+  const [bannedWordBlock, setBannedWordBlock] = useState<BannedWordBlock | null>(null);
   const saveArticleMutation = useMutation({
     mutationFn: async ({
       publishNow,
@@ -1846,6 +1875,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       }
     },
     onSuccess: async (data, variables) => {
+      setBannedWordBlock(null);
       // Get the article ID (from response for new articles, or from params for existing)
       const savedArticleId = data?.id || id;
 
@@ -1922,7 +1952,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       const isScheduled = !isOpinionAuthor && variables.publishNow && publishType === "scheduled";
       const scheduledLabel = isScheduled && scheduledAt
         ? new Date(scheduledAt).toLocaleString("ar-SA-u-ca-gregory-nu-latn", {
-            timeZone: "Asia/Riyadh",
+            timeZone: displayTimeZone(),
             dateStyle: "medium",
             timeStyle: "short",
           })
@@ -1953,6 +1983,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     onError: (error: Error) => {
       serverAutosave.resumeAfterManualSave();
       console.error('[Save Article] Error:', error.message, error);
+      const banned = error as Error & { code?: string; bannedWords?: BannedWordBlock["bannedWords"] };
+      if (banned.code === "BANNED_WORD" && Array.isArray(banned.bannedWords)) {
+        setBannedWordBlock({ message: banned.message, bannedWords: banned.bannedWords });
+        return;
+      }
       toast({
         title: "خطأ",
         description: error.message || "فشل في حفظ المقال",
@@ -2283,6 +2318,45 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     });
     navigateAfterContributorSubmit();
   };
+
+  // «حفظ دون إرسال» لكاتب الرأي: المسودة لا تصل للتحرير، فنقول ذلك صراحة بدل «تم الحفظ بنجاح».
+  const [unsentDraftState, setUnsentDraftState] = useState<WriterUnsentDraftState | null>(null);
+  const writerDraftIsUnsent =
+    isOpinionAuthor &&
+    (isNewArticle || status === "draft") &&
+    reviewStatus !== "pending_review" &&
+    reviewStatus !== "approved";
+  const handleWriterSaveDraft = async () => {
+    if (!writerDraftIsUnsent) {
+      void handleSave(false);
+      return;
+    }
+    const result = await handleSave(false, { skipNavigate: true, skipToast: true });
+    if (!result.ok) return;
+    setAutoSaveStatus("saved");
+    setLastAutoSaveTime(new Date());
+    if (isNewArticle && result.articleId) {
+      // مثل الحفظ التلقائي: ثبّت رقم المقال في الرابط كي يعدّل الإرسال الصف نفسه.
+      createdDraftIdRef.current = result.articleId;
+      navigate(`/dashboard/articles/${result.articleId}/edit`, { replace: true, state: { keepScroll: true } });
+    }
+    const active = writerOwnSchedule?.activeArticle;
+    setUnsentDraftState(
+      active && active.id !== result.articleId ? { kind: "busy", activeTitle: active.title } : { kind: "unsent" },
+    );
+  };
+
+  // «إرسال للمراجعة» من شريط «مسودة لم تُرسل» في لوحة الكاتب يفتح المحرر بـ ?send=1،
+  // فيمر الإرسال بالمسار نفسه (اختيار اليوم، الترخيص، المقال الجاري) بعد تحميل المقال.
+  const sendOnOpenRef = useRef(queryParams.get("send") === "1");
+  useEffect(() => {
+    if (!sendOnOpenRef.current || !isOpinionAuthor || !id) return;
+    if (!article || article.id !== id || !title.trim() || !content.trim() || !writerOwnSchedule) return;
+    sendOnOpenRef.current = false;
+    navigate(`/dashboard/articles/${id}/edit`, { replace: true, state: { keepScroll: true } });
+    if (writerDraftIsUnsent) handleSubmitForReviewGated();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpinionAuthor, id, article, title, content, writerOwnSchedule, writerDraftIsUnsent]);
 
   const handleAddLink = (suggestion: { text: string; position: number; length: number }, url: string) => {
     if (!editorInstance) {
@@ -2658,6 +2732,91 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     }
   };
 
+  // ── محرر كاتب الرأي (المرحلة 4): «قبل الإرسال» وملاحظة المحرر وكتلة الصورة ──
+  const writerReadinessItems = buildWriterReadiness({
+    title: title || "",
+    hasImage: Boolean(imageUrl),
+    words: plainContentWords,
+    slotMissing: Boolean(isOpinionAuthor && writerOwnSchedule?.canChoose),
+    slotLabel: formatWriterSlot(writerOwnSchedule?.banner?.weekday, writerOwnSchedule?.banner?.publishTime),
+  });
+  const writerNoteVisible = Boolean(isOpinionAuthor && reviewStatus === "needs_changes" && reviewNotes);
+  const writerNotePassage = writerNoteVisible ? findQuotedPassage(reviewNotes, plainContentText) : null;
+  const writerNoteCard = writerNoteVisible ? (
+    <WriterEditorNoteCard
+      notes={reviewNotes || ""}
+      passage={writerNotePassage}
+      onShowPassage={() => highlightPassageInEditor(editorInstance, writerNotePassage)}
+    />
+  ) : null;
+  const writerImageBlock = isOpinionAuthor ? (
+    <div className="space-y-2" data-testid="writer-image-block">
+      {imageUrl ? (
+        <div className="relative overflow-hidden rounded-[18px] bg-[#EEF2F6]">
+          <img src={imageUrl} alt="" className="aspect-[16/9] w-full object-cover" data-testid="img-preview" />
+          <div className="absolute bottom-3 start-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => document.getElementById("writer-image-upload")?.click()}
+              disabled={isUploadingImage || isLockedByOther}
+              className="h-9 rounded-full bg-white/95 px-4 text-sm text-[#1B2B3A] shadow-sm"
+              data-testid="button-upload-image"
+            >
+              تغيير الصورة
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setImageUrl("");
+                setIsAiGeneratedImage(false);
+                setThumbnailUrl("");
+                setHeroImageMediaId(null);
+                setImageFocalPoint(null);
+              }}
+              disabled={isLockedByOther}
+              className="h-9 rounded-full bg-white/95 px-4 text-sm text-[#B42318] shadow-sm"
+              data-testid="button-delete-image"
+            >
+              حذف
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3.5 rounded-[22px] bg-white px-4 py-4 shadow-[0_2px_14px_rgba(27,43,58,0.06)] dark:bg-card sm:px-6">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EAF5FD] text-[#1E9BE6] dark:bg-primary/10 dark:text-primary">
+            {isUploadingImage ? <Loader2 className="h-5 w-5 animate-spin" /> : <ImagePlus className="h-5 w-5" />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold text-[#1B2B3A] dark:text-foreground">صورة المقال</span>
+            <span className="block text-[13px] text-[#55667A] dark:text-muted-foreground">اختيارية. قد تستبدلها هيئة التحرير إن لم تناسب.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => document.getElementById("writer-image-upload")?.click()}
+            disabled={isUploadingImage || isLockedByOther}
+            className="inline-flex h-10 shrink-0 items-center rounded-full px-3 text-sm font-semibold text-[#0B6FA8] hover:bg-[#EAF5FD] disabled:opacity-60 dark:text-primary dark:hover:bg-muted"
+            data-testid="button-upload-image"
+          >
+            أضف صورة
+          </button>
+        </div>
+      )}
+      {isUploadingImage && (
+        <div className="space-y-1.5" role="status" aria-live="polite" data-testid="hero-upload-progress">
+          <p className="text-xs text-muted-foreground">{newsImageUploadLabel(imageUploadProgress)}</p>
+          <Progress value={imageUploadProgress.percent} className="h-1.5" />
+        </div>
+      )}
+      <input
+        id="writer-image-upload"
+        type="file"
+        accept="image/jpeg,image/jpg,image/png,image/webp,image/avif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.avif,.heic,.heif"
+        onChange={handleImageUpload}
+        className="hidden"
+      />
+    </div>
+  ) : null;
+
   const statusBadgeInfo = (() => {
     if (isNewArticle) {
       return { label: "مسودة جديدة", className: "border-border/80 bg-muted/60 text-muted-foreground" };
@@ -2681,7 +2840,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   })();
 
   return (
-    <DashboardLayout>
+    <DashboardLayout fullBleed={isOpinionAuthor}>
+      <BannedWordNotice block={bannedWordBlock} content={content} onDismiss={() => setBannedWordBlock(null)} />
       {/* Draft Recovery Dialog */}
       {/* Title Proofread Dialog */}
       <TitleProofreadDialog
@@ -2782,7 +2942,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       {/* Scope wrapper for the per-card CSS below. Page background is
           deliberately left at the DashboardLayout default so this
           editor matches the rest of the dashboard. */}
-      <div className="article-editor-stage" dir="rtl">
+      <div className={cn("article-editor-stage", isOpinionAuthor && "px-3 pb-28 md:px-6 lg:pb-12")} dir="rtl">
         <style>{`
           /* محايد: بطاقات بيضاء مضغوطة ومنظمة بصرياً لغرفة الأخبار */
           .article-editor-stage .shadcn-card {
@@ -2832,12 +2992,18 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           .article-editor-stage .rich-text-editor {
             overflow: visible;
           }
-          .article-editor-stage .rich-text-editor__toolbar {
+          /* اللاصق هو الغلاف (شريط الأدوات + أدوات الجدول) لا الشريط وحده،
+             وإلا بقيت أدوات الجدول خارج الشاشة والجدول في منتصف خبر طويل. */
+          .article-editor-stage .rich-text-editor__chrome {
             position: sticky;
             /* DashboardLayout scrolls below its header, so no header offset is needed. */
             top: 0;
             z-index: 20;
             box-shadow: 0 2px 6px hsl(var(--foreground) / 0.06);
+            border-start-start-radius: inherit;
+            border-start-end-radius: inherit;
+          }
+          .article-editor-stage .rich-text-editor__toolbar {
             border-start-start-radius: inherit;
             border-start-end-radius: inherit;
           }
@@ -2944,7 +3110,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
         {/* Lock Status Indicator - When current user owns the lock.
             لا تظهر مع وجود محررين آخرين — رسالة «حصري» بجوار «فلان يحرّر الآن
             أيضًا» كانت تقرأ كتناقض وتوحي بتصريحٍ بالمتابعة رغم التحذير. */}
-        {!isNewArticle && lockStatus?.isOwner && coEditors.length === 0 && (
+        {!isNewArticle && lockStatus?.isOwner && coEditors.length === 0 && !isOpinionAuthor && (
           <div 
             className="mb-3 flex items-center gap-2 text-xs text-muted-foreground"
             data-testid="lock-status"
@@ -2959,7 +3125,33 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           <ArticleEditRequestsBanner articleId={id} enabled={!!user && hasAnyPermission(user, "articles.edit_any", "articles.publish")} />
         )}
 
+        {isOpinionAuthor && (
+          <WriterEditorTopBar
+            heading={isNewArticle ? "مقال جديد" : "تعديل مقالي"}
+            statusLabel={writerDraftIsUnsent && reviewStatus !== "needs_changes" ? "لم يُرسل بعد" : statusBadgeInfo.label}
+            statusTone={writerDraftIsUnsent ? "warn" : "neutral"}
+            saveState={autoSaveStatus === "saving" || autoSaveStatus === "saved" ? autoSaveStatus : "idle"}
+            lastSavedAt={lastAutoSaveTime}
+            onPreview={!isNewArticle && id ? () => window.open(`/dashboard/article/${id}/preview`, "_blank") : undefined}
+            onSaveDraft={() => void handleWriterSaveDraft()}
+            onSubmit={handleSubmitForReviewGated}
+            isSaving={isSaving || submitReviewMutation.isPending}
+            submitDisabled={isSaving || submitReviewMutation.isPending || isLockedByOther || hasBlockingActiveOpinionArticle}
+            isResubmit={reviewStatus === "needs_changes"}
+            saveLabel={status === "scheduled" || status === "published" ? "حفظ التعديلات" : "حفظ دون إرسال"}
+          />
+        )}
+        {isOpinionAuthor && ownSubmissionBlocked ? (
+          <div
+            className="mx-auto mb-4 max-w-[1120px] rounded-[18px] bg-[#FFF8EC] px-4 py-3 text-sm text-[#7A4B00] shadow-[inset_0_0_0_1px_#F5DDB0]"
+            data-testid="alert-media-license-required"
+          >
+            {MEDIA_LICENSE_REQUIRED_MESSAGE}
+          </div>
+        ) : null}
+
         {/* Page Header with Actions - Newsroom Command Bar */}
+        {!isOpinionAuthor && (
         <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-border/80 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
           {/* Title & Status Row */}
           <div className="flex items-center gap-2.5 min-w-0 flex-wrap sm:flex-nowrap">
@@ -3164,10 +3356,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             </div>
           </div>
         </div>
+        )}
 
         {hasBlockingActiveOpinionArticle && writerOwnSchedule?.activeArticle && (
           <div
-            className="mb-4 flex flex-col gap-2 rounded-xl border border-amber-400/70 bg-amber-50 p-3 dark:border-amber-700/60 dark:bg-amber-900/25 sm:flex-row sm:items-center sm:justify-between"
+            className="mx-auto mb-4 flex max-w-[1120px] flex-col gap-2 rounded-xl border border-amber-400/70 bg-amber-50 p-3 dark:border-amber-700/60 dark:bg-amber-900/25 sm:flex-row sm:items-center sm:justify-between"
             data-testid="banner-opinion-pipeline-busy"
           >
             <div className="flex items-start gap-2.5">
@@ -3199,28 +3392,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           </div>
         )}
 
-        {isOpinionAuthor && writerOwnSchedule?.canChoose && (
-          <div className="mb-4 flex flex-col gap-2 rounded-xl border border-amber-300/60 bg-amber-50 p-3 dark:border-amber-700/50 dark:bg-amber-900/20 sm:flex-row sm:items-center sm:justify-between" data-testid="banner-day-missing">
-            <div className="flex items-start gap-2.5">
-              <Calendar className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
-              <div>
-                <p className="text-sm font-bold">لم تحدد يومك الأسبوعي للنشر بعد</p>
-                <p className="text-xs text-muted-foreground">
-                  اكتب مقالك واحفظه بحرية — لكن لن يمكن إرساله للمراجعة قبل تحديد يوم نشرك الأسبوعي.
-                </p>
-              </div>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="shrink-0 border-amber-400 text-amber-700 hover:bg-amber-100 dark:border-amber-600 dark:text-amber-300 dark:hover:bg-amber-900/40"
-              onClick={() => setShowDayGate(true)}
-              data-testid="button-pick-day-now"
-            >
-              تحديد اليوم الآن
-            </Button>
-          </div>
-        )}
+        {/* اليوم الأسبوعي لكاتب الرأي صار بندًا في «قبل الإرسال» (الشريط الجانبي، وشريط الجوال السفلي). */}
 
         <Dialog open={showDayGate} onOpenChange={(open) => { if (!open) { dayGateContinueRef.current = false; } setShowDayGate(open); }}>
           <DialogContent className="max-w-lg" data-testid="dialog-day-gate">
@@ -3235,11 +3407,30 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           </DialogContent>
         </Dialog>
 
-        <div className={isOpinionAuthor ? "grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-start" : "flex flex-col gap-5 pb-24 lg:grid lg:grid-cols-12 lg:items-start lg:pb-10"}>
+        <div className={isOpinionAuthor ? "mx-auto grid max-w-[1120px] grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start" : "flex flex-col gap-5 pb-24 lg:grid lg:grid-cols-12 lg:items-start lg:pb-10"}>
           {/* Main Content Area — contents على الموبايل لدمج الترتيب مع الشريط الجانبي */}
           <div className={isOpinionAuthor ? "flex min-w-0 flex-col gap-5" : "contents lg:col-span-8 lg:flex lg:min-w-0 lg:flex-col lg:gap-5"}>
             {isOpinionAuthor && (
-              <div className="lg:hidden">
+              <WriterEditorCanvas
+                title={title}
+                onTitleChange={handleTitleChange}
+                titleDisabled={isLockedByOther}
+                topNotice={writerNoteCard}
+                image={writerImageBlock}
+              >
+                <RichTextEditor
+                  content={content}
+                  onChange={setContent}
+                  placeholder="ابدأ مقالك هنا..."
+                  editorRef={setEditorInstance}
+                  disabled={isLockedByOther}
+                  imageUploadPurpose="article-inline"
+                  toolbarVariant="compact"
+                />
+              </WriterEditorCanvas>
+            )}
+            {isOpinionAuthor && (
+              <div className="mx-auto w-full max-w-[760px] lg:hidden">
                 <WriterEditorialNoticesMobile />
               </div>
             )}
@@ -3269,7 +3460,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </RadioGroup>
               </div>
             )}
-            {reviewStatus === "needs_changes" && reviewNotes && isContributorRole && (
+            {reviewStatus === "needs_changes" && reviewNotes && isContributorRole && !isOpinionAuthor && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-card dark:border-border p-4 space-y-3">
                 <p className="text-sm font-medium text-amber-900 dark:text-amber-100">
                   يؤسفنا إبلاغكم بوجود بعض الملاحظات على {articleType === "opinion" ? "المقال" : "الخبر"}
@@ -3358,6 +3549,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               );
             })()}
             {/* Content panel — title/subtitle unified; order يتحكم بترتيب الموبايل */}
+            {!isOpinionAuthor && (<>
             <div className="contents" data-editor-panel="content-head">
             {/* Title & Subtitle with AI */}
             <Collapsible
@@ -3460,6 +3652,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     </Button>
                   )}
                 </div>
+                {!isOpinionAuthor && <EditorTitleCheckNotice articleId={id} />}
                 {!isOpinionAuthor && (
                   <InlineHeadlineSuggestions
                     language="ar"
@@ -3503,7 +3696,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             </Collapsible>
             </div>
 
+            </>)}
+
             {/* Media panel — مباشرة بعد العنوان وقبل المحتوى */}
+            {!isOpinionAuthor && (
             <div className="order-[40] space-y-3.5 lg:order-none" data-editor-panel="media" id="editor-section-media">
             {/* Featured Image */}
             {isInfographicMode && (
@@ -4019,8 +4215,9 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
             )}
 
-            {/* ألبوم الصور + مرفقات كاملة — في الوسائط وليس تحت SEO (مخفي عن كتّاب الرأي) */}
-            {!isNewArticle && !isOpinionAuthor && (
+            {/* ألبوم الصور + مرفقات كاملة — في الوسائط وليس تحت SEO (مخفي عن كتّاب الرأي).
+                يظهر في الخبر الجديد أيضًا: الصور تُرفع دون رقم خبر وتُحفظ مع أول حفظ أو إرسال للمراجعة. */}
+            {!isOpinionAuthor && (
               <Collapsible open={albumOpen} onOpenChange={setAlbumOpen}>
               <Card data-testid="card-media-album">
                 <CollapsibleTrigger asChild>
@@ -4118,6 +4315,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     </div>
                   )}
 
+                  {/* المرفقات تُربط برقم الخبر (/api/articles/:id/media-assets)، فتنتظر إنشاء المسودة */}
+                  {!isNewArticle && (
                   <div className="space-y-4 pt-4 border-t">
                     <div className="flex items-center justify-between gap-2">
                       <div className="space-y-1">
@@ -4182,6 +4381,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                       </div>
                     )}
                   </div>
+                  )}
                 </CardContent>
                 </CollapsibleContent>
               </Card>
@@ -4189,9 +4389,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             )}
 
             </div>
+            )}
 
             <div className="contents" data-editor-panel="content-body">
-            {/* Content Editor */}
+            {/* Content Editor (كاتب الرأي يكتب في WriterEditorCanvas أعلاه) */}
+            {!isOpinionAuthor && (
             <Card className="order-[50] lg:order-none" id="editor-section-content">
               <CardHeader className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4337,6 +4539,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 )}
               </CardContent>
             </Card>
+            )}
 
             {/* Excerpt */}
             {!isOpinionAuthor && <Card className="order-[55] lg:order-none">
@@ -4570,6 +4773,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
             )}
 
+            {/* جملة المقال + «أوافق / لا أوافق» — لمقالات الرأي فقط، بحفظ مستقل */}
+            {articleType === "opinion" && (
+              <OpinionExtrasEditorPanel articleId={id} content={content} className="order-[92] lg:order-none" />
+            )}
+
             {/* Article Timeline - Collapsible - Only shown when editing existing articles */}
             {!isOpinionAuthor && !isNewArticle && id && (
               <Collapsible open={timelineOpen} onOpenChange={setTimelineOpen} className="order-[93] lg:order-none">
@@ -4587,7 +4795,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </CollapsibleTrigger>
                   <CollapsibleContent>
                     <CardContent className="pt-0">
-                      <ArticleTimeline articleId={id} canRestore={canRestoreVersions} />
+                      <ArticleTimeline articleId={id} canRestore={canRestoreVersions} canSeeSmartEditRuns={Boolean(user?.permissions?.includes("*"))} />
                     </CardContent>
                   </CollapsibleContent>
                 </Card>
@@ -4598,7 +4806,13 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
           </div>
 
-          {isOpinionAuthor && <WriterEditorialNoticesAside />}
+          {isOpinionAuthor && (
+            <WriterSubmitRail
+              items={writerReadinessItems}
+              onPickDay={() => setShowDayGate(true)}
+              note={writerNoteCard}
+            />
+          )}
 
           {/* Settings Sidebar — contents على الموبايل لدمج الترتيب مع المحتوى.
               لا نستخدم sticky+max-h هنا: كانت تقصّ أسفل السايدبار (SEO/الكلمات)
@@ -5754,6 +5968,33 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
         </div>
        </div>
       </div>
+
+      {isOpinionAuthor && (
+        <WriterMobileReadinessBar
+          items={writerReadinessItems}
+          onPickDay={() => setShowDayGate(true)}
+          onSaveDraft={() => void handleWriterSaveDraft()}
+          onSubmit={handleSubmitForReviewGated}
+          isSaving={isSaving || submitReviewMutation.isPending}
+          submitDisabled={isSaving || submitReviewMutation.isPending || isLockedByOther || hasBlockingActiveOpinionArticle}
+          isResubmit={reviewStatus === "needs_changes"}
+        />
+      )}
+      {isOpinionAuthor && (
+        <WriterUnsentDraftDialog
+          state={unsentDraftState}
+          onSubmitNow={() => {
+            setUnsentDraftState(null);
+            // الحفظ اليدوي الناجح يوقف الحفظ التلقائي؛ نعيده هنا بعد أن ثبت رقم المقال في الرابط.
+            serverAutosave.resumeAfterManualSave();
+            handleSubmitForReviewGated();
+          }}
+          onLater={() => {
+            setUnsentDraftState(null);
+            navigate("/dashboard/opinion-author");
+          }}
+        />
+      )}
 
       {/* Mobile sticky actions */}
       {!isOpinionAuthor && (

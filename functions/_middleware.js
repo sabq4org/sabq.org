@@ -148,7 +148,7 @@ const NOINDEX_PREFIXES = [
   "/sports2", "/sports3", "/sports4", "/sports5",
   // dashboards / admin / internal tooling
   "/dashboard", "/en/dashboard", "/ur/dashboard",
-  "/admin", "/ifox",
+  "/admin", "/ifox", "/desk",
   // auth flows
   "/login", "/register", "/logout",
   "/forgot-password", "/reset-password", "/set-password",
@@ -330,6 +330,10 @@ export function htmlSecurityHeadersForHost(hostname) {
   const headers = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
+    // منع التأطير من أصل آخر (clickjacking على اللوحة وتسجيل الدخول). helmet
+    // يضيف frame-ancestors على ردود Render فقط، وHTML هنا يخرج من Pages بلا أي
+    // ترويسة تأطير. X-Frame-Options لا CSP: لا نضيف سياسة محتوى من الحافة.
+    "X-Frame-Options": "SAMEORIGIN",
   };
   if (isHstsHost(hostname)) headers["Strict-Transport-Security"] = "max-age=86400";
   return headers;
@@ -765,7 +769,6 @@ export function isEdgeRateLimited(res) {
   return res.status === 429 && !res.headers.has("x-railway-request-id");
 }
 
-const DIRECT_RAILWAY_ORIGIN = "https://sabqorg-production.up.railway.app";
 const EDGE_429_FALLBACK_TIMEOUT_MS = 10_000;
 
 function originOf(value) {
@@ -776,21 +779,18 @@ function originOf(value) {
   }
 }
 
-// A second route into the same backend that enters Railway's edge from a
-// DIFFERENT Cloudflare egress (api.sabq.org is fronted by the sabq-api-origin
-// Worker, observed at another placement/PoP than the Pages Function). It is a
-// best-effort detour around a per-source-IP block, not a second backend.
-// `API_FALLBACK_ORIGIN=off` disables it; anything equal to API_ORIGIN is
-// ignored so a misconfiguration can never double-hit the blocked path.
+// A second route into the same backend, used only for a GET that the hosting
+// edge refused with its own 429. It is OPT-IN: set API_FALLBACK_ORIGIN to an
+// origin we operate. The request is replayed there with the visitor's Cookie
+// and Authorization headers, so there is no built-in default — the old one
+// pointed at the Railway hostname, which stopped being ours when production
+// moved to Render (2026-10-21) and could be claimed by anyone.
+// Unset, "off", unparsable, or equal to API_ORIGIN all mean "no fallback".
 export function resolveFallbackOrigin(apiOrigin, env = {}) {
   const configured = String(env.API_FALLBACK_ORIGIN || "").trim().replace(/\/+$/, "");
-  if (configured.toLowerCase() === "off") return null;
-  const primary = originOf(apiOrigin);
-  const candidate =
-    configured ||
-    (primary === originOf(DEFAULT_API_ORIGIN) ? DIRECT_RAILWAY_ORIGIN : DEFAULT_API_ORIGIN);
-  const fallback = originOf(candidate);
-  if (!fallback || fallback === primary) return null;
+  if (!configured || configured.toLowerCase() === "off") return null;
+  const fallback = originOf(configured);
+  if (!fallback || !fallback.startsWith("https://") || fallback === originOf(apiOrigin)) return null;
   return fallback;
 }
 
@@ -879,15 +879,31 @@ export async function cachedJson(url, ttl, context, sourceRequest, proxySecret) 
   let payload;
   try { payload = JSON.parse(text); } catch (_) { return null; }
   const ttlSeconds = typeof ttl === "function" ? ttl(payload) : ttl;
-  const write = cache.put(
-    key,
-    new Response(text, {
-      headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlSeconds}` },
-    }),
-  ).catch((err) => console.warn("[pages-fn] metadata cache write failed:", err));
-  // Cache persistence must not delay an otherwise ready HTML response.
-  context.waitUntil(write);
+  const originCacheControl = (res.headers.get("Cache-Control") || "").toLowerCase();
+  if (!originCacheControl.includes("no-store")) {
+    const write = cache.put(
+      key,
+      new Response(text, {
+        headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlSeconds}` },
+      }),
+    ).catch((err) => console.warn("[pages-fn] metadata cache write failed:", err));
+    // Cache persistence must not delay an otherwise ready HTML response.
+    context.waitUntil(write);
+  }
   return payload;
+}
+
+function redirectResponse(url, redirectTo, search, noStore = false) {
+  const response = Response.redirect(`${url.origin}${redirectTo}${search}`, 301);
+  if (!noStore) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store");
+  headers.set("CDN-Cache-Control", "no-store");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 function escapeHtml(s) {
@@ -1781,7 +1797,7 @@ async function handleRequest(context) {
     try {
       const seoPath = seoRequestPath(url);
       const slug = await cachedJson(
-        `${apiOrigin}/api/edge/slug-redirect?path=${encodeURIComponent(seoPath)}`,
+        `${apiOrigin}/api/edge/slug-redirect?path=${encodeURIComponent(seoPath)}&host=${encodeURIComponent(url.hostname)}`,
         SLUG_REDIRECT_TTL,
         context,
         request,
@@ -1789,7 +1805,7 @@ async function handleRequest(context) {
       );
       const redirectTo = slug && slug.redirect ? slug.redirect : null;
       if (redirectTo && redirectTo !== path) {
-        return Response.redirect(`${url.origin}${redirectTo}${url.search}`, 301);
+        return redirectResponse(url, redirectTo, url.search, !!slug.noStore);
       }
       // Archived/unpublished article → 410 Gone (not a 200 + noindex SSR page
       // Google re-crawls forever). The row exists but isn't published.
@@ -1833,7 +1849,7 @@ async function handleRequest(context) {
     const seoPath = seoRequestPath(url);
     const [slug, shell, meta] = await Promise.all([
       cachedJson(
-        `${apiOrigin}/api/edge/slug-redirect?path=${encodeURIComponent(seoPath)}`,
+        `${apiOrigin}/api/edge/slug-redirect?path=${encodeURIComponent(seoPath)}&host=${encodeURIComponent(url.hostname)}`,
         SLUG_REDIRECT_TTL,
         context,
         request,
@@ -1850,7 +1866,7 @@ async function handleRequest(context) {
     ]);
     const redirectTo = slug && slug.redirect ? slug.redirect : null;
     if (redirectTo && redirectTo !== path) {
-      return Response.redirect(`${url.origin}${redirectTo}${url.search}`, 301);
+      return redirectResponse(url, redirectTo, url.search, !!slug.noStore);
     }
     // Archived/unpublished article → 410 Gone for CRAWLERS only (mirrors the
     // SSR-crawler path). Humans keep the SPA shell, whose client-side render

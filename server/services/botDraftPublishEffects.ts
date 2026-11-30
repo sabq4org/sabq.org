@@ -15,6 +15,7 @@ import { memoryCache } from "../memoryCache";
 import { AR_SITEMAP_BUCKETS } from "./archiveSeo";
 import { invalidateArticleWrite } from "./contentInvalidation";
 import { clearNewsSitemapMemoryCache } from "./newsSitemapMemoryCache";
+import { scheduleTitleConsistencyCheck } from "./titleConsistencyService";
 
 export interface BotDraftReleaseRow {
   id: string;
@@ -112,6 +113,7 @@ export function queueBotDraftPublishEffects(
   setImmediate(() => {
     void runPublishFanout(article, options);
   });
+  scheduleTitleConsistencyCheck(article);
 }
 
 /** إبطال قوائم اللوحة وتنبيه الجدولة. لا IndexNow: الصفحة ليست عامة بعد. */
@@ -281,6 +283,15 @@ export function queueBotDraftUnscheduleEffects(article: BotDraftReleaseRow, botN
   }
 }
 
+/** الاستعادة من الأرشيف تعيد المادة مسودة. ليست على الموقع، فلا تدفئة. */
+export function queueBotDraftRestoreEffects(article: BotDraftReleaseRow, botName: string): void {
+  try {
+    invalidateArticleWrite(article, { reason: `bot-draft-restore:${botName}`, warm: false });
+  } catch (error) {
+    console.error("[BotDrafts] restore cache invalidation failed:", error);
+  }
+}
+
 /**
  * تعديل محتوى خبر منشور. نفس إبطال `PATCH /api/admin/articles/:id`:
  * `invalidateArticleWrite` يمسح كاش القوائم والمقال (بما فيه نافذة العشر ثوانٍ
@@ -302,6 +313,7 @@ export function queueBotDraftPublishedContentEffects(article: BotDraftReleaseRow
   } catch (error) {
     console.error("[BotDrafts] published-content cache invalidation failed:", error);
   }
+  scheduleTitleConsistencyCheck(article);
 }
 
 /**
@@ -337,7 +349,7 @@ async function arabicSitemapBucket(articleId: string): Promise<number | null> {
 async function runArchiveFanout(article: BotDraftReleaseRow, reason: string | null): Promise<void> {
   await safe("sitemap cache", async () => {
     const { invalidateSitemapXmlCache } = await import("./sitemapCacheService");
-    await invalidateSitemapXmlCache(["__sitemapArticlesCanonicalV3", "index_archive_v3"]);
+    await invalidateSitemapXmlCache(["__sitemapArticlesCanonicalV3", "index_archive_v4"]);
   });
 
   await safe("sitemap and feed purge", async () => {

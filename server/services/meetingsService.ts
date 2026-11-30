@@ -13,7 +13,7 @@
 import crypto from "crypto";
 import { EventEmitter } from "events";
 import Redis from "ioredis";
-import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
 import { db } from "../db";
 import {
@@ -24,10 +24,13 @@ import {
   staffJobTitles,
   staffProfiles,
   users,
+  roles,
+  userRoles,
   type Meeting,
   type MeetingAgendaItem,
   type MeetingParticipant,
 } from "@shared/schema";
+import { MEETING_GROUP_ROLE_NAMES, MEETING_ROLE_GROUPS, resolveMeetingInvitees } from "@shared/meetingInvitees";
 
 // ────────────────────────────────────────────────────────────────────
 // إعداد LiveKit
@@ -247,6 +250,10 @@ export interface CreateMeetingInput {
   accessType: "all" | "department" | "selected" | "link";
   departmentId?: string;
   memberIds?: string[];
+  /** فئات أدوار (selected فقط) — تُحوَّل لأسماء عند الإنشاء */
+  roleGroups?: string[];
+  /** إدارات (selected فقط) — تُحوَّل لأسماء عند الإنشاء، ويمكن جمع أكثر من إدارة */
+  departmentIds?: string[];
   requireApproval: boolean;
   muteOnJoin: boolean;
   scheduledAt?: Date | null;
@@ -254,7 +261,7 @@ export interface CreateMeetingInput {
   durationMinutes?: number | null;
   /** بنود أجندة (عناوين)؛ تُحوَّل إلى MeetingAgendaItem مع معرّفات */
   agenda?: Array<{ title: string; durationMinutes?: number | null }>;
-  /** «أمين المحضر»: تفريغ آلي + محضر بعد الاجتماع */
+  /** «أمين المحضر»: تفريغ آلي + محضر بعد الاجتماع — الغياب = مفعّل (2026-11-17)، false صريحة تطفئه */
   minutesEnabled?: boolean;
 }
 
@@ -289,7 +296,7 @@ function normalizeAgenda(
     .slice(0, 40);
 }
 
-// استدعاء عامل «أمين المحضر» عند صيرورة الاجتماع مباشراً — استيراد ديناميكي
+// استدعاء عامل «مُدوِّن سبق AI» عند صيرورة الاجتماع مباشراً — استيراد ديناميكي
 // لتفادي دورة استيراد مع meetingMinutesService (الذي يستورد logMeetingEvent)
 function fireMinutesDispatch(meeting: Meeting): void {
   if (!meeting.minutesEnabled) return;
@@ -313,7 +320,9 @@ export async function createMeeting(hostUserId: string, input: CreateMeetingInpu
       muteOnJoin: input.muteOnJoin,
       status: isScheduled ? "scheduled" : "live",
       roomName: `sbq-${crypto.randomBytes(8).toString("hex")}`,
-      minutesEnabled: Boolean(input.minutesEnabled),
+      // افتراض على مستوى التطبيق لا عمود القاعدة: عمود minutes_enabled يبقى default false
+      // (بلا ترحيل)، وكل إدراج يمر من هنا بقيمة صريحة؛ الاجتماعات القائمة لا تتغير
+      minutesEnabled: input.minutesEnabled !== false,
       durationMinutes:
         typeof input.durationMinutes === "number" && input.durationMinutes > 0
           ? Math.min(Math.round(input.durationMinutes), 480)
@@ -324,8 +333,6 @@ export async function createMeeting(hostUserId: string, input: CreateMeetingInpu
     })
     .returning();
 
-  if (!isScheduled) fireMinutesDispatch(meeting);
-
   await db.insert(meetingParticipants).values({
     meetingId: meeting.id,
     userId: hostUserId,
@@ -333,14 +340,25 @@ export async function createMeeting(hostUserId: string, input: CreateMeetingInpu
     status: "admitted",
   });
 
-  if (input.accessType === "selected" && input.memberIds?.length) {
-    const uniqueIds = Array.from(new Set(input.memberIds)).filter((id) => id !== hostUserId);
+  if (input.accessType === "selected") {
+    const hasGroups = Boolean(input.roleGroups?.length || input.departmentIds?.length);
+    const invitees = hasGroups
+      ? resolveMeetingInvitees(await getMeetingInviteeCandidates(), {
+          roleGroups: input.roleGroups,
+          departmentIds: input.departmentIds,
+          memberIds: input.memberIds,
+        }).userIds
+      : input.memberIds ?? [];
+    const uniqueIds = Array.from(new Set(invitees)).filter((id) => id !== hostUserId);
     if (uniqueIds.length) {
       await db.insert(meetingParticipants).values(
         uniqueIds.map((userId) => ({ meetingId: meeting.id, userId, status: "invited" })),
       );
     }
   }
+
+  // الاستدعاء بعد كتابة صفوف المشاركين — قائمة الأسماء (keyterms) تقرؤها
+  if (!isScheduled) fireMinutesDispatch(meeting);
 
   logMeetingEvent(meeting.id, "created", { actorUserId: hostUserId, detail: { accessType: input.accessType } });
   if (!isScheduled) logMeetingEvent(meeting.id, "started", { actorUserId: hostUserId });
@@ -374,7 +392,8 @@ export interface MeetingListItem {
   myRsvp: string | null;
 }
 
-async function meetingVisibilityFilter(userId: string, canManage: boolean) {
+// مُصدَّرة لواجهة بوت الديسك (botDeskMeetingsService) لتطبيق قاعدة الظهور نفسها
+export async function meetingVisibilityFilter(userId: string, canManage: boolean) {
   if (canManage) return undefined;
   const deptId = await getUserDepartmentId(userId);
   // المرفوض والمُخرَج لا يبقى الاجتماع ظاهراً له في المركز
@@ -1162,10 +1181,14 @@ export async function endMeeting(
   actorUserId: string,
   opts: { auto?: boolean } = {},
 ): Promise<void> {
-  await db
+  // حارس حالة ذرّي: الإنهاء مرة واحدة فقط. بدونه كان نداء ثانٍ (ضغطة مكررة أو
+  // نسخة خادم أخرى في reconcile) يعيد كتابة endedAt ويعيد توليد المحضر
+  const ended = await db
     .update(meetings)
     .set({ status: "ended", endedAt: new Date() })
-    .where(eq(meetings.id, meeting.id));
+    .where(and(eq(meetings.id, meeting.id), inArray(meetings.status, ["live", "scheduled"])))
+    .returning({ id: meetings.id });
+  if (!ended.length) return;
   await db
     .update(meetingParticipants)
     .set({ leftAt: new Date() })
@@ -1187,14 +1210,13 @@ export async function endMeeting(
   });
   publishMeetingEvent({ type: "meeting_ended", meetingId: meeting.id });
 
-  // توليد المحضر بالخلفية بعد الإنهاء (استيراد ديناميكي — انظر fireMinutesDispatch)
+  // المحضر لا يُولَّد فوراً: العامل يرفع دفعته الأخيرة بعد حذف الغرفة ثم يرسل
+  // إشارة الاكتمال (completeTranscription)؛ هنا مؤقت احتياطي فقط إن تعطل العامل.
+  // (استيراد ديناميكي — انظر fireMinutesDispatch)
   if (meeting.minutesEnabled) {
     import("./meetingMinutesService")
-      .then(async (m) => {
-        await m.generateMinutes(meeting.id);
-        await m.cleanupOldTranscripts();
-      })
-      .catch((e) => console.error("[Meetings] minutes generation failed:", (e as Error).message));
+      .then((m) => m.scheduleMinutesFallback(meeting.id))
+      .catch((e) => console.error("[Meetings] minutes scheduling failed:", (e as Error).message));
   }
 }
 
@@ -1216,30 +1238,6 @@ export async function deleteMeeting(meeting: Meeting, actorUserId: string): Prom
   console.info(`[Meetings] deleted meeting ${meeting.id} by ${actorUserId}`);
 }
 
-/** مسح كل الاجتماعات (تنظيف تجريبي) — للمخوّلين بـ meetings.manage فقط عبر المسار */
-export async function purgeAllMeetings(actorUserId: string): Promise<{ deleted: number }> {
-  const rows = await db.select({ id: meetings.id, roomName: meetings.roomName, status: meetings.status }).from(meetings);
-  if (isMeetingsConfigured()) {
-    await Promise.all(
-      rows
-        .filter((r) => r.status === "live")
-        .map(async (r) => {
-          try {
-            await roomService().deleteRoom(r.roomName);
-          } catch {
-            /* تجاهل */
-          }
-        }),
-    );
-  }
-  for (const r of rows) {
-    publishMeetingEvent({ type: "meeting_ended", meetingId: r.id, payload: { deleted: true } });
-  }
-  await db.delete(meetings);
-  console.info(`[Meetings] purged ${rows.length} meetings by ${actorUserId}`);
-  return { deleted: rows.length };
-}
-
 // ────────────────────────────────────────────────────────────────────
 // المصالحة التلقائية — الاجتماع «المباشر» الذي فرغت غرفته على LiveKit
 // (غادر الجميع أو انقطعوا) يُقفل تلقائياً بدل بقائه «مباشراً» للأبد.
@@ -1255,6 +1253,10 @@ export async function reconcileLiveMeetings(): Promise<void> {
   if (!isMeetingsConfigured()) return;
   if (Date.now() - lastReconcileAt < 30_000) return;
   lastReconcileAt = Date.now();
+
+  // شبكة أمان لا تعتمد على ذاكرة العملية: مؤقت المحضر الاحتياطي يضيع إن أُعيد
+  // تشغيل الخادم بعد الإنهاء (نشر)، فيبقى المحضر «جارٍ التفريغ» بلا مخرج
+  void sweepPendingMinutes();
 
   const liveMeetings = await db.select().from(meetings).where(eq(meetings.status, "live"));
   const candidates = liveMeetings.filter(
@@ -1283,13 +1285,118 @@ export async function reconcileLiveMeetings(): Promise<void> {
   }
 }
 
+/** نافذة الكنس: اجتماعات انتهت بين ٩٠ث و٢٤ساعة مضت وما زال محضرها لم يبدأ */
+export const MINUTES_SWEEP_MIN_AGE_MS = 90_000;
+export const MINUTES_SWEEP_MAX_AGE_MS = 24 * 60 * 60_000;
+
+async function sweepPendingMinutes(): Promise<void> {
+  try {
+    const now = Date.now();
+    const stuck = await db
+      .select({ id: meetings.id })
+      .from(meetings)
+      .where(
+        and(
+          eq(meetings.status, "ended"),
+          eq(meetings.minutesEnabled, true),
+          inArray(meetings.minutesStatus, ["none", "recording"]),
+          lt(meetings.endedAt, new Date(now - MINUTES_SWEEP_MIN_AGE_MS)),
+          gt(meetings.endedAt, new Date(now - MINUTES_SWEEP_MAX_AGE_MS)),
+        ),
+      )
+      .limit(5);
+    const m = await import("./meetingMinutesService");
+    // توليد سقطت عمليته أثناءه يبقى «generating» بلا مخرج — يُعاد failed ليظهر زر الإعادة
+    await m.releaseStaleGenerations();
+    for (const row of stuck) {
+      console.log(`[Meetings] minutes sweep: generating for ${row.id}`);
+      // الحجز الذرّي داخل generateMinutes يمنع التوليد المزدوج بين النسخ
+      await m.generateMinutes(row.id, "auto");
+    }
+  } catch (e) {
+    console.error("[Meetings] minutes sweep failed:", (e as Error).message);
+  }
+}
+
 // ────────────────────────────────────────────────────────────────────
 // قوائم مساعدة لنموذج الإنشاء
 // ────────────────────────────────────────────────────────────────────
 
+export interface MeetingFormStaff {
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+  department: string | null;
+  departmentId: string | null;
+  /** أدوار المستخدم (عمود users.role + user_roles) — تُبنى عليها فئات المدعوين */
+  roles: string[];
+}
+
+/**
+ * المرشحون للدعوة: كل منسوب نشط له ملف في دليل المنسوبين، ومعهم كل مستخدم
+ * نشط يحمل دوراً تغطيه فئات الاجتماعات (المراسلون، كتّاب الرأي…) وإن لم يكن
+ * له ملف — كاتب الرأي مثلاً قد لا يكون في الدليل.
+ */
+export async function getMeetingInviteeCandidates(): Promise<MeetingFormStaff[]> {
+  const roleRows = await db
+    .select({ userId: userRoles.userId, name: roles.name })
+    .from(userRoles)
+    .innerJoin(roles, eq(roles.id, userRoles.roleId));
+  const rolesByUser = new Map<string, Set<string>>();
+  for (const r of roleRows) {
+    if (!rolesByUser.has(r.userId)) rolesByUser.set(r.userId, new Set());
+    rolesByUser.get(r.userId)!.add(r.name);
+  }
+  const groupRoleUserIds = roleRows
+    .filter((r) => MEETING_GROUP_ROLE_NAMES.includes(r.name))
+    .map((r) => r.userId);
+
+  const rows = await db
+    .select({
+      userId: users.id,
+      firstName: users.firstName,
+      lastName: users.lastName,
+      email: users.email,
+      role: users.role,
+      profileImageUrl: users.profileImageUrl,
+      officialPhotoUrl: staffProfiles.officialPhotoUrl,
+      hasProfile: staffProfiles.userId,
+      departmentId: staffProfiles.departmentId,
+      departmentName: staffDepartments.nameAr,
+    })
+    .from(users)
+    .leftJoin(staffProfiles, eq(staffProfiles.userId, users.id))
+    .leftJoin(staffDepartments, eq(staffDepartments.id, staffProfiles.departmentId))
+    .where(
+      and(
+        eq(users.status, "active"),
+        or(
+          sql`${staffProfiles.userId} IS NOT NULL`,
+          inArray(users.role, MEETING_GROUP_ROLE_NAMES),
+          groupRoleUserIds.length ? inArray(users.id, groupRoleUserIds) : sql`false`,
+        ),
+      ),
+    )
+    .orderBy(users.firstName);
+
+  return rows.map((r) => {
+    const userRoleSet = new Set(rolesByUser.get(r.userId) ?? []);
+    if (r.role) userRoleSet.add(r.role);
+    return {
+      userId: r.userId,
+      name: [r.firstName, r.lastName].filter(Boolean).join(" ").trim() || r.email || "بدون اسم",
+      avatarUrl: r.officialPhotoUrl || r.profileImageUrl || null,
+      department: r.departmentName || null,
+      departmentId: r.departmentId || null,
+      roles: Array.from(userRoleSet),
+    };
+  });
+}
+
 export async function getMeetingFormOptions(): Promise<{
   departments: { id: string; nameAr: string }[];
-  staff: { userId: string; name: string; avatarUrl: string | null; department: string | null }[];
+  roleGroups: { id: string; label: string }[];
+  staff: MeetingFormStaff[];
 }> {
   const departments = await db
     .select({ id: staffDepartments.id, nameAr: staffDepartments.nameAr })
@@ -1297,29 +1404,9 @@ export async function getMeetingFormOptions(): Promise<{
     .where(eq(staffDepartments.isActive, true))
     .orderBy(staffDepartments.sortOrder, staffDepartments.nameAr);
 
-  const staffRows = await db
-    .select({
-      userId: staffProfiles.userId,
-      firstName: users.firstName,
-      lastName: users.lastName,
-      email: users.email,
-      profileImageUrl: users.profileImageUrl,
-      officialPhotoUrl: staffProfiles.officialPhotoUrl,
-      departmentName: staffDepartments.nameAr,
-    })
-    .from(staffProfiles)
-    .innerJoin(users, eq(users.id, staffProfiles.userId))
-    .leftJoin(staffDepartments, eq(staffDepartments.id, staffProfiles.departmentId))
-    .where(eq(users.status, "active"))
-    .orderBy(users.firstName);
-
   return {
     departments,
-    staff: staffRows.map((r) => ({
-      userId: r.userId,
-      name: [r.firstName, r.lastName].filter(Boolean).join(" ").trim() || r.email || "بدون اسم",
-      avatarUrl: r.officialPhotoUrl || r.profileImageUrl || null,
-      department: r.departmentName || null,
-    })),
+    roleGroups: MEETING_ROLE_GROUPS.map((g) => ({ id: g.id, label: g.label })),
+    staff: await getMeetingInviteeCandidates(),
   };
 }

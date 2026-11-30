@@ -6,7 +6,8 @@ import * as pdfParse from "pdf-parse";
 import OpenAI from "openai";
 import { storage } from "../storage";
 import { analyzeAndEditWithSabqStyle, detectLanguage, normalizeLanguageCode } from "../ai/contentAnalyzer";
-import { objectStorageClient } from "../objectStorage";
+import { objectStorageClient, ObjectStorageService } from "../objectStorage";
+import { needsWebpTranscode, normalizeImageForUpload } from "../utils/imageVerify";
 import { newsImageStorageService } from "../services/newsImageStorageService";
 import { nanoid } from "nanoid";
 import { isAuthenticated } from "../auth";
@@ -23,9 +24,41 @@ import { riyadhDayRange } from "../utils/riyadhDay";
 import {
   claimEmailDedup,
   extractEmailAddress,
+  releaseEmailContentDedup,
+  sweepStuckEmailLogs,
 } from "../services/emailAgentDedup";
+import {
+  buildEmailImagesHtml,
+  buildSenderReply,
+  emailAgentRepliesEnabled,
+  evaluateSenderAuth,
+  pickFallbackCategory,
+  selectEditorialCategories,
+  matchDetectedCategory,
+  redactEmailTokens,
+  resolveSenderToken,
+  senderAuthEnforced,
+  shouldOcrAttachedImages,
+  wantsNewspaperByline,
+  evaluateSenderToken,
+  isReprocessableLog,
+  isTokenExpiryOption,
+  type SenderAuthVerdict,
+  type SenderReplyOutcome,
+} from "../services/emailAgentGuards";
+import {
+  claimLogForReprocess,
+  getEmailWebhookLogById,
+  releaseReprocessClaim,
+  revokePreviousSenderToken,
+  rotateSenderToken,
+} from "../services/emailAgentTokens";
+import { denyBannedWords } from "../services/publishBannedWordsService";
+import { sendEmailNotification } from "../services/email";
+import { trackedOpenAICompletion } from "../ai/gateway/trackedOpenAI";
+import { z } from "zod";
 import { parsePage, parseLimit } from "../utils/pagination";
-import { emailTokenMatches, requireInboundWebhookSecret } from "../services/emailAgentAuth";
+import { requireInboundWebhookSecret } from "../services/emailAgentAuth";
 
 const router = Router();
 
@@ -39,6 +72,9 @@ const upload = multer({
     parts: 150,
   },
 });
+
+// قراءة الصور و PDF الممسوح تُسجَّل في مركز الذكاء تحت «وكيل البريد» لتظهر تكلفتها.
+const OCR_FEATURE = "email-agent";
 
 interface SendGridAttachment {
   filename: string;
@@ -156,55 +192,67 @@ async function uploadAttachmentToGCS(
     }
   }
 
+  // باقي الملفات (Word وPDF والفيديو ونسخة «أعد المعالجة») عبر طبقة التخزين الموحدة:
+  // R2 أو S3 على Render، وGCS على Replit فقط. كان المسار يستدعي عميل GCS مباشرة
+  // فيفشل كل مرفق على Render (127.0.0.1:1106 ECONNREFUSED).
   try {
-    // For images, use PUBLIC directory so they can be displayed in browser
-    // For other files (Word docs, PDFs), use PRIVATE directory
-    const objectDir = isPublic
-      ? (process.env.PUBLIC_OBJECT_SEARCH_PATHS || "").split(',')[0]?.trim() || ""
-      : process.env.PRIVATE_OBJECT_DIR || "";
-
-    if (!objectDir) {
-      throw new Error(`${isPublic ? 'PUBLIC_OBJECT_SEARCH_PATHS' : 'PRIVATE_OBJECT_DIR'} not set`);
-    }
-
-    const { bucketName, objectPath } = parseObjectPath(objectDir);
-    const bucket = objectStorageClient.bucket(bucketName);
-
     const fileId = nanoid();
     // Reject anything other than a plain alphanumeric extension
     // (security audit H2, 2026-05-11). filename.split('.').pop() could
     // otherwise contain "../" and break out of email-attachments/.
     const rawExt = (filename.split('.').pop() || '').toLowerCase();
     const extension = /^[a-z0-9]{1,5}$/.test(rawExt) ? rawExt : 'bin';
-    const storedFilename = `email-attachments/${fileId}.${extension}`;
-    const fullPath = `${objectPath}/${storedFilename}`.replace(/\/+/g, '/');
-
-    const gcsFile = bucket.file(fullPath);
-
-    await gcsFile.save(file, {
+    const stored = await new ObjectStorageService().uploadFile(
+      `email-attachments/${fileId}.${extension}`,
+      file,
       contentType,
-      metadata: {
-        originalName: filename,
-        uploadedAt: new Date().toISOString(),
-      },
-    });
-
-    console.log(`[Email Agent] ✅ Uploaded ${isPublic ? 'PUBLIC' : 'PRIVATE'} attachment to GCS: ${fullPath}`);
-
-    // 🎯 Return Backend Proxy URL (Replit Object Storage doesn't allow makePublic or signed URLs)
-    // The backend will stream the file from Object Storage
-    if (isPublic) {
-      const frontendUrl = process.env.FRONTEND_URL || 'https://sabq.org';
-      const proxyUrl = `${frontendUrl}/api/public-media/${fullPath}`;
-      console.log(`[Email Agent] 🌐 Generated proxy URL: ${proxyUrl}`);
-      return proxyUrl;
-    }
-
-    // For private files, return the relative path (requires proxy/download endpoint)
-    return `${objectDir}/${storedFilename}`;
+      isPublic ? "public" : "private",
+    );
+    console.log(`[Email Agent] ✅ Uploaded ${isPublic ? 'PUBLIC' : 'PRIVATE'} attachment: ${stored.path}`);
+    // العام رابط مباشر، والخاص مفتاح يُقرأ برابط موقّع (anywhere: loadStoredAttachments ونقطة «عرض»)
+    return isPublic ? stored.url : stored.path;
   } catch (error) {
     console.error("[Email Agent] Error uploading attachment:", error);
     throw error;
+  }
+}
+
+/** مرفق خاص حُفظ عبر R2/S3 (مفتاح `.private/...`) لا عبر مسار GCS القديم. */
+function isProviderPrivateKey(url: string): boolean {
+  return url.startsWith(".private/");
+}
+
+/** يقرأ مرفقًا خاصًا: مفتاح R2/S3 برابط موقّع قصير، أو مسار GCS القديم (Replit). */
+async function readStoredAttachment(url: string): Promise<Buffer> {
+  if (isProviderPrivateKey(url)) {
+    const signed = await new ObjectStorageService().getPrivateFileDownloadURL(url, 120);
+    const response = await fetch(signed, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`attachment fetch failed: ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  }
+  const { bucketName, objectPath } = parseObjectPath(url);
+  const [buffer] = await objectStorageClient.bucket(bucketName).file(objectPath).download();
+  return buffer;
+}
+
+/**
+ * ينسخ صورة المصدر إلى تخزين سبق. المضيف يجب أن يكون من مصادر الأخبار الموثوقة
+ * نفسها (https وقائمة النطاقات في urlContentExtractor) فلا يصل الطلب لعنوان داخلي.
+ * أي فشل يعيد null وتبقى الصورة على رابطها الأصلي كما كانت.
+ */
+async function rehostSourceImage(imageUrl: string): Promise<string | null> {
+  try {
+    if (!isNewsUrl(imageUrl)) return null;
+    const response = await fetch(imageUrl, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+    const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (!response.ok || !/^image\/(jpeg|jpg|png|webp|gif)$/.test(contentType)) return null;
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length < 5000 || buffer.length > 10 * 1024 * 1024) return null;
+    const url = await uploadAttachmentToGCS(buffer, `source-image-${nanoid(8)}.${contentType.split("/")[1]}`, contentType, true);
+    return /^https:\/\//.test(url) ? url : null;
+  } catch (error) {
+    console.warn("[Email Agent] تعذر نسخ صورة المصدر:", (error as Error).message);
+    return null;
   }
 }
 
@@ -351,7 +399,7 @@ async function extractTextFromPdfWithOcr(buffer: Buffer): Promise<string> {
         console.log(`[Email Agent] 🔍 Running OCR on page ${pageNum}...`);
         const dataUrl = `data:image/png;base64,${result.base64}`;
         
-        const response = await openai.chat.completions.create({
+        const response = await trackedOpenAICompletion(openai, OCR_FEATURE, {
           model: "gpt-4o",
           messages: [
             {
@@ -421,7 +469,7 @@ async function extractTextFromImage(buffer: Buffer, mimeType: string): Promise<s
     
     console.log("[Email Agent] 🔍 Running OCR on image using GPT-4o Vision...");
     
-    const response = await openai.chat.completions.create({
+    const response = await trackedOpenAICompletion(openai, OCR_FEATURE, {
       model: "gpt-4o",
       messages: [
         {
@@ -493,9 +541,26 @@ function respondWebhook(res: Response, body: Record<string, unknown>, status = 2
 }
 
 
-router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: Request, res: Response) => {
+/**
+ * إعادة معالجة رسالة فشلت بعد التحقق من مرسلها ورمزها: تُعاد من النص والمرفقات
+ * المحفوظة في السجل نفسه، بلا رمز (حُذف من السجل) وبلا حجز تكرار جديد.
+ */
+interface ReprocessContext {
+  log: any;
+  senderAuth: SenderAuthVerdict;
+}
+
+async function processInboundEmail(req: Request, res: Response, reprocess?: ReprocessContext): Promise<unknown> {
   let webhookLog: any = null; // Define outside try block so it's accessible in catch
   let dedupKey = ''; // Will be set after parsing
+  let replyToSender: (outcome: SenderReplyOutcome) => void = () => undefined;
+  let dedupFrom = "";
+  let dedupSubject = "";
+  let tokenWasVerified = false;
+  // بعد إنشاء المقال لا تُفك بصمة التكرار ولا يُطلب من المرسل إعادة الإرسال ولا تُعرض
+  // «أعد المعالجة»: الإعادة تنشر الخبر مرتين.
+  let createdArticle: { id: string | null; published: boolean } | null = null;
+  let senderAuthVerdict: SenderAuthVerdict | null = null;
 
   try {
     console.log("[Email Agent] ============ WEBHOOK START ============");
@@ -522,12 +587,6 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         console.warn("[Email Agent] ⚠️ WARNING: Raw email size approaching Multer fieldSize limit!");
         console.warn(`[Email Agent] Size: ${(req.body.email.length / 1024 / 1024).toFixed(2)}MB, Limit: ${(MULTER_FIELD_SIZE_LIMIT / 1024 / 1024).toFixed(2)}MB`);
       }
-      
-      // 🔍 DIAGNOSTIC: Log first 500 bytes of raw MIME for inspection
-      const preview = req.body.email.substring(0, 500);
-      console.log("[Email Agent] 🔍 Raw MIME preview (first 500 bytes):");
-      console.log(preview);
-      console.log("[Email Agent] 🔍 End of preview");
       
       try {
         // Parse the raw email using mailparser
@@ -564,16 +623,10 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         }
         
         console.log("[Email Agent] Parsed email successfully:");
-        console.log("[Email Agent] - From:", from);
-        console.log("[Email Agent] - To:", to);
-        console.log("[Email Agent] - Subject:", subject);
+        // لا يُطبع العنوان ولا النص: فيهما رمز النشر ومحتوى لم يُنشر بعد.
         console.log("[Email Agent] - Text length:", text?.length || 0);
         console.log("[Email Agent] - HTML length:", html?.length || 0);
         console.log("[Email Agent] - Parsed attachments:", parsedAttachments.length);
-        
-        if (text) {
-          console.log("[Email Agent] - Text preview:", text.substring(0, 200));
-        }
       } catch (parseError) {
         console.error("[Email Agent] Error parsing raw email:", parseError);
         // Fallback to direct fields
@@ -601,7 +654,8 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     // 🔒 DEDUPLICATION — Message-ID (SendGrid retries) + sender/subject window (resends)
     // Incident 2026-07-26: same story resent 6× with new Message-IDs → 5 published copies.
     const senderEmailEarly = extractEmailAddress(from);
-    try {
+    // إعادة المعالجة حجزت البصمة قبل الوصول إلى هنا.
+    if (!reprocess) try {
       const claim = await claimEmailDedup({
         messageId,
         from,
@@ -620,9 +674,9 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
           try {
             await storage.createEmailWebhookLog({
               fromEmail: senderEmailEarly,
-              subject: subject || "(بدون موضوع)",
-              bodyText: typeof text === "string" ? text.substring(0, 2000) : "",
-              bodyHtml: typeof html === "string" ? html.substring(0, 2000) : "",
+              subject: redactEmailTokens(subject) || "(بدون موضوع)",
+              bodyText: typeof text === "string" ? redactEmailTokens(text.substring(0, 2000)) : "",
+              bodyHtml: typeof html === "string" ? redactEmailTokens(html.substring(0, 2000)) : "",
               status: "rejected",
               rejectionReason: "duplicate_content",
               senderVerified: false,
@@ -728,8 +782,6 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     }
 
     console.log("[Email Agent] Final extracted values:");
-    console.log("[Email Agent] - From:", from);
-    console.log("[Email Agent] - Subject:", subject);
     console.log("[Email Agent] - Text length:", text?.length || 0);
     console.log("[Email Agent] - HTML length:", html?.length || 0);
     console.log("[Email Agent] - Multer files received:", attachments.length);
@@ -796,7 +848,8 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     }
     
     // Extract inline images from HTML (base64 data URLs and CID references)
-    if (html && html.length > 0) {
+    // في إعادة المعالجة الصور المضمّنة محفوظة مع المرفقات: لا تُستخرج مرة ثانية.
+    if (html && html.length > 0 && !reprocess) {
       try {
         const inlineImages = await extractInlineImagesFromHtml(html, cidMap);
         if (inlineImages.length > 0) {
@@ -811,8 +864,14 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     // OCR واستخراج PDF مدفوعان (GPT-4o Vision): لا يُشغَّلان إلا لمرسل موثوق
     // نشط برمز صحيح. البريد غير الموثوق يُرفض لاحقًا وتُحفظ مرفقاته خاصةً كما كانت.
     const earlySender = attachments.length > 0 ? await storage.getTrustedSenderByEmail(senderEmailEarly) : null;
+    const earlyTokenVerdict = earlySender
+      ? evaluateSenderToken(extractTokenFromText(subject) || extractTokenFromText(text) || extractTokenFromText(html), earlySender)
+      : "invalid";
     const allowPaidExtraction = !!earlySender && earlySender.status === "active" &&
-      emailTokenMatches(extractTokenFromText(subject) || extractTokenFromText(text) || extractTokenFromText(html), earlySender.token);
+      (!!reprocess || earlyTokenVerdict === "valid" || earlyTokenVerdict === "valid_previous");
+    // الخبر المكتوب كاملًا صوره صور صحفية: لا تُقرأ. تُقرأ الصورة حين يكون النص قصيرًا فقط.
+    const ocrAttachedImages = allowPaidExtraction &&
+      shouldOcrAttachedImages(text || (html ? html.replace(/<[^>]*>/g, " ") : ""));
 
     if (attachments.length > 0) {
       console.log("[Email Agent] 📎 ============ PROCESSING ALL ATTACHMENTS (EARLY) ============");
@@ -822,6 +881,25 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
                           attachment.originalname?.toLowerCase().endsWith('.docx');
         const isPdf = attachment.mimetype === 'application/pdf' ||
                       attachment.originalname?.toLowerCase().endsWith('.pdf');
+        // صور آيفون (HEIC) وAVIF: تُحوَّل إلى WebP/JPEG لتدخل مسار الصور بدل أن تُحفظ ملفًا خاصًا وتضيع
+        if (
+          needsWebpTranscode(attachment.mimetype || "") ||
+          /\.(heic|heif|avif)$/i.test(attachment.originalname || "")
+        ) {
+          try {
+            const normalized = await normalizeImageForUpload(attachment.buffer);
+            const baseName = (attachment.originalname || "image").replace(/\.[^.]+$/, "");
+            const ext = normalized.mimeType === "image/jpeg" ? "jpg" : "webp";
+            attachment.buffer = normalized.buffer;
+            attachment.mimetype = normalized.mimeType;
+            attachment.originalname = `${baseName}.${ext}`;
+            attachment.size = normalized.buffer.length;
+            console.log(`[Email Agent] 🔄 Converted ${baseName} to ${normalized.mimeType}`);
+          } catch (convertError: any) {
+            console.warn(`[Email Agent] ⚠️ Could not convert ${attachment.originalname}:`, convertError?.message);
+          }
+        }
+
         const isImage = /^image\/(jpeg|jpg|png|gif|webp)$/i.test(attachment.mimetype);
         
         try {
@@ -874,7 +952,6 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
               
               if (extractedText && extractedText.length > 0) {
                 console.log(`[Email Agent] ✅ Extracted text from PDF: ${extractedText.length} characters`);
-                console.log(`[Email Agent] 📄 PDF text preview: ${extractedText.substring(0, 300)}...`);
                 extractedTextFromDocs += extractedText + "\n\n";
               } else {
                 console.log(`[Email Agent] ⚠️ No text extracted from PDF document - might be scanned/image-based`);
@@ -928,11 +1005,10 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
             // 🔍 Run OCR on image to extract text (if any)
             try {
               console.log(`[Email Agent] 🔍 Starting OCR for image: ${attachment.originalname}`);
-              const ocrText = allowPaidExtraction ? await extractTextFromImage(attachment.buffer, attachment.mimetype) : "";
+              const ocrText = ocrAttachedImages ? await extractTextFromImage(attachment.buffer, attachment.mimetype) : "";
               console.log(`[Email Agent] 🔍 OCR result: ${ocrText ? ocrText.length : 0} chars`);
               if (ocrText && ocrText.length > 20) {
                 console.log(`[Email Agent] 🔍 OCR extracted text from image: ${ocrText.length} characters`);
-                console.log(`[Email Agent] 🔍 OCR text preview: ${ocrText.substring(0, 200)}...`);
                 extractedTextFromDocs += `[نص مستخرج من صورة: ${attachment.originalname}]\n${ocrText}\n\n`;
               } else if (ocrText && ocrText.length > 0) {
                 console.log(`[Email Agent] ⚠️ OCR text too short (${ocrText.length} chars): "${ocrText}"`);
@@ -1062,15 +1138,37 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     const senderEmail = extractEmailAddress(from);
     
     const logId = nanoid();
-    webhookLog = await storage.createEmailWebhookLog({
+    // الرمز لا يُخزَّن في السجل: يقرؤه كل من يفتح صفحة قنوات الاتصال.
+    webhookLog = reprocess ? reprocess.log : await storage.createEmailWebhookLog({
       fromEmail: senderEmail,
-      subject,
-      bodyText: text,
-      bodyHtml: html,
+      subject: redactEmailTokens(subject),
+      bodyText: redactEmailTokens(text),
+      bodyHtml: redactEmailTokens(html),
       status: "received",
     });
 
     const trustedSender = await storage.getTrustedSenderByEmail(senderEmail);
+
+    // SPF/DKIM من SendGrid: هل الرسالة صادرة فعلًا من نطاق المرسل؟
+    const senderAuth = reprocess ? reprocess.senderAuth : evaluateSenderAuth({
+      fromEmail: senderEmail,
+      spf: req.body.SPF,
+      dkim: req.body.dkim,
+      envelope: req.body.envelope,
+    });
+    senderAuthVerdict = senderAuth;
+    const senderAuthFailed = senderAuth === "fail" && senderAuthEnforced();
+    console.log(`[Email Agent] Sender auth verdict: ${senderAuth}${senderAuthFailed ? " (auto-publish held for this message)" : ""}`);
+
+    // الرفض والفشل يفكان بصمة التكرار ليُعاد الإرسال فورًا، والمرسل الموثوق يصله رد.
+    // لا رد على عنوان لم يثبت أنه المرسل (فشل SPF/DKIM) حتى لا نراسل ضحية انتحال.
+    replyToSender = (outcome: SenderReplyOutcome) => {
+      if (!trustedSender || senderAuth === "fail" || !emailAgentRepliesEnabled()) return;
+      const reply = buildSenderReply(subject, outcome);
+      void sendEmailNotification({ to: senderEmail, ...reply }).catch(() => undefined);
+    };
+    dedupFrom = from;
+    dedupSubject = subject;
     
     if (!trustedSender) {
       console.log("[Email Agent] Sender not trusted:", senderEmail);
@@ -1094,6 +1192,7 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         emailsRejected: 1,
       });
 
+      await releaseEmailContentDedup(from, subject);
       respondWebhook(res, {
         success: false,
         message: "Sender not authorized",
@@ -1124,6 +1223,8 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         emailsRejected: 1,
       });
 
+      await releaseEmailContentDedup(from, subject);
+      replyToSender({ kind: "rejected", reason: "sender_inactive" });
       respondWebhook(res, {
         success: false,
         message: "Sender account is inactive",
@@ -1136,14 +1237,6 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     const tokenInHtml = extractTokenFromText(html);
     const providedToken = tokenInSubject || tokenInBody || tokenInHtml;
 
-    console.log("[Email Agent] Token extraction debug:", {
-      subjectLength: subject?.length || 0,
-      textLength: text?.length || 0,
-      htmlLength: html?.length || 0,
-      subjectPreview: subject?.substring(0, 100),
-      textPreview: text?.substring(0, 100),
-    });
-
     // لا تُسجَّل قيمة الرمز ولا جزء منها: الرمز سر نشر.
     console.log("[Email Agent] Token search results:", {
       subject: !!tokenInSubject,
@@ -1151,7 +1244,10 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       html: !!tokenInHtml,
     });
 
-    const isTokenValid = emailTokenMatches(providedToken, trustedSender.token);
+    // إعادة المعالجة لرسالة سبق التحقق من رمزها (الرمز حُذف من السجل المحفوظ).
+    const tokenVerdict = reprocess ? "valid" : evaluateSenderToken(providedToken, trustedSender);
+    const isTokenValid = tokenVerdict === "valid" || tokenVerdict === "valid_previous";
+    const tokenRejection = tokenVerdict === "expired" ? "token_expired" : "invalid_token";
 
     if (!isTokenValid) {
       console.log("[Email Agent] Token validation failed:", {
@@ -1165,7 +1261,7 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       
       await storage.updateEmailWebhookLog(webhookLog.id, {
         status: "rejected",
-        rejectionReason: "invalid_token",
+        rejectionReason: tokenRejection,
         senderVerified: true,
         tokenVerified: false,
         trustedSenderId: trustedSender.id,
@@ -1180,6 +1276,8 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         emailsRejected: 1,
       });
 
+      await releaseEmailContentDedup(from, subject);
+      replyToSender({ kind: "rejected", reason: tokenRejection });
       respondWebhook(res, {
         success: false,
         message: "Invalid token",
@@ -1188,12 +1286,32 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     }
 
     console.log("[Email Agent] Sender verified successfully");
+    tokenWasVerified = true;
     
     await storage.updateEmailWebhookLog(webhookLog.id, {
       senderVerified: true,
       tokenVerified: true,
       trustedSenderId: trustedSender.id,
     });
+
+    // نقطة حفظ لـ«أعد المعالجة»: المرفقات تُحفظ خاصةً مع السجل قبل التحرير بالذكاء،
+    // فانقطاع المعالجة (إعادة تشغيل الخادم) لا يضيّع الصور. فشلها لا يوقف النشر.
+    if (!reprocess) {
+      try {
+        const saved = cleanAttachmentsForLog();
+        for (const image of pendingImageUploads) {
+          const url = await uploadAttachmentToGCS(image.buffer, image.filename, image.contentType, false);
+          saved.push({ filename: image.filename, contentType: image.contentType, size: image.size, url });
+        }
+        await storage.updateEmailWebhookLog(webhookLog.id, {
+          attachmentsCount: saved.length,
+          attachmentsData: saved,
+          aiAnalysis: { warnings: [`sender_auth:${senderAuth}`] },
+        });
+      } catch (checkpointError: any) {
+        console.error("[Email Agent] تعذر حفظ مرفقات الرسالة قبل المعالجة:", checkpointError?.message);
+      }
+    }
 
     const systemUser = await storage.getOrCreateSystemUser();
     console.log("[Email Agent] Using system user ID:", systemUser.id);
@@ -1223,7 +1341,6 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     // Add extracted text from Word documents, PDFs, and OCR images
     if (extractedTextFromDocs) {
       console.log("[Email Agent] 📄 Adding extracted text from docs/images:", extractedTextFromDocs.length, "chars");
-      console.log("[Email Agent] 📄 Extracted text preview:", extractedTextFromDocs.substring(0, 300));
       emailContent = extractedTextFromDocs + "\n\n" + emailContent;
       console.log("[Email Agent] 📝 emailContent length after adding extracted text:", emailContent.length, "chars");
     }
@@ -1308,11 +1425,6 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       
       console.log("[Email Agent] 🔗 URLs extracted from HTML (all methods):", htmlUrls.length, htmlUrls);
       
-      // Debug: Log sample of HTML if no URLs found to help diagnose
-      if (htmlUrls.length === 0 && html.length > 0) {
-        console.log("[Email Agent] ⚠️ No URLs found in HTML. HTML sample (first 2000 chars):");
-        console.log(html.substring(0, 2000));
-      }
     }
     
     // Combine URLs from both plain text content AND HTML hrefs
@@ -1471,6 +1583,8 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         emailsRejected: 1,
       });
 
+      await releaseEmailContentDedup(from, subject);
+      replyToSender({ kind: "rejected", reason: "no_content" });
       respondWebhook(res, {
         success: false,
         message: "No content found in email",
@@ -1495,10 +1609,10 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     
     // 🎯 Fetch available categories for AI to choose from
     const allCategories = await storage.getAllCategories();
-    const activeCategories = allCategories.filter(c => c.status === 'active');
+    const activeCategories = selectEditorialCategories(allCategories);
     const categoriesForAI = activeCategories.map(c => ({ nameAr: c.nameAr, nameEn: c.nameEn }));
     
-    console.log("[Email Agent] Fetched", categoriesForAI.length, "active categories for AI");
+    console.log("[Email Agent] Fetched", categoriesForAI.length, "publishable categories for AI");
     console.log("[Email Agent] Analyzing and editing with Sabq editorial style...");
     const editorialResult = await analyzeAndEditWithSabqStyle(emailContent, language, categoriesForAI);
     
@@ -1552,6 +1666,8 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         emailsRejected: 1,
       });
 
+      await releaseEmailContentDedup(from, subject);
+      replyToSender({ kind: "rejected", reason: "quality_too_low" });
       respondWebhook(res, {
         success: false,
         message: "Content quality below threshold (Sabq standards)",
@@ -1594,6 +1710,8 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         emailsRejected: 1,
       });
 
+      await releaseEmailContentDedup(from, subject);
+      replyToSender({ kind: "rejected", reason: "no_news_value" });
       respondWebhook(res, {
         success: false,
         message: "Content has no news value",
@@ -1630,6 +1748,8 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         emailsRejected: 1,
       });
 
+      await releaseEmailContentDedup(from, subject);
+      replyToSender({ kind: "rejected", reason: "ai_content_empty" });
       respondWebhook(res, {
         success: false,
         message: "AI processing returned empty content - article not published for safety",
@@ -1654,6 +1774,12 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       throw uploadError; // Re-throw to trigger catch block
     }
     
+    // صورة الخبر المسحوب من رابط: تُنسخ إلى تخزين سبق بدل الاعتماد على خادم المصدر.
+    if (extractedFromUrl && uploadedImages.length === 1 && urlExtractionResult?.article?.imageUrl === uploadedImages[0]) {
+      const rehosted = await rehostSourceImage(uploadedImages[0]);
+      if (rehosted) uploadedImages[0] = rehosted;
+    }
+
     // 🎨 Select featured image from newly-uploaded images
     console.log("[Email Agent] 🎨 Selecting featured image from uploadedImages array...");
     console.log("[Email Agent] 🎨 uploadedImages[0]:", uploadedImages[0]);
@@ -1680,39 +1806,12 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     // Note: allCategories and activeCategories already fetched above for AI
     console.log("[Email Agent] Available categories:", activeCategories.length);
     
-    // Smart category matching function
-    const findMatchingCategory = (detectedName: string) => {
-      if (!detectedName) return null;
-      
-      // Exact match (case-insensitive)
-      let match = activeCategories.find(cat => 
-        cat.nameAr === detectedName ||
-        cat.nameEn.toLowerCase() === detectedName.toLowerCase()
-      );
-      
-      if (match) {
-        console.log("[Email Agent] ✅ Exact category match found:", match.nameAr, `(ID: ${match.id})`);
-        return match;
-      }
-      
-      // Partial match (fuzzy search)
-      match = activeCategories.find(cat => 
-        cat.nameAr.includes(detectedName) ||
-        cat.nameEn.toLowerCase().includes(detectedName.toLowerCase()) ||
-        detectedName.includes(cat.nameAr) ||
-        detectedName.toLowerCase().includes(cat.nameEn.toLowerCase())
-      );
-      
-      if (match) {
-        console.log("[Email Agent] ⚡ Partial category match found:", match.nameAr, `(ID: ${match.id})`);
-        return match;
-      }
-      
-      console.log("[Email Agent] ⚠️ No category match found for:", detectedName);
-      return null;
-    };
-    
-    const aiMatchedCategory = findMatchingCategory(editorialResult.detectedCategory);
+    const aiMatchedCategory = matchDetectedCategory(editorialResult.detectedCategory, activeCategories);
+    if (aiMatchedCategory) {
+      console.log("[Email Agent] ✅ Category match found:", aiMatchedCategory.nameAr, `(ID: ${aiMatchedCategory.id})`);
+    } else {
+      console.log("[Email Agent] ⚠️ No category match found for:", editorialResult.detectedCategory);
+    }
     
     // Fallback chain: AI match → Trusted sender default → First active → First overall
     let finalCategoryId = aiMatchedCategory?.id;
@@ -1723,8 +1822,9 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     }
     
     if (!finalCategoryId && activeCategories.length > 0) {
-      console.log("[Email Agent] 🔄 Using first active category:", activeCategories[0].nameAr);
-      finalCategoryId = activeCategories[0].id;
+      const fallbackCategory = pickFallbackCategory(activeCategories)!;
+      console.log("[Email Agent] 🔄 Using fallback category:", fallbackCategory.nameAr);
+      finalCategoryId = fallbackCategory.id;
     }
     
     if (!finalCategoryId && allCategories.length > 0) {
@@ -1744,30 +1844,8 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     console.log("[Email Agent] 📝 Category ID:", finalCategoryId);
     
     
-    // 📰 Check if sender wants to publish anonymously (under newspaper's name)
-    // Improved detection: handles Arabic variations, diacritics, and punctuation
-    const normalizeArabicForSearch = (text: string): string => {
-      return text
-        .replace(/[\u064B-\u0652\u0670]/g, '') // Remove Arabic diacritics (tashkeel)
-        .replace(/\u0640/g, '') // Remove tatweel (Arabic stretching)
-        .replace(/[!"#$%&'()*+,\-./:;<=>?@[\\\]^_\`{|}~]/g, ' ') // Remove punctuation
-        .replace(/ة/g, 'ه') // Normalize taa marbuta
-        .replace(/ى/g, 'ي') // Normalize alef maksura
-        .replace(/[أإآ]/g, 'ا') // Normalize alef variants
-        .toLowerCase()
-        .trim();
-    };
-    
-    // Keywords that trigger anonymous publishing
-    const anonymousKeywords = ['صحيفة', 'صحيفه', 'سبق', 'anonymous', 'مجهول'];
-    const normalizedContent = normalizeArabicForSearch((subject || '') + ' ' + (text || ''));
-    
-    // Check if any keyword is present (detects hashtag versions too)
-    const publishAnonymously = anonymousKeywords.some(keyword => {
-      const normalizedKeyword = normalizeArabicForSearch(keyword);
-      return normalizedContent.includes(normalizedKeyword) || 
-             normalizedContent.includes('#' + normalizedKeyword);
-    });
+    // طلب صريح فقط (وسم أو سطر مستقل) — انظر wantsNewspaperByline.
+    const publishAnonymously = wantsNewspaperByline(subject, text);
     // Newspaper account ID for anonymous publishing ("صحيفة سبق")
     const NEWSPAPER_ACCOUNT_ID = 'RnP7eDOAl5T5rGpib9_8d';
     
@@ -1793,17 +1871,41 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       channel: "email",
     };
     
-    // Embed additional images (beyond the featured one) as <img> tags in content
-    // so they render on all clients (web, iOS, Android) without needing a separate API call
+    // الصور بعد الأولى: كتلة صورة/ألبوم تحت النص بصيغة المحرر (لا «مرفقات» جانبية، فلا تكرار)
     let finalContent = editorialResult.optimized.content;
     if (uploadedImages.length > 1) {
-      const extraImages = uploadedImages.slice(1);
-      const imgTags = extraImages
-        .map((url, i) => `<img src="${url}" alt="${articleTitle} - صورة ${i + 2}" />`)
-        .join('\n');
-      finalContent = finalContent + '\n' + imgTags;
-      console.log(`[Email Agent] 🖼️ Embedded ${extraImages.length} additional images into article content`);
+      const imagesHtml = buildEmailImagesHtml(uploadedImages.slice(1), articleTitle);
+      if (imagesHtml) finalContent = `${finalContent}\n${imagesHtml}`;
+      console.log(`[Email Agent] 🖼️ Added ${uploadedImages.length - 1} images under the text as an editor block`);
     }
+
+    // قرار النشر المباشر: إعداد المرسل، ثم صحة مصدر الرسالة، ثم الكلمات المحظورة.
+    // أي منع يحفظ الخبر مسودة ولا يضيعه.
+    let publishNow = trustedSender.autoPublish === true;
+    let heldReason: string | null = null;
+    if (publishNow && senderAuthFailed) {
+      publishNow = false;
+      heldReason = "تعذّر التحقق من أن الرسالة صادرة من بريد المرسل (SPF/DKIM)، فحُفظت مسودة للمراجعة.";
+    }
+    if (publishNow) {
+      const denial = await denyBannedWords({
+        userId: null, // لا استثناء لحساب آلي: القرار للمحرر
+        nextStatus: "published",
+        content: {
+          title: articleTitle,
+          excerpt: editorialResult.optimized.lead,
+          content: finalContent,
+          keywords: editorialResult.optimized.seoKeywords,
+        },
+        actorLabel: `البريد الذكي — ${trustedSender.name}`,
+        surface: "email",
+      });
+      if (denial) {
+        publishNow = false;
+        heldReason = denial.message;
+      }
+    }
+    if (heldReason) console.log("[Email Agent] ⏸️ Auto-publish held → draft:", heldReason);
 
     const articleData: any = {
       id: nanoid(),
@@ -1815,14 +1917,14 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       authorId: articleAuthorId, // 👤 Newspaper account if anonymous, else reporter
       submitterId: reporterUser.id, // 📊 Always track original submitter for productivity
       reporterId: articleReporterId, // 📰 Default to صحيفة سبق for email articles
-      status: trustedSender.autoPublish ? "published" : "draft",
+      status: publishNow ? "published" : "draft",
       imageUrl: featuredImage, // 🖼️ Featured image URL (first uploaded image)
       seo: {
         keywords: editorialResult.optimized.seoKeywords,
       },
       categoryId: finalCategoryId, // 🎯 Always has a valid category!
       createdAt: new Date(),
-      publishedAt: trustedSender.autoPublish ? new Date() : null,
+      publishedAt: publishNow ? new Date() : null,
       // 🔥 Essential fields for article visibility
       articleType: isInfographic ? "infographic" : "news", // 🎨 Set to infographic if detected
       newsType: "regular", // Default news type (not breaking/featured)
@@ -1896,12 +1998,22 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
         article = await storage.createArticle(articleData);
       }
 
+      // en/ur تُحفظ في جداولها، وعمود article_id في السجل يشير إلى جدول المقالات العربي فقط.
+      const linkableArticleId = editorialResult.language === "en" || editorialResult.language === "ur" ? null : article?.id ?? null;
+      createdArticle = { id: linkableArticleId, published: publishNow };
+      // أثر دائم فور الإنشاء: لو أُعيد تشغيل الخادم قبل نهاية المعالجة لا يبقى السجل «واردًا»
+      // فيُحسب منقطعًا وتُعرض إعادة معالجته (نشر مكرر).
+      await storage.updateEmailWebhookLog(webhookLog.id, {
+        status: publishNow ? "published" : "processed",
+        ...(linkableArticleId ? { articleId: linkableArticleId } : {}),
+      }).catch((linkError: any) => console.error("[Email Agent] ⚠️ تعذر ربط السجل بالمقال فور إنشائه:", linkError?.message));
       console.log("[Email Agent] ✅ Article created successfully:", article?.id);
       console.log("[Email Agent]    - Title:", articleData.title);
       console.log("[Email Agent]    - Status:", articleData.status);
       
-      // 🖼️ Link ALL images to article (not just the featured image)
-      const imageAttachments = allAttachmentsMetadata.filter(a => a.type === 'image');
+      // الصورة الرئيسية وحدها تُسجَّل وسيطًا (للتعليق والنص البديل). بقية الصور صارت داخل المتن،
+      // وتسجيلها مرفقات أيضًا كان يكررها في صفحة الخبر («الصور المرفقة») وفي عمود المحرر.
+      const imageAttachments = allAttachmentsMetadata.filter(a => a.type === 'image').slice(0, 1);
       if (article && imageAttachments.length > 0) {
         console.log(`[Email Agent] 🖼️ Linking ${imageAttachments.length} images to article...`);
         
@@ -1952,7 +2064,7 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       }
       
       // 🔄 INVALIDATE HOMEPAGE CACHE - New article should appear immediately
-      if (trustedSender.autoPublish && article) {
+      if (publishNow && article) {
         console.log(`[Email Agent] 🗑️ Invalidating homepage cache for immediate article visibility...`);
         invalidatePublishedContent({
           articleSlug: (article as any)?.slug,
@@ -1981,7 +2093,7 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     }
 
     // Broadcast notification to staff users about new published article
-    if (trustedSender.autoPublish && article) {
+    if (publishNow && article) {
       try {
         console.log("[Email Agent] 📢 Broadcasting notification to staff about published article...");
         
@@ -2040,14 +2152,22 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
 
     // Update webhook log — wrapped in try/catch so a log-update failure
     // doesn't mask the fact that the article was already published.
-    const webhookStatus = trustedSender.autoPublish ? "published" : "processed";
+    const webhookStatus = publishNow ? "published" : "processed";
     try {
       await storage.updateEmailWebhookLog(webhookLog.id, {
         status: webhookStatus,
         trustedSenderId: trustedSender.id,
-        articleId: article?.id,
+        ...(createdArticle?.id ? { articleId: createdArticle.id } : {}),
         attachmentsCount: allAttachmentsMetadata.length,
         attachmentsData: cleanAttachmentsForLog(),
+        ...(heldReason ? { processingError: heldReason } : {}),
+        aiAnalysis: {
+          contentQuality: editorialResult.qualityScore,
+          languageDetected: editorialResult.language,
+          categoryPredicted: editorialResult.detectedCategory,
+          isNewsWorthy: editorialResult.hasNewsValue,
+          warnings: [`sender_auth:${senderAuth}`],
+        },
       });
       console.log("[Email Agent] 📊 Webhook log updated — attachments:", allAttachmentsMetadata.length);
     } catch (logUpdateError: any) {
@@ -2057,8 +2177,26 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     const today = new Date();
     await storage.updateEmailAgentStats(today, {
       emailsReceived: 1,
-      ...(trustedSender.autoPublish ? { emailsPublished: 1 } : { emailsDrafted: 1 }),
-    });
+      ...(publishNow ? { emailsPublished: 1 } : { emailsDrafted: 1 }),
+    }).catch((err: any) => console.error("[Email Agent] تعذر تحديث الإحصاءات (المقال أُنشئ):", err?.message));
+
+    // مسودة محجوزة عن النشر المباشر: ينبَّه فريق التحرير لأن المرسل اعتاد النشر الفوري.
+    if (heldReason && article) {
+      storage.broadcastNotificationToStaff({
+        type: "article_draft_held",
+        title: "خبر بريد بانتظار المراجعة",
+        body: `${articleData.title} — ${heldReason}`.slice(0, 400),
+        deeplink: `/dashboard/articles/${article.id}/edit`,
+        metadata: { articleId: article.id, channel: "email", senderName: trustedSender.name },
+      }).catch((err) => console.error("[Email Agent] تعذر تنبيه التحرير بالمسودة المحجوزة:", err?.message));
+    }
+
+    const publicPath = editorialResult.language === "en" ? "/en/article/" : editorialResult.language === "ur" ? "/ur/article/" : "/article/";
+    replyToSender(
+      publishNow
+        ? { kind: "published", title: articleData.title, url: `https://sabq.org${publicPath}${articleData.englishSlug}` }
+        : { kind: "draft", title: articleData.title, ...(heldReason ? { note: heldReason } : {}) },
+    );
 
     // Early ACK already returned 200 after dedup claim.
     if (res.headersSent) {
@@ -2067,7 +2205,7 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     }
     respondWebhook(res, {
       success: true,
-      message: trustedSender.autoPublish 
+      message: publishNow 
         ? "Article published successfully (edited with Sabq style)" 
         : "Article saved as draft (edited with Sabq style)",
       article: {
@@ -2090,15 +2228,24 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
     console.error("[Email Agent] ❌ Error processing webhook:", error);
     console.error("[Email Agent] ❌ Error stack:", error.stack);
     
-    // Update webhook log to "failed" status (if it was created)
-    if (webhookLog?.id) {
+    // المقال أُنشئ ثم تعثرت خطوة لاحقة: السجل يشير إلى المقال ولا يُعرض كفاشل قابل للإعادة.
+    if (webhookLog?.id && createdArticle) {
+      await storage.updateEmailWebhookLog(webhookLog.id, {
+        status: createdArticle.published ? "published" : "processed",
+        ...(createdArticle.id ? { articleId: createdArticle.id } : {}),
+        processingError: "أُنشئ الخبر ثم تعثرت خطوة لاحقة. راجعه من لوحة الأخبار.",
+      }).catch((updateError: any) => console.error("[Email Agent] ⚠️ Failed to update webhook log status:", updateError?.message));
+    } else if (webhookLog?.id) {
       try {
         await storage.updateEmailWebhookLog(webhookLog.id, {
           status: "failed",
           rejectionReason: "processing_error",
           aiAnalysis: {
             errors: [error.message],
-            warnings: error.stack ? [error.stack.substring(0, 500)] : [], // First 500 chars of stack trace
+            warnings: [
+              ...(senderAuthVerdict ? [`sender_auth:${senderAuthVerdict}`] : []),
+              ...(error.stack ? [error.stack.substring(0, 500)] : []), // First 500 chars of stack trace
+            ],
           },
         });
         console.log("[Email Agent] ✅ Webhook log updated to 'failed' status");
@@ -2109,11 +2256,17 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       console.log("[Email Agent] ⚠️ Webhook log not created yet - error occurred during email parsing");
     }
     
+    // الفشل لا يحبس الخبر: تُفك بصمة التكرار ويُبلَّغ المرسل الموثوق ليعيد الإرسال.
+    if (!createdArticle) {
+      if (dedupFrom) await releaseEmailContentDedup(dedupFrom, dedupSubject).catch(() => undefined);
+      if (tokenWasVerified) replyToSender({ kind: "failed" });
+    }
+
     const today = new Date();
     await storage.updateEmailAgentStats(today, {
       emailsReceived: 1,
       emailsFailed: 1,
-    });
+    }).catch(() => undefined);
 
     // Early ACK may already have been sent after dedup claim — don't double-send.
     respondWebhook(res, {
@@ -2121,6 +2274,118 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       message: "Internal processing error",
       error: error.message,
     });
+  }
+}
+
+router.post("/webhook", requireInboundWebhookSecret, upload.any(), (req: Request, res: Response) => {
+  void processInboundEmail(req, res);
+});
+
+/**
+ * يقرأ مرفقات السجل المحفوظة خاصةً ليعاد تمريرها للمعالجة كأنها وصلت الآن.
+ * تعذّر قراءة أي مرفق يرمي خطأ: لا يُنشر الخبر ناقصًا بصمت، والرسالة تبقى قابلة للإعادة.
+ */
+async function loadStoredAttachments(log: any): Promise<Express.Multer.File[]> {
+  const files: Express.Multer.File[] = [];
+  const stored = Array.isArray(log.attachmentsData) ? log.attachmentsData : [];
+  for (const item of stored) {
+    // المسارات الخاصة فقط (ما حفظته نقطة الحفظ). لا يُجلب أي رابط خارجي.
+    if (!item?.url || /^https?:\/\//i.test(item.url) || !item.url.includes("email-attachments/")) continue;
+    const buffer = await readStoredAttachment(item.url);
+    files.push({
+      fieldname: "attachment",
+      originalname: item.filename || "attachment",
+      encoding: "7bit",
+      mimetype: item.contentType || "application/octet-stream",
+      buffer,
+      size: buffer.length,
+    } as Express.Multer.File);
+  }
+  return files;
+}
+
+function storedSenderAuth(log: any): SenderAuthVerdict {
+  const warnings: unknown[] = Array.isArray(log?.aiAnalysis?.warnings) ? log.aiAnalysis.warnings : [];
+  const entry = warnings.find((w) => typeof w === "string" && w.startsWith("sender_auth:"));
+  const verdict = typeof entry === "string" ? entry.slice("sender_auth:".length) : "";
+  return verdict === "pass" || verdict === "fail" ? verdict : "unknown";
+}
+
+// POST /api/email-agent/logs/:id/reprocess — «أعد المعالجة» لرسالة فشلت بعد التحقق منها
+router.post("/logs/:id/reprocess", isAuthenticated, requirePermission('admin.manage_settings'), async (req: Request, res: Response) => {
+  try {
+    const existing = await getEmailWebhookLogById(req.params.id);
+    if (!existing) return res.status(404).json({ message: "الرسالة غير موجودة" });
+    if (!isReprocessableLog(existing)) {
+      return res.status(409).json({ message: "هذه الرسالة لا تُعاد معالجتها. المرفوضة يعيد المرسل إرسالها." });
+    }
+    const sender = existing.trustedSenderId ? await storage.getTrustedSenderById(existing.trustedSenderId) : null;
+    if (!sender || sender.status !== "active") {
+      return res.status(409).json({ message: "المرسل لم يعد نشطًا. فعّله أولًا ثم أعد المعالجة." });
+    }
+
+    const log = await claimLogForReprocess(existing.id);
+    if (!log) return res.status(409).json({ message: "الرسالة تُعالج الآن أو عولجت." });
+
+    let files: Express.Multer.File[];
+    try {
+      files = await loadStoredAttachments(log);
+    } catch (attachmentError: any) {
+      console.error("[Email Agent] تعذر قراءة مرفق محفوظ لإعادة المعالجة:", attachmentError?.message);
+      await releaseReprocessClaim(log.id, "processing_interrupted", "تعذّرت قراءة مرفق محفوظ. أعد المحاولة بعد قليل.");
+      return res.status(503).json({ message: "تعذّرت قراءة مرفقات الرسالة الآن. أعد المحاولة بعد قليل." });
+    }
+
+    // المرسل ربما أعاد إرسال الخبر نفسه بعد الفشل: لا ننشره مرتين.
+    const claim = await claimEmailDedup({
+      messageId: `reprocess:${log.id}:${Date.now()}`,
+      from: log.fromEmail,
+      subject: log.subject,
+    });
+    if (!claim.claimed) {
+      await releaseReprocessClaim(log.id, "duplicate_content", "أعاد المرسل إرسال الخبر نفسه وعولجت رسالته الجديدة.");
+      return res.status(409).json({ message: "أعاد المرسل إرسال الخبر نفسه وعولجت رسالته الجديدة." });
+    }
+
+    const strip = (value: string | null) => (value || "").replace(/\[TOKEN\]/g, " ");
+    const syntheticReq = {
+      body: { from: log.fromEmail, subject: strip(log.subject).replace(/\s+/g, " ").trim(), text: strip(log.bodyText), html: strip(log.bodyHtml) },
+      files,
+    } as unknown as Request;
+    const syntheticRes = { headersSent: true, status() { return this; }, json() { return this; } } as unknown as Response;
+
+    // المعالجة تأخذ حتى دقيقة: تجري في الخلفية والصفحة تحدّث السجل.
+    void processInboundEmail(syntheticReq, syntheticRes, { log, senderAuth: storedSenderAuth(existing) });
+    return res.status(202).json({ message: "بدأت إعادة المعالجة", attachments: files.length });
+  } catch (error: any) {
+    console.error("[Email Agent] Error reprocessing log:", error);
+    return res.status(500).json({ message: "تعذّرت إعادة المعالجة" });
+  }
+});
+
+// POST /api/email-agent/senders/:id/rotate-token — رمز جديد من الخادم، والقديم يعمل 48 ساعة
+router.post("/senders/:id/rotate-token", isAuthenticated, requirePermission('admin.manage_settings'), async (req: Request, res: Response) => {
+  try {
+    const expiry = req.body?.expiry ?? "1y";
+    if (!isTokenExpiryOption(expiry)) return res.status(400).json({ message: "مدة انتهاء غير صالحة" });
+    const sender = await rotateSenderToken(req.params.id, expiry);
+    if (!sender) return res.status(404).json({ message: "المرسل غير موجود" });
+    return res.json(sender);
+  } catch (error: any) {
+    console.error("[Email Agent] Error rotating token:", error?.message);
+    return res.status(500).json({ message: "تعذّر تدوير الرمز" });
+  }
+});
+
+// POST /api/email-agent/senders/:id/revoke-previous-token — «أوقف القديم الآن»
+router.post("/senders/:id/revoke-previous-token", isAuthenticated, requirePermission('admin.manage_settings'), async (req: Request, res: Response) => {
+  try {
+    const sender = await revokePreviousSenderToken(req.params.id);
+    if (!sender) return res.status(404).json({ message: "المرسل غير موجود" });
+    return res.json(sender);
+  } catch (error: any) {
+    console.error("[Email Agent] Error revoking previous token:", error?.message);
+    return res.status(500).json({ message: "تعذّر إيقاف الرمز القديم" });
   }
 });
 
@@ -2131,6 +2396,38 @@ const DRAFTED_STATUSES = new Set(["processed", "drafted"]);
 function isDraftedStatus(status?: string | null): boolean {
   return !!status && DRAFTED_STATUSES.has(status);
 }
+
+// الرسائل العالقة تُكشف عند فتح الصفحة (لا مهمة مجدولة): UPDATE واحد رخيص،
+// ومرة كل دقيقتين لكل نسخة خادم على الأكثر.
+let lastStuckSweepAt = 0;
+function sweepStuckEmailsInBackground(): void {
+  if (Date.now() - lastStuckSweepAt < 2 * 60 * 1000) return;
+  lastStuckSweepAt = Date.now();
+  void (async () => {
+    const stuck = await sweepStuckEmailLogs();
+    if (stuck.length === 0) return;
+    console.warn(`[Email Agent] ${stuck.length} stuck message(s) marked failed`);
+    await storage.updateEmailAgentStats(new Date(), { emailsFailed: stuck.length });
+    if (!emailAgentRepliesEnabled()) return;
+    for (const row of stuck) {
+      // الرد للمرسل الذي ثبت رمزه فقط.
+      if (!row.tokenVerified) continue;
+      const reply = buildSenderReply(row.subject, { kind: "failed" });
+      await sendEmailNotification({ to: row.fromEmail, ...reply });
+    }
+  })().catch((error) => console.error("[Email Agent] stuck sweep failed:", error?.message));
+}
+
+// حقول المرسل الموثوق المسموح تعديلها من الواجهة — لا يُمرَّر جسم الطلب كما هو.
+const senderInputSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+  name: z.string().trim().min(2).max(120),
+  language: z.enum(["ar", "en", "ur"]),
+  autoPublish: z.boolean(),
+  defaultCategory: z.preprocess((v) => (v === "" || v === "none" ? null : v), z.string().nullable().optional()),
+  reporterUserId: z.preprocess((v) => (v === "" || v === "none" ? null : v), z.string().nullable().optional()),
+  status: z.enum(["active", "suspended", "revoked"]),
+});
 
 // GET /api/email-agent/stats - Get email agent statistics (admin only)
 router.get("/stats", isAuthenticated, requirePermission('admin.manage_settings'), async (req: Request, res: Response) => {
@@ -2173,6 +2470,7 @@ router.get("/stats", isAuthenticated, requirePermission('admin.manage_settings')
 // GET /api/email-agent/badge-stats - Get badge notification statistics (admin only)
 router.get("/badge-stats", isAuthenticated, requirePermission('admin.manage_settings'), async (req: Request, res: Response) => {
   try {
+    sweepStuckEmailsInBackground();
     const { start, end } = riyadhDayRange();
     
     // Get all webhook logs for today using date range query
@@ -2253,6 +2551,25 @@ router.post("/logs/bulk-delete", isAuthenticated, requirePermission('admin.manag
 });
 
 // GET /api/email-agent/logs/:id - Get a specific webhook log (admin only)
+// GET /api/email-agent/logs/:id/attachments/:index — «عرض» مرفق خاص برابط موقّع قصير العمر
+router.get("/logs/:id/attachments/:index", isAuthenticated, requirePermission('admin.manage_settings'), async (req: Request, res: Response) => {
+  try {
+    const log = await getEmailWebhookLogById(req.params.id);
+    const items: any[] = Array.isArray(log?.attachmentsData) ? (log!.attachmentsData as any[]) : [];
+    const item = items[Number.parseInt(req.params.index, 10)];
+    const url = typeof item?.url === "string" ? item.url : "";
+    if (!url) return res.status(404).json({ message: "المرفق غير موجود" });
+    if (/^https:\/\//i.test(url)) return res.redirect(302, url);
+    if (!isProviderPrivateKey(url)) return res.status(404).json({ message: "المرفق محفوظ في تخزين قديم" });
+    const signed = await new ObjectStorageService().getPrivateFileDownloadURL(url, 300);
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.redirect(302, signed);
+  } catch (error: any) {
+    console.error("[Email Agent] attachment view failed:", error?.message);
+    return res.status(500).json({ message: "تعذر فتح المرفق" });
+  }
+});
+
 router.get("/logs/:id", isAuthenticated, requirePermission('admin.manage_settings'), async (req: Request, res: Response) => {
   try {
     const result = await storage.getEmailWebhookLogs();
@@ -2321,7 +2638,15 @@ router.get("/senders/:id", isAuthenticated, requirePermission('admin.manage_sett
 router.post("/senders", isAuthenticated, requirePermission('admin.manage_settings'), async (req: Request, res: Response) => {
   try {
     const userId = (req.user as any)?.id;
-    const sender = await storage.createTrustedSender(req.body, userId);
+    const parsed = senderInputSchema.partial({ language: true, autoPublish: true, status: true }).safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: "بيانات المرسل غير صالحة", issues: parsed.error.issues });
+    }
+    // رمز الواجهة يُقبل بصيغته الكاملة فقط (64 خانة)، وإلا يولّده الخادم.
+    const sender = await storage.createTrustedSender(
+      { ...parsed.data, token: resolveSenderToken(req.body?.token), tokenCreatedAt: new Date() } as any,
+      userId,
+    );
     return res.status(201).json(sender);
   } catch (error: any) {
     console.error("[Email Agent] Error creating sender:", error);
@@ -2335,11 +2660,13 @@ router.post("/senders", isAuthenticated, requirePermission('admin.manage_setting
 // PUT /api/email-agent/senders/:id - Update a trusted sender (admin only)
 router.put("/senders/:id", isAuthenticated, requirePermission('admin.manage_settings'), async (req: Request, res: Response) => {
   try {
-    console.log("[Email Agent] PUT /senders/:id - Received update request");
-    console.log("[Email Agent] Sender ID:", req.params.id);
-    console.log("[Email Agent] Update data:", JSON.stringify(req.body));
-    const sender = await storage.updateTrustedSender(req.params.id, req.body);
-    console.log("[Email Agent] Updated sender status:", sender.status);
+    const parsed = senderInputSchema.partial().safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: "بيانات المرسل غير صالحة", issues: parsed.error.issues });
+    }
+    // الرمز لا يتغير من هذا المسار.
+    const sender = await storage.updateTrustedSender(req.params.id, parsed.data as any);
+    if (!sender) return res.status(404).json({ message: "Sender not found" });
     return res.json(sender);
   } catch (error: any) {
     console.error("[Email Agent] Error updating sender:", error);

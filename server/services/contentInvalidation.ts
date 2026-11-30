@@ -3,6 +3,7 @@ import { memoryCache, sseConnectionManager } from "../memoryCache";
 import { purgeHomepage, purgeBreakingNews, purgeArticle } from "./cloudflarePurge";
 import { bumpSeoCacheGeneration } from "./seoCacheInvalidation";
 import { createRedisSubscription } from "../utils/redisSubscription";
+import { redisRetryDelay } from "../utils/redisRetry";
 
 /**
  * Feed-style keys affected by ANY article publish/unpublish/schedule/approve —
@@ -81,10 +82,7 @@ function initPubSub(): void {
   try {
     const opts = {
       maxRetriesPerRequest: 3,
-      retryStrategy(times: number) {
-        if (times > 5) return null;
-        return Math.min(times * 200, 2000);
-      },
+      retryStrategy: redisRetryDelay,
       enableReadyCheck: false,
       connectTimeout: 5000,
       lazyConnect: false,
@@ -151,6 +149,21 @@ function publishRemoteInvalidation(patterns: string[]): void {
   } catch {
     // ignore
   }
+}
+
+/**
+ * Narrow invalidation for non-article caches (e.g. a writer's public profile):
+ * clears matching memory/SWR keys here and on every other pod. No Cloudflare
+ * purge and no feed wipe — callers purge their own edge URLs. Never throws.
+ */
+export function invalidateMemoryPatternsAcrossPods(patterns: string[]): void {
+  if (patterns.length === 0) return;
+  try {
+    memoryCache.invalidatePatterns(patterns);
+  } catch (e: unknown) {
+    console.error("[ContentInvalidation] targeted memory invalidation failed:", e instanceof Error ? e.message : e);
+  }
+  publishRemoteInvalidation(patterns);
 }
 
 export interface InvalidatePublishedContentOptions {

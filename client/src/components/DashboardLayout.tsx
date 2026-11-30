@@ -1,4 +1,4 @@
-import { ReactNode, useState, useEffect, useMemo, useRef } from "react";
+import { Fragment, ReactNode, useState, useEffect, useMemo, useRef } from "react";
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth, getHighestRole, hasPermission, hasRole } from "@/hooks/useAuth";
@@ -28,6 +28,10 @@ import {
 } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { WriterNotificationBell } from "@/components/writer/WriterNotificationBell";
+import { isWriterOnly } from "@/lib/writerAudience";
+import { NewBadge, NewDot } from "@/components/writer/NewBadge";
+import { useNewFeatureNav } from "@/hooks/useNewFeatures";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,11 +60,13 @@ import { DashboardSessionLoading } from "./DashboardSessionLoading";
 
 interface DashboardLayoutProps {
   children: ReactNode;
+  /** صفحات تملأ مساحة المحتوى بخلفيتها ورأسها الخاص (لوحة الكاتب): بلا حشوة ولا مسار تنقل. */
+  fullBleed?: boolean;
 }
 
 const OPEN_GROUP_STORAGE_KEY = "sabq.sidebar.open-group.v2";
 
-export function DashboardLayout({ children }: DashboardLayoutProps) {
+export function DashboardLayout({ children, fullBleed = false }: DashboardLayoutProps) {
   const [location, navigate] = useLocation();
   const { user, isLoading, isUnavailable, isRetrying, retryAuth } = useAuth({ redirectToLogin: true });
   const { toast } = useToast();
@@ -214,6 +220,9 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   } = useMediaLicenseGate();
 
   // عرض شاشة تحميل أثناء التحقق من المصادقة
+  // شارة «جديد» على أقسام القائمة التي فيها خدمة جديدة (قبل أي return مبكر).
+  const newFeatureNav = useNewFeatureNav(flat.map((navItem) => navItem.path));
+
   if (isLoading || !user) {
     return (
       <DashboardThemeProvider>
@@ -307,12 +316,23 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
             </CollapsibleTrigger>
             <CollapsibleContent>
               <SidebarMenuSub>
-                {item.children?.map((child) => {
+                {item.children?.map((child, childIndex) => {
                   const ChildIcon = child.icon;
                   const isChildActive = activeItem?.id === child.id;
+                  const previousLabel = childIndex > 0 ? item.children?.[childIndex - 1]?.sectionLabel : undefined;
+                  const showSectionLabel = Boolean(child.sectionLabel) && child.sectionLabel !== previousLabel;
 
                   return (
-                    <SidebarMenuSubItem key={child.id}>
+                    <Fragment key={child.id}>
+                    {showSectionLabel && (
+                      <li
+                        className="px-2 pb-0.5 pt-2 text-[11px] font-medium text-muted-foreground first:pt-0.5"
+                        data-testid={`sidebar-section-label-${item.id}-${childIndex}`}
+                      >
+                        {child.sectionLabel}
+                      </li>
+                    )}
+                    <SidebarMenuSubItem>
                       <SidebarMenuSubButton
                         asChild
                         isActive={isChildActive}
@@ -325,9 +345,11 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                             {ChildIcon && <ChildIcon className="h-4 w-4 shrink-0" />}
                             <span className="truncate">{child.labelAr || child.labelKey}</span>
                           </span>
+                          {newFeatureNav.hasNew(child.path) && <NewBadge className="ms-auto" />}
                         </Link>
                       </SidebarMenuSubButton>
                     </SidebarMenuSubItem>
+                    </Fragment>
                   );
                 })}
               </SidebarMenuSub>
@@ -357,6 +379,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                 {Icon && <Icon className="h-4 w-4 shrink-0" />}
                 <span className="truncate">{item.labelAr || item.labelKey}</span>
               </span>
+              {newFeatureNav.hasNew(item.path) && <NewBadge />}
               {badgeCount > 0 && (
                 <Badge
                   variant="secondary"
@@ -664,7 +687,10 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
 
         <SidebarInset className="flex flex-col flex-1 w-full min-w-0 min-h-0 overflow-hidden">
           <header className="flex h-14 md:h-16 shrink-0 items-center gap-2 md:gap-4 border-b px-3 md:px-6">
-            <SidebarTrigger data-testid="button-sidebar-toggle" />
+            <span className="relative inline-flex">
+              <SidebarTrigger data-testid="button-sidebar-toggle" />
+              {newFeatureNav.anyNew && <NewDot className="pointer-events-none absolute left-1 top-1 md:hidden" />}
+            </span>
             <div className="flex-1" />
             <Button
               variant="outline"
@@ -681,6 +707,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
             {role !== "opinion_author" && role !== "angle_writer" && (
               <EditorPresenceBar />
             )}
+            {isWriterOnly(user) && <WriterNotificationBell />}
             <DashboardThemePickerButton />
             <ThemeToggle />
             <DropdownMenu>
@@ -764,8 +791,14 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           <AutoPublishBanner />
           <MeetingCallAlert />
 
-          <div className="flex-1 overflow-auto p-3 md:p-6">
-            <AppBreadcrumbs
+          <div
+            className={
+              fullBleed
+                ? "flex-1 overflow-auto bg-[#F4F7FB] dark:bg-background"
+                : "flex-1 overflow-auto p-3 md:p-6"
+            }
+          >
+            {fullBleed ? null : <AppBreadcrumbs
               role={role}
               flags={flags}
               permissions={user?.permissions || []}
@@ -776,13 +809,13 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                     ? [user.role]
                     : []
               }
-            />
+            />}
             {/* مساحة الكاتب تعرض الترخيص في بطاقة «خطوتك التالية» — لا نكرره هنا */}
             {showMediaLicenseWarningBanner && location.split("?")[0] !== "/dashboard/opinion-author" ? (
               <button
                 type="button"
                 onClick={openMediaLicenseForm}
-                className="mb-4 w-full rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-start text-sm font-medium leading-relaxed text-red-700 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 dark:border-red-800 dark:bg-red-950/50 dark:text-red-200 dark:hover:bg-red-950/70"
+                className={cn("mb-4 w-full rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-start text-sm font-medium leading-relaxed text-red-700 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 dark:border-red-800 dark:bg-red-950/50 dark:text-red-200 dark:hover:bg-red-950/70", fullBleed && "mx-4 mt-4 w-[calc(100%-2rem)] sm:mx-8 sm:w-[calc(100%-4rem)]")}
                 data-testid="banner-media-license-warning"
               >
                 {createBlockedReason}

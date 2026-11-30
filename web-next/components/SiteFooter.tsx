@@ -19,6 +19,7 @@ const INFO_LINKS = [
   { label: "سياسة الخصوصية", href: "/privacy" },
   { label: "شروط الاستخدام", href: "/terms" },
   { label: "تواصل معنا", href: "/contact" },
+  // روابط قابلة للزحف إلى النسختين الإنجليزية والأردية من كل صفحة يراها الزاحف.
   { label: "English", href: "/en" },
   { label: "اردو", href: "/ur" },
 ];

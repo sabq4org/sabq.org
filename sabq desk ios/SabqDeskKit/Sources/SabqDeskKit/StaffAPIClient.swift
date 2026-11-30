@@ -109,6 +109,11 @@ public struct StaffAPIClient: Sendable {
         try await send("GET", "/api/v1/staff/unread-counts")
     }
 
+    /// Every badge in one request. Older servers answer 404 (`.notFound`).
+    public func counts() async throws -> StaffDeskCounts {
+        try await send("GET", "/api/v1/staff/counts")
+    }
+
     public func ticket(id: String) async throws -> StaffTicketDetail {
         try await send("GET", "/api/v1/staff/tickets/\(try pathID(id))")
     }
@@ -208,6 +213,19 @@ public struct StaffAPIClient: Sendable {
                               body: OpinionNoteBody(note: String(trimmed.prefix(2000))))
     }
 
+    /// Edits a pending opinion draft's title before scheduling (5…200 characters).
+    /// The server answers 409 once the article is scheduled, published or locked.
+    /// `expectedTitle` is the title the member started from: the server answers
+    /// 409 when a colleague changed it meanwhile, so no edit is overwritten silently.
+    public func updateOpinionTitle(id: String, title: String,
+                                   expectedTitle: String? = nil) async throws -> StaffOpinionTitleResult {
+        let cleaned = title.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        guard cleaned.count >= 5 else { throw StaffAPIError.validation(message: "العنوان قصير جداً") }
+        guard cleaned.count <= 200 else { throw StaffAPIError.validation(message: "العنوان طويل جداً") }
+        return try await send("PATCH", "/api/v1/staff/opinion/\(try pathID(id))/title",
+                              body: OpinionTitleBody(title: cleaned, expectedTitle: expectedTitle))
+    }
+
     /// «جهّز وجدول»: starts the server-side preparation (202) and returns its
     /// state. `nil` schedules at the writer's fixed slot. A second call while
     /// one is running returns the same job.
@@ -293,19 +311,35 @@ public struct StaffAPIClient: Sendable {
     public func notifications(category: StaffNotificationCategory? = nil, cursor: String? = nil,
                               limit: Int = 30) async throws -> StaffNotificationsPage {
         var query = [URLQueryItem(name: "category", value: category?.rawValue ?? "all"),
-                     URLQueryItem(name: "limit", value: String(limit))]
+                     URLQueryItem(name: "limit", value: String(limit)),
+                     Self.notificationsContract]
         if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
         return try await send("GET", "/api/v1/staff/notifications", query: query)
     }
 
     /// The bell's number and the latest notification (the home line).
     public func notificationsUnread() async throws -> StaffNotificationsUnread {
-        try await send("GET", "/api/v1/staff/notifications/unread")
+        try await send("GET", "/api/v1/staff/notifications/unread", query: [Self.notificationsContract])
     }
+
+    /// `v=2`: this build knows the «رسائل» tab, so the server may include it.
+    static let notificationsContract = URLQueryItem(name: "v", value: "2")
 
     /// «تعليم الكل كمقروء».
     public func markNotificationsSeen() async throws {
         let _: Ack = try await send("POST", "/api/v1/staff/notifications/seen", body: EmptyBody())
+    }
+
+    /// «مسح الكل»: hides everything recorded so far from this member only, in
+    /// one tab or (nil) in every tab they can see. Colleagues keep their rows.
+    public func clearNotifications(category: StaffNotificationCategory? = nil) async throws {
+        let _: Ack = try await send("POST", "/api/v1/staff/notifications/clear",
+                                    body: ClearNotificationsBody(category: category?.rawValue ?? "all", v: 2))
+    }
+
+    /// «مسح» on one row: hides it from this member only.
+    public func clearNotification(id: String) async throws {
+        let _: Ack = try await send("DELETE", "/api/v1/staff/notifications/\(try pathID(id))")
     }
 
     /// Opening one notification marks only it.
@@ -461,6 +495,11 @@ public struct StaffAPIClient: Sendable {
 // MARK: - Request bodies
 
 private struct EmptyBody: Encodable {}
+
+private struct ClearNotificationsBody: Encodable {
+    var category: String
+    var v: Int
+}
 private struct Ack: Decodable {}
 
 private struct DeviceInfo: Encodable {
@@ -499,6 +538,11 @@ private struct ScheduleBody: Encodable {
 
 private struct OpinionFixedSlotBody: Encodable {
     var mode = "fixed_slot"
+}
+
+private struct OpinionTitleBody: Encodable {
+    var title: String
+    var expectedTitle: String?
 }
 
 private struct OpinionNoteBody: Encodable {

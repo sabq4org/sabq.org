@@ -1,4 +1,5 @@
 import Redis from "ioredis";
+import { redisRetryDelay } from "./utils/redisRetry";
 
 let redisClient: Redis | null = null;
 let _redisConnected = false;
@@ -21,6 +22,8 @@ export interface RedisSessionClient {
   renewLock(key: string, val: string, ttlMs: number): Promise<number>;
   releaseLock(key: string, val: string): Promise<number>;
   setLock(key: string, val: string, ttlMs: number): Promise<"OK" | null>;
+  /** INCR ذرّي يضبط مدة الانتهاء عند إنشاء المفتاح فقط. يعيد القيمة بعد الزيادة. */
+  incrWithTtl(key: string, ttlSeconds: number): Promise<number>;
 }
 
 function createSessionAdapter(client: Redis): RedisSessionClient {
@@ -48,6 +51,8 @@ function createSessionAdapter(client: Redis): RedisSessionClient {
       "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end", 1, key, val)),
     setLock: (key: string, val: string, ttlMs: number) =>
       client.set(key, val, "PX", ttlMs, "NX") as Promise<"OK" | null>,
+    incrWithTtl: async (key, ttlSeconds) => Number(await client.eval(
+      "local v = redis.call('incr', KEYS[1]) if v == 1 then redis.call('expire', KEYS[1], ARGV[1]) end return v", 1, key, ttlSeconds)),
   };
 }
 
@@ -67,10 +72,7 @@ function ensureRedisInit(): void {
       commandTimeout: 2500,
       connectTimeout: 3000,
       enableOfflineQueue: false,
-      retryStrategy(times) {
-        if (times > 5) return null;
-        return Math.min(times * 200, 2000);
-      },
+      retryStrategy: redisRetryDelay,
       lazyConnect: true,
       enableReadyCheck: false,
     });
@@ -126,6 +128,12 @@ export function getRedisSessionAdapter(): RedisSessionClient | null {
 export function getRedisClient(): RedisSessionClient | null {
   ensureRedisInit();
   return _redisConnected ? sessionAdapter : null;
+}
+
+/** REDIS_URL مضبوط (سواء كان الاتصال قائمًا الآن أم لا). */
+export function isRedisConfigured(): boolean {
+  ensureRedisInit();
+  return _redisConfigured;
 }
 
 export function isRedisAvailable(): boolean {

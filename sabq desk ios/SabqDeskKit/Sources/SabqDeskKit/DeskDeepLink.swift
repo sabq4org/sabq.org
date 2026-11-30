@@ -24,6 +24,8 @@ public enum DeskDeepLink: Sendable, Equatable, Hashable {
     case news(id: String)
     /// An edit request on «الأخبار» (`sabqdesk://news/edit-request/<id>`).
     case editRequest(id: String)
+    /// The morning digest push (`sabqdesk://morning-digest`): the member's first tab.
+    case morningDigest
 
     public static let scheme = "sabqdesk"
 
@@ -37,6 +39,7 @@ public enum DeskDeepLink: Sendable, Equatable, Hashable {
         case .balances: return URL(string: "\(Self.scheme)://balances")!
         case .balance(let provider): return URL(string: "\(Self.scheme)://balances/\(provider)")!
         case .notifications: return URL(string: "\(Self.scheme)://notifications")!
+        case .morningDigest: return URL(string: "\(Self.scheme)://morning-digest")!
         case .news(let id): return URL(string: "\(Self.scheme)://news/\(id)")!
         case .editRequest(let id): return URL(string: "\(Self.scheme)://news/edit-request/\(id)")!
         }
@@ -61,6 +64,7 @@ public enum DeskDeepLink: Sendable, Equatable, Hashable {
             case "alerts": self = .alerts
             case "balances": self = .balances
             case "notifications": self = .notifications
+            case "morning-digest": self = .morningDigest
             default: return nil
             }
             return
@@ -86,6 +90,21 @@ public enum DeskDeepLink: Sendable, Equatable, Hashable {
         }
     }
 
+    /// A published article: only https links on sabq.org are opened.
+    public static func sabqArticleURL(_ raw: String?) -> URL? {
+        guard let raw, let url = URL(string: raw), url.scheme == "https",
+              let host = url.host?.lowercased(), host == "sabq.org" || host.hasSuffix(".sabq.org") else { return nil }
+        return url
+    }
+
+    /// «نُشر خبر» push (`desk.publisher_news`, server 2026-11-10+): the live
+    /// article to open directly instead of the notifications center. Nil for
+    /// any other push, or one from an older server without `linkUrl`.
+    public static func publishedArticleURL(pushPayload userInfo: [AnyHashable: Any]) -> URL? {
+        guard userInfo["type"] as? String == "desk.publisher_news" else { return nil }
+        return sabqArticleURL(userInfo["linkUrl"] as? String)
+    }
+
     /// Prefers the explicit `deeplink`, then the `type`s (`ai_status`,
     /// `admin_alert`, `desk.opinion_draft` + `articleId`), then falls back to the `ticketId` / `postId` fields the
     /// server sends alongside it.
@@ -104,7 +123,10 @@ public enum DeskDeepLink: Sendable, Equatable, Hashable {
         case "desk.publisher_news":
             self = .notifications
             return
-        case "desk.news_draft":
+        case "desk.morning_digest":
+            self = .morningDigest
+            return
+        case "desk.news_draft", "desk.bot_draft":
             if let id = userInfo["articleId"] as? String, Self.isValidID(id) {
                 self = .news(id: id)
                 return

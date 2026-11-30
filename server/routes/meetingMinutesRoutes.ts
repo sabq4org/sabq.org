@@ -1,5 +1,5 @@
 // ----------------------------------------------------------------------------
-// «أمين المحضر» — مسارات التفريغ والمحضر (ADR-001: البيانات في الخدمة)
+// «مُدوِّن سبق AI» — مسارات التفريغ والمحضر (ADR-001: البيانات في الخدمة)
 //
 // مساران داخليان لعامل التفريغ (توثيق بسر مشترك MEETINGS_AGENT_SECRET في
 // ترويسة x-agent-secret)، والبقية للمضيف والمشاركين عبر جلسة اللوحة.
@@ -14,13 +14,16 @@ import {
   getMeeting,
   isUserEligible,
 } from "../services/meetingsService";
+import { countMinutesRecipients } from "../services/meetingArchiveService";
 import {
   approveAndDistributeMinutes,
   cleanupOldTranscripts,
+  completeTranscription,
   generateMinutes,
   getTranscript,
   getTranscriptStats,
   ingestTranscriptSegments,
+  parseAgentCompletion,
   updateDraftMinutes,
   verifyAgentSecret,
 } from "../services/meetingMinutesService";
@@ -78,6 +81,25 @@ router.post(
   },
 );
 
+// إشارة اكتمال التفريغ: العامل رفع آخر دفعة → يولَّد المحضر الآن (لا عند حذف الغرفة)
+router.post(
+  "/api/internal/meetings-agent/:id/complete",
+  requireAgentSecret,
+  async (req: Request, res: Response) => {
+    try {
+      const meeting = await getMeeting(req.params.id);
+      if (!meeting || !meeting.minutesEnabled) {
+        return res.status(404).json({ message: "not found" });
+      }
+      await completeTranscription(meeting, parseAgentCompletion(req.body));
+      res.json({ ok: true });
+    } catch (error) {
+      console.error("[Minutes] complete error:", error);
+      res.status(500).json({ message: "server error" });
+    }
+  },
+);
+
 // ────────────────────────────────────────────────────────────────────
 // مسارات اللوحة
 // ────────────────────────────────────────────────────────────────────
@@ -103,8 +125,14 @@ router.get(
         ? await getTranscriptStats(meeting.id)
         : undefined;
       void cleanupOldTranscripts();
+      // لتأكيد الاعتماد: كم شخصاً سيصله البريد — للمضيف وفي المسودة فقط
+      const recipients =
+        isHost && meeting.minutesStatus === "draft"
+          ? await countMinutesRecipients(meeting.id)
+          : undefined;
 
       res.json({
+        recipients,
         minutesEnabled: meeting.minutesEnabled,
         minutesStatus: meeting.minutesStatus,
         minutes: showMinutes ? meeting.minutes : null,
@@ -192,6 +220,7 @@ router.patch(
                 task: String(a?.task || "").slice(0, 1000),
                 owner: a?.owner ? String(a.owner).slice(0, 200) : null,
                 due: a?.due ? String(a.due).slice(0, 200) : null,
+                ...(a?.done === true ? { done: true } : {}),
               }))
               .filter((a: { task: string }) => a.task)
               .slice(0, 100)
@@ -221,6 +250,10 @@ router.post(
         return res.status(409).json({ message: "لا توجد مسودة جاهزة للاعتماد" });
       }
       const sent = await approveAndDistributeMinutes(meeting);
+      // ضغطتان متزامنتان: واحدة فقط تعتمد وترسل، والأخرى تُرفض بلا بريد مكرر
+      if (sent === null) {
+        return res.status(409).json({ message: "المحضر اعتُمد للتو" });
+      }
       res.json({ ok: true, emailsSent: sent });
     } catch (error) {
       console.error("[Minutes] approve error:", error);

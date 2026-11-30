@@ -4,8 +4,7 @@ import { Link } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Zap, Star, Clock, Flame } from "lucide-react";
 import type { UrArticle } from "@shared/schema";
-import { formatDistanceToNow } from "date-fns";
-import { arSA } from "date-fns/locale";
+import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 import { getObjectPosition } from "@/lib/imageUtils";
 
 // Helper function to check if article is new (published within last 30 minutes)
@@ -133,7 +132,7 @@ export function UrduHeroCarousel({ articles }: UrduHeroCarouselProps) {
                         <div className="flex items-center gap-3 text-xs text-muted-foreground">
                           <div className="flex items-center gap-1">
                             <Clock className="h-3 w-3" />
-                            <span>{formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true, locale: arSA })}</span>
+                            <span>{formatUrduTimeAgo(new Date(article.publishedAt))}</span>
                           </div>
                         </div>
                       )}
