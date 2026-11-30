@@ -13,6 +13,8 @@ export const enAutoTranslateSettingsSchema = z.object({
   mode: z.enum(["publish", "draft"]),
   maxPerRun: z.number().int().min(1).max(10),
   minScore: z.number().int().min(1).max(10),
+  /** الأخبار الفائزة نفسها تُترجم أيضًا إلى الأوردو في الدورة ذاتها (بنفس الوضع: نشر/مسودة). */
+  urduEnabled: z.boolean().default(true),
 }).strict();
 export type EnAutoTranslateSettings = z.infer<typeof enAutoTranslateSettingsSchema>;
 
@@ -21,6 +23,7 @@ export const DEFAULT_EN_AUTO_TRANSLATE_SETTINGS: EnAutoTranslateSettings = {
   mode: "publish",
   maxPerRun: 3,
   minScore: 7,
+  urduEnabled: true,
 };
 
 /** نافذة الفحص: آخر 3 ساعات (دورة كل ساعتين + هامش لدورة فائتة)، بعد مهلة 10 دقائق لتصحيح المحرر. */

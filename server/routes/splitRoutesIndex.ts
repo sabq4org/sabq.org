@@ -7,6 +7,7 @@ import unpublishedArticleGuardRouter from "./unpublishedArticleGuard";
 import articleSummaryAudioRouter from "./articleSummaryAudio";
 import audioBulletinRouter from "./audioBulletin";
 import enAutoTranslateRouter from "./enAutoTranslate";
+import articleTranslationsRouter from "./articleTranslations";
 import enArticleSeoRouter from "./enArticleSeo";
 import enArticleViewsRouter from "./enArticleViews";
 import enArticleDeletionRouter from "./enArticleDeletion";
@@ -175,6 +176,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(systemSettingsRouter);
   app.use(audioBulletinRouter);
   app.use(enAutoTranslateRouter);
+  app.use(articleTranslationsRouter);
   app.use(enArticleSeoRouter);
   app.use(enArticleViewsRouter);
   app.use(enArticleDeletionRouter);
