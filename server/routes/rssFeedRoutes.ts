@@ -1,7 +1,7 @@
 import express from 'express';
 import { db } from '../db';
 import { eq, desc, and, isNotNull, sql } from 'drizzle-orm';
-import { audioNewsletters, audioNewsletterArticles, articles, categories } from '@shared/schema';
+import { audioNewsletters, audioNewsletterArticles, articles, categories, enArticles, urArticles } from '@shared/schema';
 import { cacheControl, CACHE_DURATIONS } from '../cacheMiddleware';
 import { paginationOrReject } from '../utils/pagination';
 import { articleCanonicalUrl, cdata, escapeXmlAttribute, escapeXmlText } from '../utils/rssXml';
@@ -44,7 +44,7 @@ router.get('/audio-newsletters', cacheControl({ maxAge: 300, staleWhileRevalidat
     });
 
     // Build RSS feed
-    const baseUrl = process.env.APP_URL || 'https://sabq.sa';
+    const baseUrl = process.env.APP_URL || 'https://sabq.org';
     const currentDate = new Date().toUTCString();
     
     const rssItems = newsletters.map(newsletter => {
@@ -579,6 +579,166 @@ ${categoryOutlines}
     console.error('Error generating OPML file:', error);
     res.status(500).send('Error generating OPML file');
   }
+});
+
+// Localized (EN / UR) articles RSS & JSON feeds
+function registerLocalizedArticleFeeds(
+  locale: 'en' | 'ur',
+  table: typeof enArticles | typeof urArticles,
+  meta: {
+    pathPrefix: string;
+    feedPath: string;
+    jsonFeedPath: string;
+    title: string;
+    description: string;
+    language: string;
+    author: string;
+    categoryTag: string;
+    homePath: string;
+  },
+) {
+  router.get(meta.feedPath, cacheControl({ maxAge: 300, staleWhileRevalidate: 600 }), async (req, res) => {
+    try {
+      const pg = paginationOrReject({ query: req.query as Record<string, unknown>, path: req.path }, res, { defaultLimit: 50, maxLimit: 100 });
+      if (!pg) return;
+      const baseUrl = process.env.APP_URL || 'https://sabq.org';
+      const currentDate = new Date().toUTCString();
+
+      const publishedArticles = await db
+        .select({
+          id: table.id,
+          title: table.title,
+          slug: table.slug,
+          englishSlug: table.englishSlug,
+          excerpt: table.excerpt,
+          imageUrl: table.imageUrl,
+          publishedAt: table.publishedAt,
+        })
+        .from(table)
+        .where(eq(table.status, 'published'))
+        .orderBy(desc(table.publishedAt))
+        .limit(pg.limit);
+
+      const rssItems = publishedArticles.map((article) => {
+        const pubDate = article.publishedAt ? new Date(article.publishedAt).toUTCString() : currentDate;
+        const canonicalSlug = article.englishSlug || article.slug;
+        const canonicalUrl = `${baseUrl}${meta.pathPrefix}/${encodeURIComponent(canonicalSlug)}`;
+        const imageUrl = article.imageUrl || '';
+        return `
+    <item>
+      <title>${cdata(article.title)}</title>
+      <description>${cdata(article.excerpt || '')}</description>
+      <link>${escapeXmlText(canonicalUrl)}</link>
+      <guid isPermaLink="true">${escapeXmlText(canonicalUrl)}</guid>
+      <pubDate>${pubDate}</pubDate>
+      <author>${escapeXmlText(meta.author)}</author>
+      ${imageUrl ? `<enclosure url="${escapeXmlAttribute(imageUrl)}" type="image/jpeg"/>` : ''}
+      ${imageUrl ? `<media:content url="${escapeXmlAttribute(imageUrl)}" medium="image"/>` : ''}
+    </item>`;
+      }).join('\n');
+
+      const rssFeed = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+     xmlns:atom="http://www.w3.org/2005/Atom"
+     xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>${escapeXmlText(meta.title)}</title>
+    <link>${escapeXmlText(baseUrl)}${meta.homePath}</link>
+    <atom:link href="${escapeXmlAttribute(baseUrl)}/api/rss${meta.feedPath}" rel="self" type="application/rss+xml"/>
+    <description>${escapeXmlText(meta.description)}</description>
+    <language>${meta.language}</language>
+    <copyright>© ${new Date().getFullYear()} ${escapeXmlText(meta.author)}</copyright>
+    <lastBuildDate>${currentDate}</lastBuildDate>
+    <pubDate>${currentDate}</pubDate>
+    <category>News</category>
+    <category>${meta.categoryTag}</category>
+    <ttl>15</ttl>
+    ${rssItems}
+  </channel>
+</rss>`;
+
+      res.set('Content-Type', 'application/rss+xml; charset=utf-8');
+      res.set('Cache-Control', 'public, max-age=300');
+      res.send(rssFeed);
+    } catch (error) {
+      console.error(`Error generating ${locale} articles RSS feed:`, error);
+      res.status(500).send('Error generating RSS feed');
+    }
+  });
+
+  router.get(meta.jsonFeedPath, cacheControl({ maxAge: 300, staleWhileRevalidate: 600 }), async (req, res) => {
+    try {
+      const pg = paginationOrReject({ query: req.query as Record<string, unknown>, path: req.path }, res, { defaultLimit: 50, maxLimit: 100 });
+      if (!pg) return;
+      const baseUrl = process.env.APP_URL || 'https://sabq.org';
+
+      const publishedArticles = await db
+        .select({
+          id: table.id,
+          title: table.title,
+          slug: table.slug,
+          englishSlug: table.englishSlug,
+          excerpt: table.excerpt,
+          imageUrl: table.imageUrl,
+          publishedAt: table.publishedAt,
+        })
+        .from(table)
+        .where(eq(table.status, 'published'))
+        .orderBy(desc(table.publishedAt))
+        .limit(pg.limit);
+
+      res.set('Content-Type', 'application/feed+json; charset=utf-8');
+      res.set('Cache-Control', 'public, max-age=300');
+      res.json({
+        version: 'https://jsonfeed.org/version/1.1',
+        title: meta.title,
+        home_page_url: `${baseUrl}${meta.homePath}`,
+        feed_url: `${baseUrl}/api/rss${meta.jsonFeedPath}`,
+        description: meta.description,
+        language: meta.language,
+        items: publishedArticles.map((article) => {
+          const canonicalSlug = article.englishSlug || article.slug;
+          const url = `${baseUrl}${meta.pathPrefix}/${encodeURIComponent(canonicalSlug)}`;
+          return {
+            id: url,
+            url,
+            title: article.title,
+            summary: article.excerpt || '',
+            content_text: article.excerpt || article.title,
+            image: article.imageUrl || undefined,
+            date_published: article.publishedAt ? new Date(article.publishedAt).toISOString() : undefined,
+          };
+        }),
+      });
+    } catch (error) {
+      console.error(`Error generating ${locale} articles JSON feed:`, error);
+      res.status(500).json({ error: 'Error generating JSON feed' });
+    }
+  });
+}
+
+registerLocalizedArticleFeeds('en', enArticles, {
+  pathPrefix: '/en/article',
+  feedPath: '/en/articles',
+  jsonFeedPath: '/en/articles.json',
+  title: 'Sabq News — Latest News',
+  description: 'Latest news and coverage from Sabq News in English.',
+  language: 'en-US',
+  author: 'Sabq News',
+  categoryTag: 'English',
+  homePath: '/en',
+});
+
+registerLocalizedArticleFeeds('ur', urArticles, {
+  pathPrefix: '/ur/article',
+  feedPath: '/ur/articles',
+  jsonFeedPath: '/ur/articles.json',
+  title: 'سبق نیوز — تازہ ترین خبریں',
+  description: 'سبق نیوز سے سعودی عرب اور دنیا بھر کی تازہ ترین خبریں۔',
+  language: 'ur-PK',
+  author: 'سبق نیوز',
+  categoryTag: 'Urdu',
+  homePath: '/ur',
 });
 
 export default router;

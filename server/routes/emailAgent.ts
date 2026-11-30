@@ -1879,6 +1879,18 @@ router.post("/webhook", requireInboundWebhookSecret, upload.any(), async (req: R
       } else if (editorialResult.language === "ur") {
         // For Urdu articles, use createUrArticle method
         article = await storage.createUrArticle(articleData);
+        if (article && articleData.status === "published") {
+          const urSlug = (article as any).englishSlug || (article as any).slug;
+          if (urSlug) {
+            import("../indexNow").then((m) => m.notifySearchEngines(urSlug, "ur")).catch(() => {});
+          }
+          import("../services/sitemapCacheService")
+            .then((m) => m.invalidateSitemapXmlCache(["__sitemapUrArticles", "index"]))
+            .catch(() => {});
+          import("../services/newsSitemapMemoryCache")
+            .then((m) => m.clearNewsSitemapMemoryCache())
+            .catch(() => {});
+        }
       } else {
         // For Arabic (default) and any other language, use the main articles table
         article = await storage.createArticle(articleData);

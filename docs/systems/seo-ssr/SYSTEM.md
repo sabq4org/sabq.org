@@ -1,6 +1,6 @@
 # SEO و SSR (`seo-ssr`)
 
-> آخر مراجعة: 2026-10-23 (كاش بروكسي Pages لطلبات GET المجهولة واحترام s-maxage للأصل) | المالك: platform
+> آخر مراجعة: 2026-11-30 (تدقيق وإصلاح الأرشفة الثلاثية AR/EN/UR: مسارات web-next لـ EN/UR، مراكز اكتشاف الأردية، hreflang الثلاثي، IndexNow، خرائط الموقع بـ lastmod مستقل لكل دلو، وخلاصات RSS لـ EN/UR) | المالك: platform
 
 
 ## الغرض
@@ -179,3 +179,13 @@
 - **مفتاح كاش Pages للـ API:** `apiCacheKey` يحفظ الاستعلام كاملًا مرتبًا لكل المسارات، ويُسقط فقط `_nc` و`_t` و`utm_*` و`fbclid` و`gclid` وأسماء `__sabq_*` المحجوزة للحافة. القائمة الثابتة القديمة (8 معاملات) أسقطت `status` و`locale` و`excludeId` والمعاملات المكررة، فكان زائر يختار ما يراه القراء المجهولون (مثل `/api/categories/smart?status=`). بُعد `Origin` يُضاف حين يوجد؛ وبدونه يبقى المفتاح الرابط المجرد الذي يطهّره `purgeArticle` و`purgeHomepage` و`purgeCategory`.
 - **نسخة الطوارئ (last-good):** تبقى لمسارات المقال، بقرار المالك في 2026-10-22: صفحة المقال تبقى متاحة عند تعطل الأصل أو اختناقه وقت العاجل. رد JSON بـ404 أو 410 من الأصل يحذف نسختي ذلك الطلب في الموقع (الطازجة ونسخة 24 ساعة)، ومع المقال قراءاته الست (`ARTICLE_API_SUBREADS`). صفحة 404 من المنصة (HTML) لا تحذف شيئًا. الخطر المتبقي: موقع Cloudflare لم يصله طلب للمقال بين سحبه ووقوع عطل خلال 24 ساعة. تطهير شامل لها يحتاج وسوم Cache-Tag؛ توثيق Cloudflare لا يضمن أن تطهير الرابط المفرد يصل إلى نسخ Cache API.
 - الحارس: `edgeAuditGuards.test.ts` (المفتاح، والحذف عند 404، وبقاء النسخة عند 404 المنصة) و`edgeSeoReadiness.test.ts` (seo-meta لغير المنشور).
+
+## تدقيق الأرشفة الثلاثية (AR / EN / UR) — 2026-11-30
+- **مسارات SSR في `web-next` لـ EN وUR:** أُضيف `web-next/app/en/article/[slug]/page.tsx` و`web-next/app/ur/article/[slug]/page.tsx` لمطابقة `isSsrPath` في `functions/_middleware.js` وإنهاء 404 للزواحف عند `SSR_ROUTES=on`. كما صحّح `BreadcrumbList` في `ArticleView.tsx` رابط الرئيسية للغتين (`/en` و`/ur`)، وأُضيفت روابط `/en` و`/ur` في `SiteFooter.tsx` مع توحيد `/privacy` و`/terms`.
+- **مراكز اكتشاف الأردية (`edgeMeta.ts`):** نُقل `/ur` من `LOCALIZED_STATIC_PAGES` إلى معالج ديناميكي في `ROUTE_HANDLERS` يحقن `semanticHtml` بأقسام الأردية وآخر 60 خبراً وروابط النسخ الشقيقة، وحُدّث `/ur/category/:slug` لحقن آخر 40 خبراً في القسم.
+- **مصفوفة `hreflang` الثلاثية:** `articleMetaPayload` و`buildArArticlePayload` و`buildEnArticlePayload` و`buildUrArticlePayload` تصدر سلسلة متبادلة كاملة (`ar`, `en`, `ur`, `x-default`) فقط عند وجود ترجمة منشورة فعلية، كما تعلن الرئيسيات الثلاث (`/`, `/en`, `/ur`) روابط `hreflang` المتبادلة في `edgeMeta.ts` و`web-next/app/page.tsx`.
+- **البيانات المهيكلة والروابط المكررة:** `fetchEnArticle`/`fetchUrArticle` تجلب القسم (`articleSection`) وتعلن الكاتب المؤسسي كـ `Organization` بدل `Person`. `functions/_middleware.js` يحذف JSON-LD العربي ورابط RSS العربي من قشرة `index.html` على مسارات `/en*` و`/ur*`، ويحقن رابط RSS الموافق للغة، ويخصص لغة صفحة `410 Gone`. كما حُوِّلت `/ar/privacy` و`/ar/terms` و`/ar/accessibility-statement` بـ 301 إلى المسارات الجذرية، وعُمِّم `max-image-preview:large`.
+- **ملف تحقق IndexNow والأردية:** `isIndexNowKeyPath` في `functions/_middleware.js` يمرر `/{INDEXNOW_KEY}.txt` إلى الـ API قبل السقوط للـ SPA، وأُضيف إشعار `notifySearchEngines(..., "ur")` وإبطال كاش `__sitemapUrArticles` عند نشر مقال أردي.
+- **استخراج وتحسين خرائط الموقع (`sitemapRoutes.ts` + `sitemapBuilderService.ts`):** نُقلت مسارات الخرائط من `server/routes.ts` وفق ADR-001. `/sitemap.xml` (`index_archive_v4`) يضع `<lastmod>` مستقلاً لكل دلو من جدوله ولغته بدل تعميم تاريخ آخر خبر عربي على كل الـ 520 دلو، و`/sitemap-categories.xml` (`categories_v2`) يضم أقسام EN وUR النشطة.
+- **خلاصات RSS لـ EN وUR:** أُضيفت `/api/rss/en/articles(.json)` و`/api/rss/ur/articles(.json)` في `rssFeedRoutes.ts` وذُكرت في `client/public/llms.txt`.
+- الحراس: `tests/unit/sitemapBuilder.test.ts` و`tests/unit/trilingualEdgeSeo.test.ts`.

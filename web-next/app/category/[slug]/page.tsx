@@ -29,7 +29,7 @@ export async function generateMetadata({
     robots:
       process.env.STAGING_NO_INDEX === "true"
         ? { index: false, follow: false, nocache: true }
-        : { index: true, follow: true },
+        : { index: true, follow: true, "max-image-preview": "large" },
     openGraph: {
       type: "website",
       title: `${bundle.name}${page > 1 ? ` — الصفحة ${page}` : ""} | سبق`,

@@ -16,9 +16,11 @@ const INFO_LINKS = [
   { label: "النشرة البريدية", href: "/newsletter" },
   { label: "مواعيدك: الرواتب والإجازات", href: "/mawaeed" },
   { label: "من نحن", href: "/about" },
-  { label: "سياسة الخصوصية", href: "/ar/privacy" },
-  { label: "شروط الاستخدام", href: "/ar/terms" },
+  { label: "سياسة الخصوصية", href: "/privacy" },
+  { label: "شروط الاستخدام", href: "/terms" },
   { label: "تواصل معنا", href: "/contact" },
+  { label: "English", href: "/en" },
+  { label: "اردو", href: "/ur" },
 ];
 
 const SOCIAL: { label: string; href: string; path: string }[] = [

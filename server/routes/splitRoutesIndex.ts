@@ -118,6 +118,7 @@ import accountSecurityRouter from "./accountSecurity";
 import phoneRegistrationRouter from "./phoneRegistration";
 import audioNewsletterCompatibilityRouter from "./audioNewsletterCompatibility";
 import editorialAiRouter from "./editorialAi";
+import sitemapRoutesRouter from "./sitemapRoutes";
 import editorialResearchRouter from "./editorialResearch";
 import imageStylesRouter from "./imageStyles";
 import deepseekLabRouter from "./deepseekLab";
@@ -277,4 +278,5 @@ export function registerSplitRoutes(app: Express) {
   app.use(mawaeedRouter);
   app.use(infathRouter);
   app.use(servicePagesRouter);
+  app.use(sitemapRoutesRouter);
 }
