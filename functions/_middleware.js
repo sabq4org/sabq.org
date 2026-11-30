@@ -148,7 +148,7 @@ const NOINDEX_PREFIXES = [
   "/sports2", "/sports3", "/sports4", "/sports5",
   // dashboards / admin / internal tooling
   "/dashboard", "/en/dashboard", "/ur/dashboard",
-  "/admin", "/ifox",
+  "/admin", "/ifox", "/desk",
   // auth flows
   "/login", "/register", "/logout",
   "/forgot-password", "/reset-password", "/set-password",
