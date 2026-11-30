@@ -92,6 +92,7 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "newsletter-editorial", displayName: "تحرير سبق في ٣ دقائق", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 3000, temperature: 0.2 },
   // ترجمة الخبر العربي للنسخة الإنجليزية (زر الترجمة + الترجمة الآلية كل ساعتين).
   { featureKey: "en-translate", displayName: "الترجمة للنسخة الإنجليزية", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE, maxTokens: 8000, temperature: 0.3 },
+  { featureKey: "ur-translate", displayName: "الترجمة للنسخة الأوردية", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE, maxTokens: 12000, temperature: 0.3 },
   { featureKey: "content-tools", displayName: "أدوات المحتوى الذكية", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   // التدقيق اللغوي للمحرر (نص + عنوان): بدائل خفيفة وسريعة لأن المهمة قصيرة، والمهلة
   // تُضبط في proofreadService (25ث) بدل الافتراضي.

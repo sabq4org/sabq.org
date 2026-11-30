@@ -26,6 +26,12 @@ import { aiGateway } from "../ai/gateway";
 import { logActivity } from "../rbac";
 import { storage } from "../storage";
 import { EnTranslationError, translateArticleToEnglish } from "./enArticleTranslationService";
+import { translateArticleToUrdu, UrTranslationError } from "./urArticleTranslationService";
+
+/** مفتاح طوارئ للأوردو وحده: UR_AUTO_TRANSLATE=off يوقف الشق الأوردي ويُبقي الإنجليزي. */
+function urduAutoKilled(): boolean {
+  return (process.env.UR_AUTO_TRANSLATE || "").trim().toLowerCase() === "off";
+}
 
 export async function loadEnAutoTranslateSettings(): Promise<EnAutoTranslateSettings> {
   const stored = await storage.getSystemSetting(EN_AUTO_TRANSLATE_SETTINGS_KEY);
@@ -102,6 +108,9 @@ export interface EnAutoRunResult {
   scores: Array<EnAutoScore & { title: string }>;
   translated: Array<{ articleId: string; enArticleId: string; title: string; score: number }>;
   skipped: Array<{ articleId: string; reason: string }>;
+  /** الشق الأوردي: نفس الأخبار الفائزة، مترجمة إلى الأوردو. */
+  translatedUr: Array<{ articleId: string; urArticleId: string; title: string; score: number }>;
+  skippedUr: Array<{ articleId: string; reason: string }>;
 }
 
 /**
@@ -111,7 +120,9 @@ export interface EnAutoRunResult {
 export async function runEnAutoTranslate(opts: { dryRun?: boolean; now?: Date } = {}): Promise<EnAutoRunResult> {
   const now = opts.now ?? new Date();
   const settings = await loadEnAutoTranslateSettings();
-  const result: EnAutoRunResult = { status: "done", candidates: 0, scores: [], translated: [], skipped: [] };
+  const result: EnAutoRunResult = {
+    status: "done", candidates: 0, scores: [], translated: [], skipped: [], translatedUr: [], skippedUr: [],
+  };
   if (!settings.enabled && !opts.dryRun) return { ...result, status: "disabled" };
 
   const accountId = await sabqAccountId();
@@ -162,6 +173,28 @@ export async function runEnAutoTranslate(opts: { dryRun?: boolean; now?: Date } 
     } catch (error) {
       const reason = error instanceof EnTranslationError ? error.code : error instanceof Error ? error.message : String(error);
       result.skipped.push({ articleId: winner.id, reason });
+    }
+
+    if (!settings.urduEnabled || urduAutoKilled()) continue;
+    try {
+      const { urArticle } = await translateArticleToUrdu({
+        articleId: winner.id,
+        actorUserId: accountId,
+        status: settings.mode === "publish" ? "published" : "draft",
+        trigger: "auto",
+      });
+      result.translatedUr.push({ articleId: winner.id, urArticleId: urArticle.id, title: urArticle.title, score: winner.score });
+      await logActivity({
+        userId: accountId,
+        action: "auto_translate_ur",
+        entityType: "ur_article",
+        entityId: urArticle.id,
+        newValue: { title: urArticle.title, status: urArticle.status },
+        metadata: { sourceArticleId: winner.id, score: winner.score, reason: winner.reason, mode: settings.mode },
+      });
+    } catch (error) {
+      const reason = error instanceof UrTranslationError ? error.code : error instanceof Error ? error.message : String(error);
+      result.skippedUr.push({ articleId: winner.id, reason });
     }
   }
   return result;

@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Edit, Star, Trash2, Send, Bell, Loader2, Languages, FilePenLine, HeartPulse, Share2, Zap, Archive, Undo2 } from "lucide-react";
 import { BOT_DRAFT_READY_STATUS } from "@shared/botDrafts";
 import { useBreakingToggle } from "@/components/admin/BreakingSwitch";
+import { TranslateArticleDialog } from "@/components/admin/TranslateArticleDialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -146,7 +147,6 @@ export function RowActions({
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
   const [isSendingNotification, setIsSendingNotification] = useState(false);
   const [translateDialogOpen, setTranslateDialogOpen] = useState(false);
-  const [isTranslating, setIsTranslating] = useState(false);
   const [resurfaceDialogOpen, setResurfaceDialogOpen] = useState(false);
   const [isResurfacing, setIsResurfacing] = useState(false);
 
@@ -176,29 +176,6 @@ export function RowActions({
       });
     } finally {
       setIsSendingNotification(false);
-    }
-  };
-
-  const handleTranslateToEnglish = async () => {
-    setIsTranslating(true);
-    try {
-      const data = await apiRequest<{ message: string; enArticleId: string; enArticleTitle: string }>(`/api/admin/articles/${articleId}/translate-to-english`, {
-        method: "POST",
-      });
-
-      toast({
-        title: "تمت الترجمة بنجاح",
-        description: `تم نشر الخبر في النسخة الإنجليزية: "${data.enArticleTitle}"`,
-      });
-      setTranslateDialogOpen(false);
-    } catch (error: any) {
-      toast({
-        title: "خطأ في الترجمة",
-        description: error.message || "فشلت عملية الترجمة",
-        variant: "destructive",
-      });
-    } finally {
-      setIsTranslating(false);
     }
   };
 
@@ -454,11 +431,11 @@ export function RowActions({
       {isPublished && canTranslate && (
         <WireBtn
           onClick={() => setTranslateDialogOpen(true)}
-          disabled={isLoading || isTranslating}
+          disabled={isLoading}
           data-testid={`button-action-translate-${articleId}`}
-          title="ترجم للإنجليزية"
+          title="ترجمة"
         >
-          {isTranslating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Languages className="h-4 w-4" />}
+          <Languages className="h-4 w-4" />
         </WireBtn>
       )}
       {isPublished && canPublish && (
@@ -564,15 +541,11 @@ export function RowActions({
         {canTranslate && status === "published" && (
           <ActionBtn
             onClick={() => setTranslateDialogOpen(true)}
-            disabled={isLoading || isTranslating}
+            disabled={isLoading}
             data-testid={`button-action-translate-${articleId}`}
-            title="ترجم للإنجليزية"
+            title="ترجمة"
           >
-            {isTranslating ? (
-              <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
-            ) : (
-              <Languages className="w-4 h-4 text-emerald-500" />
-            )}
+            <Languages className="w-4 h-4 text-emerald-500" />
           </ActionBtn>
         )}
         {canPublish && status === "published" && (
@@ -612,41 +585,12 @@ export function RowActions({
       </ActionsRow>
       )}
 
-      <AlertDialog open={translateDialogOpen} onOpenChange={setTranslateDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>ترجمة الخبر للإنجليزية</AlertDialogTitle>
-            <AlertDialogDescription className="text-right">
-              سيتم ترجمة هذا الخبر بالذكاء الاصطناعي ونشره تلقائياً في لوحة تحكم سبق الإنجليزية والصفحة الرئيسية للنسخة الإنجليزية.
-              {articleTitle && (
-                <span className="block mt-2 font-medium text-foreground">
-                  "{articleTitle}"
-                </span>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel disabled={isTranslating}>إلغاء</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleTranslateToEnglish}
-              disabled={isTranslating}
-              className="bg-emerald-600 hover:bg-emerald-700"
-            >
-              {isTranslating ? (
-                <>
-                  <Loader2 className="w-4 h-4 ml-2 animate-spin" />
-                  جاري الترجمة...
-                </>
-              ) : (
-                <>
-                  <Languages className="w-4 h-4 ml-2" />
-                  ترجم ونشر
-                </>
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <TranslateArticleDialog
+        articleId={articleId}
+        articleTitle={articleTitle}
+        open={translateDialogOpen}
+        onOpenChange={setTranslateDialogOpen}
+      />
 
       <AlertDialog open={resurfaceDialogOpen} onOpenChange={setResurfaceDialogOpen}>
         <AlertDialogContent>
