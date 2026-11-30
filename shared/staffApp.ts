@@ -150,6 +150,35 @@ export interface StaffOpinionCapabilities {
  *  - returnToWriter: opinion.review أو articles.edit_any (request-revision على الويب يشترط edit_any).
  * أي فعل يشترط view أيضاً، فلا يظهر زر بلا شاشة.
  */
+/**
+ * أدوار من خارج غرفة التحرير لا تفتح «مكتب سبق» (الويب والتطبيق) مهما حملت من
+ * صلاحيات مقالات: الناشر (وكالة خارجية) قد يملك articles.publish للنشر الفوري
+ * في بوابته، وهذا لا يجعله عضو تحرير (قرار المالك 2026-11-30).
+ */
+export const DESK_EXTERNAL_ROLES: ReadonlySet<string> = new Set(["publisher", "reader"]);
+
+/** true إن كانت كل أدوار المستخدم خارجية. قائمة فارغة لا تُحجب (تبقى الصلاحيات الحية هي الحكم). */
+export function isDeskExternalOnly(roleNames: Iterable<string | null | undefined>): boolean {
+  const names = [...roleNames].map((r) => (r || "").trim().toLowerCase()).filter(Boolean);
+  return names.length > 0 && names.every((r) => DESK_EXTERNAL_ROLES.has(r));
+}
+
+/** صلاحيات مغلقة بالكامل — لمن لا يدخل المكتب. */
+export function emptyStaffCapabilities(): StaffCapabilities {
+  return {
+    canTickets: false,
+    canSocial: { view: false, publish: false, schedule: false, reject: false },
+    canSystemHealth: false,
+    canAdminAlerts: false,
+    canManageBalances: false,
+    canOpinion: { view: false, schedule: false, publish: false, returnToWriter: false },
+    canPublisherNews: false,
+    canNews: false,
+    canReport: false,
+    canWrite: false,
+  };
+}
+
 export function computeStaffOpinionCapabilities(has: {
   opinionReview: boolean;
   articlesSchedule: boolean;
