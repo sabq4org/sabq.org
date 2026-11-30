@@ -38,7 +38,7 @@ export default function LanguageSwitcher() {
           variant="outline"
           size="sm"
           className="gap-2"
-          aria-label="اختر النسخة"
+          aria-label={{ ar: "اختر النسخة", en: "Choose edition", ur: "ایڈیشن منتخب کریں" }[current]}
           data-testid="button-language-switcher"
         >
           <Languages className="h-4 w-4" aria-hidden="true" />

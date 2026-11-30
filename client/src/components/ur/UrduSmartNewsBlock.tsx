@@ -4,8 +4,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Clock, Tag, Newspaper, Flame, Zap, User, BookOpen } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
-import { arSA } from "date-fns/locale";
+import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 import type { UrSmartBlock } from "@shared/schema";
 import { getObjectPosition } from "@/lib/imageUtils";
 import { apiUrl } from "@/lib/queryClient";
@@ -129,7 +128,7 @@ function GridLayout({ articles, blockId }: { articles: ArticleResult[]; blockId:
           <div className="divide-y dark:divide-y">
             {articles.map((article) => {
               const timeAgo = article.publishedAt
-                ? formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true, locale: arSA })
+                ? formatUrduTimeAgo(new Date(article.publishedAt))
                 : null;
 
               return (
@@ -227,7 +226,7 @@ function GridLayout({ articles, blockId }: { articles: ArticleResult[]; blockId:
       <div className="hidden lg:grid grid-cols-4 gap-6">
         {articles.map((article) => {
           const timeAgo = article.publishedAt
-            ? formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true, locale: arSA })
+            ? formatUrduTimeAgo(new Date(article.publishedAt))
             : null;
 
           return (
@@ -286,7 +285,7 @@ function ListLayout({ articles, blockId }: { articles: ArticleResult[]; blockId:
     <div className="space-y-3">
       {articles.map((article) => {
         const timeAgo = article.publishedAt
-          ? formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true, locale: arSA })
+          ? formatUrduTimeAgo(new Date(article.publishedAt))
           : null;
 
         return (
@@ -406,10 +405,7 @@ function FeaturedLayout({ articles, blockId }: { articles: ArticleResult[]; bloc
                   <div className="flex items-center gap-1.5 text-white/90">
                     <Clock className="h-4 w-4" />
                     <span>
-                      {formatDistanceToNow(new Date(featured.publishedAt), {
-                        addSuffix: true,
-                        locale: arSA,
-                      })}
+                      {formatUrduTimeAgo(new Date(featured.publishedAt))}
                     </span>
                   </div>
                 )}

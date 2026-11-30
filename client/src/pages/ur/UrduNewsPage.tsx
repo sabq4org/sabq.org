@@ -12,8 +12,6 @@ import { Badge } from "@/components/ui/badge";
 import { ChevronRight, ChevronLeft, Clock, Eye, Zap, Flame, Sparkles } from "lucide-react";
 import { Link } from "wouter";
 import type { EnArticle, EnCategory } from "@shared/schema";
-import { formatDistanceToNow } from "date-fns";
-import { arSA } from "date-fns/locale";
 import { filterAICategories } from "@/utils/filterAICategories";
 import { NewsArticleCard } from "@/components/NewsArticleCard";
 import type { ArticleWithDetails } from "@shared/schema";
