@@ -13,7 +13,7 @@ const activeToken = () => ({
   name: "محرر النشر",
   tokenPrefix: "botpub_abc123",
   label: "بوت الأخبار",
-  expiresAt: "2026-12-28T12:00:00.000Z",
+  expiresAt: "2027-12-28T12:00:00.000Z",
   revokedAt: null as string | null,
   createdAt: "2026-09-29T08:00:00.000Z",
   lastUsedAt: "2026-09-29T09:00:00.000Z",
@@ -79,7 +79,12 @@ test("issues and rotates a publisher token using the nested contract", async ({ 
   const { writes, externalRequests } = await setup(page);
   await expect(page.getByText("نشط", { exact: true })).toBeVisible();
   await expect(page.getByText("محرر النشر", { exact: true })).toBeVisible();
+  await expect(page.getByText("botpub_abc123", { exact: true })).toBeVisible();
+  await expect(page.getByText("تنتهي خلال ١٤ يومًا", { exact: true })).toBeVisible();
 
+  await expect(page.getByLabel("مدة الصلاحية بالأيام")).toHaveValue("90");
+  await page.getByRole("button", { name: "180 يومًا", exact: true }).click();
+  await expect(page.getByLabel("مدة الصلاحية بالأيام")).toHaveValue("180");
   await page.getByLabel("بريد المستخدم").fill("publisher@example.test");
   await page.getByLabel("وصف التوكن").fill("بوت النشر التجريبي");
   await page.getByLabel("مدة الصلاحية بالأيام").fill("90");
@@ -91,7 +96,12 @@ test("issues and rotates a publisher token using the nested contract", async ({ 
   await page.screenshot({ path: testInfo.outputPath("publisher-tokens-arabic.png"), fullPage: true, animations: "disabled" });
 
   await page.getByRole("button", { name: "تدوير", exact: true }).click();
-  await expect(page.getByRole("alertdialog")).toContainText("تدوير التوكن؟");
+  const rotateDialog = page.getByRole("alertdialog");
+  await expect(rotateDialog).toContainText("تدوير التوكن؟");
+  await expect(rotateDialog).toContainText("محرر النشر");
+  await expect(rotateDialog).toContainText("publisher@example.test");
+  await expect(rotateDialog).toContainText("بوت الأخبار");
+  await expect(rotateDialog).toContainText("botpub_abc123");
   await page.getByRole("alertdialog").getByRole("button", { name: "تدوير التوكن", exact: true }).click();
   await expect(page.getByLabel("التوكن الجديد")).toHaveValue(/^•+$/);
   expect(writes.map((write) => write.path)).toEqual(["/api/admin/bot-publisher-tokens", "/api/admin/bot-publisher-tokens/token-active/rotate"]);
@@ -102,7 +112,16 @@ test("issues and rotates a publisher token using the nested contract", async ({ 
 
 test("requires confirmation before revoking and renders revokedAt as revoked", async ({ page }) => {
   const { writes, externalRequests } = await setup(page);
+  await page.getByLabel("بحث في التوكنات").fill("لا يطابق");
+  await expect(page.getByText("لا توجد توكنات مطابقة.", { exact: true })).toBeVisible();
+  await page.getByLabel("بحث في التوكنات").fill("");
+  await page.getByRole("button", { name: "غيرها", exact: true }).click();
+  await expect(page.getByRole("button", { name: "إبطال", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "الكل", exact: true }).click();
   await page.getByRole("button", { name: "إبطال", exact: true }).click();
+  const revokeDialog = page.getByRole("alertdialog");
+  await expect(revokeDialog).toContainText("botpub_abc123");
+  await expect(revokeDialog).toContainText("publisher@example.test");
   await expect(page.getByRole("alertdialog")).toContainText("إبطال التوكن؟");
   await page.getByRole("alertdialog").getByRole("button", { name: "إلغاء", exact: true }).click();
   expect(writes).toEqual([]);
