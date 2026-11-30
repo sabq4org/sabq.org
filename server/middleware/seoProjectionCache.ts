@@ -43,7 +43,11 @@ function replay(res: Response, projection: Projection): void {
 export const seoProjectionCacheMiddleware: RequestHandler = (req, res, next) => {
   if (
     req.method !== "GET" ||
-    !(/^\/api\/(?:articles|categories)\/[^/]+\/seo-bundle$/.test(req.path) || req.path === "/api/edge/home-bundle")
+    !(
+      /^\/api\/(?:articles|categories|reporters|muqtarab)\/[^/]+\/seo-bundle$/.test(req.path) ||
+      /^\/api\/muqtarab\/[^/]+\/topic\/[^/]+\/seo-bundle$/.test(req.path) ||
+      req.path === "/api/edge/home-bundle"
+    )
   ) {
     return next();
   }

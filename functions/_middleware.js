@@ -233,8 +233,12 @@ export function isServiceDatePath(p) {
 // are already 301'd away above, and query strings live in url.search (not in `p`).
 function isSsrPath(p) {
   if (p === "/") return true;
+  if (/^\/muqtarab\/[^/]+$/.test(p) && p !== "/muqtarab/writer") return true;
   return (
     /^\/article\/[^/]+$/.test(p) ||
+    /^\/opinion\/[^/]+$/.test(p) ||
+    /^\/reporter\/[^/]+$/.test(p) ||
+    /^\/muqtarab\/[^/]+\/topic\/[^/]+$/.test(p) ||
     /^\/category\/[^/]+$/.test(p) ||
     isServiceDatePath(p) ||
     /^\/en\/article\/[^/]+$/.test(p) ||
@@ -516,7 +520,13 @@ function hasUsableSsrHtml(path, text) {
   // Next embeds route templates in script tags. Do not count those hidden
   // strings as visible article/category headings.
   const visible = text.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "");
-  if (/^\/article\/|^\/en\/article\/|^\/ur\/article\//.test(path) || isServiceDatePath(path)) {
+  if (
+    /^\/(?:en\/|ur\/)?article\//.test(path) ||
+    /^\/opinion\//.test(path) ||
+    /^\/reporter\//.test(path) ||
+    /^\/muqtarab\//.test(path) ||
+    isServiceDatePath(path)
+  ) {
     return /<h1(?:\s|>)/i.test(visible) && /application\/ld\+json/i.test(text);
   }
   if (/^\/category\//.test(path)) {
