@@ -199,3 +199,8 @@
 - جدول `seo_weekly_reports` (صف لكل أسبوع، `period_end` فريد، القرارات داخل `payload`)، SQL: `migrations/20261124_seo_weekly_reports.sql`.
 - المهمة `server/jobs/seoWeeklyJob.ts`: كل أحد 9:00 بتوقيت الرياض على القائد، لا تكرر التقرير ولا البريد. البريد يذهب إلى `SEO_WEEKLY_REPORT_EMAILS` (قائمة مفصولة بفواصل)؛ بدونه لا بريد.
 - لا تنفيذ آلي ولا طلبات فهرسة: «اعتمد التجربة» يسجل القرار فقط، والتنفيذ بيد الفريق، والقياس في تقرير الأسبوع التالي مع اقتراح (نكمل/نمدّد/نوقف) والحكم للمسؤول.
+
+## صمود SSR للزواحف وتوسيع التغطية العربية — 2026-11-30
+- **تقليص أخطاء 500/503 في `web-next/lib/seoBundle.ts`:** إعادة محاولة سريعة واحدة (150ms، بمهلة 2.2s لكل محاولة ضمن مهلة 5s في Pages) على ردود 502/503/504 العابرة الناتجة عن تغيّر `seoCacheGeneration` أثناء النشر، مع كاش `last-good` محدود في الذاكرة (300 إدخال، 10 دقائق) يُستخدم فقط عند فشل الأصل بـ 5xx/مهلة، ويُحذف فوراً عند أي 404 حقيقي حتى لا يعود مقال مؤرشف/مسحوب.
+- **نقل `/opinion/:slug` و`/reporter/:slug` و`/muqtarab/:angleSlug` و`/muqtarab/:angleSlug/topic/:topicSlug` إلى `web-next` SSR:** أُضيفت نقاط `seo-bundle` لها في `server/routes/edgeMeta.ts` (مغطاة بـ `seoProjectionCacheMiddleware`)، وأُنشئت صفحاتها في `web-next/app/`، وربُطت في `isSsrPath` و`hasUsableSsrHtml` داخل `functions/_middleware.js`.
+- الحارس: `tests/unit/seoBundleResilience.test.ts`.
