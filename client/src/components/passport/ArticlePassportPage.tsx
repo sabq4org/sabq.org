@@ -216,6 +216,8 @@ const TEXT = {
     aiEditsCount: (n: number) => `${n} تعديلات بالذكاء الاصطناعي مسجلة`,
     language: "اللغة",
     languageNames: { ar: "العربية", en: "الإنجليزية", ur: "الأردية" } as Record<Language, string>,
+    brand: "سبق",
+    articleTypes: { news: "خبر", opinion: "مقال رأي", analysis: "تحليل", feature: "تقرير", infographic: "إنفوجرافيك" } as Record<string, string>,
     seoTitle: (articleTitle: string) => `كيف نشأ هذا الخبر؟ — ${articleTitle}`,
   },
   en: {
@@ -278,6 +280,8 @@ const TEXT = {
     aiEditsCount: (n: number) => `${n} AI edit${n === 1 ? "" : "s"} recorded`,
     language: "Language",
     languageNames: { ar: "Arabic", en: "English", ur: "Urdu" } as Record<Language, string>,
+    brand: "Sabq",
+    articleTypes: { news: "News", opinion: "Opinion", analysis: "Analysis", feature: "Feature", infographic: "Infographic" } as Record<string, string>,
     seoTitle: (articleTitle: string) => `How did this story come to be? — ${articleTitle}`,
   },
   ur: {
@@ -340,6 +344,8 @@ const TEXT = {
     aiEditsCount: (n: number) => `${n} AI ترامیم درج شدہ`,
     language: "زبان",
     languageNames: { ar: "عربی", en: "انگریزی", ur: "اردو" } as Record<Language, string>,
+    brand: "سبق",
+    articleTypes: { news: "خبر", opinion: "رائے", analysis: "تجزیہ", feature: "فیچر", infographic: "انفوگرافک" } as Record<string, string>,
     seoTitle: (articleTitle: string) => `یہ خبر کیسے بنی؟ — ${articleTitle}`,
   },
 } as const;
@@ -596,7 +602,7 @@ export function ArticlePassportPage({ language }: ArticlePassportPageProps) {
                     </Badge>
                   )}
                   <Badge variant="outline" className="bg-white/15 text-white border-white/30 backdrop-blur" data-testid="badge-article-type">
-                    {a.articleType}
+                    {t.articleTypes[a.articleType] ?? a.articleType}
                   </Badge>
                   <Badge variant="outline" className="bg-white/15 text-white border-white/30 backdrop-blur uppercase" data-testid={`badge-language-${passport.language}`}>
                     {t.languageNames[passport.language]}
@@ -612,7 +618,7 @@ export function ArticlePassportPage({ language }: ArticlePassportPageProps) {
             <div className="p-6 space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 {a.category && <Badge variant="secondary">{a.category.name}</Badge>}
-                <Badge variant="outline">{a.articleType}</Badge>
+                <Badge variant="outline">{t.articleTypes[a.articleType] ?? a.articleType}</Badge>
                 <Badge
                   variant="default"
                   data-testid={`badge-trust-${passport.trustBadge.tier}`}
@@ -997,7 +1003,7 @@ export function ArticlePassportPage({ language }: ArticlePassportPageProps) {
         </div>
 
         <div className="text-xs text-muted-foreground text-center pt-2 pb-6">
-          Sabq · {t.title}
+          {t.brand} · {t.title}
         </div>
       </div>
     </div>

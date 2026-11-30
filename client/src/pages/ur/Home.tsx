@@ -37,9 +37,16 @@ export default function UrduHome() {
 
   // Smart blocks: disabled on public homepage (dashboard only).
 
-  // Separate featured and regular articles
-  const featuredArticles = articles.filter(article => article.isFeatured && article.status === "published");
-  const regularArticles = articles.filter(article => !article.isFeatured && article.status === "published");
+  // Hero: featured stories from the last 3 days; when there are none, the newest story.
+  // An old featured flag (e.g. from 2025) must not keep a year-old story on top.
+  const published = articles.filter(article => article.status === "published");
+  const heroCutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  const recentFeatured = published.filter(
+    article => article.isFeatured && article.publishedAt && new Date(article.publishedAt).getTime() >= heroCutoff,
+  );
+  const featuredArticles = recentFeatured.length > 0 ? recentFeatured : published.slice(0, 1);
+  const heroIds = new Set(featuredArticles.map(article => article.id));
+  const regularArticles = published.filter(article => !heroIds.has(article.id));
 
   if (articlesLoading) {
     return (
@@ -291,7 +298,7 @@ export default function UrduHome() {
       <footer className="border-t bg-card mt-16">
         <div className="container mx-auto px-4 py-8">
           <div className="text-center text-sm text-muted-foreground">
-            <p>&copy; 2025 Sabq Smart. تمام حقوق محفوظ ہیں</p>
+            <p>&copy; {new Date().getFullYear()} سبق۔ تمام حقوق محفوظ ہیں</p>
           </div>
         </div>
       </footer>
