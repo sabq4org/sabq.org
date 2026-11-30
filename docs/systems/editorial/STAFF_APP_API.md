@@ -1,6 +1,6 @@
 # Sabq Desk Staff Mobile API — واجهة تطبيق الديسك للمنسوبين (`/api/v1/staff/*`)
 
-> آخر مراجعة: 2026-10-31 (2FA اختيارية) | المالك: editorial + social-publishing + auth-rbac + push-notifications | الحزمة: `com.sabq.desk` | الحالة: نشط؛ جدول واحد إضافي منذ 2026-10-29 (`staff_desk_events`، §2-12).
+> آخر مراجعة: 2026-11-30 (نسخة الويب ‎/api/desk‎ وغرفة الوكلاء، §2-15 و§2-16). قبلها 2026-10-31 (2FA اختيارية) | المالك: editorial + social-publishing + auth-rbac + push-notifications | الحزمة: `com.sabq.desk` | الحالة: نشط؛ جدول واحد إضافي منذ 2026-10-29 (`staff_desk_events`، §2-12).
 
 ## الملخص
 
@@ -418,6 +418,36 @@ Content-Type: application/json
 - **`badge` (رقم أيقونة التطبيق):** كل ما ينتظر قرار العضو = `inbox.tickets + inbox.social + opinionPending + news.all +` غير المقروء في الجرس **دون** نوعَي `tweet_draft` و`opinion_draft` (العنصر نفسه محسوب من مصدره، فلا يُعدّ مرتين). `urgentAlerts` خارج الرقم (له شارته على «النظام»).
 - **مع الإشعار:** كل دفع إلى حزمة الديسك وحدها على iOS (`desk.*` وتنبيهات المشرفين والتذاكر) يحمل `aps.badge` بالمجموع نفسه للمستلم (`getStaffDeskBadgeForUser`، يُحسب داخل `sendPushToUserApp`). فشل الحساب أو تجاوزه 3 ثوانٍ = إرسال بلا رقم. تطبيق القارئ وأندرويد لا يتأثران.
 - **قبل SQL طلبات التعديل:** `news.editRequests = 0`.
+
+### 15. نسخة الويب: `/api/desk/*` بجلسة لوحة التحكم (منذ 2026-11-30)
+
+صفحة `sabq.org/desk` (`client/src/pages/desk/`) هي «مكتب سبق» في المتصفح. تستخدم **الموجّه نفسه** (`subRouter` في `server/routes/staffAppMobile.ts`) مركّبًا مرة ثانية على `/api/desk` (`deskWebRouter` في `splitRoutesIndex.ts`)، فكل مسار في هذا الملف متاح بالشكل نفسه تحت `/api/desk` بالصلاحيات والردود ذاتها.
+
+- **المصادقة لا تختلط:** `deskWebRouter` يضع علامة `staffWebSession` على الطلب، فيتحقق `requireStaffAuth` من **جلسة Passport** (`req.isAuthenticated()` + `getStaffUserAccount`) ويتجاهل ترويسة `Authorization`. وعلى `/api/v1/staff` يبقى `Bearer` وحده ولا تُقبل جلسة الويب.
+- **CSRF:** `/api/desk` غير معفى في `server/csrf.ts` (الإعفاء لـ `/api/v1/*` فقط)، فكل طلب كتابة من المتصفح يحمل `x-csrf-token` (يتكفل به `apiRequest`).
+- **السجل:** كتابات الويب تُسجَّل في `activity_logs` بقناة `desk-web` بدل `staff-app`.
+- **الفهرسة:** `/desk` ضمن `NOINDEX_PREFIXES` في `server/utils/noindexPaths.ts` و`functions/_middleware.js` (‏`private, no-store` و`noindex`).
+- **لا SQL:** لا جداول ولا أعمدة جديدة.
+
+### 16. غرفة الوكلاء `GET /api/desk/agents` (و`/api/v1/staff/agents`) — منذ 2026-11-30
+
+قراءة فقط، لمن يملك قسم عمل واحدًا على الأقل (`canSeeDeskAgents`: `canSocial.view || canNews || canOpinion.view || canSystemHealth || canTickets`، وإلا 403). المنطق الخالص في `shared/deskAgents.ts` (يختبره `tests/unit/deskAgents.test.ts`)، والاستعلامات في `server/services/deskAgentsService.ts`، والمسار في `server/routes/deskAgents.ts`.
+
+لا يوجد سجل تشغيل موحد للوظائف، فحالة كل وكيل مشتقة من **أثر عمله في جداوله** (COUNT وMAX فقط، بلا عناوين مواد ولا بيانات أشخاص)، عن يوم الرياض الحالي (`riyadhDayRange`):
+
+| الوكيل | الشخصية | المصدر |
+| --- | --- | --- |
+| `tweets` بوت التغريدات | cloud | `social_posts` (المنشأ اليوم، و`draft` بانتظار القرار) |
+| `schedule` مراقب الجدولة | sun | `articles` و`social_posts` بحالة `scheduled` قادمة |
+| `push` مرسل الإشعارات | flame | `push_notification_logs` (الدفعات والمواضيع، دون `send_to_device`). قد لا يشمل إرسال APNs المباشر |
+| `publisher` بوت النشر | drop | `articles` بمصدر `bot` نُشرت اليوم |
+| `opinionPrep` مجهّز الرأي | star | مفاتيح `system_settings` ‏`staff_app.opinion_prep:*` المحدثة اليوم |
+| `translator` المترجم | sprout | `en_articles` و`ur_articles` المربوطة بخبر عربي (`seo_metadata.sourceArticleId`) |
+| `email` وكيل البريد | blob | `email_agent_processed` (المعالج اليوم، ومنه ما صار مسودة) |
+| `duty` عين المناوبة | ghost | `content_duty_alerts` |
+
+- **الحالة:** `working` إن كان آخر أثر خلال 10 دقائق، `waiting` إن كان له موعد قادم خلال 6 ساعات، وإلا `idle`. فشل استعلام وكيل يعيد `today=null` فتظهر حالته `unknown` («تعذّرت القراءة») ولا يسقط الرد.
+- **الرد:** `{ generatedAt, agents: [{ id, name, mascot, role, state, now, today, lastAt, nextAt?, extra?, errors? }] }` مع `Cache-Control: private, no-store`. نسخة لكل نسخة خادم لمدة 20 ثانية (single-flight)، وهي قراءة غير مشتركة فلا تحتاج Redis.
 
 ## 3) صيغة الأخطاء الموحدة (Error Format)
 

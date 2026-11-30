@@ -44,6 +44,11 @@ const mocks = vi.hoisted(() => ({
   getProviderBalance: vi.fn(),
   saveBalanceTopup: vi.fn(),
   saveBalanceThreshold: vi.fn(),
+  getDeskAgents: vi.fn(),
+}));
+
+vi.mock("../../server/services/deskAgentsService", () => ({
+  getDeskAgents: (...args: unknown[]) => mocks.getDeskAgents(...args),
 }));
 
 vi.mock("../../server/services/aiBalanceService", async (importOriginal) => {
@@ -147,7 +152,7 @@ vi.mock("../../server/storage", () => ({
   },
 }));
 
-import staffAppMobileRouter from "../../server/routes/staffAppMobile";
+import staffAppMobileRouter, { deskWebRouter } from "../../server/routes/staffAppMobile";
 import mobileAccountHooksRouter from "../../server/routes/mobileAccountHooks";
 import { isCsrfExemptRequest } from "../../server/csrf";
 import { OpinionTicketServiceError } from "../../server/services/opinionTicketsService";
@@ -208,8 +213,28 @@ app.post("/api/v1/members/push-token", (req, res) => {
   res.json({ success: true, bundleId: req.body?.bundleId ?? null });
 });
 app.use("/api/v1/staff", staffAppMobileRouter);
+// جلسة ويب مزيفة لمسار المكتب على الويب: ترويسة x-test-session تحمل معرّف المستخدم.
+app.use((req, _res, next) => {
+  const sid = req.headers["x-test-session"];
+  const r = req as express.Request & { user?: { id: string }; isAuthenticated?: () => boolean };
+  r.user = typeof sid === "string" ? { id: sid } : undefined;
+  r.isAuthenticated = () => typeof sid === "string";
+  next();
+});
+app.use("/api/desk", deskWebRouter);
 const server = createServer(app);
 let base = "";
+
+function callWeb(method: string, path: string, options?: { session?: string | null; bearer?: string }) {
+  const session = options && "session" in options ? options.session : DEFAULT_STAFF_USER.id;
+  return fetch(`${base}${path}`, {
+    method,
+    headers: {
+      ...(session ? { "x-test-session": session } : {}),
+      ...(options?.bearer ? { Authorization: `Bearer ${options.bearer}` } : {}),
+    },
+  });
+}
 
 function call(
   method: string,
@@ -1467,5 +1492,63 @@ describe("Sabq Desk Staff Push Hooks & Reader Bundle Isolation", () => {
     });
     expect(badRes.status).toBe(400);
     expect((await badRes.json()).code).toBe("invalid_bundle_id");
+  });
+});
+
+describe("مكتب سبق على الويب — /api/desk بجلسة الويب", () => {
+  it("يفتح /api/desk/me بجلسة الويب دون Bearer", async () => {
+    const res = await callWeb("GET", "/api/desk/me");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    const body = await res.json();
+    expect(body.id).toBe(DEFAULT_STAFF_USER.id);
+    expect(body.capabilities).toBeTruthy();
+    expect(mocks.verifyMemberBearer).not.toHaveBeenCalled();
+  });
+
+  it("يرفض /api/desk بترويسة Bearer وحدها (لا جلسة ويب)", async () => {
+    const res = await callWeb("GET", "/api/desk/me", { session: null, bearer: MEMBER_SESSION_CREDENTIAL });
+    expect(res.status).toBe(401);
+    expect((await res.json()).code).toBe("unauthorized");
+    expect(mocks.verifyMemberBearer).not.toHaveBeenCalled();
+  });
+
+  it("يرفض /api/v1/staff بجلسة الويب وحدها (لا Bearer)", async () => {
+    const res = await callWeb("GET", "/api/v1/staff/me");
+    expect(res.status).toBe(401);
+  });
+
+  it("يرفض الحساب غير المتاح بجلسة صالحة", async () => {
+    activeMockUser = null;
+    const res = await callWeb("GET", "/api/desk/me");
+    expect(res.status).toBe(401);
+  });
+
+  it("لا يعفي /api/desk من CSRF (طلبات المتصفح تحمل الرمز)", () => {
+    expect(isCsrfExemptRequest("POST", "/desk/social/p-1/publish", "/api/desk/social/p-1/publish")).toBe(false);
+  });
+
+  it("GET /api/desk/agents يعيد الغرفة لمن يملك قسم عمل", async () => {
+    mocks.getDeskAgents.mockResolvedValue({ generatedAt: "2026-11-30T12:00:00.000Z", agents: [] });
+    const res = await callWeb("GET", "/api/desk/agents");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect((await res.json()).agents).toEqual([]);
+  });
+
+  it("GET /api/desk/agents يحجب الغرفة عمّن لا يملك أي قسم", async () => {
+    mocks.userHasPermission.mockResolvedValue(false);
+    mocks.canUserViewOpinionDesk.mockResolvedValue(false);
+    activeMockUser = { ...DEFAULT_STAFF_USER, role: "reader" };
+    mocks.getDeskAgents.mockResolvedValue({ generatedAt: "2026-11-30T12:00:00.000Z", agents: [] });
+    const res = await callWeb("GET", "/api/desk/agents");
+    expect(res.status).toBe(403);
+    expect(mocks.getDeskAgents).not.toHaveBeenCalled();
+  });
+
+  it("GET /api/v1/staff/agents متاح لتطبيق الديسك أيضًا", async () => {
+    mocks.getDeskAgents.mockResolvedValue({ generatedAt: "2026-11-30T12:00:00.000Z", agents: [] });
+    const res = await call("GET", "/api/v1/staff/agents");
+    expect(res.status).toBe(200);
   });
 });

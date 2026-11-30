@@ -63,7 +63,7 @@ import enSearchRouter from "./enSearch";
 import enDashboardStatsRouter from "./enDashboardStats";
 import botDeskRouter from "./botDesk";
 import botDeskDutyRouter from "./botDeskDuty";
-import staffAppMobileRouter from "./staffAppMobile";
+import staffAppMobileRouter, { deskWebRouter } from "./staffAppMobile";
 import mobileEditorialRouter from "./mobileEditorial";
 import botPublisherTokensRouter from "./botPublisherTokens";
 import botSocialRouter from "./botSocial";
@@ -241,6 +241,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(botDeskDutyRouter);
   // تطبيق الديسك للمنسوبين (Sabq Desk iOS — com.sabq.desk) — /api/v1/staff، Bearer جلسة عضو + 2FA إلزامي
   app.use("/api/v1/staff", staffAppMobileRouter);
+  // «مكتب سبق» على الويب (sabq.org/desk) — الواجهة نفسها بجلسة الويب (Passport + CSRF)، لا Bearer
+  app.use("/api/desk", deskWebRouter);
   // لوحة المراسل والمشرف في تطبيق «سبق» (iOS) — /api/v1/editorial، Bearer جلسة عضو + 2FA إلزامي
   app.use("/api/v1/editorial", mobileEditorialRouter);
   app.use(botPublisherTokensRouter);
