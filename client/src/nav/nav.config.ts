@@ -798,6 +798,17 @@ export const navConfig: NavItem[] = [
     permissions: ["ops_room.view"],
   },
 
+  // ===== استوديو بوتات سبق =====
+  {
+    id: "agent_studio",
+    labelKey: "nav.agent_studio",
+    labelAr: "استوديو البوتات",
+    path: "/dashboard/agents",
+    icon: Bot,
+    roles: ["admin", "system_admin"],
+    permissions: ["agent_studio.view"],
+  },
+
   // ===== مركز التحكم بالذكاء الاصطناعي / AI Hub (admin) =====
   {
     id: "ai_hub",

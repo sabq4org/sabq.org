@@ -272,6 +272,9 @@ export type AccountStatusAction = (typeof ACCOUNT_STATUS_ACTIONS)[number];
 
 const reason = z.string().trim().min(5, "اكتب السبب (5 أحرف على الأقل)").max(500);
 
+export const USER_ADMIN_PHONE_RE = /^(?:05\d{8}|(?:\+|00)[1-9]\d{7,14})$/;
+export const USER_ADMIN_PHONE_ERROR = "الرقم غير صحيح. اكتبه بصيغة +رمز الدولة أو 00 أو 05xxxxxxxx";
+
 export const userAdminSaveSchema = z
   .object({
     /** بصمة الملف التي رآها المحرر؛ يُرفض الحفظ (409) إن عدّل غيره المستخدم في الأثناء. */
@@ -285,10 +288,10 @@ export const userAdminSaveSchema = z
         phoneNumber: z
           .string()
           .trim()
-          .regex(/^(05\d{8}|\+9665\d{8})$/, "الرقم غير صحيح. اكتبه بصيغة 05XXXXXXXX")
+          .refine((value) => !value || USER_ADMIN_PHONE_RE.test(value), USER_ADMIN_PHONE_ERROR)
+          .transform((value) => value || null)
           .nullable()
-          .optional()
-          .or(z.literal("").transform(() => null)),
+          .optional(),
         jobTitle: z.string().trim().max(120).nullable().optional(),
         department: z.string().trim().max(120).nullable().optional(),
       })

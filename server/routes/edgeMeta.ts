@@ -83,7 +83,7 @@ import { getPublicEditorialModifiedAt } from "../utils/editorialDates";
 import { getSeoCacheGeneration } from "../services/seoCacheInvalidation";
 
 import { seoProjectionCacheMiddleware } from "../middleware/seoProjectionCache";
-import { MOMENT_BY_MOMENT_TITLE, momentByMomentDescription } from "@shared/momentByMomentSeo";
+import { MOMENT_BY_MOMENT_TITLE, momentByMomentDescription, NEWS_LIST_TITLE, newsListDescription } from "@shared/momentByMomentSeo";
 
 const router = Router();
 
@@ -587,6 +587,8 @@ function articleMetaPayload(opts: {
   siblingArSlug?: string | null;
   /** Verified EN article slug for ar→en hreflang (from en_articles via sourceArticleId). */
   siblingEnSlug?: string | null;
+  /** Verified UR article slug (from ur_articles via sourceArticleId). */
+  siblingUrSlug?: string | null;
   slug: string;
   publishedAt?: Date | string | null;
   updatedAt?: Date | string | null;
@@ -628,6 +630,9 @@ function articleMetaPayload(opts: {
     if (opts.siblingEnSlug) {
       hreflang.push({ lang: "en", href: `${SITE_URL}/en/article/${opts.siblingEnSlug}` });
     }
+    if (opts.siblingUrSlug) {
+      hreflang.push({ lang: "ur", href: `${SITE_URL}/ur/article/${opts.siblingUrSlug}` });
+    }
   } else if (opts.lang === "en") {
     hreflang.push({ lang: "en", href: opts.canonical });
     if (opts.siblingArSlug) {
@@ -636,8 +641,14 @@ function articleMetaPayload(opts: {
         { lang: "x-default", href: `${SITE_URL}/article/${opts.siblingArSlug}` },
       );
     }
+    if (opts.siblingUrSlug) {
+      hreflang.push({ lang: "ur", href: `${SITE_URL}/ur/article/${opts.siblingUrSlug}` });
+    }
   } else {
     hreflang.push({ lang: "ur", href: opts.canonical });
+    if (opts.siblingEnSlug) {
+      hreflang.push({ lang: "en", href: `${SITE_URL}/en/article/${opts.siblingEnSlug}` });
+    }
     if (opts.siblingArSlug) {
       hreflang.push(
         { lang: "ar", href: `${SITE_URL}/article/${opts.siblingArSlug}` },
@@ -812,7 +823,9 @@ async function buildArArticlePayload(
     ? buildLinkListHtml("مواعيدك", [{ href: serviceLink.path, title: serviceLink.label }])
     : undefined;
 
-  const siblingEnSlug = row.id ? await resolveEnSiblingSlug(row.id) : null;
+  const [siblingEnSlug, siblingUrSlug] = row.id
+    ? await Promise.all([resolveEnSiblingSlug(row.id), resolveUrSiblingSlug(row.id)])
+    : [null, null];
 
   const meta = articleMetaPayload({
     lang: "ar",
@@ -822,6 +835,7 @@ async function buildArArticlePayload(
     canonical,
     englishSlug: row.englishSlug,
     siblingEnSlug,
+    siblingUrSlug,
     slug,
     publishedAt: row.publishedAt,
     updatedAt: row.updatedAt,
@@ -902,6 +916,28 @@ async function resolveEnSiblingSlug(arabicArticleId: string): Promise<string | n
   return row ? (row.englishSlug || row.slug) : null;
 }
 
+/** UR translation slug linked via seoMetadata.sourceArticleId. */
+async function resolveUrSiblingSlug(arabicArticleId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ slug: urArticles.slug, englishSlug: urArticles.englishSlug })
+    .from(urArticles)
+    .where(
+      and(
+        eq(urArticles.status, "published"),
+        sql`${urArticles.seoMetadata}->>'sourceArticleId' = ${arabicArticleId}`,
+      ),
+    )
+    .limit(1);
+  return row ? (row.englishSlug || row.slug) : null;
+}
+
+function sourceArticleIdOf(seoMetadata: unknown): string | null {
+  const id = seoMetadata && typeof seoMetadata === "object"
+    ? (seoMetadata as { sourceArticleId?: unknown }).sourceArticleId
+    : undefined;
+  return typeof id === "string" && id ? id : null;
+}
+
 /** Arabic canonical slug for an EN/UR row (via sourceArticleId, else same-slug if live). */
 async function resolveArSiblingSlug(
   seoMetadata: unknown,
@@ -948,7 +984,11 @@ async function buildEnArticlePayload(
   const authorIsLatin = /[A-Za-z]/.test(authorName);
   const author = authorIsLatin ? authorName : ARTICLE_BRAND.en.name;
   const enCanonicalSlug = row.englishSlug || slug;
-  const siblingArSlug = await resolveArSiblingSlug(row.seoMetadata, enCanonicalSlug);
+  const enSourceId = sourceArticleIdOf(row.seoMetadata);
+  const [siblingArSlug, siblingUrSlug] = await Promise.all([
+    resolveArSiblingSlug(row.seoMetadata, enCanonicalSlug),
+    enSourceId ? resolveUrSiblingSlug(enSourceId) : Promise.resolve(null),
+  ]);
   return articleMetaPayload({
     lang: "en",
     title,
@@ -957,6 +997,7 @@ async function buildEnArticlePayload(
     canonical: `${SITE_URL}/en/article/${enCanonicalSlug}`,
     englishSlug: row.englishSlug,
     siblingArSlug,
+    siblingUrSlug,
     slug,
     publishedAt: row.publishedAt,
     updatedAt: row.updatedAt,
@@ -992,6 +1033,7 @@ async function fetchUrArticle(slug: string) {
       updatedAt: urArticles.updatedAt,
       status: urArticles.status,
       seo: urArticles.seo,
+      seoMetadata: urArticles.seoMetadata,
       authorFirstName: users.firstName,
       authorLastName: users.lastName,
     })
@@ -1002,7 +1044,7 @@ async function fetchUrArticle(slug: string) {
   return row || null;
 }
 
-function buildUrArticlePayload(
+async function buildUrArticlePayload(
   row: NonNullable<Awaited<ReturnType<typeof fetchUrArticle>>>,
   slug: string,
 ) {
@@ -1015,13 +1057,25 @@ function buildUrArticlePayload(
   const author =
     [row.authorFirstName, row.authorLastName].filter(Boolean).join(" ") ||
     ARTICLE_BRAND.ur.name;
+  const urCanonicalSlug = row.englishSlug || slug;
+  const urSourceId = sourceArticleIdOf(row.seoMetadata);
+  // ترجمات الأوردو (seoMetadata.sourceArticleId) فقط تُربط بالعربي والإنجليزي؛
+  // الصفوف اليدوية القديمة تبقى بلا روابط بديلة كما كانت.
+  const [siblingArSlug, siblingEnSlug] = urSourceId
+    ? await Promise.all([
+        resolveArSiblingSlug(row.seoMetadata, urCanonicalSlug),
+        resolveEnSiblingSlug(urSourceId),
+      ])
+    : [null, null];
   return articleMetaPayload({
     lang: "ur",
     title,
     description,
     image: abs(row.imageUrl),
-    canonical: `${SITE_URL}/ur/article/${row.englishSlug || slug}`,
+    canonical: `${SITE_URL}/ur/article/${urCanonicalSlug}`,
     englishSlug: row.englishSlug,
+    siblingArSlug,
+    siblingEnSlug,
     slug,
     publishedAt: row.publishedAt,
     updatedAt: row.updatedAt,
@@ -1139,7 +1193,7 @@ const LOCALIZED_STATIC_PAGES: Record<
   "/rss": { title: "خلاصات RSS — سبق", desc: "خلاصات RSS لأخبار صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/developers": { title: "المطورون — سبق", desc: "موارد المطورين على صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/advertise": { title: "أعلن معنا — سبق", desc: "فرص الإعلان على صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/news": { title: "آخر الأخبار — سبق", desc: "تصفح أحدث الأخبار العاجلة والمستجدات على صحيفة سبق الإلكترونية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
+  // "/news" is a ROUTE_HANDLERS entry (live description + crawlable links).
   "/newsletter": { title: "النشرة الإخبارية — سبق", desc: "اشترك في نشرة سبق الإخبارية لتصلك أهم الأخبار والمستجدات يوميًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/infath": { title: "مزادات إنفاذ العقارية هذا الأسبوع — سبق", desc: "جدول المزادات العقارية التي يشرف عليها مركز الإسناد والتصفية «إنفاذ» هذا الأسبوع: المواعيد والمدن والأصول وحصاد المبيعات، محدثًا أسبوعيًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/ai": { title: "iFox — مساعد سبق الذكي", desc: "iFox هو مساعد سبق الذكي للأخبار والمعلومات والإجابات الفورية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
@@ -1524,6 +1578,18 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         MOMENT_BY_MOMENT_TITLE,
         momentByMomentDescription(links[0]?.title),
         buildLinkListHtml("آخر الأخبار لحظة بلحظة", links),
+      );
+    },
+  },
+  {
+    pattern: /^\/news$/,
+    handle: async () => {
+      const links = await latestArticleLinks(40);
+      return arabicHubMeta(
+        "/news",
+        NEWS_LIST_TITLE,
+        newsListDescription(links[0]?.title),
+        buildLinkListHtml("آخر الأخبار على سبق", links),
       );
     },
   },
@@ -3141,7 +3207,7 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
       const r = await fetchUrArticle(slug);
       if (r) {
         row = r;
-        meta = buildUrArticlePayload(r, slug);
+        meta = await buildUrArticlePayload(r, slug);
       }
     } else {
       const r = await fetchArArticle(slug);

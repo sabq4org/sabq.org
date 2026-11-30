@@ -2,7 +2,8 @@
  * الترجمة الآلية للنسخة الإنجليزية: كل ساعتين (الدقيقة 5، بتوقيت الرياض) يختار أهم
  * الأخبار العربية غير المحلية ويترجمها بخط زر الترجمة نفسه. القائد فقط ينفّذ.
  * الإيقاف والوضع (نشر/مسودة) من الإعداد en_auto_translate_settings، أو
- * EN_AUTO_TRANSLATE=off كمفتاح طوارئ في البيئة.
+ * EN_AUTO_TRANSLATE=off كمفتاح طوارئ في البيئة. الأخبار الفائزة تُترجم أيضًا إلى الأوردو
+ * (urduEnabled في الإعداد، وUR_AUTO_TRANSLATE=off يوقف الأوردو وحده).
  */
 import cron from "node-cron";
 import { isLeader } from "../leaderElection";
@@ -22,6 +23,7 @@ async function tick(): Promise<void> {
     }
     console.log(
       `[EN Auto Translate] candidates=${result.candidates} translated=${result.translated.length} skipped=${result.skipped.length}` +
+        ` ur_translated=${result.translatedUr.length} ur_skipped=${result.skippedUr.length}` +
         result.translated.map((t) => ` | ${t.score}: ${t.title}`).join(""),
     );
   } catch (error) {

@@ -1095,6 +1095,12 @@ if (!(globalThis as any).__sabqServer) {
     // سجل «تحرير وتوليد شامل» من الجوال: يلتقط المدخل والناتج قبل mobileApiRoutes.
     const mobileSmartEditRunHook = (await import("./routes/mobileSmartEditRunHook")).default;
     app.use("/api/v1", mobileSmartEditRunHook);
+    // إضافات مقال الرأي للتطبيقات: جملة المقال و«أوافق / لا أوافق» (Bearer).
+    const mobileOpinionExtras = (await import("./routes/mobileOpinionExtras")).default;
+    app.use("/api/v1", mobileOpinionExtras);
+    // لوحة كاتب الرأي في التطبيقات: خطوتك التالية، الإعلانات، تغيير اليوم، مقترح X.
+    const mobileWriterRoutes = (await import("./routes/mobileWriterRoutes")).default;
+    app.use("/api/v1", mobileWriterRoutes);
     app.use("/api/v1", mobileApiRoutes);
     console.log("[Server] ✅ Mobile API routes registered (v1)");
 
@@ -1785,6 +1791,9 @@ if (!(globalThis as any).__sabqServer) {
             // غرفة عمليات سبق الذكية — نبضة التوزيع (تجريبية، القائد فقط)
             const { startOpsRoomJob } = await import("./jobs/opsRoomJob");
             startOpsRoomJob();
+            // استوديو بوتات سبق — المهام المجدولة (القائد فقط)
+            const { startAgentStudioJob } = await import("./jobs/agentStudioJob");
+            startAgentStudioJob();
           } catch (error) {
             console.error("[Server] Error starting AI Hub jobs:", error);
           }
@@ -1810,6 +1819,12 @@ if (!(globalThis as any).__sabqServer) {
             startWorldDaysReminderJob();
           } catch (error) {
             console.error("[Server] Error starting world days reminder:", error);
+          }
+          try {
+            const { startCoverageRemindersJob } = await import("./jobs/coverageReminders");
+            startCoverageRemindersJob();
+          } catch (error) {
+            console.error("[Server] Error starting coverage reminders:", error);
           }
         }, BACKGROUND_JOB_DELAY + 70000);
         

@@ -32,7 +32,7 @@ import {
 } from "./utils/creatorSchema";
 import { resolveMuqtarabOgImage } from "./utils/muqtarabShareImage";
 import { getTeamSeoMeta } from "./services/saudiLeagueService";
-import { MOMENT_BY_MOMENT_TITLE, momentByMomentDescription } from "@shared/momentByMomentSeo";
+import { MOMENT_BY_MOMENT_TITLE, momentByMomentDescription, NEWS_LIST_TITLE, newsListDescription } from "@shared/momentByMomentSeo";
 
 const SKIP_PREFIXES = ['/api/', '/src/', '/@fs/', '/assets/', '/@vite/', '/node_modules/'];
 const FILE_EXT_REGEX = /\.\w{2,5}$/;
@@ -761,7 +761,7 @@ const STATIC_INDEXABLE_PAGES: Record<string, { title: string; desc: string; loca
   '/rss': { title: 'خلاصات RSS — سبق', desc: 'خلاصات RSS لأخبار صحيفة سبق الإلكترونية' },
   '/developers': { title: 'المطورون — سبق', desc: 'موارد المطورين على صحيفة سبق الإلكترونية' },
   '/api-docs': { title: 'وثائق الواجهة البرمجية — سبق', desc: 'وثائق الواجهة البرمجية لصحيفة سبق الإلكترونية' },
-  '/news': { title: 'آخر الأخبار — سبق', desc: 'تصفح أحدث الأخبار العاجلة والمستجدات على صحيفة سبق الإلكترونية.' },
+  '/news': { title: NEWS_LIST_TITLE, desc: newsListDescription() },
   '/newsletter': { title: 'النشرة الإخبارية — سبق', desc: 'اشترك في نشرة سبق الإخبارية لتصلك أهم الأخبار والمستجدات يوميًا.' },
   '/quiz': { title: 'الاختبارات — سبق', desc: 'شارك في اختبارات وألعاب سبق التفاعلية واختبر معلوماتك.' },
   '/polls': { title: 'استطلاعات الرأي — سبق', desc: 'شارك في استطلاعات الرأي على صحيفة سبق الإلكترونية وتعرّف على آراء القرّاء.' },

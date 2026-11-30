@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { baseDraft, blockingIssues, buildPayload, phoneError } from "../../client/src/pages/dashboard/usersAdmin/profileState";
+import type { UserProfile } from "../../client/src/pages/dashboard/usersAdmin/types";
 import { resolveEffectivePermissions, denyPermissionsForRoles } from "../../shared/rbac-constants";
 import {
   canTransitionRoleStatus,
@@ -117,10 +119,35 @@ describe("role status rules", () => {
 });
 
 describe("userAdminSaveSchema", () => {
-  it("requires a version and validates Saudi mobile numbers", () => {
+  it("requires a version and validates phone numbers", () => {
     expect(userAdminSaveSchema.safeParse({ profile: {} }).success).toBe(false);
     expect(userAdminSaveSchema.safeParse({ expectedVersion: "abcdefgh12", profile: { phoneNumber: "05512" } }).success).toBe(false);
     expect(userAdminSaveSchema.safeParse({ expectedVersion: "abcdefgh12", profile: { phoneNumber: "0551234567" } }).success).toBe(true);
+  });
+
+  it.each(["+966512345678", "+201234567890", "00201234567890", "", "   ", null])("accepts phone %s", (phoneNumber) => {
+    expect(userAdminSaveSchema.safeParse({ expectedVersion: "abcdefgh12", profile: { phoneNumber } }).success).toBe(true);
+    if (phoneNumber !== null) expect(phoneError(phoneNumber)).toBeNull();
+  });
+
+  it.each(["+20", "0020", "201234567890", "+2012abc56789", "+012345678", "+1234567890123456"])("rejects phone %s", (phoneNumber) => {
+    expect(userAdminSaveSchema.safeParse({ expectedVersion: "abcdefgh12", profile: { phoneNumber } }).success).toBe(false);
+    expect(phoneError(phoneNumber)).not.toBeNull();
+  });
+
+  it("only blocks an invalid phone when edited and omits an untouched phone from the payload", () => {
+    const profile = { version: "abcdefgh12", user: { phoneNumber: "00201234567890", status: "active" }, roles: [], overrides: [] } as unknown as UserProfile;
+    const draft = baseDraft(profile);
+    draft.overrides["articles.create"] = "allow";
+    expect(blockingIssues(profile, draft)).toEqual([]);
+    expect(buildPayload(profile, draft, "")).not.toHaveProperty("profile");
+    profile.user.phoneNumber = "legacy-invalid";
+    draft.info.phoneNumber = "legacy-invalid";
+    expect(blockingIssues(profile, draft)).toEqual([]);
+    draft.info.phoneNumber = "garbage";
+    expect(blockingIssues(profile, draft)).toContain("رقم الجوال غير صحيح");
+    draft.info.phoneNumber = "+201234567890";
+    expect(blockingIssues(profile, draft)).toEqual([]);
   });
 
   it("requires a reason for suspension and rejects unknown keys", () => {

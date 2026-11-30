@@ -1,7 +1,7 @@
 {
   "$schemaNote": "Machine-readable catalog of Sabq product systems. Consumed by scripts/systems-inventory.mjs and /api/admin/systems-catalog. aiFeatureKeys must be exclusive (one system owner) to avoid double-counting.",
   "version": 2,
-  "updatedAt": "2026-11-13",
+  "updatedAt": "2026-11-29",
   "systems": [
     {
       "id": "account-center",
@@ -144,7 +144,7 @@
       "owners": [
         "sports"
       ],
-      "lastReviewed": "2026-09-15"
+      "lastReviewed": "2026-11-26"
     },
     {
       "id": "editorial",
@@ -574,6 +574,12 @@
         "shared/enAutoTranslate.ts",
         "server/services/enAutoTranslateService.ts",
         "server/services/enArticleTranslationService.ts",
+        "server/services/urArticleTranslationService.ts",
+        "shared/urTranslation.ts",
+        "server/routes/articleTranslations.ts",
+        "client/src/components/admin/TranslateArticleDialog.tsx",
+        "tests/unit/urTranslation.test.ts",
+        "tests/unit/urTranslation.integration.test.ts",
         "shared/enArticleImageText.ts",
         "server/services/enArticleImageTextService.ts",
         "tests/unit/enArticleImageText.test.ts",
@@ -669,7 +675,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-11-26"
+      "lastReviewed": "2026-11-30"
     },
     {
       "id": "ifox",
@@ -1218,7 +1224,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-11-18"
+      "lastReviewed": "2026-11-29"
     },
     {
       "id": "seo-ssr",
@@ -1360,6 +1366,13 @@
       "pathGlobs": [
         "server/services/calendarAi.ts",
         "server/routes/calendar.ts",
+        "server/services/calendarOverview*.ts",
+        "server/services/worldDayOccurrences.ts",
+        "server/routes/worldDays.ts",
+        "server/jobs/worldDaysReminder.ts",
+        "shared/occasionDates.ts",
+        "client/src/pages/dashboard/WorldDaysManagement.tsx",
+        "client/src/components/dashboard/UpcomingWorldDaysWidget.tsx",
         "client/src/pages/CalendarPage.tsx",
         "client/src/pages/CalendarEventForm.tsx",
         "client/src/pages/CalendarEventDetail.tsx",
@@ -1372,7 +1385,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-07-17"
+      "lastReviewed": "2026-11-28"
     },
     {
       "id": "mawaeed",
@@ -1651,6 +1664,26 @@
       "lastReviewed": "2026-09-05"
     },
     {
+      "id": "agent-studio",
+      "nameAr": "استوديو بوتات سبق",
+      "nameEn": "Agent Studio",
+      "status": "active",
+      "category": "ai",
+      "summary": "بوتات بشخصيات تُسند لها مهام قراءة من كتالوج ثابت، وتُحادَث لتشغيلها، مع جدولة على القائد وإيقاف ذاتي بعد 3 إخفاقات. المرحلة الأولى لا تكتب على أي نظام.",
+      "docPath": "docs/systems/agent-studio/SYSTEM.md",
+      "relatedDocs": [],
+      "pathGlobs": [
+        "shared/agentStudio.ts",
+        "server/services/agentStudio/**",
+        "server/routes/agentStudio.ts",
+        "server/jobs/agentStudioJob.ts",
+        "client/src/pages/dashboard/AgentStudio/**",
+        "migrations/20261129_agent_studio_foundation.sql",
+        "tests/unit/agentStudio.test.ts"
+      ],
+      "lastReviewed": "2026-11-29"
+    },
+    {
       "id": "economy-live",
       "nameAr": "اقتصاد سبق الحي",
       "nameEn": "Economy Live (SAMA data)",
@@ -1720,8 +1753,12 @@
         "client/src/lib/earlyErrorBuffer.ts",
         "client/src/lib/sentryInit.ts",
         "client/src/lib/sentryNoiseFilter.ts",
+        "client/src/lib/deployRecovery.ts",
+        "client/src/lib/retryImport.ts",
+        "client/src/lib/buildVersion.ts",
         "tests/unit/earlyErrorBuffer.test.ts",
         "tests/unit/sentryNoiseFilter.test.ts",
+        "tests/unit/retryImport.test.ts",
         "shared/schema.ts",
         "Dockerfile",
         ".github/workflows/**",
@@ -1732,7 +1769,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-11-08"
+      "lastReviewed": "2026-11-29"
     },
     {
       "id": "mobile-analytics",
@@ -1762,6 +1799,34 @@
         "platform"
       ],
       "lastReviewed": "2026-09-13"
+    },
+    {
+      "id": "irab",
+      "nameAr": "أعرِب — إعراب الجمل",
+      "nameEn": "Irab (Arabic sentence parsing)",
+      "status": "active",
+      "category": "engagement",
+      "summary": "صفحة عامة /irab تعرب الجملة العربية كلمة كلمة بقراءتين مستقلتين من الذكاء الاصطناعي ثم مطابقتهما، بهوية مستقلة عن سبق.",
+      "docPath": "docs/systems/irab/SYSTEM.md",
+      "relatedDocs": [
+        "docs/systems/ai-hub/SYSTEM.md"
+      ],
+      "pathGlobs": [
+        "client/public/irab/**",
+        "server/routes/irab.ts",
+        "server/services/irabService.ts",
+        "shared/irab.ts",
+        "tests/unit/irab.test.ts",
+        "docs/systems/irab/**"
+      ],
+      "aiFeatureKeys": [
+        "irab"
+      ],
+      "dashboardPath": null,
+      "owners": [
+        "platform"
+      ],
+      "lastReviewed": "2026-11-27"
     }
   ]
 }

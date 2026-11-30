@@ -6,7 +6,7 @@
  */
 import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { db } from "../db";
-import { articles, categories, enArticles, users } from "@shared/schema";
+import { articles, categories, enArticles, urArticles, users } from "@shared/schema";
 import {
   buildEnAutoSelectionPrompt,
   DEFAULT_EN_AUTO_TRANSLATE_SETTINGS,
@@ -26,6 +26,12 @@ import { aiGateway } from "../ai/gateway";
 import { logActivity } from "../rbac";
 import { storage } from "../storage";
 import { EnTranslationError, translateArticleToEnglish } from "./enArticleTranslationService";
+import { translateArticleToUrdu, UrTranslationError } from "./urArticleTranslationService";
+
+/** مفتاح طوارئ للأوردو وحده: UR_AUTO_TRANSLATE=off يوقف الشق الأوردي ويُبقي الإنجليزي. */
+function urduAutoKilled(): boolean {
+  return (process.env.UR_AUTO_TRANSLATE || "").trim().toLowerCase() === "off";
+}
 
 export async function loadEnAutoTranslateSettings(): Promise<EnAutoTranslateSettings> {
   const stored = await storage.getSystemSetting(EN_AUTO_TRANSLATE_SETTINGS_KEY);
@@ -67,6 +73,36 @@ async function loadCandidates(now: Date): Promise<EnAutoCandidate[]> {
   return rows.map((r) => ({ ...r, newsType: r.newsType || "regular" }));
 }
 
+/** حد استكمال الأوردو في الدورة الواحدة، حتى لا يتضخم الإنفاق بعد عطل طويل عند المزود. */
+export const UR_AUTO_CATCHUP_MAX = 3;
+
+/**
+ * أخبار ترجمتها الدورة الآلية للإنجليزية خلال آخر 24 ساعة ولا نسخة أوردية لها:
+ * فشل أوردي مؤقت سابق. loadCandidates يستبعدها لأن لها صفًا إنجليزيًا، فتُستكمل هنا.
+ */
+async function loadUrCatchup(now: Date, excludeIds: string[]): Promise<string[]> {
+  const rows = await db
+    .select({ sourceId: sql<string>`${enArticles.seoMetadata}->>'sourceArticleId'` })
+    .from(enArticles)
+    .innerJoin(articles, sql`${articles.id} = ${enArticles.seoMetadata}->>'sourceArticleId'`)
+    .where(
+      and(
+        gte(enArticles.createdAt, new Date(now.getTime() - 24 * 60 * 60_000)),
+        sql`${enArticles.seoMetadata}->>'trigger' = 'auto'`,
+        eq(articles.status, "published"),
+        sql`NOT EXISTS (SELECT 1 FROM ${urArticles} WHERE ${urArticles.seoMetadata}->>'sourceArticleId' = ${articles.id})`,
+      ),
+    )
+    .orderBy(desc(enArticles.createdAt))
+    .limit(UR_AUTO_CATCHUP_MAX + excludeIds.length);
+  const skip = new Set(excludeIds);
+  return rows.map((r) => r.sourceId).filter((id) => id && !skip.has(id)).slice(0, UR_AUTO_CATCHUP_MAX);
+}
+
+export async function loadUrAutoCatchup(now: Date, excludeIds: string[] = []): Promise<string[]> {
+  return loadUrCatchup(now, excludeIds);
+}
+
 /** نفس مرشحي المهمة، للاختبار على Postgres: صف بوت مربوط بـ sourceArticleId لا يظهر. */
 export async function loadEnAutoTranslateCandidates(now: Date): Promise<EnAutoCandidate[]> {
   return loadCandidates(now);
@@ -102,6 +138,9 @@ export interface EnAutoRunResult {
   scores: Array<EnAutoScore & { title: string }>;
   translated: Array<{ articleId: string; enArticleId: string; title: string; score: number }>;
   skipped: Array<{ articleId: string; reason: string }>;
+  /** الشق الأوردي: نفس الأخبار الفائزة، مترجمة إلى الأوردو. */
+  translatedUr: Array<{ articleId: string; urArticleId: string; title: string; score: number }>;
+  skippedUr: Array<{ articleId: string; reason: string }>;
 }
 
 /**
@@ -111,7 +150,9 @@ export interface EnAutoRunResult {
 export async function runEnAutoTranslate(opts: { dryRun?: boolean; now?: Date } = {}): Promise<EnAutoRunResult> {
   const now = opts.now ?? new Date();
   const settings = await loadEnAutoTranslateSettings();
-  const result: EnAutoRunResult = { status: "done", candidates: 0, scores: [], translated: [], skipped: [] };
+  const result: EnAutoRunResult = {
+    status: "done", candidates: 0, scores: [], translated: [], skipped: [], translatedUr: [], skippedUr: [],
+  };
   if (!settings.enabled && !opts.dryRun) return { ...result, status: "disabled" };
 
   const accountId = await sabqAccountId();
@@ -141,6 +182,30 @@ export async function runEnAutoTranslate(opts: { dryRun?: boolean; now?: Date } 
   const winners = pickEnAutoWinners(scores, ids, settings);
   if (opts.dryRun) return result;
 
+  const urStatus = settings.mode === "publish" ? "published" : "draft";
+  async function translateUrLeg(articleId: string, score: number, reason: string, source: "winner" | "catchup") {
+    try {
+      const { urArticle } = await translateArticleToUrdu({
+        articleId,
+        actorUserId: accountId!,
+        status: urStatus,
+        trigger: "auto",
+      });
+      result.translatedUr.push({ articleId, urArticleId: urArticle.id, title: urArticle.title, score });
+      await logActivity({
+        userId: accountId!,
+        action: "auto_translate_ur",
+        entityType: "ur_article",
+        entityId: urArticle.id,
+        newValue: { title: urArticle.title, status: urArticle.status },
+        metadata: { sourceArticleId: articleId, score, reason, mode: settings.mode, source },
+      });
+    } catch (error) {
+      const code = error instanceof UrTranslationError ? error.code : error instanceof Error ? error.message : String(error);
+      result.skippedUr.push({ articleId, reason: code });
+    }
+  }
+
   // بالتتابع: كل ترجمة نداء طويل، والتوازي لا يفيد مع سقف 3.
   for (const winner of winners) {
     try {
@@ -162,6 +227,17 @@ export async function runEnAutoTranslate(opts: { dryRun?: boolean; now?: Date } 
     } catch (error) {
       const reason = error instanceof EnTranslationError ? error.code : error instanceof Error ? error.message : String(error);
       result.skipped.push({ articleId: winner.id, reason });
+    }
+
+    if (!settings.urduEnabled || urduAutoKilled()) continue;
+    await translateUrLeg(winner.id, winner.score, winner.reason, "winner");
+  }
+
+  // استكمال: أخبار ترجمتها دورات سابقة للإنجليزية وفشل شقها الأوردي.
+  if (settings.urduEnabled && !urduAutoKilled()) {
+    const pending = await loadUrCatchup(now, winners.map((w) => w.id)).catch(() => [] as string[]);
+    for (const articleId of pending) {
+      await translateUrLeg(articleId, 0, "retry", "catchup");
     }
   }
   return result;

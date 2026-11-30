@@ -1,5 +1,5 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, boolean, integer, bigint, bigserial, jsonb, index, real, primaryKey, uniqueIndex, serial, date, vector } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, boolean, integer, bigint, bigserial, jsonb, index, real, primaryKey, uniqueIndex, serial, date, vector, smallint } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { whatsappCtaFieldSchema } from "./whatsappCta";
@@ -6655,6 +6655,69 @@ export const calendarAssignments = pgTable("calendar_assignments", {
   index("idx_calendar_assignments_user").on(table.userId),
   index("idx_calendar_assignments_status").on(table.status),
 ]);
+
+// ============================================
+// خطط التغطية (المرحلة 3 من «تقويم سبق»)
+// migration: migrations/20261128_calendar_coverage_plans.sql
+// ============================================
+
+// خطة واحدة لكل موعد مناسبة (يوم عالمي أو مناسبة تقويم) في تاريخ بعينه.
+export const coveragePlans = pgTable("coverage_plans", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  occasionKind: varchar("occasion_kind", { length: 20 }).notNull(), // world_day | calendar_event
+  occasionId: varchar("occasion_id").notNull(),
+  occurrenceDate: date("occurrence_date").notNull(),
+  occasionTitle: text("occasion_title").notNull(),
+  skipped: boolean("skipped").default(false).notNull(),
+  noPlanAlertedAt: timestamp("no_plan_alerted_at"),
+  createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("coverage_plans_occurrence_uniq").on(table.occasionKind, table.occasionId, table.occurrenceDate),
+  index("idx_coverage_plans_date").on(table.occurrenceDate),
+]);
+
+export const coverageTasks = pgTable("coverage_tasks", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  planId: varchar("plan_id").references(() => coveragePlans.id, { onDelete: "cascade" }).notNull(),
+  title: text("title").notNull(),
+  taskType: varchar("task_type", { length: 20 }).default("report").notNull(),
+  assigneeId: varchar("assignee_id").references(() => users.id, { onDelete: "set null" }),
+  dueDate: date("due_date").notNull(),
+  status: varchar("status", { length: 20 }).default("planned").notNull(),
+  articleId: varchar("article_id").references(() => articles.id, { onDelete: "set null" }),
+  notes: text("notes"),
+  // التذكيرات المرسلة: { "7": ISO, "3": ISO, "1": ISO }
+  remindersSent: jsonb("reminders_sent").$type<Record<string, string>>().default({}).notNull(),
+  createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  completedAt: timestamp("completed_at"),
+}, (table) => [
+  index("idx_coverage_tasks_plan").on(table.planId),
+  index("idx_coverage_tasks_assignee_due").on(table.assigneeId, table.dueDate),
+  index("idx_coverage_tasks_due").on(table.dueDate),
+]);
+
+// رابط الاشتراك في تقويم Google/Apple. بصمة sha256 فقط، لا الرابط نفسه.
+export const calendarFeedTokens = pgTable("calendar_feed_tokens", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  includeWorldDays: boolean("include_world_days").default(true).notNull(),
+  includeEvents: boolean("include_events").default(true).notNull(),
+  includeMyTasks: boolean("include_my_tasks").default(false).notNull(),
+  lastUsedAt: timestamp("last_used_at"),
+  revokedAt: timestamp("revoked_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_calendar_feed_tokens_user").on(table.userId),
+]);
+
+export type CoveragePlan = typeof coveragePlans.$inferSelect;
+export type CoverageTask = typeof coverageTasks.$inferSelect;
+export type CalendarFeedToken = typeof calendarFeedTokens.$inferSelect;
 
 // ============================================
 // Calendar System Relations
@@ -13686,6 +13749,14 @@ export const worldDays = pgTable("world_days", {
   day: integer("day").notNull(), // 1-31 for recurring calculations
   category: varchar("category", { length: 50 }).default("international").notNull(),
   isRecurring: boolean("is_recurring").default(true).notNull(),
+  // التكرار السنوي: ميلادي (month/day) أو هجري بتقويم أم القرى (hijri_month/hijri_day).
+  // في الهجري تبقى event_date/month/day نسخة من الموعد القادم الميلادي (تحدّثها مهمة التذكير يوميًا)
+  // حتى تعمل الشاشات العامة القديمة. migration: migrations/20261128_world_days_hijri_recurrence.sql
+  recurrenceCalendar: varchar("recurrence_calendar", { length: 10 }).default("gregorian").notNull(),
+  hijriMonth: smallint("hijri_month"),
+  hijriDay: smallint("hijri_day"),
+  // تاريخ معلن بالرؤية لسنة هجرية بعينها: { "1448": "2027-03-10" }
+  hijriDateOverrides: jsonb("hijri_date_overrides").$type<Record<string, string>>().default({}).notNull(),
   linkedCategoryId: varchar("linked_category_id").references(() => categories.id, { onDelete: "set null" }),
   sourceUid: varchar("source_uid", { length: 255 }), // UID from ICS file for deduplication
   color: varchar("color", { length: 20 }).default("#1BADF8"),
@@ -16465,3 +16536,102 @@ export const seoWeeklyReports = pgTable("seo_weekly_reports", {
 });
 
 export type SeoWeeklyReportRow = typeof seoWeeklyReports.$inferSelect;
+
+// ── استوديو بوتات سبق (agent-studio) — shared/agentStudio.ts ──
+// إضافي ومعزول: بوتات بشخصيات، ومهامها المجدولة، وتشغيلاتها، ومحادثتها.
+// لا حذف فعلي للبوتات: deleted_at يخفيه ويوقف مهامه ويبقي سجله.
+export const agentStudioAgents = pgTable("agent_studio_agents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  slug: varchar("slug", { length: 64 }).notNull().unique(),
+  name: varchar("name", { length: 80 }).notNull(),
+  avatarKey: varchar("avatar_key", { length: 24 }).notNull().default("star"),
+  roleDescription: text("role_description").notNull().default(""),
+  modelProvider: varchar("model_provider", { length: 24 }).notNull().default("anthropic"),
+  modelId: varchar("model_id", { length: 80 }).notNull().default("claude-haiku-5-5"),
+  status: varchar("status", { length: 16 }).notNull().default("active"), // active | paused
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  // المرحلة 2: سقف إنفاق شهري (null = بلا سقف) وحد يومي لعدد التشغيلات، وسبب الإيقاف الآلي
+  monthlyBudgetUsd: real("monthly_budget_usd").default(5),
+  dailyRunLimit: integer("daily_run_limit").default(100),
+  pausedReason: varchar("paused_reason", { length: 16 }), // manual | failures | budget
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  deletedAt: timestamp("deleted_at"),
+  deletedBy: varchar("deleted_by"),
+});
+export type AgentStudioAgentRow = typeof agentStudioAgents.$inferSelect;
+
+export const agentStudioAssignments = pgTable("agent_studio_assignments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agentId: varchar("agent_id").notNull().references(() => agentStudioAgents.id),
+  capabilityKey: varchar("capability_key", { length: 64 }).notNull(),
+  schedule: varchar("schedule", { length: 16 }).notNull().default("manual"), // AGENT_SCHEDULES
+  isEnabled: boolean("is_enabled").notNull().default(true),
+  nextRunAt: timestamp("next_run_at"),
+  lastRunAt: timestamp("last_run_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("idx_agent_studio_assignments_agent_cap").on(table.agentId, table.capabilityKey),
+  index("idx_agent_studio_assignments_due").on(table.isEnabled, table.nextRunAt),
+]);
+export type AgentStudioAssignmentRow = typeof agentStudioAssignments.$inferSelect;
+
+export const agentStudioRuns = pgTable("agent_studio_runs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agentId: varchar("agent_id").notNull().references(() => agentStudioAgents.id),
+  capabilityKey: varchar("capability_key", { length: 64 }).notNull(),
+  trigger: varchar("trigger", { length: 16 }).notNull(), // manual | schedule | chat
+  status: varchar("status", { length: 16 }).notNull().default("running"), // running | succeeded | failed
+  card: jsonb("card").$type<Record<string, unknown> | null>(),
+  errorAr: text("error_ar"),
+  modelId: varchar("model_id", { length: 80 }),
+  tokensIn: integer("tokens_in").notNull().default(0),
+  tokensOut: integer("tokens_out").notNull().default(0),
+  costUsd: real("cost_usd").notNull().default(0),
+  requestedBy: varchar("requested_by"),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  finishedAt: timestamp("finished_at"),
+}, (table) => [
+  index("idx_agent_studio_runs_agent").on(table.agentId, table.startedAt),
+]);
+export type AgentStudioRunRow = typeof agentStudioRuns.$inferSelect;
+
+export const agentStudioMessages = pgTable("agent_studio_messages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agentId: varchar("agent_id").notNull().references(() => agentStudioAgents.id),
+  authorType: varchar("author_type", { length: 16 }).notNull(), // user | agent | system
+  authorId: varchar("author_id"),
+  kind: varchar("kind", { length: 16 }).notNull().default("text"), // text | run | error
+  content: text("content").notNull().default(""),
+  runId: varchar("run_id"),
+  actionId: varchar("action_id"), // المرحلة 3: بطاقة طلب تنفيذ (kind = action)
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_agent_studio_messages_agent").on(table.agentId, table.createdAt),
+]);
+export type AgentStudioMessageRow = typeof agentStudioMessages.$inferSelect;
+
+// المرحلة 3: طلبات التنفيذ. البوت يجهّز الطلب، ولا يُنفَّذ إلا بـ«نفّذ» ممن طلبه وبصلاحياته.
+export const agentStudioActions = pgTable("agent_studio_actions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agentId: varchar("agent_id").notNull().references(() => agentStudioAgents.id),
+  actionKey: varchar("action_key", { length: 48 }).notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  summaryAr: text("summary_ar").notNull(),
+  details: jsonb("details").$type<Array<{ label: string; value: string }>>().notNull(),
+  targetId: varchar("target_id"),
+  targetVersion: text("target_version"),
+  status: varchar("status", { length: 16 }).notNull().default("pending"), // pending | running | executed | failed | cancelled | expired
+  resultAr: text("result_ar"),
+  errorAr: text("error_ar"),
+  link: text("link"),
+  requestedBy: varchar("requested_by").notNull(),
+  decidedBy: varchar("decided_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  decidedAt: timestamp("decided_at"),
+}, (table) => [
+  index("idx_agent_studio_actions_agent").on(table.agentId, table.status),
+]);
+export type AgentStudioActionRow = typeof agentStudioActions.$inferSelect;

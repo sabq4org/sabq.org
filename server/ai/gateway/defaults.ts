@@ -92,9 +92,12 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "newsletter-editorial", displayName: "تحرير سبق في ٣ دقائق", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 3000, temperature: 0.2 },
   // ترجمة الخبر العربي للنسخة الإنجليزية (زر الترجمة + الترجمة الآلية كل ساعتين).
   { featureKey: "en-translate", displayName: "الترجمة للنسخة الإنجليزية", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE, maxTokens: 8000, temperature: 0.3 },
+  { featureKey: "ur-translate", displayName: "الترجمة للنسخة الأوردية", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE, maxTokens: 12000, temperature: 0.3 },
   { featureKey: "content-tools", displayName: "أدوات المحتوى الذكية", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   // التدقيق اللغوي للمحرر (نص + عنوان): بدائل خفيفة وسريعة لأن المهمة قصيرة، والمهلة
   // تُضبط في proofreadService (25ث) بدل الافتراضي.
+  // «أعرِب» الصفحة العامة: قراءتان مستقلتان لكل جملة ثم مطابقة (irabService).
+  { featureKey: "irab", displayName: "أعرِب — إعراب الجمل", category: "editorial", primary: SONNET_5_5, fallbackChain: [GPT_5_1], maxTokens: 6000 },
   { featureKey: "proofread", displayName: "التدقيق اللغوي", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "data-story", displayName: "قصص البيانات", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "deep-analysis", displayName: "التحليل العميق (عمق)", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
@@ -136,6 +139,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "sports-names", displayName: "تعريب الأسماء الرياضية", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "story-cards", displayName: "بطاقات القصص", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "calendar-ai", displayName: "ذكاء التقويم", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
+  // زوايا تغطية مناسبة من «تقويم سبق» مبنية على ما نشرته سبق سابقًا؛ عند الطلب فقط. بلا temperature (نماذج Claude الأحدث ترفضه).
+  { featureKey: "calendar-coverage-angles", displayName: "زوايا تغطية المناسبات", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 1500 },
   { featureKey: "media-caption", displayName: "أوصاف الوسائط", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
   // «جهّز وجدول» في تطبيق الديسك: موجز ونقاط وكلمات مفتاحية وSEO لمقال الرأي في نداء واحد
   { featureKey: "opinion-desk-prepare", displayName: "تجهيز مقال الرأي (مكتب سبق)", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },

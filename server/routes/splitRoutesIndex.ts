@@ -7,6 +7,7 @@ import unpublishedArticleGuardRouter from "./unpublishedArticleGuard";
 import articleSummaryAudioRouter from "./articleSummaryAudio";
 import audioBulletinRouter from "./audioBulletin";
 import enAutoTranslateRouter from "./enAutoTranslate";
+import articleTranslationsRouter from "./articleTranslations";
 import enArticleSeoRouter from "./enArticleSeo";
 import enArticleViewsRouter from "./enArticleViews";
 import enArticleDeletionRouter from "./enArticleDeletion";
@@ -33,6 +34,7 @@ import edgeMetaRouter from "./edgeMeta";
 import aiPublicStatsRouter from "./aiPublicStats";
 import aiStaffRouter from "./aiStaff";
 import opsRoomRouter from "./opsRoom";
+import agentStudioRouter from "./agentStudio";
 import articleEditLocksRouter from "./articleEditLocks";
 import articleDraftLockRouter from "./articleDraftLock";
 import opinionTicketsRouter from "./opinionTickets";
@@ -80,6 +82,7 @@ import muqtarabWriterRouter from "./muqtarabWriter";
 import { registerAnnouncementRoutes } from "./announcements";
 import { registerShortsRoutes } from "./shorts";
 import { registerCalendarRoutes } from "./calendar";
+import coverageRouter from "./coverage";
 import { registerTaskRoutes } from "./tasks";
 import { registerWalletRoutes } from "./wallet";
 import { registerWorldCupRoutes } from "./worldCup";
@@ -155,6 +158,7 @@ import infathRouter from "./infath";
 import servicePagesRouter from "./servicePages";
 import contentDutyRouter from "./contentDuty";
 import dutyChatRouter from "./dutyChat";
+import irabRouter from "./irab";
 
 /**
  * Registers all route modules that were split out of the monolithic server/routes.ts.
@@ -172,6 +176,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(systemSettingsRouter);
   app.use(audioBulletinRouter);
   app.use(enAutoTranslateRouter);
+  app.use(articleTranslationsRouter);
   app.use(enArticleSeoRouter);
   app.use(enArticleViewsRouter);
   app.use(enArticleDeletionRouter);
@@ -201,6 +206,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(aiPublicStatsRouter);
   app.use(aiStaffRouter);
   app.use(opsRoomRouter);
+  app.use(agentStudioRouter);
   app.use(articleEditLocksRouter);
   app.use(opinionTicketsRouter);
   app.use(opinionAuthorWorkspaceRouter);
@@ -261,6 +267,8 @@ export function registerSplitRoutes(app: Express) {
   registerAnnouncementRoutes(app);
   registerShortsRoutes(app);
   registerCalendarRoutes(app);
+  // خطط التغطية ورابط الاشتراك في «تقويم سبق» (المرحلة 3، docs/systems/calendar/SYSTEM.md)
+  app.use(coverageRouter);
   registerTaskRoutes(app);
   registerWalletRoutes(app);
   registerWorldCupRoutes(app);
@@ -337,4 +345,6 @@ export function registerSplitRoutes(app: Express) {
   app.use(servicePagesRouter);
   app.use(contentDutyRouter);
   app.use(dutyChatRouter);
+  // «أعرِب»: إعراب الجمل للعموم (docs/systems/irab/SYSTEM.md)
+  app.use(irabRouter);
 }

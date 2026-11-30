@@ -146,9 +146,15 @@ export class EnTranslationError extends Error {
 /** The EN article translated from this Arabic id (seoMetadata.sourceArticleId), if any. */
 export async function findEnTranslation(
   arArticleId: string,
-): Promise<{ id: string; title: string } | null> {
+): Promise<{ id: string; title: string; slug: string; englishSlug: string | null; status: string } | null> {
   const [row] = await db
-    .select({ id: enArticles.id, title: enArticles.title })
+    .select({
+      id: enArticles.id,
+      title: enArticles.title,
+      slug: enArticles.slug,
+      englishSlug: enArticles.englishSlug,
+      status: enArticles.status,
+    })
     .from(enArticles)
     .where(sql`${enArticles.seoMetadata}->>'sourceArticleId' = ${arArticleId}`)
     .limit(1);

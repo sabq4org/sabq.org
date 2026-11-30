@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-16T18:27:55.890Z",
+  "generatedAt": "2026-11-29T17:32:01.372Z",
   "systems": [
     {
       "id": "account-center",
@@ -59,7 +59,7 @@
     },
     {
       "id": "editorial",
-      "fileCount": 452,
+      "fileCount": 624,
       "samplePaths": [
         "server/routes/videoResolver.ts",
         "server/services/videoResolverService.ts",
@@ -171,7 +171,7 @@
     },
     {
       "id": "push-notifications",
-      "fileCount": 29,
+      "fileCount": 31,
       "samplePaths": [
         "server/services/fcmPayload.ts",
         "server/services/fcmRouting.ts",
@@ -213,16 +213,16 @@
     },
     {
       "id": "seo-ssr",
-      "fileCount": 82,
+      "fileCount": 93,
       "samplePaths": [
-        "server/seoInjector.ts",
-        "server/middleware/slugRedirect.ts",
-        "server/routes/edgeMeta.ts",
-        "server/utils/noindexPaths.ts",
-        "web-next/.dockerignore",
-        "web-next/.env.example",
-        "web-next/.gitignore",
-        "web-next/Dockerfile"
+        "server/routes/sitemapIndex.ts",
+        "tests/unit/sitemapIndex.test.ts",
+        "shared/seoWeekly.ts",
+        "server/services/seoWeeklyService.ts",
+        "server/routes/seoWeekly.ts",
+        "server/jobs/seoWeeklyJob.ts",
+        "client/src/pages/dashboard/SeoWeeklyReport.tsx",
+        "tests/unit/seoWeekly.test.ts"
       ]
     },
     {
@@ -250,14 +250,16 @@
     },
     {
       "id": "calendar",
-      "fileCount": 6,
+      "fileCount": 14,
       "samplePaths": [
         "server/services/calendarAi.ts",
         "server/routes/calendar.ts",
-        "client/src/pages/CalendarPage.tsx",
-        "client/src/pages/CalendarEventForm.tsx",
-        "client/src/pages/CalendarEventDetail.tsx",
-        "docs/architecture/CALENDAR_SYSTEM.md"
+        "server/services/calendarOverviewParams.ts",
+        "server/services/calendarOverviewService.ts",
+        "server/services/worldDayOccurrences.ts",
+        "server/routes/worldDays.ts",
+        "server/jobs/worldDaysReminder.ts",
+        "shared/occasionDates.ts"
       ]
     },
     {
@@ -290,16 +292,16 @@
     },
     {
       "id": "systems-catalog",
-      "fileCount": 51,
+      "fileCount": 53,
       "samplePaths": [
         "docs/systems/AUDIT-2026-07-17.md",
         "docs/systems/GOVERNANCE.md",
         "docs/systems/README.md",
         "docs/systems/account-center/SYSTEM.md",
         "docs/systems/ads/SYSTEM.md",
+        "docs/systems/agent-studio/SYSTEM.md",
         "docs/systems/ai-hub/RUNTIME_READ_ACCESS.md",
-        "docs/systems/ai-hub/SYSTEM.md",
-        "docs/systems/ai-staff/SYSTEM.md"
+        "docs/systems/ai-hub/SYSTEM.md"
       ]
     },
     {
@@ -346,7 +348,7 @@
     },
     {
       "id": "ai-staff",
-      "fileCount": 23,
+      "fileCount": 24,
       "samplePaths": [
         "shared/aiStaffRoster.ts",
         "server/services/aiStaffService.ts",
@@ -373,6 +375,20 @@
       ]
     },
     {
+      "id": "agent-studio",
+      "fileCount": 12,
+      "samplePaths": [
+        "shared/agentStudio.ts",
+        "server/services/agentStudio/actions.ts",
+        "server/services/agentStudio/capabilities.ts",
+        "server/services/agentStudio/chatTools.ts",
+        "server/services/agentStudio/index.ts",
+        "server/routes/agentStudio.ts",
+        "server/jobs/agentStudioJob.ts",
+        "client/src/pages/dashboard/AgentStudio/BotDialog.tsx"
+      ]
+    },
+    {
       "id": "economy-live",
       "fileCount": 41,
       "samplePaths": [
@@ -388,7 +404,7 @@
     },
     {
       "id": "platform-runtime",
-      "fileCount": 40,
+      "fileCount": 44,
       "samplePaths": [
         "server/index.ts",
         "server/bootstrap.ts",
@@ -412,6 +428,18 @@
         "android-native/app/src/main/kotlin/com/sabq/smart/data/analytics/SabqAnalytics.kt",
         "android-native/app/src/test/kotlin/com/sabq/smart/data/analytics/AnalyticsPolicyTest.kt",
         "scripts/verify-mobile-firebase-config.py"
+      ]
+    },
+    {
+      "id": "irab",
+      "fileCount": 6,
+      "samplePaths": [
+        "client/public/irab/index.html",
+        "server/routes/irab.ts",
+        "server/services/irabService.ts",
+        "shared/irab.ts",
+        "tests/unit/irab.test.ts",
+        "docs/systems/irab/SYSTEM.md"
       ]
     }
   ]

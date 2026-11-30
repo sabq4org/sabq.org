@@ -97,5 +97,3 @@ export function errorMessage(e: unknown, fallback = "تعذّر إكمال ال�
 export function isStaleVersionError(e: unknown): boolean {
   return e instanceof Error && e.message.includes("عدّل شخص آخر");
 }
-
-export const PHONE_RE = /^(05\d{8}|\+9665\d{8})$/;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
-import { pickStripConversations, type DutyChatConversation } from "@shared/dutyChat";
+import { pickStripConversations, type DutyStripItem } from "@shared/dutyChat";
 import type { ContentDutyCardEntry, ContentDutyCardResponse } from "@shared/contentDuty";
 import { useContentDutyCard } from "@/hooks/useContentDuty";
 import { formatRemaining, statusLabel, statusTone } from "@/lib/contentDuty";
@@ -142,18 +142,21 @@ export default function ContentDutyCard() {
   // شريط لكل مناوب تحت صفه، فلا تختفي رسالة أحدهما حين يناوب الاثنان معًا.
   const strips = chatOn && inbox.data
     ? pickStripConversations(inbox.data.conversations, onDutyIds, user?.id)
-    : { byPeer: new Map<string, DutyChatConversation>(), extra: null };
+    : { byPeer: new Map<string, DutyStripItem>(), extra: null };
   const subtitleFor = (peerId: string) => {
     const e = data.onDuty.find((x) => x.userId === peerId);
     return e ? `مناوب ${e.start} – ${e.end}` : null;
   };
-  const stripFor = (conv: DutyChatConversation) => (
+  const stripFor = ({ conversation: conv, compact }: DutyStripItem) => (
     <DutyChatStrip
       conversation={conv}
+      compact={compact}
       onOpen={() => setChat({ id: conv.peer.id, name: conv.peer.name, subtitle: subtitleFor(conv.peer.id) })}
     />
   );
-  const stripConv = strips.extra;
+  // إن كنتُ أحد المناوبين: محادثتي تظهر تحت صفي أنا، لا أسفل البطاقة تحت المناوب الآخر.
+  const myRowId = user?.id && onDutyIds.includes(user.id) && data.onDuty.length > 1 ? user.id : null;
+  const stripConv = myRowId ? null : strips.extra;
   const chatBits = (
     <>
       {stripConv ? stripFor(stripConv) : null}
@@ -244,6 +247,7 @@ export default function ContentDutyCard() {
             <DutyPulseRibbon compact cells={entry.cells} startMs={0} endMs={entry.cells.length * 300_000} label={`نبض وردية ${entry.name}`} />
           ) : null}
           {entry.userId && strips.byPeer.get(entry.userId) ? stripFor(strips.byPeer.get(entry.userId)!) : null}
+          {entry.userId && entry.userId === myRowId && strips.extra ? stripFor(strips.extra) : null}
         </div>
       ))}
       {chatBits}

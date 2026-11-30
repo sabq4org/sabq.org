@@ -509,6 +509,7 @@ const AiHubPage = lazy(() => retryImport(() => import("@/pages/dashboard/AiHub")
 const AiStaffPage = lazy(() => retryImport(() => import("@/pages/dashboard/AiStaff")));
 const AiStaffProfilePage = lazy(() => retryImport(() => import("@/pages/dashboard/AiStaff/Profile")));
 const OpsRoomPage = lazy(() => retryImport(() => import("@/pages/dashboard/OpsRoom")));
+const AgentStudioPage = lazy(() => retryImport(() => import("@/pages/dashboard/AgentStudio")));
 const IntegrationsSettingsPage = lazy(() => retryImport(() => import("@/pages/dashboard/IntegrationsSettings")));
 const SystemsCatalogPage = lazy(() => retryImport(() => import("@/pages/dashboard/SystemsCatalogPage")));
 const ImageStudio = lazy(() => retryImport(() => import("@/pages/ifox/ImageStudio")));
@@ -1205,6 +1206,7 @@ function Router() {
         <Route path="/dashboard/ai/staff/:slug">{() => <LazyRoute component={AiStaffProfilePage} />}</Route>
         <Route path="/dashboard/ai/staff">{() => <LazyRoute component={AiStaffPage} />}</Route>
         <Route path="/dashboard/ops-room">{() => <LazyRoute component={OpsRoomPage} />}</Route>
+        <Route path="/dashboard/agents">{() => <LazyRoute component={AgentStudioPage} />}</Route>
         <Route path="/dashboard/integrations">{() => <LazyRoute component={IntegrationsSettingsPage} />}</Route>
         <Route path="/dashboard/admin/ifox/ai-tasks">{() => <LazyRoute component={IFoxAITasks} />}</Route>
         

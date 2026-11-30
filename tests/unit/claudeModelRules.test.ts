@@ -85,7 +85,7 @@ describe("parseModelJson", () => {
 });
 
 describe("Claude-first editorial defaults", () => {
-  it.each(["editor-summarize", "editor-headlines", "editor-seo-analysis", "editor-smart-content", "proofread", "en-translate"])(
+  it.each(["editor-summarize", "editor-headlines", "editor-seo-analysis", "editor-smart-content", "proofread", "en-translate", "ur-translate"])(
     "%s starts on Claude with a GPT fallback",
     (key) => {
       const cfg = DEFAULT_FEATURES.find((f) => f.featureKey === key);

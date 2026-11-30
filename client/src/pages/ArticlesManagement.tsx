@@ -38,7 +38,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Edit, Trash2, Send, Star, Bell, Plus, Archive, Trash, GripVertical, Sparkles, Newspaper, Clock, FilePenLine, Brain, MessageCircle, Mail, ChevronLeft, ChevronRight, Camera, BarChart3, Images, Building2, Languages, Loader2, Smartphone, Share2, BookOpen, HeartPulse, Zap, UserRound, ImageOff, AlertTriangle, Eye, EyeOff, Bot, Video, Undo2 } from "lucide-react";
 import { BOT_DRAFT_READY_STATUS } from "@shared/botDrafts";
 import { buildCloudflareUrl, normalizeImageSrc } from "@/lib/cdnImage";
-import { OpinionWeekBoard } from "@/components/admin/OpinionWeekBoard";
 import { SocialPublishDialog } from "@/components/social/SocialPublishDialog";
 import { ViewsCount } from "@/components/ViewsCount";
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -47,6 +46,7 @@ import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader"
 import { DashboardPageShell } from "@/components/dashboard/DashboardPageShell";
 import { BreakingSwitch } from "@/components/admin/BreakingSwitch";
 import { RowActions } from "@/components/admin/RowActions";
+import { TranslateArticleDialog } from "@/components/admin/TranslateArticleDialog";
 import { EditorialDraftReviewCue } from "@/components/admin/EditorialDraftReviewCue";
 import { isAwaitingContributorRevision, isResubmittedAfterRevision } from "@/lib/articleRevision";
 import { fmtSocialDateTime } from "@/components/social/socialFormat";
@@ -1410,7 +1410,6 @@ export default function ArticlesManagement() {
     />
     </div>
   );
-  const canSeeWeekBoard = !!user && hasAnyPermission(user, "opinion.review", "articles.schedule");
   const displayedPage = articlesData?.page ?? currentPage;
   const totalPages = articlesData?.totalPages || 1;
 
@@ -1787,26 +1786,8 @@ export default function ArticlesManagement() {
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 5000),
   });
 
-  const translateMutation = useMutation({
-    mutationFn: async (articleId: string) => {
-      return await apiRequest<{ message: string; enArticleId: string; enArticleTitle: string }>(`/api/admin/articles/${articleId}/translate-to-english`, {
-        method: "POST",
-      });
-    },
-    onSuccess: (data) => {
-      toast({
-        title: "تمت الترجمة بنجاح",
-        description: `تم نشر الخبر في النسخة الإنجليزية: "${data.enArticleTitle}"`,
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "خطأ في الترجمة",
-        description: error.message || "فشلت عملية الترجمة",
-        variant: "destructive",
-      });
-    },
-  });
+  // نافذة «ترجمة» (إنجليزي أو أوردو) لبطاقات الجوال
+  const [translateTarget, setTranslateTarget] = useState<{ id: string; title: string } | null>(null);
 
   const resurfaceMutation = useMutation({
     mutationFn: async (articleId: string) => {
@@ -2326,11 +2307,6 @@ export default function ArticlesManagement() {
             </div>
           )}
 
-          {/* لوحة أسبوع كتّاب الرأي لسطح المكتب فقط؛ على الجوال لا تُعرض ولا تُجلب بياناتها. */}
-          {!isMobile && activeStatus === "draft" && canSeeWeekBoard && (typeFilter === "all" || typeFilter === "opinion") && !listParams.search && (
-            <OpinionWeekBoard onOpenArticle={(id) => setLocation(`/dashboard/articles/${id}`)} />
-          )}
-
           {/* Articles Table - Desktop View */}
           {!isMobile && (
           <div className="overflow-x-auto rounded-xl border border-border/80 bg-card shadow-sm"
@@ -2736,16 +2712,11 @@ export default function ArticlesManagement() {
                             size="icon"
                             variant="ghost"
                             className="h-8 w-8"
-                            onClick={() => translateMutation.mutate(article.id)}
-                            disabled={translateMutation.isPending}
+                            onClick={() => setTranslateTarget({ id: article.id, title: article.title })}
                             data-testid={`button-translate-mobile-${article.id}`}
-                            title="ترجم للإنجليزية"
+                            title="ترجمة"
                           >
-                            {translateMutation.isPending ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
-                            ) : (
-                              <Languages className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                            )}
+                            <Languages className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                           </Button>
                         )}
 
@@ -3170,6 +3141,15 @@ export default function ArticlesManagement() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {translateTarget && (
+        <TranslateArticleDialog
+          articleId={translateTarget.id}
+          articleTitle={translateTarget.title}
+          open
+          onOpenChange={(open) => { if (!open) setTranslateTarget(null); }}
+        />
+      )}
 
       {/* AI Classification Results Dialog */}
       <Dialog open={showClassificationDialog} onOpenChange={setShowClassificationDialog}>
