@@ -266,7 +266,7 @@ export default function DeskPage() {
       <Splash>
         <h1 style={{ margin: 0, fontSize: 24 }}>مكتب سبق</h1>
         <p style={{ margin: 0, color: "var(--ink2)" }}>{isUnavailable ? "تعذّرت قراءة الجلسة، أعد المحاولة بعد لحظة." : "سجّل الدخول بحسابك في سبق لتفتح المكتب."}</p>
-        <a className="dsk-btn pri" href={`/login?redirect=${encodeURIComponent("/desk")}`} style={{ textDecoration: "none" }}>تسجيل الدخول</a>
+        <a className="dsk-btn pri" href={`/login?returnTo=${encodeURIComponent("/desk")}`} style={{ textDecoration: "none" }}>تسجيل الدخول</a>
       </Splash>
     );
   }

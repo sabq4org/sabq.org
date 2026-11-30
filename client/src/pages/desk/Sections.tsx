@@ -2,7 +2,7 @@
 // كل قسم يقرأ من ‎/api/desk/*‎ ويعرض المختار في PreviewPane بأفعاله.
 
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { StaffCapabilities, StaffOpinionItem } from "@shared/staffApp";
 import type { StaffNewsFilter } from "@shared/staffNews";
 import {
@@ -483,12 +483,21 @@ function TicketThread({ id }: { id: string }) {
 
 export function MessagesSection() {
   const [status, setStatus] = useState<"open" | "answered" | "closed" | "all">("open");
-  const q = useQuery({
+  // تحميل تراكمي بالمؤشر: الخادم يقطع عند 50 ويعيد nextCursor للبقية.
+  const q = useInfiniteQuery({
     queryKey: ["desk", "inbox", "ticket", status],
-    queryFn: () => deskGet<DeskInboxPage>(`/inbox?type=ticket&limit=50${status === "all" ? "" : `&status=${status}`}`),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      deskGet<DeskInboxPage>(
+        `/inbox?type=ticket&limit=50${status === "all" ? "" : `&status=${status}`}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
+      ),
+    getNextPageParam: (last) => last?.nextCursor ?? null,
     refetchInterval: 60_000,
   });
-  const items = Array.isArray(q.data?.items) ? q.data!.items : [];
+  const items = useMemo(
+    () => (q.data?.pages ?? []).flatMap((p) => (Array.isArray(p?.items) ? p.items : [])),
+    [q.data],
+  );
   const [selected, setSelected] = useState<string | null>(null);
   // تثبيت المختار: بعد الرد تنتقل الرسالة إلى «تم الرد» فتبقى المحادثة مفتوحة.
   useEffect(() => {
@@ -523,6 +532,13 @@ export function MessagesSection() {
                 </div>
               </button>
             ))}
+            {q.hasNextPage && (
+              <div style={{ padding: 12, display: "flex", justifyContent: "center" }}>
+                <button type="button" className="dsk-btn sm ghost" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+                  {q.isFetchingNextPage ? "جارٍ التحميل…" : "حمّل الأقدم"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
         <div className="dsk-panel dsk-preview">
@@ -551,7 +567,7 @@ const BAL_STATE: Record<string, { label: string; pill: string }> = {
 
 function BalanceEditor({ provider, unit, onClose }: { provider: string; unit: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const [mode, setMode] = useState<"add" | "set" | "budget">("set");
+  const [mode, setMode] = useState<"add" | "set" | "budget">(provider === "gemini" ? "budget" : "set");
   const [amount, setAmount] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const m = useMutation({
@@ -658,7 +674,7 @@ export function SystemSection({ caps }: { caps: StaffCapabilities }) {
               <div className="dsk-bar"><span style={{ width: `${Math.round(Math.min(1, Math.max(0, b.fraction)) * 100)}%`, background: b.state === "critical" ? "#BF3038" : b.state === "low" ? "#D08A00" : undefined }} /></div>
             )}
             {b.daysLeft !== null && <span className="dsk-tag">يكفي نحو <span className="mono">{b.daysLeft}</span> يوم</span>}
-            {balances.data?.canManage && caps.canManageBalances && (
+            {balances.data?.canManage && caps.canManageBalances && b.kind !== "actual" && (
               editing === b.provider ? (
                 <BalanceEditor provider={b.provider} unit={b.unit} onClose={() => setEditing(null)} />
               ) : (
