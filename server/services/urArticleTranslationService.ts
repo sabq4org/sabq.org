@@ -265,7 +265,17 @@ export async function translateArticleToUrdu(opts: {
     }
     notifySearchEngines(newUrArticle.englishSlug || newUrArticle.slug, "ur").catch(() => {});
     if (article.englishSlug) notifySearchEngines(article.englishSlug, "ar").catch(() => {});
-    invalidatePublishedContent({ reason: "ur-translate" });
+    // إبطال محصور في هذا الخبر (الأوردي ومصدره العربي لتحديث hreflang) بدل المسح الشامل.
+    invalidatePublishedContent({
+      reason: "ur-translate",
+      articleTokens: [
+        newUrArticle.id,
+        newUrArticle.slug,
+        newUrArticle.englishSlug,
+        articleId,
+        article.englishSlug,
+      ],
+    });
     invalidateSitemapXmlCache(["__sitemapUrArticles", "index"]).catch(() => {});
     try {
       clearNewsSitemapMemoryCache();

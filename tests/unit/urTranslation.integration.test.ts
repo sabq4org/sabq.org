@@ -151,6 +151,12 @@ describe.skipIf(!url)("Urdu translation against PostgreSQL", () => {
     expect(row.seo_metadata.sourceArticleId).toBe("ar-visit");
     expect(row.seo_metadata.trigger).toBe("manual");
     expect(row.seo.keywords).toEqual(["سعودی عرب"]);
+
+    // إبطال الكاش محصور في هذا الخبر، لا مسح شامل لكل الأخبار.
+    const { invalidatePublishedContent } = await import("../../server/services/contentInvalidation");
+    const call = (invalidatePublishedContent as any).mock.calls.at(-1)[0];
+    expect(call.reason).toBe("ur-translate");
+    expect(call.articleTokens).toEqual(expect.arrayContaining([body.urArticleId, "ar-visit", "visit01"]));
   });
 
   it("button: a second Urdu translation of the same story is refused with 409", async () => {
@@ -207,5 +213,18 @@ describe.skipIf(!url)("Urdu translation against PostgreSQL", () => {
     } finally {
       delete process.env.UR_AUTO_TRANSLATE;
     }
+  });
+
+  it("auto cycle: a story whose Urdu leg was skipped earlier is completed in the next run", async () => {
+    // ar-cabinet2 has an auto English row from the previous test and no Urdu row.
+    const result = await runEnAutoTranslate();
+    expect(result.translated).toEqual([]);
+    expect(result.translatedUr.map((t) => t.articleId)).toEqual(["ar-cabinet2"]);
+    const { rows } = await pool.query(`SELECT count(*)::int AS n FROM ur_articles WHERE seo_metadata->>'sourceArticleId' = 'ar-cabinet2'`);
+    expect(rows[0].n).toBe(1);
+
+    // Nothing is left to complete, so a further run translates nothing.
+    const again = await runEnAutoTranslate();
+    expect(again.translatedUr).toEqual([]);
   });
 });
