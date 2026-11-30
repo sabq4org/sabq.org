@@ -8,7 +8,8 @@ export const PUBLISHER_TOKEN_EXPIRING_SOON_DAYS = 14;
 export const PUBLISHER_TOKEN_STALE_DAYS = 30;
 
 export type PublisherTokenStatus = "active" | "expiring" | "expired" | "revoked";
-export type PublisherTokenViewFilter = "all" | "active" | "other";
+export type PublisherTokenViewFilter = "all" | "active" | "expiring" | "stale" | "other";
+export type PublisherTokenSort = "created_desc" | "expiry_asc" | "last_used_desc";
 
 export type PublisherTokenTiming = {
   revokedAt?: string | null;
@@ -113,8 +114,57 @@ export function summarizePublisherTokens(tokens: PublisherTokenTiming[], now = n
 
 export function publisherTokenInView(status: PublisherTokenStatus, filter: PublisherTokenViewFilter): boolean {
   if (filter === "active") return status === "active" || status === "expiring";
+  if (filter === "expiring") return status === "expiring";
   if (filter === "other") return status === "expired" || status === "revoked";
   return true;
+}
+
+export function publisherTokenMatchesFilter(
+  token: PublisherTokenTiming,
+  filter: PublisherTokenViewFilter,
+  now = new Date(),
+): boolean {
+  if (filter === "stale") return isStalePublisherToken(token, now);
+  return publisherTokenInView(publisherTokenStatus(token, now), filter);
+}
+
+export function countPublisherTokenFilters(tokens: PublisherTokenTiming[], now = new Date()) {
+  let active = 0;
+  let expiring = 0;
+  let stale = 0;
+  let other = 0;
+  for (const token of tokens) {
+    const status = publisherTokenStatus(token, now);
+    if (status === "active" || status === "expiring") {
+      active += 1;
+      if (status === "expiring") expiring += 1;
+      if (isStalePublisherToken(token, now)) stale += 1;
+    } else {
+      other += 1;
+    }
+  }
+  return { all: tokens.length, active, expiring, stale, other };
+}
+
+export function sortPublisherTokens<T extends PublisherTokenTiming>(
+  tokens: T[],
+  sort: PublisherTokenSort,
+): T[] {
+  return [...tokens].sort((a, b) => {
+    if (sort === "expiry_asc") {
+      const aTime = parseTime(a.expiresAt) ?? Number.MAX_SAFE_INTEGER;
+      const bTime = parseTime(b.expiresAt) ?? Number.MAX_SAFE_INTEGER;
+      return aTime - bTime;
+    }
+    if (sort === "last_used_desc") {
+      const aTime = parseTime(a.lastUsedAt) ?? -1;
+      const bTime = parseTime(b.lastUsedAt) ?? -1;
+      return bTime - aTime;
+    }
+    const aTime = parseTime(a.createdAt) ?? 0;
+    const bTime = parseTime(b.createdAt) ?? 0;
+    return bTime - aTime;
+  });
 }
 
 export function publisherTokenMatchesQuery(
