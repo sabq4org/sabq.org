@@ -40,6 +40,7 @@ export function useListKeys(items: QueueItem[], selectedKey: string | null, sele
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
       const k = e.key.toLowerCase();
       if (k === "j" || k === "k") {
@@ -72,73 +73,118 @@ export function ListAndPreview({
   loading,
   error,
   empty,
+  emptyContent,
   header,
+  scheduledTimes,
+  focusKey,
 }: {
   items: QueueItem[];
   caps: StaffCapabilities;
   loading: boolean;
   error: string | null;
   empty: string;
+  emptyContent?: React.ReactNode;
   header?: React.ReactNode;
+  scheduledTimes?: string[];
+  focusKey?: { key: string; nonce: number } | null;
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [pinned, setPinned] = useState<QueueItem | null>(null);
-  const current = items.find((i) => i.key === selectedKey) ?? (selectedKey ? pinned : null) ?? items[0] ?? null;
-  const select = (key: string) => {
-    setSelectedKey(key);
-    setPinned(items.find((i) => i.key === key) ?? null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (focusKey?.key) setSelectedKey(focusKey.key);
+  }, [focusKey?.key, focusKey?.nonce]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  const current = items.find((i) => i.key === selectedKey) ?? items[0] ?? null;
+  const select = (key: string) => setSelectedKey(key);
+
+  const handleDone = (message: string) => {
+    setToast(message);
+    if (!current) return;
+    const idx = items.findIndex((i) => i.key === current.key);
+    if (idx >= 0) {
+      const next = items[idx + 1] ?? items[idx - 1] ?? null;
+      setSelectedKey(next ? next.key : null);
+    }
   };
+
   useListKeys(items, current?.key ?? null, select);
 
+  if (!loading && !error && items.length === 0 && emptyContent) {
+    return (
+      <>
+        {emptyContent}
+        {toast && <div className="dsk-toast" role="status">{toast}</div>}
+      </>
+    );
+  }
+
   return (
-    <div className="dsk-split">
-      <div className="dsk-panel dsk-list">
-        {header}
-        <div className="dsk-list-scroll" role="listbox" aria-label="بانتظار قرارك">
-          {loading && items.length === 0 && <div className="dsk-empty">جارٍ التحميل…</div>}
-          {error && <div className="dsk-err" style={{ margin: 12 }}>{error}</div>}
-          {!loading && !error && items.length === 0 && <div className="dsk-empty">{empty}</div>}
-          {items.map((it) => (
-            <button
-              key={it.key}
-              type="button"
-              role="option"
-              aria-selected={current?.key === it.key}
-              className={`dsk-row${current?.key === it.key ? " sel" : ""}`}
-              onClick={() => select(it.key)}
-            >
-              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0, flex: 1 }}>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <span className={`dsk-pill ${KIND_PILL[it.kind]}`}>{KIND_LABEL[it.kind]}</span>
-                  {it.urgent && <span className="dsk-pill red">عاجل</span>}
-                  <span className="mono" style={{ marginInlineStart: "auto", fontSize: 12, color: "var(--ink3)" }}>{when(it.at)}</span>
+    <>
+      <div className="dsk-split">
+        <div className="dsk-panel dsk-list">
+          {header}
+          <div className="dsk-list-scroll" role="listbox" aria-label="بانتظار قرارك">
+            {loading && items.length === 0 && <div className="dsk-empty">جارٍ التحميل…</div>}
+            {error && <div className="dsk-err" style={{ margin: 12 }}>{error}</div>}
+            {!loading && !error && items.length === 0 && <div className="dsk-empty">{empty}</div>}
+            {items.map((it) => (
+              <button
+                key={it.key}
+                type="button"
+                role="option"
+                aria-selected={current?.key === it.key}
+                className={`dsk-row${current?.key === it.key ? " sel" : ""}`}
+                onClick={() => select(it.key)}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0, flex: 1 }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <span className={`dsk-pill ${KIND_PILL[it.kind]}`}>{KIND_LABEL[it.kind]}</span>
+                    {it.urgent && <span className="dsk-pill red">عاجل</span>}
+                    <span className="mono" style={{ marginInlineStart: "auto", fontSize: 12, color: "var(--ink3)" }}>{when(it.at)}</span>
+                  </div>
+                  <span className="t">{it.title}</span>
+                  {it.sub && <span className="s">{it.sub}</span>}
                 </div>
-                <span className="t">{it.title}</span>
-                {it.sub && <span className="s">{it.sub}</span>}
-              </div>
-            </button>
-          ))}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 12, padding: "10px 16px", borderTop: "1px solid var(--line)", flexWrap: "wrap" }}>
+            <span className="dsk-tag"><span className="dsk-kbd">J</span><span className="dsk-kbd">K</span> تنقل</span>
+            <span className="dsk-tag"><span className="dsk-kbd">P</span> انشر (مع تأكيد)</span>
+            <span className="dsk-tag"><span className="dsk-kbd">S</span> جدول</span>
+            <span className="dsk-tag"><span className="dsk-kbd">R</span> ارفض/أعد</span>
+          </div>
         </div>
-        <div style={{ display: "flex", gap: 12, padding: "10px 16px", borderTop: "1px solid var(--line)", flexWrap: "wrap" }}>
-          <span className="dsk-tag"><span className="dsk-kbd">J</span><span className="dsk-kbd">K</span> تنقل</span>
-          <span className="dsk-tag"><span className="dsk-kbd">P</span> انشر</span>
-          <span className="dsk-tag"><span className="dsk-kbd">S</span> جدول</span>
-          <span className="dsk-tag"><span className="dsk-kbd">R</span> ارفض/أعد</span>
+        <div className="dsk-panel dsk-preview" aria-live="polite">
+          <PreviewPane
+            kind={current?.kind ?? null}
+            id={current?.id ?? null}
+            caps={caps}
+            scheduledTimes={scheduledTimes}
+            onDone={handleDone}
+          />
         </div>
       </div>
-      <div className="dsk-panel dsk-preview" aria-live="polite">
-        <PreviewPane kind={current?.kind ?? null} id={current?.id ?? null} caps={caps} onDone={() => undefined} />
-      </div>
-    </div>
+      {toast && <div className="dsk-toast" role="status">{toast}</div>}
+    </>
   );
 }
 
 // ── مصادر القائمة ───────────────────────────────────────────────────
 
-export function useSocialQueue(enabled: boolean) {
+export type SocialListStatus = "draft" | "scheduled" | "published" | "canceled";
+
+export function useSocialQueue(enabled: boolean, status: SocialListStatus = "draft") {
   return useQuery({
-    queryKey: ["desk", "inbox", "social-draft"],
-    queryFn: () => deskGet<DeskInboxPage>("/inbox?type=social&status=draft&limit=50"),
+    queryKey: ["desk", "inbox", `social-${status}`],
+    queryFn: () => deskGet<DeskInboxPage>(`/inbox?type=social&status=${status}&limit=50`),
     enabled,
     refetchInterval: 60_000,
   });
@@ -217,56 +263,172 @@ export function opinionItems(list: StaffOpinionItem[]): QueueItem[] {
 
 // ── المكتب: كل ما ينتظر قرارك ───────────────────────────────────────
 
-type QueueFilter = "all" | PreviewKind;
+export type QueueFilter = "all" | PreviewKind | "social_scheduled" | "social_published" | "social_canceled";
 
-export function DecisionQueue({ caps }: { caps: StaffCapabilities }) {
-  const social = useSocialQueue(caps.canSocial.view);
+export function DecisionQueue({
+  caps,
+  filterReq,
+  focusKey,
+}: {
+  caps: StaffCapabilities;
+  filterReq?: { filter: QueueFilter; nonce: number } | null;
+  focusKey?: { key: string; nonce: number } | null;
+}) {
+  const [filter, setFilter] = useState<QueueFilter>("all");
+  const social = useSocialQueue(caps.canSocial.view, "draft");
+  const socialScheduled = useSocialQueue(caps.canSocial.view, "scheduled");
+  const socialPublished = useSocialQueue(caps.canSocial.view && filter === "social_published", "published");
+  const socialCanceled = useSocialQueue(caps.canSocial.view && filter === "social_canceled", "canceled");
   const news = useNewsBoard(caps.canNews);
   const opinion = useOpinionBoard(caps.canOpinion.view);
-  const [filter, setFilter] = useState<QueueFilter>("all");
 
-  const all = useMemo(() => {
+  useEffect(() => {
+    if (filterReq?.filter) setFilter(filterReq.filter);
+  }, [filterReq?.filter, filterReq?.nonce]);
+
+  const allPending = useMemo(() => {
     const list = [...socialItems(social.data), ...opinionItems(opinionPending(opinion.data)), ...newsItems(news.data)];
     return list.sort((a, b) => Number(Boolean(b.urgent)) - Number(Boolean(a.urgent)) || (Date.parse(b.at ?? "") || 0) - (Date.parse(a.at ?? "") || 0));
   }, [social.data, opinion.data, news.data]);
 
-  const counts: Record<QueueFilter, number> = {
-    all: all.length,
-    social: all.filter((i) => i.kind === "social").length,
-    opinion: all.filter((i) => i.kind === "opinion").length,
-    news: all.filter((i) => i.kind === "news").length,
-    edit: all.filter((i) => i.kind === "edit").length,
-  };
-  const shown = filter === "all" ? all : all.filter((i) => i.kind === filter);
-  const loading = social.isLoading || news.isLoading || opinion.isLoading;
-  const err = [social.error, news.error, opinion.error].find(Boolean);
+  const scheduledList = useMemo(() => {
+    const items = Array.isArray(socialScheduled.data?.items) ? socialScheduled.data!.items : [];
+    return items.map((i) => ({
+      key: `social:${i.id}`,
+      kind: "social" as const,
+      id: i.id,
+      title: i.previewText || i.title,
+      sub: [i.sender?.name, i.scheduledAt ? `تُنشر ${when(i.scheduledAt)}` : null].filter(Boolean).join(" · "),
+      at: i.scheduledAt ?? i.createdAt,
+    }));
+  }, [socialScheduled.data]);
 
-  const chips: Array<[QueueFilter, string, boolean]> = [
-    ["all", "الكل", true],
-    ["social", "تغريدات", caps.canSocial.view],
-    ["opinion", "رأي", caps.canOpinion.view],
-    ["news", "أخبار", caps.canNews],
-    ["edit", "تعديلات", caps.canNews],
+  const scheduledTimes = useMemo(() => {
+    const items = Array.isArray(socialScheduled.data?.items) ? socialScheduled.data!.items : [];
+    return items.map((i) => i.scheduledAt).filter((t): t is string => typeof t === "string" && t.length > 0);
+  }, [socialScheduled.data]);
+
+  const nextScheduledIso = useMemo(() => {
+    const now = Date.now();
+    const upcoming = scheduledTimes
+      .map((t) => ({ iso: t, ms: Date.parse(t) }))
+      .filter((x) => Number.isFinite(x.ms) && x.ms >= now)
+      .sort((a, b) => a.ms - b.ms);
+    return upcoming[0]?.iso ?? null;
+  }, [scheduledTimes]);
+
+  const counts = {
+    all: allPending.length,
+    social: allPending.filter((i) => i.kind === "social").length,
+    opinion: allPending.filter((i) => i.kind === "opinion").length,
+    news: allPending.filter((i) => i.kind === "news").length,
+    edit: allPending.filter((i) => i.kind === "edit").length,
+    social_scheduled: scheduledList.length,
+  };
+
+  let shown: QueueItem[];
+  let loading: boolean;
+  let err: unknown;
+  let emptyText = "لا شيء ينتظر قرارك الآن.";
+
+  if (filter === "social_scheduled") {
+    shown = scheduledList;
+    loading = socialScheduled.isLoading;
+    err = socialScheduled.error;
+    emptyText = "لا تغريدات مجدولة حاليًا.";
+  } else if (filter === "social_published") {
+    shown = socialItems(socialPublished.data);
+    loading = socialPublished.isLoading;
+    err = socialPublished.error;
+    emptyText = "لا تغريدات منشورة في السجل القريب.";
+  } else if (filter === "social_canceled") {
+    shown = socialItems(socialCanceled.data);
+    loading = socialCanceled.isLoading;
+    err = socialCanceled.error;
+    emptyText = "لا تغريدات مرفوضة.";
+  } else {
+    shown = filter === "all" ? allPending : allPending.filter((i) => i.kind === filter);
+    loading = social.isLoading || news.isLoading || opinion.isLoading;
+    err = [social.error, news.error, opinion.error].find(Boolean);
+  }
+
+  const pendingChips: Array<[QueueFilter, string, number, boolean]> = [
+    ["all", "الكل", counts.all, true],
+    ["social", "تغريدات", counts.social, caps.canSocial.view],
+    ["opinion", "رأي", counts.opinion, caps.canOpinion.view],
+    ["news", "أخبار", counts.news, caps.canNews],
+    ["edit", "تعديلات", counts.edit, caps.canNews],
   ];
 
+  const calmHero =
+    filter === "all" ? (
+      <div className="dsk-panel dsk-calm">
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <strong style={{ fontSize: 18 }}>لا شيء بانتظارك الآن</strong>
+          <span style={{ fontSize: 14, color: "var(--ink2)" }}>
+            {nextScheduledIso
+              ? `أقرب تغريدة مجدولة الساعة ${clock(nextScheduledIso)} (${counts.social_scheduled} مجدولة).`
+              : "الطابور صافٍ. ستظهر هنا أي مادة جديدة فور وصولها."}
+          </span>
+        </div>
+        {caps.canSocial.view && counts.social_scheduled > 0 && (
+          <button type="button" className="dsk-btn sm ghost" onClick={() => setFilter("social_scheduled")}>
+            عرض المجدولة ({counts.social_scheduled})
+          </button>
+        )}
+      </div>
+    ) : undefined;
+
   return (
-    <section aria-label="قرارات بانتظارك" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+    <section id="desk-queue" aria-label="قرارات بانتظارك" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>بانتظار قرارك</h2>
-        {chips
-          .filter(([, , ok]) => ok)
-          .map(([k, label]) => (
+        {pendingChips
+          .filter(([, , , ok]) => ok)
+          .map(([k, label, count]) => (
             <button key={k} type="button" className={`dsk-chip${filter === k ? " on" : ""}`} onClick={() => setFilter(k)} aria-pressed={filter === k}>
-              {label} <span className="n mono">{counts[k]}</span>
+              {label} <span className="n mono">{count}</span>
             </button>
           ))}
+        {caps.canSocial.view && (
+          <>
+            <span style={{ width: 1, height: 22, background: "var(--line2)", marginInline: 2 }} aria-hidden="true" />
+            <button
+              type="button"
+              className={`dsk-chip${filter === "social_scheduled" ? " on" : ""}`}
+              onClick={() => setFilter("social_scheduled")}
+              aria-pressed={filter === "social_scheduled"}
+            >
+              مجدولة <span className="n mono">{counts.social_scheduled}</span>
+            </button>
+            <button
+              type="button"
+              className={`dsk-chip${filter === "social_published" ? " on" : ""}`}
+              onClick={() => setFilter("social_published")}
+              aria-pressed={filter === "social_published"}
+            >
+              منشورة
+            </button>
+            <button
+              type="button"
+              className={`dsk-chip${filter === "social_canceled" ? " on" : ""}`}
+              onClick={() => setFilter("social_canceled")}
+              aria-pressed={filter === "social_canceled"}
+            >
+              مرفوضة
+            </button>
+          </>
+        )}
       </div>
       <ListAndPreview
         items={shown}
         caps={caps}
         loading={loading}
         error={err ? errorText(err, "تعذر تحميل بعض القوائم") : null}
-        empty="لا شيء ينتظر قرارك الآن."
+        empty={emptyText}
+        emptyContent={calmHero}
+        scheduledTimes={scheduledTimes}
+        focusKey={focusKey}
       />
     </section>
   );
@@ -281,10 +443,28 @@ const NEWS_FILTERS: Array<[StaffNewsFilter, string, keyof StaffNewsBoard["counts
   ["email", "البريد", "email"],
 ];
 
-export function NewsSection({ caps }: { caps: StaffCapabilities }) {
+export function NewsSection({
+  caps,
+  filterReq,
+  focusKey,
+}: {
+  caps: StaffCapabilities;
+  filterReq?: { filter: StaffNewsFilter; nonce: number } | null;
+  focusKey?: { key: string; nonce: number } | null;
+}) {
   const [filter, setFilter] = useState<StaffNewsFilter>("all");
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    if (filterReq?.filter) setFilter(filterReq.filter);
+  }, [filterReq?.filter, filterReq?.nonce]);
   const q = useNewsBoard(true, filter);
   const counts = q.data?.counts;
+  const allItems = useMemo(() => newsItems(q.data), [q.data]);
+  const needle = search.trim().toLowerCase();
+  const shown = useMemo(
+    () => (needle ? allItems.filter((i) => i.title.toLowerCase().includes(needle) || i.sub.toLowerCase().includes(needle)) : allItems),
+    [allItems, needle],
+  );
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
@@ -294,13 +474,23 @@ export function NewsSection({ caps }: { caps: StaffCapabilities }) {
           </button>
         ))}
         {q.data?.oldestAt && <span className="dsk-tag">أقدمها {when(q.data.oldestAt)}</span>}
+        <input
+          type="search"
+          className="dsk-search"
+          style={{ marginInlineStart: "auto" }}
+          placeholder="ابحث بالعنوان أو المراسل…"
+          aria-label="بحث في الأخبار"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
       </div>
       <ListAndPreview
-        items={newsItems(q.data)}
+        items={shown}
         caps={caps}
         loading={q.isLoading}
         error={q.error ? errorText(q.error) : null}
-        empty="لا أخبار بانتظار القرار."
+        empty={needle ? "لا نتائج مطابقة للبحث." : "لا أخبار بانتظار القرار."}
+        focusKey={focusKey}
       />
     </section>
   );
@@ -330,11 +520,20 @@ const SLOT_STATE: Record<string, { label: string; pill: string }> = {
   published: { label: "منشور", pill: "blue" },
 };
 
-export function OpinionSection({ caps }: { caps: StaffCapabilities }) {
+export function OpinionSection({
+  caps,
+  focusId,
+}: {
+  caps: StaffCapabilities;
+  focusId?: { id: string; nonce: number } | null;
+}) {
   const [weekStart, setWeekStart] = useState<string | undefined>(undefined);
   const q = useOpinionBoard(true, weekStart);
   const board = q.data;
   const [selected, setSelected] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusId?.id) setSelected(focusId.id);
+  }, [focusId?.id, focusId?.nonce]);
   const pending = opinionItems(opinionPending(board));
   const current = selected ?? pending[0]?.id ?? null;
 
@@ -481,8 +680,9 @@ function TicketThread({ id }: { id: string }) {
   );
 }
 
-export function MessagesSection() {
+export function MessagesSection({ focusId }: { focusId?: { id: string; nonce: number } | null }) {
   const [status, setStatus] = useState<"open" | "answered" | "closed" | "all">("open");
+  const [search, setSearch] = useState("");
   // تحميل تراكمي بالمؤشر: الخادم يقطع عند 50 ويعيد nextCursor للبقية.
   const q = useInfiniteQuery({
     queryKey: ["desk", "inbox", "ticket", status],
@@ -494,11 +694,30 @@ export function MessagesSection() {
     getNextPageParam: (last) => last?.nextCursor ?? null,
     refetchInterval: 60_000,
   });
-  const items = useMemo(
+  const allItems = useMemo(
     () => (q.data?.pages ?? []).flatMap((p) => (Array.isArray(p?.items) ? p.items : [])),
     [q.data],
   );
+  const needle = search.trim().toLowerCase();
+  const items = useMemo(
+    () =>
+      needle
+        ? allItems.filter(
+            (t) =>
+              t.title.toLowerCase().includes(needle) ||
+              (t.sender?.name ?? "").toLowerCase().includes(needle) ||
+              (t.previewText ?? "").toLowerCase().includes(needle),
+          )
+        : allItems,
+    [allItems, needle],
+  );
   const [selected, setSelected] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusId?.id) {
+      setStatus("all");
+      setSelected(focusId.id);
+    }
+  }, [focusId?.id, focusId?.nonce]);
   // تثبيت المختار: بعد الرد تنتقل الرسالة إلى «تم الرد» فتبقى المحادثة مفتوحة.
   useEffect(() => {
     if (!selected && items[0]) setSelected(items[0].id);
@@ -506,19 +725,28 @@ export function MessagesSection() {
   const current = selected ?? items[0]?.id ?? null;
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         {(["open", "answered", "closed", "all"] as const).map((s) => (
           <button key={s} type="button" className={`dsk-chip${status === s ? " on" : ""}`} onClick={() => { setStatus(s); setSelected(null); }} aria-pressed={status === s}>
             {s === "all" ? "الكل" : TICKET_STATUS[s]}
           </button>
         ))}
+        <input
+          type="search"
+          className="dsk-search"
+          style={{ marginInlineStart: "auto" }}
+          placeholder="ابحث في الرسائل…"
+          aria-label="بحث في الرسائل"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
       </div>
       <div className="dsk-split">
         <div className="dsk-panel dsk-list">
           <div className="dsk-list-scroll">
             {q.isLoading && <div className="dsk-empty">جارٍ التحميل…</div>}
             {q.error && <div className="dsk-err" style={{ margin: 12 }}>{errorText(q.error)}</div>}
-            {!q.isLoading && items.length === 0 && <div className="dsk-empty">لا رسائل هنا.</div>}
+            {!q.isLoading && items.length === 0 && <div className="dsk-empty">{needle ? "لا رسائل مطابقة للبحث." : "لا رسائل هنا."}</div>}
             {items.map((t) => (
               <button key={t.id} type="button" className={`dsk-row${t.id === current ? " sel" : ""}`} onClick={() => setSelected(t.id)}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minWidth: 0 }}>

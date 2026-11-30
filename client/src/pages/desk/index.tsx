@@ -3,12 +3,14 @@
 // وأقسام الأخبار والرأي والرسائل والنظام. البيانات من ‎/api/desk/*‎ (جلسة الويب).
 // النموذج المعتمد: https://claude.ai/artifact/8qpRpEixwHPkjbS8YG9mnS
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
-import { canSeeDeskAgents } from "@shared/deskAgents";
+import { canSeeDeskAgents, type DeskAgentId } from "@shared/deskAgents";
 import { STAFF_QUIET_HOURS, type StaffAlertPrefs, type StaffCapabilities } from "@shared/staffApp";
-import { AgentsRoom, STATE_DOT } from "./AgentsRoom";
+import type { StaffDeskEventCategory, StaffDeskNotification } from "@shared/staffNotifications";
+import type { StaffNewsFilter } from "@shared/staffNews";
+import { AgentsRoom } from "./AgentsRoom";
 import {
   deskGet,
   deskSend,
@@ -19,8 +21,18 @@ import {
   type StaffDeskNotificationsResponse,
 } from "./deskApi";
 import { DESK_CSS, DESK_FONTS_HREF } from "./deskTheme";
-import { dayLabel, greeting, when } from "./deskFormat";
-import { DecisionQueue, MessagesSection, NewsSection, OpinionSection, SystemSection } from "./Sections";
+import { clock, dayLabel, greeting, when } from "./deskFormat";
+import { DecisionQueue, MessagesSection, NewsSection, OpinionSection, SystemSection, type QueueFilter } from "./Sections";
+
+const THEME_PREF_NAME = "sabq-desk-theme-mode";
+
+function readDarkPref(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(THEME_PREF_NAME) === "dark";
+  } catch {
+    return false;
+  }
+}
 
 type SectionId = "home" | "news" | "opinion" | "messages" | "system";
 
@@ -32,7 +44,7 @@ const SECTION_TITLES: Record<SectionId, string> = {
   system: "النظام",
 };
 
-const ICONS: Record<SectionId | "bell" | "gear", string> = {
+const ICONS: Record<SectionId | "bell" | "gear" | "moon" | "sun" | "refresh", string> = {
   home: "M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z",
   news: "M7 3h10l4 4v14H7zM7 3v18M11 9h6M11 13h6M11 17h4",
   opinion: "M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4",
@@ -40,6 +52,9 @@ const ICONS: Record<SectionId | "bell" | "gear", string> = {
   system: "M3 12h4l3-8 4 16 3-8h4",
   bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4",
   gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+  sun: "M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+  refresh: "M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5",
 };
 
 function Icon({ d }: { d: string }) {
@@ -100,11 +115,35 @@ function Splash({ children }: { children: React.ReactNode }) {
 
 // ── الإشعارات وتفضيلاتها ────────────────────────────────────────────
 
-function NotificationsDrawer({ onClose }: { onClose: () => void }) {
+const NOTIF_CAT_LABELS: Record<"all" | StaffDeskEventCategory, string> = {
+  all: "الكل",
+  tweet: "تغريدات",
+  opinion: "رأي",
+  news: "أخبار",
+  message: "رسائل",
+};
+
+function NotificationsDrawer({
+  onClose,
+  onOpenNotification,
+}: {
+  onClose: () => void;
+  onOpenNotification: (n: StaffDeskNotification) => void;
+}) {
   const qc = useQueryClient();
+  const [category, setCategory] = useState<"all" | StaffDeskEventCategory>("all");
+  const [confirmClear, setConfirmClear] = useState(false);
   const q = useQuery({
-    queryKey: ["desk", "notifications"],
-    queryFn: () => deskGet<StaffDeskNotificationsResponse>("/notifications?category=all&limit=50&v=2"),
+    queryKey: ["desk", "notifications", category],
+    queryFn: () => deskGet<StaffDeskNotificationsResponse>(`/notifications?category=${category}&limit=50&v=2`),
+  });
+  const clearMut = useMutation({
+    mutationFn: () => deskSend("POST", "/notifications/clear", { category, v: 2 }),
+    onSuccess: () => {
+      setConfirmClear(false);
+      void qc.invalidateQueries({ queryKey: ["desk", "notifications"] });
+      void qc.invalidateQueries({ queryKey: ["desk", "counts"] });
+    },
   });
   useEffect(() => {
     deskSend("POST", "/notifications/seen", {})
@@ -112,37 +151,88 @@ function NotificationsDrawer({ onClose }: { onClose: () => void }) {
       .catch(() => undefined);
   }, [qc]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   const items = Array.isArray(q.data?.items) ? q.data!.items : [];
+  const cats: Array<"all" | StaffDeskEventCategory> = [
+    "all",
+    ...(Array.isArray(q.data?.categories) ? q.data!.categories : []),
+  ];
+  const counts = q.data?.counts;
   return (
     <>
       <div className="dsk-drawer-bg" onClick={onClose} aria-hidden="true" />
       <aside className="dsk-drawer" role="dialog" aria-label="الإشعارات" aria-modal="true">
-        <div style={{ display: "flex", alignItems: "center", padding: "18px 20px", borderBottom: "1px solid var(--line)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "18px 20px", borderBottom: "1px solid var(--line)" }}>
           <h2 style={{ margin: 0, fontSize: 18 }}>الإشعارات</h2>
-          <button type="button" className="dsk-btn sm ghost" style={{ marginInlineStart: "auto" }} onClick={onClose}>إغلاق</button>
+          {items.length > 0 && !confirmClear && (
+            <button type="button" className="dsk-btn sm ghost" style={{ marginInlineStart: "auto" }} onClick={() => setConfirmClear(true)}>
+              مسح الكل
+            </button>
+          )}
+          <button
+            type="button"
+            className="dsk-btn sm ghost"
+            style={{ marginInlineStart: items.length > 0 && !confirmClear ? 0 : "auto" }}
+            onClick={onClose}
+          >
+            إغلاق
+          </button>
         </div>
+        {confirmClear && (
+          <div style={{ padding: "10px 20px", borderBottom: "1px solid var(--line)", display: "flex", alignItems: "center", gap: 8, background: "var(--amberbg)" }}>
+            <span style={{ fontSize: 13, flex: 1 }}>مسح إشعارات «{NOTIF_CAT_LABELS[category]}»؟</span>
+            <button type="button" className="dsk-btn sm danger" disabled={clearMut.isPending} onClick={() => clearMut.mutate()}>
+              تأكيد المسح
+            </button>
+            <button type="button" className="dsk-btn sm ghost" onClick={() => setConfirmClear(false)}>إلغاء</button>
+          </div>
+        )}
+        {cats.length > 1 && (
+          <div style={{ display: "flex", gap: 6, padding: "10px 20px", borderBottom: "1px solid var(--line)", overflowX: "auto" }}>
+            {cats.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`dsk-chip${category === cat ? " on" : ""}`}
+                style={{ minHeight: 32, fontSize: 13 }}
+                onClick={() => {
+                  setCategory(cat);
+                  setConfirmClear(false);
+                }}
+              >
+                {NOTIF_CAT_LABELS[cat]}
+                {counts && counts[cat] > 0 ? <span className="n mono">{counts[cat]}</span> : null}
+              </button>
+            ))}
+          </div>
+        )}
         <div style={{ overflowY: "auto", flex: 1 }}>
           {q.isLoading && <div className="dsk-empty">جارٍ التحميل…</div>}
           {q.error && <div className="dsk-err" style={{ margin: 12 }}>{errorText(q.error)}</div>}
+          {clearMut.error && <div className="dsk-err" style={{ margin: 12 }}>{errorText(clearMut.error)}</div>}
           {!q.isLoading && items.length === 0 && <div className="dsk-empty">لا إشعارات في آخر 30 يومًا.</div>}
           {items.map((n) => (
-            <div key={n.id} style={{ display: "flex", gap: 12, padding: "14px 20px", borderBottom: "1px solid var(--line)", background: n.isUnread ? "#FBFDFF" : undefined }}>
+            <button
+              key={n.id}
+              type="button"
+              className={`dsk-notif-item${n.isUnread ? " unread" : ""}`}
+              onClick={() => onOpenNotification(n)}
+            >
               <span className="dsk-dot" style={{ marginTop: 8, background: n.needsDecision ? "var(--blue)" : n.isUnread ? "#C1BDB5" : "transparent" }} />
-              <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0, flex: 1 }}>
                 <span style={{ fontSize: 12, color: "var(--ink3)" }}>
                   {n.label} · <span className="mono">{when(n.createdAt)}</span>
                 </span>
-                <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.6 }}>
-                  {n.linkUrl ? <a href={n.linkUrl} target="_blank" rel="noreferrer">{n.title}</a> : n.title}
-                </span>
+                <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.6, color: "var(--ink)" }}>{n.title}</span>
                 <span style={{ fontSize: 13, color: "var(--ink2)" }}>{n.source || n.detail}</span>
                 {n.trail && n.stageCount > 1 && <span style={{ fontSize: 12, color: "var(--ink3)" }}>{n.trail}</span>}
               </div>
-            </div>
+            </button>
           ))}
         </div>
       </aside>
@@ -173,6 +263,13 @@ function PrefsDrawer({ me, onClose }: { me: DeskMe; onClose: () => void }) {
   const qc = useQueryClient();
   const [prefs, setPrefs] = useState<StaffAlertPrefs>(me.alertPrefs);
   const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const m = useMutation({
     mutationFn: (patch: Partial<StaffAlertPrefs>) => deskSend<StaffAlertPrefs>("PUT", "/me/alert-prefs", patch),
     onSuccess: (next) => {
@@ -223,9 +320,35 @@ function PrefsDrawer({ me, onClose }: { me: DeskMe; onClose: () => void }) {
 
 export default function DeskPage() {
   useDeskChrome();
+  const qc = useQueryClient();
   const { isAuthenticated, isLoading: authLoading, isUnavailable } = useAuth();
   const [section, setSection] = useState<SectionId>(readHash);
   const [drawer, setDrawer] = useState<"none" | "bell" | "prefs">("none");
+  const [dark, setDark] = useState<boolean>(readDarkPref);
+  const [refreshing, setRefreshing] = useState(false);
+  const nonceRef = useRef(0);
+  const nextNonce = () => {
+    nonceRef.current += 1;
+    return nonceRef.current;
+  };
+  const [queueFilterReq, setQueueFilterReq] = useState<{ filter: QueueFilter; nonce: number } | null>(null);
+  const [queueFocusKey, setQueueFocusKey] = useState<{ key: string; nonce: number } | null>(null);
+  const [newsFilterReq, setNewsFilterReq] = useState<{ filter: StaffNewsFilter; nonce: number } | null>(null);
+  const [newsFocusKey, setNewsFocusKey] = useState<{ key: string; nonce: number } | null>(null);
+  const [opinionFocusId, setOpinionFocusId] = useState<{ id: string; nonce: number } | null>(null);
+  const [messageFocusId, setMessageFocusId] = useState<{ id: string; nonce: number } | null>(null);
+
+  const toggleDark = () => {
+    setDark((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(THEME_PREF_NAME, next ? "dark" : "light");
+      } catch {
+        /* تجاهل تعذّر التخزين */
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const onHash = () => setSection(readHash());
@@ -259,6 +382,15 @@ export default function DeskPage() {
     enabled: Boolean(caps && canSeeDeskAgents(caps)),
     refetchInterval: 30_000,
   });
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await qc.invalidateQueries({ queryKey: ["desk"] });
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   if (authLoading) return <Splash><span style={{ color: "var(--ink3)" }}>جارٍ فتح المكتب…</span></Splash>;
   if (!isAuthenticated) {
@@ -305,6 +437,124 @@ export default function DeskPage() {
   const working = agentList.filter((a) => a.state === "working").length;
   const firstName = me.data.firstName || me.data.name?.split(" ")[0] || "";
   const now = new Date();
+  const lastUpdatedMs = Math.max(counts.dataUpdatedAt || 0, agents.dataUpdatedAt || 0);
+  const lastUpdatedIso = lastUpdatedMs > 0 ? new Date(lastUpdatedMs).toISOString() : null;
+
+  const agentActionLabel = (agentId: DeskAgentId): string | null => {
+    switch (agentId) {
+      case "tweets":
+        return caps.canSocial.view ? "عرض مقترحات التغريد" : null;
+      case "schedule":
+        return caps.canSocial.view ? "عرض التغريدات المجدولة" : null;
+      case "opinionPrep":
+        return caps.canOpinion.view ? "فتح لوحة الرأي" : null;
+      case "email":
+        return caps.canNews ? "فتح أخبار البريد" : null;
+      case "publisher":
+        return caps.canNews ? "فتح قسم الأخبار" : null;
+      case "push":
+      case "duty":
+        return caps.canSystemHealth || caps.canAdminAlerts ? "فتح النظام والتنبيهات" : null;
+      default:
+        return null;
+    }
+  };
+
+  const handleAgentAction = (agentId: DeskAgentId) => {
+    const n = nextNonce();
+    const scrollQueue = () => {
+      window.requestAnimationFrame(() => {
+        document.getElementById("desk-queue")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    };
+    switch (agentId) {
+      case "tweets":
+        if (caps.canSocial.view) {
+          setQueueFilterReq({ filter: "social", nonce: n });
+          scrollQueue();
+        }
+        break;
+      case "schedule":
+        if (caps.canSocial.view) {
+          setQueueFilterReq({ filter: "social_scheduled", nonce: n });
+          scrollQueue();
+        }
+        break;
+      case "opinionPrep":
+        if (caps.canOpinion.view) go("opinion");
+        break;
+      case "email":
+        if (caps.canNews) {
+          setNewsFilterReq({ filter: "email", nonce: n });
+          go("news");
+        }
+        break;
+      case "publisher":
+        if (caps.canNews) {
+          setNewsFilterReq({ filter: "all", nonce: n });
+          go("news");
+        }
+        break;
+      case "push":
+      case "duty":
+        if (caps.canSystemHealth || caps.canAdminAlerts) go("system");
+        break;
+      default:
+        break;
+    }
+  };
+
+  const handleOpenNotification = (notif: StaffDeskNotification) => {
+    const n = nextNonce();
+    setDrawer("none");
+    if (notif.kind === "news_published" && notif.linkUrl) {
+      window.open(notif.linkUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const dl = notif.deeplink || "";
+    const socialMatch = dl.match(/^sabqdesk:\/\/social\/([A-Za-z0-9_-]+)$/);
+    if (socialMatch && caps.canSocial.view) {
+      const targetFilter: QueueFilter =
+        notif.kind === "tweet_scheduled"
+          ? "social_scheduled"
+          : notif.kind === "tweet_published"
+            ? "social_published"
+            : "social";
+      go("home");
+      setQueueFilterReq({ filter: targetFilter, nonce: n });
+      setQueueFocusKey({ key: `social:${socialMatch[1]}`, nonce: n });
+      return;
+    }
+    const opinionMatch = dl.match(/^sabqdesk:\/\/opinion\/([A-Za-z0-9_-]+)$/);
+    if (opinionMatch && caps.canOpinion.view) {
+      setOpinionFocusId({ id: opinionMatch[1], nonce: n });
+      go("opinion");
+      return;
+    }
+    const editMatch = dl.match(/^sabqdesk:\/\/news\/edit-request\/([A-Za-z0-9_-]+)$/);
+    if (editMatch && caps.canNews) {
+      setNewsFilterReq({ filter: "edit_requests", nonce: n });
+      setNewsFocusKey({ key: `edit:${editMatch[1]}`, nonce: n });
+      go("news");
+      return;
+    }
+    const newsMatch = dl.match(/^sabqdesk:\/\/news\/([A-Za-z0-9_-]+)$/);
+    if (newsMatch && caps.canNews) {
+      setNewsFilterReq({ filter: "all", nonce: n });
+      setNewsFocusKey({ key: `news:${newsMatch[1]}`, nonce: n });
+      go("news");
+      return;
+    }
+    const ticketMatch = dl.match(/^sabqdesk:\/\/ticket\/([A-Za-z0-9_-]+)$/);
+    if (ticketMatch && caps.canTickets) {
+      setMessageFocusId({ id: ticketMatch[1], nonce: n });
+      go("messages");
+      return;
+    }
+    if (notif.linkUrl) {
+      window.open(notif.linkUrl, "_blank", "noopener,noreferrer");
+    }
+  };
 
   const nav = sections.map((id) => (
     <button key={id} type="button" className={`dsk-nav${active === id ? " on" : ""}`} onClick={() => go(id)} aria-current={active === id ? "page" : undefined}>
@@ -315,7 +565,7 @@ export default function DeskPage() {
   ));
 
   return (
-    <div className="dsk">
+    <div className={`dsk${dark ? " dark" : ""}`}>
       <style>{DESK_CSS}</style>
       <nav className="dsk-rail" aria-label="أقسام المكتب">
         <div className="dsk-brand">
@@ -326,18 +576,6 @@ export default function DeskPage() {
           </div>
         </div>
         {nav}
-        {agentList.length > 0 && (
-          <>
-            <span className="dsk-label">الوكلاء الآن</span>
-            {agentList.map((a) => (
-              <div key={a.id} className="dsk-nav sm" style={{ cursor: "default" }} title={a.now}>
-                <span className="dsk-dot" style={{ background: STATE_DOT[a.state] }} />
-                {a.name}
-                <span className="n mono" style={{ color: "var(--ink3)" }}>{a.today ?? "—"}</span>
-              </div>
-            ))}
-          </>
-        )}
         <div style={{ flex: "1 1 auto", minHeight: 20 }} />
         <div style={{ borderTop: "1px solid var(--line)", paddingTop: 14, display: "flex", flexDirection: "column", gap: 4 }}>
           <button type="button" className="dsk-nav" onClick={() => setDrawer("bell")}>
@@ -348,6 +586,10 @@ export default function DeskPage() {
           <button type="button" className="dsk-nav" onClick={() => setDrawer("prefs")}>
             <Icon d={ICONS.gear} />
             تفضيلات التنبيه
+          </button>
+          <button type="button" className="dsk-nav" onClick={toggleDark} aria-pressed={dark}>
+            <Icon d={dark ? ICONS.sun : ICONS.moon} />
+            {dark ? "الوضع الفاتح" : "الوضع الداكن"}
           </button>
           <a className="dsk-nav" href="/dashboard">لوحة التحكم</a>
         </div>
@@ -363,6 +605,15 @@ export default function DeskPage() {
         <button type="button" className="dsk-chip" onClick={() => setDrawer("bell")}>
           الإشعارات{c?.notifications.unreadCount ? <span className="n mono">{c.notifications.unreadCount}</span> : null}
         </button>
+        <button type="button" className="dsk-chip" onClick={() => setDrawer("prefs")}>
+          التنبيهات
+        </button>
+        <button type="button" className="dsk-chip" onClick={toggleDark} aria-pressed={dark}>
+          {dark ? "فاتح" : "داكن"}
+        </button>
+        <a className="dsk-chip" href="/dashboard" style={{ textDecoration: "none" }}>
+          لوحة التحكم
+        </a>
       </div>
 
       <main className="dsk-main">
@@ -371,12 +622,24 @@ export default function DeskPage() {
             <span style={{ fontSize: 13, color: "var(--ink3)" }}>{dayLabel(now)}</span>
             <h1>{active === "home" ? `${greeting(now)}${firstName ? `، ${firstName}` : ""}` : SECTION_TITLES[active]}</h1>
           </div>
-          {agentList.length > 0 && (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--ink2)" }}>
-              <span className="dsk-dot" style={{ background: working ? "#1E9BE6" : "#1F9D6B" }} />
-              {working > 0 ? `${working} من ${agentList.length} وكلاء يعملون الآن` : "الوكلاء هادئون الآن"}
-            </span>
-          )}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+            {agentList.length > 0 && (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--ink2)" }}>
+                <span className="dsk-dot" style={{ background: working ? "#1E9BE6" : "#1F9D6B" }} />
+                {working > 0 ? `${working} من ${agentList.length} وكلاء يعملون الآن` : "الوكلاء هادئون الآن"}
+              </span>
+            )}
+            <button
+              type="button"
+              className="dsk-btn sm ghost"
+              disabled={refreshing}
+              onClick={() => void handleRefresh()}
+              title={lastUpdatedIso ? `آخر تحديث ${clock(lastUpdatedIso)}` : "تحديث البيانات"}
+            >
+              <Icon d={ICONS.refresh} />
+              {refreshing ? "يحدّث…" : lastUpdatedIso ? `تحديث · ${clock(lastUpdatedIso)}` : "حدّث"}
+            </button>
+          </div>
         </header>
 
         {active === "home" && (
@@ -388,18 +651,22 @@ export default function DeskPage() {
                 loading={agents.isLoading}
                 failed={agents.isError}
                 generatedAt={agents.data?.generatedAt ?? null}
+                onAgentAction={handleAgentAction}
+                agentActionLabel={agentActionLabel}
               />
             )}
-            <DecisionQueue caps={caps} />
+            <DecisionQueue caps={caps} filterReq={queueFilterReq} focusKey={queueFocusKey} />
           </>
         )}
-        {active === "news" && <NewsSection caps={caps} />}
-        {active === "opinion" && <OpinionSection caps={caps} />}
-        {active === "messages" && <MessagesSection />}
+        {active === "news" && <NewsSection caps={caps} filterReq={newsFilterReq} focusKey={newsFocusKey} />}
+        {active === "opinion" && <OpinionSection caps={caps} focusId={opinionFocusId} />}
+        {active === "messages" && <MessagesSection focusId={messageFocusId} />}
         {active === "system" && <SystemSection caps={caps} />}
       </main>
 
-      {drawer === "bell" && <NotificationsDrawer onClose={() => setDrawer("none")} />}
+      {drawer === "bell" && (
+        <NotificationsDrawer onClose={() => setDrawer("none")} onOpenNotification={handleOpenNotification} />
+      )}
       {drawer === "prefs" && <PrefsDrawer me={me.data} onClose={() => setDrawer("none")} />}
     </div>
   );
