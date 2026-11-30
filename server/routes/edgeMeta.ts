@@ -3432,4 +3432,303 @@ router.get("/api/edge/seo-meta", async (req, res) => {
   }
 });
 
+router.get("/api/reporters/:slug/seo-bundle", seoProjectionCacheMiddleware, async (req, res) => {
+  res.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+  try {
+    const idOrSlug = safeDecode(String(req.params.slug || ""));
+    if (!idOrSlug) return res.status(400).json({ error: "missing slug" });
+    const [row] = await db
+      .select({
+        slug: staff.slug,
+        userId: staff.userId,
+        name: staff.name,
+        nameAr: staff.nameAr,
+        titleAr: staff.titleAr,
+        bioAr: staff.bioAr,
+        profileImage: staff.profileImage,
+        userProfileImage: users.profileImageUrl,
+        firstName: users.firstName,
+        lastName: users.lastName,
+      })
+      .from(staff)
+      .leftJoin(users, eq(staff.userId, users.id))
+      .where(
+        and(
+          or(eq(staff.slug, idOrSlug), eq(staff.userId, idOrSlug)),
+          eq(staff.isActive, true),
+          inArray(staff.staffType, ["reporter", "writer", "opinion_author", "content_creator"]),
+        ),
+      )
+      .limit(1);
+    if (!row) return res.status(404).json({ error: "not_found" });
+
+    const profileSlug = row.slug || row.userId || idOrSlug;
+    const canonical = reporterProfileUrl(SITE_URL, profileSlug, "ar");
+    const fullName =
+      row.nameAr || [row.firstName, row.lastName].filter(Boolean).join(" ") || profileSlug;
+    const bio = row.bioAr || "";
+    const description =
+      bio.slice(0, 220) || `مقالات وأخبار الكاتب ${fullName} على صحيفة سبق الإلكترونية.`;
+    const rawImage = row.profileImage || row.userProfileImage || "";
+    const imageUrl = rawImage ? abs(rawImage) : BRAND_OG_IMAGE;
+    const jobTitle = row.titleAr || "كاتب — سبق";
+
+    const recent = row.userId
+      ? await db
+          .select({
+            slug: articles.slug,
+            englishSlug: articles.englishSlug,
+            title: articles.title,
+            excerpt: articles.excerpt,
+            imageUrl: articles.imageUrl,
+            publishedAt: articles.publishedAt,
+            newsType: articles.newsType,
+          })
+          .from(articles)
+          .where(
+            and(
+              eq(articles.status, "published"),
+              or(eq(articles.reporterId, row.userId), eq(articles.authorId, row.userId)),
+            ),
+          )
+          .orderBy(desc(articles.publishedAt))
+          .limit(20)
+      : [];
+
+    const person = buildPersonJsonLd({
+      name: fullName,
+      url: canonical,
+      image: imageUrl,
+      description,
+      jobTitle,
+      worksFor: SABQ_ORG_AR,
+    });
+    const jsonLd = buildProfilePageJsonLd({
+      name: fullName,
+      url: canonical,
+      description,
+      image: imageUrl,
+      person,
+    });
+
+    return res.json({
+      slug: profileSlug,
+      name: fullName,
+      jobTitle,
+      bio: bio || description,
+      imageUrl,
+      canonical,
+      articles: recent.map((a) => ({
+        href: `/article/${a.englishSlug || a.slug}`,
+        title: a.title || "",
+        excerpt: a.excerpt || "",
+        imageUrl: a.imageUrl ? abs(a.imageUrl) : null,
+        publishedAt: a.publishedAt ? new Date(a.publishedAt).toISOString() : null,
+        newsType: a.newsType || null,
+      })),
+      jsonLd,
+    });
+  } catch (err) {
+    console.error("[edge/reporters/seo-bundle] error:", err);
+    return res.status(500).set("Cache-Control", "no-store").json({ error: "internal" });
+  }
+});
+
+router.get("/api/muqtarab/:angleSlug/seo-bundle", seoProjectionCacheMiddleware, async (req, res) => {
+  res.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+  try {
+    const slug = safeDecode(String(req.params.angleSlug || ""));
+    if (!slug) return res.status(400).json({ error: "missing slug" });
+    const [ang] = await db
+      .select({
+        id: angles.id,
+        nameAr: angles.nameAr,
+        slug: angles.slug,
+        shortDesc: angles.shortDesc,
+        coverImageUrl: angles.coverImageUrl,
+        isActive: angles.isActive,
+        managerFirstName: users.firstName,
+        managerLastName: users.lastName,
+        managerBio: users.bio,
+        managerImage: users.profileImageUrl,
+        managerStaffSlug: angleManagerStaff.slug,
+        managerStaffNameAr: angleManagerStaff.nameAr,
+        managerStaffBioAr: angleManagerStaff.bioAr,
+        managerStaffImage: angleManagerStaff.profileImage,
+      })
+      .from(angles)
+      .leftJoin(users, eq(angles.managerUserId, users.id))
+      .leftJoin(angleManagerStaff, eq(angles.managerUserId, angleManagerStaff.userId))
+      .where(eq(angles.slug, slug))
+      .limit(1);
+    if (!ang || !ang.isActive) return res.status(404).json({ error: "not_found" });
+
+    const canonical = muqtarabAngleUrl(SITE_URL, ang.slug);
+    const description = (
+      ang.shortDesc || `زاوية ${ang.nameAr} على منصة مُقترب من صحيفة سبق الإلكترونية.`
+    ).slice(0, 220);
+    const { absolute: imageUrl } = await resolveMuqtarabOgImage(SITE_URL, ang.coverImageUrl);
+    const writerName =
+      ang.managerStaffNameAr ||
+      [ang.managerFirstName, ang.managerLastName].filter(Boolean).join(" ") ||
+      ang.nameAr;
+    const writerBio = (ang.managerStaffBioAr || ang.managerBio || description).slice(0, 220);
+    const writerImage = abs(ang.managerStaffImage || ang.managerImage || ang.coverImageUrl);
+    const writerProfileUrl = ang.managerStaffSlug
+      ? reporterProfileUrl(SITE_URL, ang.managerStaffSlug, "ar")
+      : null;
+
+    const angleTopics = await db
+      .select({
+        slug: topics.slug,
+        title: topics.title,
+        excerpt: topics.excerpt,
+        heroImageUrl: topics.heroImageUrl,
+        publishedAt: topics.publishedAt,
+      })
+      .from(topics)
+      .where(and(eq(topics.angleId, ang.id), eq(topics.status, "published")))
+      .orderBy(desc(topics.publishedAt))
+      .limit(24);
+
+    const person = buildPersonJsonLd({
+      name: writerName,
+      url: writerProfileUrl || canonical,
+      image: writerImage,
+      description: writerBio,
+      jobTitle: `كاتب زاوية ${ang.nameAr} — مُقترب`,
+      worksFor: SABQ_ORG_AR,
+    });
+    const jsonLd = buildProfilePageJsonLd({
+      name: `${ang.nameAr} — مُقترب`,
+      url: canonical,
+      description,
+      image: imageUrl,
+      person,
+    });
+
+    return res.json({
+      slug: ang.slug,
+      name: ang.nameAr,
+      description,
+      imageUrl,
+      writerName,
+      writerBio,
+      writerProfileUrl,
+      canonical,
+      topics: angleTopics.map((t) => ({
+        href: `/muqtarab/${encodeURIComponent(ang.slug)}/topic/${encodeURIComponent(t.slug)}`,
+        title: t.title || "",
+        excerpt: t.excerpt || "",
+        imageUrl: t.heroImageUrl ? abs(t.heroImageUrl) : null,
+        publishedAt: t.publishedAt ? new Date(t.publishedAt).toISOString() : null,
+      })),
+      jsonLd,
+    });
+  } catch (err) {
+    console.error("[edge/muqtarab/seo-bundle] error:", err);
+    return res.status(500).set("Cache-Control", "no-store").json({ error: "internal" });
+  }
+});
+
+router.get(
+  "/api/muqtarab/:angleSlug/topic/:topicSlug/seo-bundle",
+  seoProjectionCacheMiddleware,
+  async (req, res) => {
+    res.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    try {
+      const angleSlug = safeDecode(String(req.params.angleSlug || ""));
+      const topicSlug = safeDecode(String(req.params.topicSlug || ""));
+      if (!angleSlug || !topicSlug) return res.status(400).json({ error: "missing slug" });
+
+      const row = publishedRow(
+        (
+          await db
+            .select({
+              title: topics.title,
+              excerpt: topics.excerpt,
+              content: topics.content,
+              heroImageUrl: topics.heroImageUrl,
+              status: topics.status,
+              seoMeta: topics.seoMeta,
+              topicSlug: topics.slug,
+              publishedAt: topics.publishedAt,
+              updatedAt: topics.updatedAt,
+              angleNameAr: angles.nameAr,
+              angleSlug: angles.slug,
+              angleCover: angles.coverImageUrl,
+            })
+            .from(topics)
+            .innerJoin(angles, eq(topics.angleId, angles.id))
+            .where(and(eq(angles.slug, angleSlug), eq(topics.slug, topicSlug)))
+            .limit(1)
+        )[0],
+      );
+      if (!row) return res.status(404).json({ error: "not_found" });
+
+      const seoMeta = (row.seoMeta as Record<string, unknown>) || {};
+      const contentObj = (row.content as Record<string, unknown>) || {};
+      const rawHtml =
+        typeof contentObj.html === "string"
+          ? contentObj.html
+          : typeof contentObj.plainText === "string"
+            ? `<p>${escapeHtml(contentObj.plainText)}</p>`
+            : "";
+      const contentHtml = stripUnsafeHtml(rawHtml);
+      const plain = typeof contentObj.plainText === "string" ? contentObj.plainText : "";
+      const title = (typeof seoMeta.metaTitle === "string" && seoMeta.metaTitle) || row.title || "";
+      const excerpt = (
+        (typeof seoMeta.metaDescription === "string" && seoMeta.metaDescription) ||
+        row.excerpt ||
+        plain ||
+        `${row.title} — زاوية ${row.angleNameAr} على مُقترب من صحيفة سبق الإلكترونية.`
+      ).slice(0, 220);
+      const { absolute: imageUrl } = await resolveMuqtarabOgImage(
+        SITE_URL,
+        typeof seoMeta.ogImage === "string" ? seoMeta.ogImage : undefined,
+        row.heroImageUrl,
+        row.angleCover,
+      );
+      const canonical = `${SITE_URL}/muqtarab/${encodeURIComponent(row.angleSlug)}/topic/${encodeURIComponent(row.topicSlug)}`;
+      const publishedAt = row.publishedAt ? new Date(row.publishedAt).toISOString() : null;
+      const updatedAt = row.updatedAt ? new Date(row.updatedAt).toISOString() : publishedAt;
+
+      const jsonLd = {
+        "@context": "https://schema.org",
+        "@type": "Article",
+        mainEntityOfPage: { "@type": "WebPage", "@id": canonical },
+        headline: title,
+        description: excerpt,
+        image: [imageUrl],
+        inLanguage: "ar",
+        articleSection: row.angleNameAr,
+        ...(publishedAt ? { datePublished: publishedAt } : {}),
+        ...(updatedAt ? { dateModified: updatedAt } : {}),
+        publisher: {
+          "@type": "NewsMediaOrganization",
+          name: ARTICLE_BRAND.ar.name,
+          logo: { "@type": "ImageObject", url: BRAND_OG_IMAGE, width: 1200, height: 630 },
+        },
+      };
+
+      return res.json({
+        angleSlug: row.angleSlug,
+        angleName: row.angleNameAr,
+        topicSlug: row.topicSlug,
+        title,
+        excerpt,
+        contentHtml,
+        imageUrl,
+        publishedAt,
+        updatedAt,
+        canonical,
+        jsonLd,
+      });
+    } catch (err) {
+      console.error("[edge/muqtarab/topic/seo-bundle] error:", err);
+      return res.status(500).set("Cache-Control", "no-store").json({ error: "internal" });
+    }
+  },
+);
+
 export default router;
