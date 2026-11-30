@@ -39,7 +39,7 @@ export const STATE_LABEL: Record<DeskAgentState, string> = {
 };
 
 export const STATE_DOT: Record<DeskAgentState, string> = {
-  working: "#1E9BE6",
+  working: "var(--blue)",
   waiting: "#1F9D6B",
   idle: "#C1BDB5",
   unknown: "#BF3038",
@@ -254,7 +254,7 @@ export function AgentsRoom({
                       y1={p.y}
                       x2={HUB.x}
                       y2={HUB.y}
-                      stroke={working ? "#1E9BE6" : a.state === "waiting" ? "rgba(31,157,107,.45)" : "rgba(111,107,99,.25)"}
+                      stroke={working ? "var(--blue)" : a.state === "waiting" ? "rgba(31,157,107,.45)" : "rgba(111,107,99,.25)"}
                       strokeWidth={working ? 2 : 1.2}
                       vectorEffect="non-scaling-stroke"
                       className={working ? "dsk-flow" : undefined}

@@ -20,17 +20,27 @@ import {
   type StaffDeskCountsResponse,
   type StaffDeskNotificationsResponse,
 } from "./deskApi";
-import { DESK_CSS, DESK_FONTS_HREF } from "./deskTheme";
+import { DESK_CSS, DESK_FONTS_HREF, DESK_PALETTES, isDeskPaletteId, type DeskPaletteId } from "./deskTheme";
 import { clock, dayLabel, greeting, when } from "./deskFormat";
 import { DecisionQueue, MessagesSection, NewsSection, OpinionSection, SystemSection, type QueueFilter } from "./Sections";
 
 const THEME_PREF_NAME = "sabq-desk-theme-mode";
+const PALETTE_PREF_NAME = "sabq-desk-palette-pref";
 
 function readDarkPref(): boolean {
   try {
     return typeof window !== "undefined" && window.localStorage.getItem(THEME_PREF_NAME) === "dark";
   } catch {
     return false;
+  }
+}
+
+function readPalettePref(): DeskPaletteId {
+  try {
+    const raw = typeof window !== "undefined" ? window.localStorage.getItem(PALETTE_PREF_NAME) : null;
+    return isDeskPaletteId(raw) ? raw : "sabq";
+  } catch {
+    return "sabq";
   }
 }
 
@@ -44,7 +54,7 @@ const SECTION_TITLES: Record<SectionId, string> = {
   system: "النظام",
 };
 
-const ICONS: Record<SectionId | "bell" | "gear" | "moon" | "sun" | "refresh", string> = {
+const ICONS: Record<SectionId | "bell" | "gear" | "moon" | "sun" | "refresh" | "palette", string> = {
   home: "M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z",
   news: "M7 3h10l4 4v14H7zM7 3v18M11 9h6M11 13h6M11 17h4",
   opinion: "M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4",
@@ -55,6 +65,7 @@ const ICONS: Record<SectionId | "bell" | "gear" | "moon" | "sun" | "refresh", st
   moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
   sun: "M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
   refresh: "M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5",
+  palette: "M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H13a1.5 1.5 0 0 1 0-3h3a5 5 0 0 0 5-5c0-2.8-4-5-9-5zM7.5 10.5h.01M10.5 7.5h.01M15 8h.01",
 };
 
 function Icon({ d }: { d: string }) {
@@ -104,8 +115,14 @@ function useDeskChrome() {
 }
 
 function Splash({ children }: { children: React.ReactNode }) {
+  const dark = readDarkPref();
+  const palette = readPalettePref();
   return (
-    <div className="dsk" style={{ alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 16, padding: 24, textAlign: "center" }}>
+    <div
+      className={`dsk${dark ? " dark" : ""}`}
+      data-palette={palette}
+      style={{ alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 16, padding: 24, textAlign: "center" }}
+    >
       <style>{DESK_CSS}</style>
       <img src="/desk-assets/desk-mascot.webp" alt="" width={96} height={96} />
       {children}
@@ -316,6 +333,96 @@ function PrefsDrawer({ me, onClose }: { me: DeskMe; onClose: () => void }) {
   );
 }
 
+function ThemeDrawer({
+  palette,
+  dark,
+  onSelectPalette,
+  onSetDark,
+  onClose,
+}: {
+  palette: DeskPaletteId;
+  dark: boolean;
+  onSelectPalette: (id: DeskPaletteId) => void;
+  onSetDark: (next: boolean) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <>
+      <div className="dsk-drawer-bg" onClick={onClose} aria-hidden="true" />
+      <aside className="dsk-drawer" role="dialog" aria-label="المظهر والسمات" aria-modal="true">
+        <div style={{ display: "flex", alignItems: "center", padding: "18px 20px", borderBottom: "1px solid var(--line)" }}>
+          <h2 style={{ margin: 0, fontSize: 18 }}>المظهر والسمات</h2>
+          <button type="button" className="dsk-btn sm ghost" style={{ marginInlineStart: "auto" }} onClick={onClose}>إغلاق</button>
+        </div>
+        <div style={{ overflowY: "auto", padding: "16px 20px 24px", display: "flex", flexDirection: "column", gap: 18 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ink2)" }}>السطوع</span>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <button
+                type="button"
+                className={`dsk-chip${!dark ? " on" : ""}`}
+                style={{ justifyContent: "center" }}
+                onClick={() => onSetDark(false)}
+                aria-pressed={!dark}
+              >
+                <Icon d={ICONS.sun} />
+                فاتح
+              </button>
+              <button
+                type="button"
+                className={`dsk-chip${dark ? " on" : ""}`}
+                style={{ justifyContent: "center" }}
+                onClick={() => onSetDark(true)}
+                aria-pressed={dark}
+              >
+                <Icon d={ICONS.moon} />
+                داكن
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ink2)" }}>لوحة الألوان</span>
+            <div className="dsk-theme-grid" role="radiogroup" aria-label="لوحة الألوان">
+              {DESK_PALETTES.map((p) => {
+                const active = palette === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`dsk-theme-card${active ? " on" : ""}`}
+                    onClick={() => onSelectPalette(p.id)}
+                  >
+                    <div className="dsk-swatches" aria-hidden="true">
+                      {p.swatches.map((hex) => (
+                        <span key={hex} style={{ background: hex }} />
+                      ))}
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: "var(--ink)" }}>{p.name}</span>
+                      <span style={{ fontSize: 11, color: "var(--ink3)", lineHeight: 1.5 }}>{p.subtitle}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </aside>
+    </>
+  );
+}
+
 // ── الصفحة ──────────────────────────────────────────────────────────
 
 export default function DeskPage() {
@@ -323,8 +430,9 @@ export default function DeskPage() {
   const qc = useQueryClient();
   const { isAuthenticated, isLoading: authLoading, isUnavailable } = useAuth();
   const [section, setSection] = useState<SectionId>(readHash);
-  const [drawer, setDrawer] = useState<"none" | "bell" | "prefs">("none");
+  const [drawer, setDrawer] = useState<"none" | "bell" | "prefs" | "theme">("none");
   const [dark, setDark] = useState<boolean>(readDarkPref);
+  const [palette, setPalette] = useState<DeskPaletteId>(readPalettePref);
   const [refreshing, setRefreshing] = useState(false);
   const nonceRef = useRef(0);
   const nextNonce = () => {
@@ -338,16 +446,22 @@ export default function DeskPage() {
   const [opinionFocusId, setOpinionFocusId] = useState<{ id: string; nonce: number } | null>(null);
   const [messageFocusId, setMessageFocusId] = useState<{ id: string; nonce: number } | null>(null);
 
-  const toggleDark = () => {
-    setDark((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(THEME_PREF_NAME, next ? "dark" : "light");
-      } catch {
-        /* تجاهل تعذّر التخزين */
-      }
-      return next;
-    });
+  const setDarkMode = (next: boolean) => {
+    setDark(next);
+    try {
+      window.localStorage.setItem(THEME_PREF_NAME, next ? "dark" : "light");
+    } catch {
+      /* تجاهل تعذّر التخزين */
+    }
+  };
+
+  const selectPalette = (next: DeskPaletteId) => {
+    setPalette(next);
+    try {
+      window.localStorage.setItem(PALETTE_PREF_NAME, next);
+    } catch {
+      /* تجاهل تعذّر التخزين */
+    }
   };
 
   useEffect(() => {
@@ -564,8 +678,10 @@ export default function DeskPage() {
     </button>
   ));
 
+  const activePalette = DESK_PALETTES.find((p) => p.id === palette) ?? DESK_PALETTES[0];
+
   return (
-    <div className={`dsk${dark ? " dark" : ""}`}>
+    <div className={`dsk${dark ? " dark" : ""}`} data-palette={palette}>
       <style>{DESK_CSS}</style>
       <nav className="dsk-rail" aria-label="أقسام المكتب">
         <div className="dsk-brand">
@@ -587,9 +703,10 @@ export default function DeskPage() {
             <Icon d={ICONS.gear} />
             تفضيلات التنبيه
           </button>
-          <button type="button" className="dsk-nav" onClick={toggleDark} aria-pressed={dark}>
-            <Icon d={dark ? ICONS.sun : ICONS.moon} />
-            {dark ? "الوضع الفاتح" : "الوضع الداكن"}
+          <button type="button" className="dsk-nav" onClick={() => setDrawer("theme")}>
+            <Icon d={ICONS.palette} />
+            المظهر والسمات
+            <span className="dsk-dot" style={{ marginInlineStart: "auto", background: "var(--blue)" }} title={activePalette.name} />
           </button>
           <a className="dsk-nav" href="/dashboard">لوحة التحكم</a>
         </div>
@@ -608,8 +725,9 @@ export default function DeskPage() {
         <button type="button" className="dsk-chip" onClick={() => setDrawer("prefs")}>
           التنبيهات
         </button>
-        <button type="button" className="dsk-chip" onClick={toggleDark} aria-pressed={dark}>
-          {dark ? "فاتح" : "داكن"}
+        <button type="button" className="dsk-chip" onClick={() => setDrawer("theme")}>
+          <span className="dsk-dot" style={{ background: "var(--blue)" }} />
+          السمات
         </button>
         <a className="dsk-chip" href="/dashboard" style={{ textDecoration: "none" }}>
           لوحة التحكم
@@ -625,7 +743,7 @@ export default function DeskPage() {
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             {agentList.length > 0 && (
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--ink2)" }}>
-                <span className="dsk-dot" style={{ background: working ? "#1E9BE6" : "#1F9D6B" }} />
+                <span className="dsk-dot" style={{ background: working ? "var(--blue)" : "#1F9D6B" }} />
                 {working > 0 ? `${working} من ${agentList.length} وكلاء يعملون الآن` : "الوكلاء هادئون الآن"}
               </span>
             )}
@@ -668,6 +786,15 @@ export default function DeskPage() {
         <NotificationsDrawer onClose={() => setDrawer("none")} onOpenNotification={handleOpenNotification} />
       )}
       {drawer === "prefs" && <PrefsDrawer me={me.data} onClose={() => setDrawer("none")} />}
+      {drawer === "theme" && (
+        <ThemeDrawer
+          palette={palette}
+          dark={dark}
+          onSelectPalette={selectPalette}
+          onSetDark={setDarkMode}
+          onClose={() => setDrawer("none")}
+        />
+      )}
     </div>
   );
 }
