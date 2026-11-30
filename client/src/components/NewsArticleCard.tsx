@@ -39,10 +39,12 @@ export function NewsArticleCard({
   metadata,
   href,
 }: NewsArticleCardProps) {
-  // Resolve presentation from the public category catalog, so partial payloads
-  // from feeds, tags and archives cannot assign different colors to one section.
+  // Resolve presentation from the locale-matched public category catalog so
+  // English/Urdu cards never inherit Arabic category names when slugs overlap.
+  const categoriesEndpoint =
+    locale === "en" ? "/api/en/categories" : locale === "ur" ? "/api/ur/categories" : "/api/categories";
   const { data: categoriesRaw } = useQuery<NonNullable<ArticleWithDetails["category"]>[]>({
-    queryKey: ["/api/categories"],
+    queryKey: [categoriesEndpoint],
     enabled: !hideCategory && Boolean(inputArticle.category || inputArticle.categoryId),
     staleTime: 5 * 60 * 1000,
   });

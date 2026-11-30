@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
+import { isPublicEnCategoryStatus } from "@shared/enCategoryStatus";
+import { apiUrl } from "@/lib/queryClient";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Eye, Heart, Bookmark, FileText } from "lucide-react";
 import { Link } from "wouter";
 import { UrduLayout } from "@/components/ur/UrduLayout";
+import { UrduFooter } from "@/components/ur/UrduFooter";
 import type { EnCategory } from "@shared/schema";
 
 interface UrduCategoryWithStats extends EnCategory {
@@ -18,7 +21,7 @@ export default function UrduCategoriesListPage() {
   const { data: categoriesRaw, isLoading } = useQuery<UrduCategoryWithStats[]>({
     queryKey: ["/api/ur/categories", "withStats"],
     queryFn: async () => {
-      const res = await fetch("/api/ur/categories?withStats=true", { credentials: 'include' });
+      const res = await fetch(apiUrl("/api/ur/categories?withStats=true"), { credentials: 'include' });
       if (!res.ok) throw new Error("Failed to fetch categories");
       return res.json();
     },
@@ -27,7 +30,7 @@ export default function UrduCategoriesListPage() {
 
   return (
     <UrduLayout>
-      <main className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1">
         <div className="mb-8">
           <h1 className="text-3xl md:text-4xl font-bold mb-2" data-testid="heading-categories">
             تمام زمرے
@@ -59,7 +62,7 @@ export default function UrduCategoriesListPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {categories
-              .filter((cat) => cat.status === "visible")
+              .filter((cat) => isPublicEnCategoryStatus(cat.status))
               .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0))
               .map((category) => (
                 <Link key={category.id} href={`/ur/category/${category.slug}`}>
@@ -171,7 +174,8 @@ export default function UrduCategoriesListPage() {
               ))}
           </div>
         )}
-      </main>
+      </div>
+      <UrduFooter />
     </UrduLayout>
   );
 }
