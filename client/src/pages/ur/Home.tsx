@@ -123,12 +123,6 @@ export default function UrduHome() {
                                     ) : (
                                       <div className="w-full h-full bg-gradient-to-br from-primary/20 via-accent/20 to-primary/10" />
                                     )}
-                                    {isNewArticle(article.publishedAt) && (
-                                      <div className="absolute top-1 left-1 bg-emerald-500 text-white px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5">
-                                        <Flame className="h-2.5 w-2.5" />
-                                        نیا
-                                      </div>
-                                    )}
                                   </div>
 
                                   {/* Content */}
@@ -175,7 +169,7 @@ export default function UrduHome() {
                                       {timeAgo && (
                                         <span className="flex items-center gap-1">
                                           <Clock className="h-3 w-3" />
-                                          {timeAgo}
+                                          <span dir="ltr">{timeAgo}</span>
                                         </span>
                                       )}
                                       <span className="flex items-center gap-1">
@@ -255,7 +249,7 @@ export default function UrduHome() {
                             {article.publishedAt && (
                               <div className="flex items-center gap-1">
                                 <Clock className="h-3 w-3" />
-                                <span>{formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true })}</span>
+                                <span dir="ltr">{formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true })}</span>
                               </div>
                             )}
                             <div className="flex items-center gap-1">
