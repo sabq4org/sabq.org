@@ -25,6 +25,8 @@ import {
   STAFF_APP_BUNDLE_ID,
   computeStaffCanceledBySelf,
   computeStaffOpinionCapabilities,
+  emptyStaffCapabilities,
+  isDeskExternalOnly,
   decodeStaffInboxCursor,
   encodeStaffInboxCursor,
   type StaffCapabilities,
@@ -180,6 +182,11 @@ export async function resolveStaffCapabilitiesAndRoles(
       : legacyRole
         ? [legacyRole]
         : [];
+
+  // الناشر الخارجي لا يدخل المكتب ولو حمل articles.publish (يُقاس على الأدوار الحية وعلى users.role).
+  if (isDeskExternalOnly([...roleList, legacyRole])) {
+    return { roles: roleList, capabilities: emptyStaffCapabilities() };
+  }
 
   const submitter = classifyMobileSubmitter([...roleList, legacyRole]);
 

@@ -9,7 +9,7 @@ import {
   riyadhClock,
   type DeskAgentRaw,
 } from "../../shared/deskAgents";
-import type { StaffCapabilities } from "../../shared/staffApp";
+import { isDeskExternalOnly, type StaffCapabilities } from "../../shared/staffApp";
 
 const NOW = new Date("2026-11-30T12:00:00.000Z"); // 15:00 بتوقيت الرياض
 const minsAgo = (m: number) => new Date(NOW.getTime() - m * 60_000).toISOString();
@@ -107,5 +107,13 @@ describe("غرفة الوكلاء — الصلاحية", () => {
     expect(canSeeDeskAgents({ ...NO_CAPS, canNews: true })).toBe(true);
     expect(canSeeDeskAgents({ ...NO_CAPS, canTickets: true })).toBe(true);
     expect(canSeeDeskAgents({ ...NO_CAPS, canSocial: { ...NO_CAPS.canSocial, view: true } })).toBe(true);
+  });
+
+  it("الأدوار الخارجية وحدها (ناشر/قارئ) لا تفتح المكتب", () => {
+    expect(isDeskExternalOnly(["publisher"])).toBe(true);
+    expect(isDeskExternalOnly(["Publisher", "reader", null])).toBe(true);
+    expect(isDeskExternalOnly(["publisher", "editor"])).toBe(false);
+    expect(isDeskExternalOnly(["admin"])).toBe(false);
+    expect(isDeskExternalOnly([])).toBe(false);
   });
 });

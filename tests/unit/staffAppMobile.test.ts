@@ -1546,6 +1546,35 @@ describe("مكتب سبق على الويب — /api/desk بجلسة الويب"
     expect(mocks.getDeskAgents).not.toHaveBeenCalled();
   });
 
+  it("الناشر الخارجي لا يدخل المكتب ولو حمل articles.publish (ويب وتطبيق)", async () => {
+    // كل الصلاحيات الحية true كما لو مُنح النشر الفوري.
+    mocks.userHasPermission.mockResolvedValue(true);
+    mocks.canUserViewOpinionDesk.mockResolvedValue(true);
+    activeMockUser = { ...DEFAULT_STAFF_USER, id: "publisher-1", role: "publisher" };
+    mocks.getDeskAgents.mockResolvedValue({ generatedAt: "2026-11-30T12:00:00.000Z", agents: [] });
+
+    const agents = await callWeb("GET", "/api/desk/agents");
+    expect(agents.status).toBe(403);
+    expect(mocks.getDeskAgents).not.toHaveBeenCalled();
+
+    const me = await callWeb("GET", "/api/desk/me");
+    expect(me.status).toBe(200);
+    const caps = (await me.json()).capabilities;
+    expect(caps.canNews).toBe(false);
+    expect(caps.canOpinion.view).toBe(false);
+    expect(caps.canTickets).toBe(false);
+    expect(caps.canSocial.view).toBe(false);
+    expect(caps.canSystemHealth).toBe(false);
+  });
+
+  it("ناشر يحمل دور تحرير داخليًا أيضًا يبقى له المكتب", async () => {
+    activeMockUser = { ...DEFAULT_STAFF_USER, role: "publisher" };
+    mocks.getUserRoleNames.mockResolvedValue(["publisher", "editor"]);
+    mocks.getDeskAgents.mockResolvedValue({ generatedAt: "2026-11-30T12:00:00.000Z", agents: [] });
+    const res = await callWeb("GET", "/api/desk/agents");
+    expect(res.status).toBe(200);
+  });
+
   it("GET /api/v1/staff/agents متاح لتطبيق الديسك أيضًا", async () => {
     mocks.getDeskAgents.mockResolvedValue({ generatedAt: "2026-11-30T12:00:00.000Z", agents: [] });
     const res = await call("GET", "/api/v1/staff/agents");
