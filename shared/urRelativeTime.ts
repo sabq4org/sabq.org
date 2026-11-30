@@ -13,7 +13,6 @@ export function formatUrduTimeAgo(date: Date | string | number, now: Date = new 
   if (hours < 24) return `${hours} گھنٹے پہلے`;
   const days = Math.floor(hours / 24);
   if (days < 30) return `${days} دن پہلے`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months} ماہ پہلے`;
+  if (days < 365) return `${Math.min(11, Math.floor(days / 30))} ماہ پہلے`;
   return `${Math.floor(days / 365)} سال پہلے`;
 }

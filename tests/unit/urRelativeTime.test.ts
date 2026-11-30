@@ -13,6 +13,11 @@ describe("formatUrduTimeAgo", () => {
     expect(formatUrduTimeAgo(ago(65 * 86_400_000), now)).toBe("2 ماہ پہلے");
     expect(formatUrduTimeAgo(ago(400 * 86_400_000), now)).toBe("1 سال پہلے");
   });
+  it("never shows 0 years between 360 and 364 days", () => {
+    expect(formatUrduTimeAgo(ago(360 * 86_400_000), now)).toBe("11 ماہ پہلے");
+    expect(formatUrduTimeAgo(ago(364 * 86_400_000), now)).toBe("11 ماہ پہلے");
+    expect(formatUrduTimeAgo(ago(365 * 86_400_000), now)).toBe("1 سال پہلے");
+  });
   it("treats future and bad dates safely", () => {
     expect(formatUrduTimeAgo(new Date(now.getTime() + 60_000), now)).toBe("ابھی");
     expect(formatUrduTimeAgo("not a date", now)).toBe("");
