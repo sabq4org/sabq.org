@@ -239,8 +239,8 @@ export function AgentsRoom({
               style={{
                 margin: 0,
                 display: "grid",
-                gridTemplateColumns: "repeat(3,minmax(0,1fr))",
-                gap: 8,
+                gridTemplateColumns: "minmax(0,0.8fr) minmax(0,1.6fr) minmax(0,0.8fr)",
+                gap: 12,
                 borderTop: "1px solid var(--line)",
                 paddingTop: 12,
               }}
@@ -251,7 +251,7 @@ export function AgentsRoom({
               </div>
               <div>
                 <dt style={{ fontSize: 11, color: "var(--ink3)" }}>{selected.nextAt ? "التالي" : "آخر عمل"}</dt>
-                <dd className="mono" style={{ margin: 0, fontSize: 15, fontWeight: 500, whiteSpace: "nowrap" }}>
+                <dd className="mono" style={{ margin: 0, fontSize: 14, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                   {selected.nextAt ? clock(selected.nextAt) : selected.lastAt ? when(selected.lastAt, now) : "—"}
                 </dd>
               </div>
