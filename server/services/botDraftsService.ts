@@ -1497,10 +1497,12 @@ export async function updateBotDraft(
   await assertBotSubtitle(input.subtitle);
   if (existing.status === "published" && input.onBehalfPublisherId !== undefined) {
     // تغيير ناشر خبر منشور: مسار مستقل ينقل الخصم، ثم يكمل باقي التعديل إن وُجد.
+    // الترتيب: تحقق من تغيير الناشر دون كتابة، ثم تعديل المحتوى (قد يرفض 422 أو
+    // كلمات محظورة)، ثم نقل الناشر والخصم. فلا يغيّر طلبٌ فاشل الناشرَ أو الأرصدة.
     const { onBehalfPublisherId, ...rest } = input;
-    const moved = await setBotArticlePublisher(bot, articleId, onBehalfPublisherId, ctx);
-    if (Object.keys(rest).length === 0) return moved;
-    return updateBotDraft(bot, articleId, rest, ctx);
+    await setBotArticlePublisher(bot, articleId, onBehalfPublisherId, ctx, { dryRun: true });
+    if (Object.keys(rest).length > 0) await updateBotDraft(bot, articleId, rest, ctx, guard);
+    return setBotArticlePublisher(bot, articleId, onBehalfPublisherId, ctx);
   }
   if (existing.status === "published") {
     const disallowed = findDisallowedPublishedContentFields(input);
@@ -1614,6 +1616,7 @@ export async function setBotArticlePublisher(
   articleId: string,
   requested: string | null,
   ctx: BotRequestContext = {},
+  options: { dryRun?: boolean } = {},
 ): Promise<BotDraftResponse> {
   assertPersonalCapability(bot, "edit");
   if (bot.personal?.publisherId) {
@@ -1644,6 +1647,7 @@ export async function setBotArticlePublisher(
       performedBy: bot.personal?.userId ?? null,
       actorLabel: bot.personal ? "نشر سبق" : `بوت ${bot.name}`,
       extraWhere: scope,
+      dryRun: options.dryRun,
       extraPatch: (row, publisherId) => {
         if (row.source !== BOT_DRAFT_SOURCE) return {};
         const metadata: Record<string, unknown> = { ...((row.sourceMetadata ?? { type: "bot" }) as Record<string, unknown>), type: "bot" };

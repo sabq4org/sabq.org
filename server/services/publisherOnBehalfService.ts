@@ -212,6 +212,14 @@ export async function resolvePublisherStamp(input: {
 
   const effectivePublisherId = stamp ? stamp.publisherId : existing?.publisherId ?? null;
   const nextStatus = (input.nextStatus ?? existing?.status) as string | undefined;
+  // الناشر المختوم سابقًا يُعاد فحصه عند الانتقال للنشر أو الجدولة: ربما أُوقفت
+  // الوكالة أو انتهت نافذتها بعد حفظ المسودة. لا يُعاد فحص قائمة المسموح هنا:
+  // محرر سبق ينشر أخبار وكالات أرسلتها بنفسها دون أن يكون في قائمتها.
+  const releasingNow = isPublishingStatus(nextStatus) && existing?.status !== nextStatus;
+  if (!agency && !stamp && releasingNow && existing?.publisherId) {
+    const recheck = await assertPublisherUsable(existing.publisherId);
+    if (!recheck.ok) return { ok: false, httpStatus: recheck.httpStatus, code: "PUBLISHER_UNAVAILABLE", message: recheck.message };
+  }
   const publisherChanged = Boolean(stamp) && stamp!.publisherId !== (existing?.publisherId ?? null);
   const needsCredit = Boolean(effectivePublisherId)
     && isPublishingStatus(nextStatus)
@@ -270,6 +278,8 @@ export async function changeArticlePublisher(params: {
   extraWhere?: SQL;
   /** يُكتب مع الختم (مثل sourceMetadata.onBehalfPublisherId). */
   extraPatch?: (row: typeof articles.$inferSelect, publisherId: string | null) => Partial<typeof articles.$inferInsert>;
+  /** يتحقق فقط (الصلاحية والوكالة والرصيد) دون كتابة. */
+  dryRun?: boolean;
 }): Promise<{ row: typeof articles.$inferSelect; changed: boolean; previousPublisherId: string | null }> {
   const { articleId, allowed, performedBy } = params;
   const [existing] = await db.select().from(articles).where(and(eq(articles.id, articleId), params.extraWhere)).limit(1);
@@ -297,6 +307,7 @@ export async function changeArticlePublisher(params: {
     }
   }
 
+  if (params.dryRun) return { row: existing, changed: false, previousPublisherId: existing.publisherId };
   const now = new Date();
   const patch: Partial<typeof articles.$inferInsert> = {
     publisherId: nextId,
