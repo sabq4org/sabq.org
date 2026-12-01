@@ -10,6 +10,7 @@ import {
   deskPersonName,
   groupDeskAgentItems,
   riyadhClock,
+  riyadhDayLabel,
   summarizeDeskAgentDetail,
   type DeskAgentDetailItem,
   type DeskAgentDetailResponse,
@@ -240,12 +241,20 @@ async function readSchedule({ now, capabilities }: ReadContext): Promise<ReadRes
       subtitle: str(row.subtitle) ? clip(str(row.subtitle), 160) : null,
       person: deskPersonName(row.first_name, row.last_name),
       at: iso(row.scheduled_at),
-      tag: tag(labels[kind] ?? kind, "neutral"),
+      // النوع ظاهر في الشرائح؛ الوسم يبيّن اليوم إن لم يكن اليوم.
+      tag: dayTag(row.scheduled_at, now),
       group: kind,
       url: null,
     };
   });
   return { items, groupStyle: "chips", groupLabel: (k) => labels[k] ?? k };
+}
+
+function dayTag(v: unknown, now: Date): DeskAgentDetailItem["tag"] {
+  const at = v instanceof Date ? v : v ? new Date(String(v)) : null;
+  if (!at || Number.isNaN(at.getTime())) return null;
+  const label = riyadhDayLabel(at, now);
+  return label ? tag(label, "neutral") : null;
 }
 
 // ── مرسل الإشعارات: دفعات اليوم (لا صفوف الأجهزة المفردة) ──
@@ -364,16 +373,20 @@ async function readDuty({ start, userId }: ReadContext, scope: "all" | "own"): P
     const known = (DUTY_ALERT_KINDS as readonly string[]).includes(kind) ? (kind as DutyAlertKind) : null;
     const person = deskPersonName(row.first_name, row.last_name);
     const payload = row.payload && typeof row.payload === "object" ? (row.payload as Record<string, unknown>) : {};
-    let text: string | null = null;
-    if (known) {
+    // المحرك يحفظ النص جاهزًا في payload.text والأرقام في payload.data (dutyAlertsEngine.ts).
+    let text: string | null = str(payload.text);
+    if (!text && known) {
+      const data = payload.data && typeof payload.data === "object" ? (payload.data as Record<string, unknown>) : {};
       try {
-        text = dutyAlertText(known, person ?? "مدير المحتوى", payload);
+        const built = dutyAlertText(known, person ?? str(payload.userName) ?? "المناوب", data);
+        text = built.includes("NaN") ? null : built;
       } catch {
         text = null;
       }
     }
+    // الوصول هو الحال الطبيعي فلا وسم له؛ نُظهر فقط ما يحتاج انتباهًا.
     const t = row.delivered_at
-      ? tag("وصل", "ok")
+      ? null
       : row.last_error
         ? tag("تعذّر الإرسال", "bad")
         : tag("بانتظار الإرسال", "wait");
@@ -381,7 +394,8 @@ async function readDuty({ start, userId }: ReadContext, scope: "all" | "own"): P
       id: String(row.id),
       title: known ? DUTY_ALERT_LABELS[known] : kind,
       subtitle: text ? clip(text, 200) : null,
-      person,
+      // النص يذكر الاسم غالبًا، فلا نكرره في سطر مستقل.
+      person: person && text?.includes(person) ? null : person,
       at: iso(row.created_at),
       tag: t,
       group: null,

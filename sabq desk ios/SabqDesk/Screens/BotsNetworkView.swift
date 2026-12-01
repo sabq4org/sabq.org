@@ -166,10 +166,12 @@ struct BotsNetworkView: View {
                         .monospacedDigit()
                         .foregroundStyle(DeskInk.link)
                     Text("طاولتك")
-                        .deskText(DeskType.tag)
+                        .deskText(DeskType.metaEmphasis)
                         .foregroundStyle(DeskTheme.textPrimary)
                     Text(pendingTotal > 0 ? "ينتظر قرارك" : "لا شيء ينتظرك")
-                        .deskText(DeskType.timestamp)
+                        .deskText(DeskType.meta)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(DeskTheme.textSecondary)
                 }
                 .frame(width: size, height: size)
@@ -208,7 +210,7 @@ struct BotsNetworkView: View {
     private func legendItem(_ title: String, _ color: Color) -> some View {
         HStack(spacing: 5) {
             Capsule().fill(color).frame(width: 14, height: 2)
-            Text(title).deskText(DeskType.timestamp).foregroundStyle(DeskTheme.textSecondary)
+            Text(title).deskText(DeskType.meta).foregroundStyle(DeskTheme.textSecondary)
         }
     }
 
@@ -272,7 +274,8 @@ struct BotsNetworkView: View {
                 .modifier(DeskOutlinedGroup())
             }
             Text("إنشاء البوتات وتعديل مهامها وميزانياتها من لوحة التحكم على الويب.")
-                .deskText(DeskType.timestamp)
+                .deskText(DeskType.meta)
+                .multilineTextAlignment(.center)
                 .foregroundStyle(DeskTheme.textTertiary)
                 .frame(maxWidth: .infinity)
         }
@@ -291,7 +294,7 @@ struct BotsNetworkView: View {
                     Spacer(minLength: 0)
                 }
                 Text(bot.lastMessage ?? (bot.stateDetail.isEmpty ? bot.roleDescription : bot.stateDetail))
-                    .deskText(DeskType.meta)
+                    .deskText(DeskType.excerpt)
                     .foregroundStyle(DeskTheme.textSecondary)
                     .lineLimit(1)
             }
@@ -308,7 +311,7 @@ struct BotsNetworkView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).deskText(DeskRowType.name).foregroundStyle(DeskTheme.textPrimary)
                     if !detail.isEmpty {
-                        Text(detail).deskText(DeskType.meta).foregroundStyle(DeskTheme.textSecondary).lineLimit(1)
+                        Text(detail).deskText(DeskType.excerpt).foregroundStyle(DeskTheme.textSecondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -464,7 +467,7 @@ private struct NodeLabel: View {
                 BotMascot(kind: kind, size: size, state: state)
             }
             Text(name)
-                .font(.system(size: small ? 10 : 11, weight: small ? .regular : .semibold))
+                .font(.system(size: small ? 11 : 12, weight: small ? .medium : .semibold))
                 .foregroundStyle(small ? DeskTheme.textSecondary : DeskTheme.textPrimary)
                 .lineLimit(1)
                 .fixedSize()
@@ -479,7 +482,7 @@ struct BotStateChip: View {
 
     var body: some View {
         Text(state.label)
-            .deskText(DeskType.timestamp)
+            .deskText(DeskType.tag)
             .fontWeight(.semibold)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
@@ -517,7 +520,7 @@ private struct RoomAgentSheet: View {
                 header
                 if let detail {
                     Text(detail.summary)
-                        .deskText(DeskType.rowTitle)
+                        .deskText(DeskType.button)
                         .foregroundStyle(DeskTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                     groupPicker(detail)
@@ -546,7 +549,7 @@ private struct RoomAgentSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(agent.name).deskText(DeskType.sectionHeading).foregroundStyle(DeskTheme.textPrimary)
                 Text(agent.now)
-                    .deskText(DeskType.meta)
+                    .deskText(DeskType.excerpt)
                     .foregroundStyle(DeskTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -631,64 +634,74 @@ private struct RoomAgentSheet: View {
     }
 }
 
-/// One row: title, then person · subtitle, the time (LTR) and a status tag.
+/// One row (polish 2026-12-01): a meta line with the time and any status, the
+/// title in full ink, then who and what on separate lines. Rows without a page
+/// are plain views, so they never look dimmed.
 private struct AgentDetailRow: View {
     let item: StaffDeskAgentDetail.Item
     let open: (URL) -> Void
 
+    private static let title = DeskTextRole(size: 17, weight: .semibold, style: .headline, lineSpacing: 3)
+    private static let line = DeskTextRole(size: 15, weight: .regular, style: .subheadline, lineSpacing: 3)
+    private static let person = DeskTextRole(size: 15, weight: .medium, style: .subheadline, lineSpacing: 0)
+    private static let time = DeskTextRole(size: 15, weight: .semibold, style: .subheadline, lineSpacing: 0)
+
     var body: some View {
-        let url = item.publicURL
-        Button {
-            if let url { open(url) }
-        } label: {
-            HStack(alignment: .top, spacing: DeskLayout.space12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title)
-                        .deskText(DeskType.rowTitle)
-                        .foregroundStyle(DeskTheme.textPrimary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let line = secondLine {
-                        Text(line)
-                            .deskText(DeskType.meta)
-                            .foregroundStyle(DeskTheme.textSecondary)
-                            .lineLimit(2)
-                    }
-                    if let tag = item.tag {
-                        AgentDetailTag(tag: tag)
-                    }
-                }
-                Spacer(minLength: DeskLayout.space8)
-                VStack(alignment: .trailing, spacing: 6) {
-                    if let at = item.at {
-                        Text(verbatim: RiyadhTime.timeString(at))
-                            .deskText(DeskType.metaEmphasis)
-                            .monospacedDigit()
-                            .environment(\.layoutDirection, .leftToRight)
-                            .foregroundStyle(DeskTheme.textSecondary)
-                    }
-                    if url != nil {
-                        Image(systemName: "arrow.up.left.square")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DeskInk.link)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            .padding(.horizontal, DeskLayout.cardInset)
-            .padding(.vertical, DeskLayout.space12)
-            .frame(maxWidth: .infinity, minHeight: DeskLayout.touchTarget, alignment: .leading)
-            .contentShape(Rectangle())
+        if let url = item.publicURL {
+            Button { open(url) } label: { content(linked: true) }
+                .buttonStyle(.plain)
+                .accessibilityHint("يفتح الصفحة على سبق")
+        } else {
+            content(linked: false)
         }
-        .buttonStyle(.plain)
-        .disabled(url == nil)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(url != nil ? "يفتح الصفحة على سبق" : "")
     }
 
-    private var secondLine: String? {
-        let parts = [item.person, item.subtitle].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    private func content(linked: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: DeskLayout.space8) {
+                if let at = item.at {
+                    Text(verbatim: RiyadhTime.timeString(at))
+                        .deskText(Self.time)
+                        .monospacedDigit()
+                        .environment(\.layoutDirection, .leftToRight)
+                        .foregroundStyle(DeskInk.link)
+                        .fixedSize()
+                }
+                if let tag = item.tag {
+                    AgentDetailTag(tag: tag)
+                }
+                Spacer(minLength: 0)
+                if linked {
+                    Image(systemName: "arrow.up.left")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DeskInk.link)
+                        .accessibilityHidden(true)
+                }
+            }
+            Text(item.title)
+                .deskText(Self.title)
+                .foregroundStyle(DeskTheme.textPrimary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if let person = item.person, !person.isEmpty {
+                Text(person)
+                    .deskText(Self.person)
+                    .foregroundStyle(DeskTheme.textPrimary.opacity(0.8))
+            }
+            if let subtitle = item.subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .deskText(Self.line)
+                    .foregroundStyle(DeskTheme.textSecondary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, DeskLayout.cardInset)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, minHeight: DeskLayout.touchTarget, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -697,10 +710,11 @@ private struct AgentDetailTag: View {
 
     var body: some View {
         Text(tag.label)
-            .deskText(DeskType.tag)
+            .deskText(DeskType.metaEmphasis)
             .foregroundStyle(colors.fg)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
             .background(colors.bg, in: Capsule())
     }
 

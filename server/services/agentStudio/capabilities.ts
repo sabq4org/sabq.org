@@ -358,14 +358,19 @@ export const HEALTH_THRESHOLDS = { rssMb: 2000, loopLagMs: 1500, poolWaiting: 5,
 export function formatSystemHealth(s: SystemHealthStats): AgentRunCard {
   const issues: string[] = [];
   if (!s.dbConnected) issues.push("قاعدة البيانات غير متصلة");
-  else if (s.dbProbeMs !== null && s.dbProbeMs >= HEALTH_THRESHOLDS.dbProbeMs) issues.push(`القاعدة بطيئة: استعلام بسيط استغرق ${s.dbProbeMs} م.ث`);
+  else if (s.dbProbeMs !== null && s.dbProbeMs >= HEALTH_THRESHOLDS.dbProbeMs) issues.push(`القاعدة بطيئة: استعلام بسيط استغرق ${s.dbProbeMs} ملّي ثانية`);
   if (s.poolWaiting >= HEALTH_THRESHOLDS.poolWaiting) issues.push(`${s.poolWaiting} طلبًا ينتظر اتصالًا بالقاعدة`);
   if (s.rssMb >= HEALTH_THRESHOLDS.rssMb) issues.push(`الذاكرة مرتفعة: ${s.rssMb} ميجا`);
-  if (s.maxLoopLagMs >= HEALTH_THRESHOLDS.loopLagMs) issues.push(`تأخر في معالجة الطلبات حتى ${s.maxLoopLagMs} م.ث`);
+  if (s.maxLoopLagMs >= HEALTH_THRESHOLDS.loopLagMs) issues.push(`تأخر في معالجة الطلبات حتى ${s.maxLoopLagMs} ملّي ثانية`);
   const hours = Math.floor(s.uptimeS / 3600);
+  const minutes = Math.round(s.uptimeS / 60);
+  // سطر لكل حقيقة «اسم: قيمة» حتى يعرضها التطبيق صفًا مستقلًا (تحسين 2026-12-01).
   const lines = [
-    `القاعدة: ${s.dbConnected ? `متصلة${s.dbProbeMs !== null ? ` (${s.dbProbeMs} م.ث)` : ""}` : "غير متصلة"} · الاتصالات ${s.poolTotal} وينتظر ${s.poolWaiting}`,
-    `الذاكرة ${s.rssMb} ميجا · أعلى تأخر ${s.maxLoopLagMs} م.ث · يعمل منذ ${hours >= 1 ? `${hours} ساعة` : `${Math.round(s.uptimeS / 60)} دقيقة`}`,
+    `القاعدة: ${s.dbConnected ? `متصلة${s.dbProbeMs !== null ? `، ${s.dbProbeMs} ملّي ثانية` : ""}` : "غير متصلة"}`,
+    `اتصالات القاعدة: ${s.poolTotal}، ينتظر ${s.poolWaiting}`,
+    `الذاكرة: ${s.rssMb} ميجا`,
+    `أعلى تأخر: ${s.maxLoopLagMs} ملّي ثانية`,
+    `يعمل منذ: ${hours >= 1 ? `${hours} ${hours <= 10 && hours >= 3 ? "ساعات" : "ساعة"}` : `${minutes} ${minutes <= 10 && minutes >= 3 ? "دقائق" : "دقيقة"}`}`,
     ...issues.map((i) => `تنبيه: ${i}`),
   ];
   if (s.failedBotRunsToday > 0) lines.push(`تشغيلات بوتات تعثرت اليوم: ${s.failedBotRunsToday}`);

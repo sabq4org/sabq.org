@@ -15,6 +15,7 @@ import {
   resolveDeskAgentState,
   riyadhClock,
   type DeskAgentRaw,
+  riyadhDayLabel,
 } from "../../shared/deskAgents";
 import { isDeskExternalOnly, type StaffCapabilities } from "../../shared/staffApp";
 
@@ -210,6 +211,22 @@ describe("تفاصيل الوكيل — الأسماء والتجميع والم
       "13 ترجمة اليوم · English 6 · اردو 7",
     );
     const tweets = [item({ tag: { label: "تنتظرك", tone: "wait" } }), item({ tag: { label: "نُشرت", tone: "ok" } })];
-    expect(summarizeDeskAgentDetail("tweets", tweets, [])).toBe("2 مقترح اليوم · 1 بانتظارك");
+    expect(summarizeDeskAgentDetail("tweets", tweets, [])).toBe("مقترحان اليوم · 1 بانتظارك");
+  });
+
+  it("العدّ العربي في ملخص المناوبة والجدولة", () => {
+    const four = Array.from({ length: 4 }, () => item({}));
+    expect(summarizeDeskAgentDetail("duty", four, [])).toBe("4 تنبيهات اليوم");
+    expect(summarizeDeskAgentDetail("duty", four.slice(0, 1), [])).toBe("1 تنبيه اليوم");
+    expect(summarizeDeskAgentDetail("schedule", Array.from({ length: 16 }, () => item({})), [])).toBe("16 مادة مجدولة قادمة");
+  });
+});
+
+describe("riyadhDayLabel", () => {
+  const now = new Date("2026-12-01T15:00:00Z"); // 18:00 الرياض
+  it("اليوم بلا وسم، والغد «غدًا»، وما بعده يوم/شهر", () => {
+    expect(riyadhDayLabel(new Date("2026-12-01T20:00:00Z"), now)).toBeNull(); // 23:00 الرياض
+    expect(riyadhDayLabel(new Date("2026-12-01T21:30:00Z"), now)).toBe("غدًا"); // 00:30 الرياض
+    expect(riyadhDayLabel(new Date("2026-12-04T09:00:00Z"), now)).toBe("4/12");
   });
 });
