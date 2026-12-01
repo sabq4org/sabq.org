@@ -511,19 +511,10 @@ private struct PassportSourceCard: View {
                     Spacer(minLength: 0)
                 }
 
-                if isPublisherNews, let publisher {
-                    Rectangle().fill(SabqTheme.separator).frame(height: 1)
-                    HStack(spacing: SabqLayout.space8) {
-                        Image(systemName: "newspaper.fill")
-                            .sabqText(SabqType.button)
-                            .foregroundStyle(SabqTheme.primary)
-                            .frame(width: 28)
-                        Text(publisher.agencyName)
-                            .sabqText(SabqType.metaEmphasis)
-                            .foregroundStyle(SabqTheme.textPrimary)
-                        Spacer(minLength: 0)
-                    }
-                }
+                // Publisher agency name is staff/dashboard-only and is omitted
+                // from the public passport API. Do not render it here even if a
+                // cached or older payload still includes `publisher`.
+
 
                 if let urlStr = source.sourceUrl, let url = URL(string: urlStr) {
                     Link(destination: url) {
