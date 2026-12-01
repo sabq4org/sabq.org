@@ -4,9 +4,10 @@
 
 import type { Request, RequestHandler, Response, Router } from "express";
 import type { StaffAppErrorBody } from "@shared/staffApp";
-import { canSeeDeskAgents } from "@shared/deskAgents";
+import { canSeeDeskAgentDetail, canSeeDeskAgents, isDeskAgentId } from "@shared/deskAgents";
 import type { StaffAuthContext } from "../services/staffAppService";
 import { getDeskAgents } from "../services/deskAgentsService";
+import { DeskAgentDetailForbiddenError, getDeskAgentDetail } from "../services/deskAgentDetailsService";
 
 type StaffRequest = Request & { staffAuth?: StaffAuthContext };
 
@@ -31,6 +32,32 @@ export function registerDeskAgentsRoutes(router: Router, deps: DeskAgentsRouteDe
     } catch (error) {
       console.error("[DeskAgents] GET /agents failed:", error instanceof Error ? error.message : error);
       return deps.sendError(res, 500, { code: "server_error", message: "تعذر تحميل غرفة الوكلاء" });
+    }
+  });
+
+  // ما فعله وكيل واحد اليوم صفًّا صفًّا (2026-12-01). كل وكيل بصلاحية قسمه.
+  router.get("/agents/:id/today", deps.requireStaffAuth, async (req: Request, res: Response) => {
+    const ctx = (req as StaffRequest).staffAuth;
+    if (!ctx) {
+      return deps.sendError(res, 401, { code: "unauthorized", message: "يجب تسجيل الدخول" });
+    }
+    const id = req.params.id;
+    if (!isDeskAgentId(id)) {
+      return deps.sendError(res, 404, { code: "not_found", message: "الوكيل غير موجود" });
+    }
+    if (!canSeeDeskAgentDetail(id, ctx.capabilities)) {
+      return deps.sendError(res, 403, { code: "forbidden", message: "تفاصيل هذا الوكيل لقسمه فقط" });
+    }
+    try {
+      const body = await getDeskAgentDetail(id, { userId: ctx.user.id, capabilities: ctx.capabilities });
+      res.set("Cache-Control", "private, no-store");
+      return res.json(body);
+    } catch (error) {
+      if (error instanceof DeskAgentDetailForbiddenError) {
+        return deps.sendError(res, 403, { code: "forbidden", message: "تفاصيل هذا الوكيل لقسمه فقط" });
+      }
+      console.error(`[DeskAgents] GET /agents/${id}/today failed:`, error instanceof Error ? error.message : error);
+      return deps.sendError(res, 500, { code: "server_error", message: "تعذر تحميل تفاصيل الوكيل" });
     }
   });
 }

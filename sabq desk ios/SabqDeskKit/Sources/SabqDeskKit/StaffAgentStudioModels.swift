@@ -314,6 +314,134 @@ public struct StaffDeskAgent: Decodable, Sendable, Equatable, Identifiable {
     }
 }
 
+// MARK: - Agent detail («ماذا فعل اليوم»، 2026-12-01)
+
+/// GET /api/v1/staff/agents/:id/today — what one agent did today, row by row.
+public struct StaffDeskAgentDetail: Decodable, Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var mascot: String
+    public var role: String
+    public var summary: String
+    /// `chips` (filter by person/status) | `tiles` (EN/UR switch) | nil.
+    public var groupStyle: String?
+    public var groups: [Group]
+    public var items: [Item]
+    public var truncated: Bool
+
+    public struct Group: Decodable, Sendable, Equatable, Identifiable {
+        public var key: String
+        public var label: String
+        public var count: Int
+        public var id: String { key }
+
+        public init(key: String, label: String, count: Int) {
+            self.key = key
+            self.label = label
+            self.count = count
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decode(String.self, forKey: .key)
+            label = try c.decodeIfPresent(String.self, forKey: .label) ?? key
+            count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
+        }
+
+        private enum CodingKeys: String, CodingKey { case key, label, count }
+    }
+
+    public struct Tag: Decodable, Sendable, Equatable {
+        public var label: String
+        /// `ok` | `wait` | `bad` | `neutral`.
+        public var tone: String
+
+        public init(label: String, tone: String = "neutral") {
+            self.label = label
+            self.tone = tone
+        }
+    }
+
+    public struct Item: Decodable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var title: String
+        public var subtitle: String?
+        public var person: String?
+        public var at: Date?
+        public var tag: Tag?
+        public var group: String?
+        public var url: String?
+
+        public init(id: String, title: String, subtitle: String? = nil, person: String? = nil, at: Date? = nil,
+                    tag: Tag? = nil, group: String? = nil, url: String? = nil) {
+            self.id = id
+            self.title = title
+            self.subtitle = subtitle
+            self.person = person
+            self.at = at
+            self.tag = tag
+            self.group = group
+            self.url = url
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+            subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+            person = try c.decodeIfPresent(String.self, forKey: .person)
+            at = try? c.decodeIfPresent(Date.self, forKey: .at)
+            tag = try? c.decodeIfPresent(Tag.self, forKey: .tag)
+            group = try c.decodeIfPresent(String.self, forKey: .group)
+            url = try c.decodeIfPresent(String.self, forKey: .url)
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, title, subtitle, person, at, tag, group, url }
+
+        /// Only an https page on the open web is opened from the sheet.
+        public var publicURL: URL? {
+            guard let url, let parsed = URL(string: url), parsed.scheme == "https" else { return nil }
+            return parsed
+        }
+    }
+
+    public init(id: String, name: String, mascot: String = "star", role: String = "", summary: String = "",
+                groupStyle: String? = nil, groups: [Group] = [], items: [Item] = [], truncated: Bool = false) {
+        self.id = id
+        self.name = name
+        self.mascot = mascot
+        self.role = role
+        self.summary = summary
+        self.groupStyle = groupStyle
+        self.groups = groups
+        self.items = items
+        self.truncated = truncated
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        mascot = try c.decodeIfPresent(String.self, forKey: .mascot) ?? "star"
+        role = try c.decodeIfPresent(String.self, forKey: .role) ?? ""
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        groupStyle = try c.decodeIfPresent(String.self, forKey: .groupStyle)
+        groups = (try? c.decodeIfPresent([Group].self, forKey: .groups)) ?? []
+        items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
+        truncated = (try? c.decodeIfPresent(Bool.self, forKey: .truncated)) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, mascot, role, summary, groupStyle, groups, items, truncated
+    }
+
+    /// Rows in the selected group (nil = all).
+    public func items(in group: String?) -> [Item] {
+        guard let group else { return items }
+        return items.filter { $0.group == group }
+    }
+}
+
 // MARK: - Chat
 
 public struct StaffStudioMessages: Decodable, Sendable, Equatable {

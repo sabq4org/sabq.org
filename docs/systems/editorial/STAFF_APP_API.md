@@ -1,6 +1,6 @@
 # Sabq Desk Staff Mobile API — واجهة تطبيق الديسك للمنسوبين (`/api/v1/staff/*`)
 
-> آخر مراجعة: 2026-11-30 (نسخة الويب ‎/api/desk‎ وغرفة الوكلاء، §2-15 و§2-16). قبلها 2026-10-31 (2FA اختيارية) | المالك: editorial + social-publishing + auth-rbac + push-notifications | الحزمة: `com.sabq.desk` | الحالة: نشط؛ جدول واحد إضافي منذ 2026-10-29 (`staff_desk_events`، §2-12).
+> آخر مراجعة: 2026-12-01 (تفاصيل الوكيل اليوم `GET …/agents/:id/today`، §16-1). قبلها 2026-11-30 (نسخة الويب ‎/api/desk‎ وغرفة الوكلاء، §2-15 و§2-16). قبلها 2026-10-31 (2FA اختيارية) | المالك: editorial + social-publishing + auth-rbac + push-notifications | الحزمة: `com.sabq.desk` | الحالة: نشط؛ جدول واحد إضافي منذ 2026-10-29 (`staff_desk_events`، §2-12).
 
 ## الملخص
 
@@ -450,6 +450,25 @@ Content-Type: application/json
 
 - **الحالة:** `working` إن كان آخر أثر خلال 10 دقائق، `waiting` إن كان له موعد قادم خلال 6 ساعات، وإلا `idle`. فشل استعلام وكيل يعيد `today=null` فتظهر حالته `unknown` («تعذّرت القراءة») ولا يسقط الرد.
 - **الرد:** `{ generatedAt, agents: [{ id, name, mascot, role, state, now, today, lastAt, nextAt?, extra?, errors? }] }` مع `Cache-Control: private, no-store`. نسخة لكل نسخة خادم لمدة 20 ثانية (single-flight)، وهي قراءة غير مشتركة فلا تحتاج Redis.
+
+#### 16-1. ماذا فعل الوكيل اليوم `GET …/agents/:id/today` — منذ 2026-12-01
+
+الضغط على وكيل في التطبيق أو الويب يفتح نافذة بما فعله اليوم صفًّا صفًّا. الاستعلامات في `server/services/deskAgentDetailsService.ts` (قراءة فقط، حد 100 صف)، والصلاحية والملخص والتجميع في `shared/deskAgents.ts` (`canSeeDeskAgentDetail`، `summarizeDeskAgentDetail`).
+
+| الوكيل | الصفوف | من يراها |
+| --- | --- | --- |
+| `publisher` | أخبار `source=bot` نُشرت اليوم، والناشر من `article_publish_operations.actor_key` (`personal:<userId>`) وإلا `submitter_id`؛ شرائح لكل ناشر | `canNews` أو `canPublisherNews` |
+| `translator` | صفوف `en_articles`/`ur_articles` اليوم مع عنوان الخبر العربي، «آلي» أو «يدوي» (`seo_metadata.trigger` و`generatedBy`)؛ مربعا English/اردو | `canNews` أو `canPublisherNews` |
+| `tweets` | `social_posts` المنشأة اليوم وحالتها (نُشرت، تنتظرك، رُفضت…) ومن نشرها أو رفضها | `canSocial.view` |
+| `schedule` | المجدول القادم: الأخبار والرأي حسب صلاحية القارئ، والتغريدات لمن يرى التواصل | `canNews` أو `canOpinion.view` أو `canSocial.view` |
+| `push` | دفعات الإشعارات اليوم ونتيجتها، والمرسل من `push_campaigns.created_by` | `canNews` أو `canSystemHealth` |
+| `email` | رسائل `email_agent_processed` اليوم، وما صار منها مسودة | `canNews` أو `canPublisherNews` |
+| `opinionPrep` | عمليات «جهّز وجدول» اليوم، والكاتب ومن طلبها والموعد | `canOpinion.view` |
+| `duty` | تنبيهات `content_duty_alerts` اليوم ونصها | المسؤول يرى الكل، ومدير المحتوى تنبيهاته فقط، وغيرهما 403 |
+
+- **الرد:** `{ id, name, mascot, role, generatedAt, summary, groupStyle: "chips" | "tiles" | null, groups: [{ key, label, count }], items: [{ id, title, subtitle, person, at, tag: { label, tone: ok | wait | bad | neutral } | null, group, url }], truncated }`.
+- `person` اسم الموظف فقط (الأول والأخير)، بلا بريد. `url` رابط الصفحة على سبق للمادة المنشورة فقط، والتطبيق يفتح `https` وحده.
+- معرّف مجهول → 404، ووكيل خارج قسم المستخدم → 403. بلا ذاكرة مؤقتة (`private, no-store`).
 
 ### 17. شبكة البوتات `/api/v1/staff/agent-studio/*` (و`/api/desk/agent-studio/*`) — منذ 2026-12-01
 
