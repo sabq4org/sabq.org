@@ -281,6 +281,26 @@ function dominantShift(shifts: Array<{ userId: string; startMinute: number; endM
   return own[0] ?? null;
 }
 
+/** مفتاح الوردية الأصلية: الجزء الثاني بعد التغطية الجزئية يحمل «~2» في مفتاحه. */
+function shiftKeyOf(f: { occ: { key: string } }): string {
+  return f.occ.key.replace("~2:", ":");
+}
+
+function shiftCount(list: { occ: { key: string } }[]): number {
+  return new Set(list.map(shiftKeyOf)).size;
+}
+
+/** جزء واحد لكل وردية أصلية: الأول (للبداية) أو الأخير (للمغادرة). */
+function edgeSegments<T extends { occ: { key: string; start: number } }>(list: T[], edge: "first" | "last"): T[] {
+  const picked = new Map<string, T>();
+  for (const f of list) {
+    const k = shiftKeyOf(f);
+    const cur = picked.get(k);
+    if (!cur || (edge === "first" ? f.occ.start < cur.occ.start : f.occ.start > cur.occ.start)) picked.set(k, f);
+  }
+  return Array.from(picked.values()).sort((a, b) => a.occ.start - b.occ.start);
+}
+
 export async function computeMonthlyMetrics(month: string, now = Date.now()) {
   const range = monthRange(month);
   const from = riyadhMidnight(range.from);
@@ -313,9 +333,13 @@ export async function computeMonthlyMetrics(month: string, now = Date.now()) {
     const dom = dominantShift(shifts, userId);
     startMinutes.set(userId, dom ? dom.startMinute : facts[0] ? Number(riyadhClock(facts[0].occ.start).slice(0, 2)) * 60 : null);
     const done = facts.filter((f) => !f.future);
+    // تغطية جزئية في منتصف الوردية تقسمها جزأين لصاحبها: الجزءان وردية واحدة في العدّ،
+    // والبداية تُقاس من الجزء الأول والمغادرة من الأخير.
     const trackedFacts = done.filter((f) => f.tracked);
-    const active = trackedFacts.filter((f) => f.report.presence.firstActivityAt !== null);
+    const trackedShifts = edgeSegments(trackedFacts, "first");
+    const active = trackedShifts.filter((f) => f.report.presence.firstActivityAt !== null);
     const lateFacts = active.filter((f) => f.report.presence.lateStartMin > thresholds.lateStartMin);
+    const lastActive = edgeSegments(trackedFacts, "last").filter((f) => f.report.presence.firstActivityAt !== null);
     let pastCells = 0;
     let presentCells = 0;
     let actionCells = 0;
@@ -325,7 +349,7 @@ export async function computeMonthlyMetrics(month: string, now = Date.now()) {
       if (c !== "absent") presentCells++;
       if (c === "action") actionCells++;
     }
-    const early = active.filter((f) => f.occ.end <= now && (f.report.presence.earlyLeaveMin ?? 0) > MONTHLY_EARLY_LEAVE_MIN);
+    const early = lastActive.filter((f) => f.occ.end <= now && (f.report.presence.earlyLeaveMin ?? 0) > MONTHLY_EARLY_LEAVE_MIN);
     const windows = facts.map((f) => [f.countFrom, f.occ.end] as const);
     const offShift = ex.actionMinutes.filter((t) => !windows.some(([a, b]) => t >= a && t < b)).length;
 
@@ -400,12 +424,12 @@ export async function computeMonthlyMetrics(month: string, now = Date.now()) {
     const restCats = sortedCats.slice(4).reduce((a, [, c]) => a + c, 0);
     if (restCats > 0) cats.push({ name: "أخرى", count: restCats });
 
-    const workedCount = done.length;
-    const trackedWorked = trackedFacts.length;
+    const workedCount = shiftCount(done);
+    const trackedWorked = trackedShifts.length;
     const responseMedian = medianOf(Array.from(decisionsMap.values()));
     const leftAtHandoff = done.reduce((a, f) => a + (f.report.leftAtHandoff ?? 0), 0);
     const onTime = active.length - lateFacts.length;
-    const noActivity = trackedFacts.length - active.length;
+    const noActivity = trackedShifts.length - active.length;
     const rates: MonthlyComparable = {
       publishedPerShift: workedCount ? round1(directAll.size / workedCount) : null,
       sharePct: pct(directAll.size, siteDuringShifts),
@@ -428,12 +452,12 @@ export async function computeMonthlyMetrics(month: string, now = Date.now()) {
       person: { name: ex.name, jobTitle: ex.jobTitle, avatarUrl: ex.avatarUrl, initial: initialOf(ex.name) },
       shiftLabel: dom ? `${minuteLabel(dom.startMinute)} – ${minuteLabel(dom.endMinute)}` : null,
       shifts: {
-        scheduled: facts.length,
+        scheduled: shiftCount(facts),
         worked: workedCount,
-        covers: facts.filter((f) => f.occ.coveredUserId).length,
+        covers: shiftCount(facts.filter((f) => f.occ.coveredUserId)),
         leaves: days.filter((d) => d.status === "leave").length,
         coveredByOthers: days.filter((d) => d.status === "covered_by_other").length,
-        untracked: done.length - trackedFacts.length,
+        untracked: workedCount - trackedWorked,
         hours,
       },
       attendance: {
@@ -452,11 +476,12 @@ export async function computeMonthlyMetrics(month: string, now = Date.now()) {
         offShiftActionMin: offShift,
       },
       days,
-      perShift: trackedFacts.map((f) => {
+      perShift: edgeSegments(trackedFacts, "first").map((f) => {
         let p = 0;
         let a = 0;
         let n = 0;
-        for (const c of f.report.cells) {
+        const cells = trackedFacts.filter((x) => shiftKeyOf(x) === shiftKeyOf(f)).flatMap((x) => x.report.cells);
+        for (const c of cells) {
           if (c === "future" || c === "untracked") continue;
           n++;
           if (c !== "absent") p++;

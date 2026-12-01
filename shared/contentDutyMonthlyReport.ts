@@ -218,7 +218,8 @@ export function buildRuleNotes(m: NotesInput): MonthlyNotes {
   const strengths: string[] = [];
   const watch: string[] = [];
   let suggestion: string | null = null;
-  const worked = m.shifts.worked;
+  // الحد على الورديات التي لها سجل حضور، لا على ما سبق بدء التتبع.
+  const worked = m.shifts.worked - m.shifts.untracked;
   if (worked < MONTHLY_MIN_SHIFTS) {
     return {
       summary: `عمل ${worked} وردية فقط بسجل حضور هذا الشهر، وهذا لا يكفي لقراءة منصفة.`,

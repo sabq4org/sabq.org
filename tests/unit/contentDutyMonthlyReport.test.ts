@@ -125,6 +125,12 @@ describe("buildRuleNotes", () => {
     expect(notes.summary).toContain("لا يكفي");
   });
 
+  it("counts only tracked shifts toward the minimum", () => {
+    const notes = buildRuleNotes(input({ shifts: { scheduled: 11, worked: 11, covers: 0, leaves: 0, coveredByOthers: 0, untracked: 9, hours: 66 } }));
+    expect(notes.watch).toEqual([]);
+    expect(notes.summary).toContain("لا يكفي");
+  });
+
   it("flags shifts with no activity as a roster check, not absence", () => {
     const notes = buildRuleNotes(input({ attendance: { ...input().attendance, late: 0, noActivity: 2 }, days: [] }));
     expect(notes.watch[0]).toContain("إجازة لم تُسجّل");
