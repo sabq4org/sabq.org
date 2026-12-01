@@ -629,6 +629,7 @@ private fun PersonAvatar(person: PassportPerson, size: androidx.compose.ui.unit.
 // ============================================================
 
 @Composable
+@Suppress("UNUSED_PARAMETER")
 private fun PassportSourceCard(
     source: PassportSource,
     publisher: PassportPublisher?,
@@ -677,26 +678,10 @@ private fun PassportSourceCard(
             }
         }
 
-        if (isPublisherNews && publisher != null) {
-            HorizontalDivider(color = SabqTheme.colors.outline.copy(alpha = 0.5f))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Newspaper,
-                    contentDescription = null,
-                    tint = SabqTheme.colors.primaryEnd,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = publisher.agencyName,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = SabqTheme.colors.ink,
-                )
-            }
-        }
+        // Publisher agency name is staff/dashboard-only and is omitted from
+        // the public passport API. Do not render it here even if a cached or
+        // older payload still includes `publisher`.
+
 
         source.sourceUrl?.takeIf { it.isNotBlank() }?.let { url ->
             Row(
