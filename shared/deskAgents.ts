@@ -148,3 +148,150 @@ export function buildDeskAgent(raw: DeskAgentRaw, now: Date = new Date()): DeskA
 export function canSeeDeskAgents(c: StaffCapabilities): boolean {
   return c.canSocial.view || c.canNews || c.canOpinion.view || c.canSystemHealth || c.canTickets;
 }
+
+// ── تفاصيل الوكيل (2026-12-01) ─────────────────────────────────────────────
+// GET {/api/desk,/api/v1/staff}/agents/:id/today — ما فعله الوكيل اليوم صفًّا صفًّا
+// (الخبر ومن نشره، الترجمات، التغريدات…). أسماء الموظفين فقط، بلا بريد.
+
+/** لون الوسم: تم · ينتظر · فشل/رُفض · محايد. */
+export type DeskAgentTagTone = "ok" | "wait" | "bad" | "neutral";
+
+export interface DeskAgentDetailItem {
+  id: string;
+  /** السطر الأول: عنوان الخبر أو نص التغريدة أو الإشعار. */
+  title: string;
+  /** سطر ثانٍ اختياري: التصنيف، أو «عن: العنوان العربي»، أو المرسل. */
+  subtitle: string | null;
+  /** اسم الموظف المرتبط (من نشر، من اعتمد، من طلب)، أو null. */
+  person: string | null;
+  /** وقت الصف (ISO). */
+  at: string | null;
+  tag: { label: string; tone: DeskAgentTagTone } | null;
+  /** مفتاح المجموعة التي ينتمي إليها الصف (لمرشح الشرائح). */
+  group: string | null;
+  /** رابط الصفحة المنشورة على سبق، أو null. */
+  url: string | null;
+}
+
+export interface DeskAgentDetailGroup {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface DeskAgentDetailResponse {
+  id: DeskAgentId;
+  name: string;
+  mascot: AgentMascot;
+  role: string;
+  generatedAt: string;
+  /** سطر الملخص أعلى النافذة، مثل «4 أخبار نُشرت اليوم · من 3 محررين». */
+  summary: string;
+  /** chips = شرائح «الكل» ثم المجموعات (من نشر)، tiles = مربعان يبدّلان القائمة (EN/UR). */
+  groupStyle: "chips" | "tiles" | null;
+  groups: DeskAgentDetailGroup[];
+  items: DeskAgentDetailItem[];
+  /** أكثر من الحد المعروض (DESK_AGENT_DETAIL_LIMIT). */
+  truncated: boolean;
+}
+
+export const DESK_AGENT_DETAIL_LIMIT = 100;
+
+export function isDeskAgentId(value: unknown): value is DeskAgentId {
+  return typeof value === "string" && (DESK_AGENT_IDS as readonly string[]).includes(value);
+}
+
+/**
+ * من يرى تفاصيل كل وكيل: القسم الذي يخصه. عين المناوبة تُفحص في الخادم أيضًا
+ * (المسؤول يرى الكل، مدير المحتوى تنبيهاته فقط).
+ */
+export function canSeeDeskAgentDetail(id: DeskAgentId, c: StaffCapabilities): boolean {
+  const news = c.canNews || c.canPublisherNews;
+  switch (id) {
+    case "tweets":
+      return c.canSocial.view;
+    case "schedule":
+      return news || c.canSocial.view || c.canOpinion.view;
+    case "publisher":
+    case "translator":
+    case "email":
+      return news;
+    case "push":
+      return news || c.canSystemHealth;
+    case "opinionPrep":
+      return c.canOpinion.view;
+    case "duty":
+      return canSeeDeskAgents(c);
+    default:
+      return false;
+  }
+}
+
+/** اسم العرض: الاسم الأول والأخير، وإلا null (لا بريد أبدًا). */
+export function deskPersonName(first: unknown, last: unknown): string | null {
+  const name = [first, last]
+    .map((v) => (typeof v === "string" ? v.trim() : ""))
+    .filter(Boolean)
+    .join(" ");
+  return name || null;
+}
+
+/** يجمع الصفوف حسب group مع الحفاظ على ترتيب أول ظهور، والأكثر أولًا. */
+export function groupDeskAgentItems(
+  items: readonly DeskAgentDetailItem[],
+  label: (key: string) => string = (k) => k,
+): DeskAgentDetailGroup[] {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    if (!item.group) continue;
+    counts.set(item.group, (counts.get(item.group) ?? 0) + 1);
+  }
+  return Array.from(counts, ([key, count]) => ({ key, label: label(key), count })).sort((a, b) => b.count - a.count);
+}
+
+/** صيغة عربية بسيطة للعدد: 1 خبر، 2 خبران، 3-10 أخبار، 11+ خبر. */
+export function arabicCount(n: number, one: string, two: string, few: string): string {
+  if (n === 1) return `1 ${one}`;
+  if (n === 2) return two;
+  if (n >= 3 && n <= 10) return `${n} ${few}`;
+  return `${n} ${one}`;
+}
+
+/** سطر الملخص لكل وكيل من الصفوف نفسها. */
+export function summarizeDeskAgentDetail(id: DeskAgentId, items: readonly DeskAgentDetailItem[], groups: readonly DeskAgentDetailGroup[]): string {
+  const n = items.length;
+  const people = new Set(items.map((i) => i.person).filter(Boolean)).size;
+  switch (id) {
+    case "publisher":
+      if (n === 0) return "لم يُنشر شيء عبر «نشر سبق» اليوم";
+      return `${arabicCount(n, "خبر", "خبران", "أخبار")} نُشرت اليوم${people > 0 ? ` · من ${arabicCount(people, "محرر", "محررَين", "محررين")}` : ""}`;
+    case "translator": {
+      if (n === 0) return "لا ترجمات اليوم";
+      const parts = groups.map((g) => `${g.label} ${g.count}`);
+      return `${n} ترجمة اليوم · ${parts.join(" · ")}`;
+    }
+    case "tweets": {
+      if (n === 0) return "لا مقترحات تغريد اليوم";
+      const waiting = items.filter((i) => i.tag?.tone === "wait").length;
+      return `${n} مقترح اليوم${waiting > 0 ? ` · ${waiting} بانتظارك` : ""}`;
+    }
+    case "schedule":
+      return n === 0 ? "لا شيء مجدول" : `${n} مجدولة قادمة`;
+    case "push": {
+      if (n === 0) return "لم يُرسل إشعار اليوم";
+      const failed = items.filter((i) => i.tag?.tone === "bad").length;
+      return `${n} إشعار اليوم${failed > 0 ? ` · ${failed} فشل` : ""}`;
+    }
+    case "email": {
+      if (n === 0) return "لا بريد اليوم";
+      const drafts = items.filter((i) => i.tag?.tone === "ok").length;
+      return `${n} رسالة اليوم · ${drafts} صارت مسودة`;
+    }
+    case "opinionPrep":
+      return n === 0 ? "لا تجهيز اليوم" : `${n} مقال جُهّز اليوم`;
+    case "duty":
+      return n === 0 ? "لا تنبيهات اليوم" : `${n} تنبيه اليوم`;
+    default:
+      return "";
+  }
+}

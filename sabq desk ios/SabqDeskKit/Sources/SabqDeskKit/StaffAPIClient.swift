@@ -413,6 +413,12 @@ public struct StaffAPIClient: Sendable {
         return page.messages
     }
 
+    /// What one agent of the room did today (publisher: news and who published them;
+    /// translator: EN/UR items…). 403 when the agent belongs to a section the user cannot see.
+    public func deskAgentToday(agentID: String) async throws -> StaffDeskAgentDetail {
+        try await send("GET", "/api/v1/staff/agents/\(try pathID(agentID))/today")
+    }
+
     // MARK: - Model balances (admins)
 
     /// «أرصدة النماذج», most urgent first. 403 without `canSystemHealth`.

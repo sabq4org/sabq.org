@@ -1,10 +1,20 @@
 // «غرفة الوكلاء»: كل وكيل آلي محطة حول «طاولتك»، وخط متحرك منه إليها حين يعمل.
 // الحالة من GET /api/desk/agents (آثار العمل في الجداول، بلا سجل تشغيل).
+// الضغط على وكيل يفتح «ماذا فعل اليوم» من GET /api/desk/agents/:id/today (2026-12-01).
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Mascot } from "@/pages/dashboard/AgentStudio/Mascot";
 import type { AgentDisplayState } from "@shared/agentStudio";
-import type { DeskAgent, DeskAgentId, DeskAgentState } from "@shared/deskAgents";
+import type {
+  DeskAgent,
+  DeskAgentDetailItem,
+  DeskAgentDetailResponse,
+  DeskAgentId,
+  DeskAgentState,
+  DeskAgentTagTone,
+} from "@shared/deskAgents";
+import { deskGet } from "./deskApi";
 import { clock, pad2, when } from "./deskFormat";
 
 const ROOM_COMPACT_PREF = "sabq-desk-room-compact";
@@ -90,6 +100,185 @@ function DayClock({ now }: { now: Date }) {
   );
 }
 
+const TAG_PILL: Record<DeskAgentTagTone, string> = { ok: "green", wait: "amber", bad: "red", neutral: "" };
+
+function isHttpsUrl(url: string | null): url is string {
+  if (!url) return false;
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function AgentTodayRow({ item }: { item: DeskAgentDetailItem }) {
+  const second = [item.person, item.subtitle].filter(Boolean).join(" · ");
+  const body = (
+    <>
+      <span style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0, flex: 1 }}>
+        <span dir="auto" style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.6, textAlign: "start" }}>{item.title}</span>
+        {second && <span style={{ fontSize: 13, color: "var(--ink2)", lineHeight: 1.6 }}>{second}</span>}
+        {item.tag && (
+          <span className={`dsk-pill ${TAG_PILL[item.tag.tone] ?? ""}`} style={{ alignSelf: "flex-start", fontSize: 12 }}>
+            {item.tag.label}
+          </span>
+        )}
+      </span>
+      <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flex: "none" }}>
+        {item.at && <span className="mono ltr" style={{ fontSize: 13, color: "var(--ink2)" }}>{clock(item.at)}</span>}
+        {isHttpsUrl(item.url) && <span aria-hidden="true" style={{ color: "var(--blue)", fontSize: 13 }}>↗</span>}
+      </span>
+    </>
+  );
+  if (isHttpsUrl(item.url)) {
+    return (
+      <a className="dsk-notif-item" href={item.url} target="_blank" rel="noopener noreferrer" style={{ color: "inherit", textDecoration: "none" }}>
+        {body}
+      </a>
+    );
+  }
+  return (
+    <div className="dsk-notif-item" style={{ cursor: "default" }}>
+      {body}
+    </div>
+  );
+}
+
+/** «ماذا فعل اليوم»: الصفوف، ومن فعلها، ومرشح الشرائح (من نشر) أو مربعا EN/UR. */
+export function AgentTodayDrawer({
+  agent,
+  onClose,
+  actionLabel,
+  onAction,
+}: {
+  agent: DeskAgent;
+  onClose: () => void;
+  actionLabel?: string | null;
+  onAction?: () => void;
+}) {
+  const q = useQuery({
+    queryKey: ["desk", "agents", agent.id, "today"],
+    queryFn: () => deskGet<DeskAgentDetailResponse>(`/agents/${agent.id}/today`),
+    refetchInterval: 60_000,
+  });
+  const [group, setGroup] = useState<string | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const data = q.data ?? null;
+  const groups = Array.isArray(data?.groups) ? data!.groups : [];
+  const allItems = Array.isArray(data?.items) ? data!.items : [];
+  const tiles = data?.groupStyle === "tiles";
+  // المربعان يختاران لغة دائمًا (الأولى التي فيها صفوف)، والشرائح تبدأ بـ«الكل».
+  const activeGroup =
+    tiles && (group === null || !groups.some((g) => g.key === group))
+      ? (groups.find((g) => g.count > 0) ?? groups[0])?.key ?? null
+      : group !== null && groups.some((g) => g.key === group)
+        ? group
+        : null;
+  const items = activeGroup ? allItems.filter((i) => i.group === activeGroup) : allItems;
+  const forbidden = q.error && /403|لقسمه/.test(String((q.error as Error).message ?? ""));
+
+  return (
+    <>
+      <div className="dsk-drawer-bg" onClick={onClose} aria-hidden="true" />
+      <aside className="dsk-drawer" role="dialog" aria-label={`${agent.name}: ماذا فعل اليوم`} aria-modal="true">
+        <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "18px 20px", borderBottom: "1px solid var(--line)" }}>
+          <Mascot kind={agent.mascot} size={44} state={MASCOT_STATE[agent.state]} animate={agent.state === "working"} />
+          <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>{agent.name}</h2>
+            <span style={{ fontSize: 12, color: "var(--ink2)" }}>{agent.now}</span>
+          </div>
+          <span style={{ marginInlineStart: "auto", display: "flex", gap: 8 }}>
+            {actionLabel && onAction && (
+              <button type="button" className="dsk-btn sm pri" onClick={onAction}>
+                {actionLabel}
+              </button>
+            )}
+            <button type="button" className="dsk-btn sm ghost" onClick={onClose}>
+              إغلاق
+            </button>
+          </span>
+        </div>
+        <div style={{ overflowY: "auto", flex: 1, display: "flex", flexDirection: "column" }}>
+          {q.isLoading && <div className="dsk-empty" style={{ padding: 24 }}>نقرأ ما فعله اليوم…</div>}
+          {q.isError && (
+            <div className="dsk-err" style={{ margin: 20 }}>
+              {forbidden ? "تفاصيل هذا الوكيل لقسمه فقط." : "تعذّر تحميل ما فعله اليوم."}
+            </div>
+          )}
+          {data && (
+            <>
+              <div style={{ padding: "16px 20px 8px", fontSize: 15, fontWeight: 600 }}>{data.summary}</div>
+              {tiles && (
+                <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.max(groups.length, 1)}, minmax(0,1fr))`, gap: 10, padding: "4px 20px 12px" }}>
+                  {groups.map((g) => {
+                    const on = g.key === activeGroup;
+                    return (
+                      <button
+                        key={g.key}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setGroup(g.key)}
+                        style={{
+                          border: 0,
+                          borderRadius: 16,
+                          padding: "12px 8px",
+                          cursor: "pointer",
+                          background: on ? "var(--blue)" : "var(--tint)",
+                          color: on ? "#fff" : "var(--ink)",
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "center",
+                          gap: 2,
+                        }}
+                      >
+                        <span className="mono" style={{ fontSize: 26, fontWeight: 600, lineHeight: 1.1 }}>{g.count}</span>
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>{g.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {!tiles && groups.length > 1 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "4px 20px 12px" }}>
+                  <button type="button" className={`dsk-chip${activeGroup === null ? " on" : ""}`} onClick={() => setGroup(null)}>
+                    الكل <span className="n mono">{allItems.length}</span>
+                  </button>
+                  {groups.map((g) => (
+                    <button
+                      key={g.key}
+                      type="button"
+                      className={`dsk-chip${activeGroup === g.key ? " on" : ""}`}
+                      onClick={() => setGroup(g.key)}
+                    >
+                      {g.label} <span className="n mono">{g.count}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div style={{ borderTop: "1px solid var(--line)" }}>
+                {items.length === 0 ? (
+                  <div className="dsk-empty" style={{ padding: 24 }}>لا شيء هنا اليوم.</div>
+                ) : (
+                  items.map((item) => <AgentTodayRow key={item.id} item={item} />)
+                )}
+              </div>
+              {data.truncated && (
+                <div style={{ padding: "12px 20px", fontSize: 12, color: "var(--ink3)" }}>تظهر أحدث {allItems.length} فقط.</div>
+              )}
+            </>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}
+
 export function AgentsRoom({
   agents,
   waitingForYou,
@@ -109,6 +298,8 @@ export function AgentsRoom({
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [compact, setCompact] = useState<boolean>(readCompactPref);
+  const [detailId, setDetailId] = useState<DeskAgentId | null>(null);
+  const detailAgent = detailId ? agents.find((a) => a.id === detailId) ?? null : null;
   const selected = useMemo(
     () => agents.find((a) => a.id === selectedId) ?? agents.find((a) => a.state === "working") ?? agents[0] ?? null,
     [agents, selectedId],
@@ -179,7 +370,7 @@ export function AgentsRoom({
                   if (onAgentAction && label) onAgentAction(a.id);
                   else {
                     setSelectedId(a.id);
-                    setCompact(false);
+                    setDetailId(a.id);
                   }
                 }}
               >
@@ -215,9 +406,12 @@ export function AgentsRoom({
                     alignItems: "center",
                     border: 0,
                     textAlign: "start",
-                    cursor: label && onAgentAction ? "pointer" : "default",
+                    cursor: "pointer",
                   }}
-                  onClick={() => label && onAgentAction && onAgentAction(a.id)}
+                  onClick={() => {
+                    setSelectedId(a.id);
+                    setDetailId(a.id);
+                  }}
                 >
                   <span className={`dsk-st ${a.state}`} style={{ width: 48, height: 48, flex: "none" }}>
                     <span className="dsk-ring" />
@@ -296,7 +490,10 @@ export function AgentsRoom({
                     className="dsk-agent"
                     aria-label={`${a.name}: ${STATE_LABEL[a.state]}. ${a.now}`}
                     aria-pressed={isSel}
-                    onClick={() => setSelectedId(a.id)}
+                    onClick={() => {
+                      setSelectedId(a.id);
+                      setDetailId(a.id);
+                    }}
                     style={{ left: `${p.x}%`, top: `${p.y}%` }}
                   >
                     <span className={`dsk-st ${a.state}${isSel ? " sel" : ""}`}>
@@ -373,6 +570,14 @@ export function AgentsRoom({
                   سُجّل {selected.errors} خطأ اليوم لهذا الوكيل.
                 </div>
               )}
+              <button
+                type="button"
+                className="dsk-btn sm"
+                style={{ alignSelf: "flex-start" }}
+                onClick={() => setDetailId(selected.id)}
+              >
+                ماذا فعل اليوم
+              </button>
               {selectedAction && onAgentAction && (
                 <button
                   type="button"
@@ -386,6 +591,21 @@ export function AgentsRoom({
             </aside>
           )}
         </div>
+      )}
+      {detailAgent && (
+        <AgentTodayDrawer
+          agent={detailAgent}
+          onClose={() => setDetailId(null)}
+          actionLabel={agentActionLabel ? agentActionLabel(detailAgent.id) : null}
+          onAction={
+            onAgentAction
+              ? () => {
+                  setDetailId(null);
+                  onAgentAction(detailAgent.id);
+                }
+              : undefined
+          }
+        />
       )}
     </section>
   );

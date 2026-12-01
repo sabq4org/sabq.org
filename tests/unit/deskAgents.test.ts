@@ -2,8 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   DESK_AGENT_IDS,
   DESK_AGENT_META,
+  arabicCount,
   buildDeskAgent,
+  canSeeDeskAgentDetail,
   canSeeDeskAgents,
+  deskPersonName,
+  groupDeskAgentItems,
+  isDeskAgentId,
+  summarizeDeskAgentDetail,
+  type DeskAgentDetailItem,
   describeDeskAgent,
   resolveDeskAgentState,
   riyadhClock,
@@ -116,5 +123,93 @@ describe("غرفة الوكلاء — الصلاحية", () => {
     expect(isDeskExternalOnly(["publisher", "editor"])).toBe(false);
     expect(isDeskExternalOnly(["admin"])).toBe(false);
     expect(isDeskExternalOnly([])).toBe(false);
+  });
+});
+
+function item(partial: Partial<DeskAgentDetailItem>): DeskAgentDetailItem {
+  return { id: "x", title: "t", subtitle: null, person: null, at: null, tag: null, group: null, url: null, ...partial };
+}
+
+describe("تفاصيل الوكيل — الصلاحية لكل قسم", () => {
+  it("يرفض المعرّف المجهول", () => {
+    expect(isDeskAgentId("publisher")).toBe(true);
+    expect(isDeskAgentId("nope")).toBe(false);
+    expect(isDeskAgentId(undefined)).toBe(false);
+  });
+
+  it("بوت النشر والمترجم والبريد لمشرف الأخبار فقط", () => {
+    for (const id of ["publisher", "translator", "email"] as const) {
+      expect(canSeeDeskAgentDetail(id, NO_CAPS)).toBe(false);
+      expect(canSeeDeskAgentDetail(id, { ...NO_CAPS, canTickets: true })).toBe(false);
+      expect(canSeeDeskAgentDetail(id, { ...NO_CAPS, canNews: true })).toBe(true);
+      expect(canSeeDeskAgentDetail(id, { ...NO_CAPS, canPublisherNews: true })).toBe(true);
+    }
+  });
+
+  it("التغريدات لمن يرى التواصل، والرأي لمن يرى الرأي", () => {
+    expect(canSeeDeskAgentDetail("tweets", { ...NO_CAPS, canNews: true })).toBe(false);
+    expect(canSeeDeskAgentDetail("tweets", { ...NO_CAPS, canSocial: { ...NO_CAPS.canSocial, view: true } })).toBe(true);
+    expect(canSeeDeskAgentDetail("opinionPrep", { ...NO_CAPS, canNews: true })).toBe(false);
+    expect(canSeeDeskAgentDetail("opinionPrep", { ...NO_CAPS, canOpinion: { ...NO_CAPS.canOpinion, view: true } })).toBe(true);
+  });
+
+  it("الجدولة لمن يرى الأخبار أو التواصل أو الرأي", () => {
+    expect(canSeeDeskAgentDetail("schedule", { ...NO_CAPS, canTickets: true })).toBe(false);
+    expect(canSeeDeskAgentDetail("schedule", { ...NO_CAPS, canOpinion: { ...NO_CAPS.canOpinion, view: true } })).toBe(true);
+  });
+
+  it("الإشعارات لمشرف الأخبار أو صحة النظام", () => {
+    expect(canSeeDeskAgentDetail("push", { ...NO_CAPS, canTickets: true })).toBe(false);
+    expect(canSeeDeskAgentDetail("push", { ...NO_CAPS, canSystemHealth: true })).toBe(true);
+  });
+});
+
+describe("تفاصيل الوكيل — الأسماء والتجميع والملخص", () => {
+  it("الاسم من الأول والأخير فقط، وبلا اسم يعيد null", () => {
+    expect(deskPersonName(" علي ", "الحازمي")).toBe("علي الحازمي");
+    expect(deskPersonName("فايز", null)).toBe("فايز");
+    expect(deskPersonName("", "  ")).toBeNull();
+    expect(deskPersonName(undefined, 5)).toBeNull();
+  });
+
+  it("يجمع حسب group والأكثر أولًا، ويتجاهل الصفوف بلا مجموعة", () => {
+    const groups = groupDeskAgentItems(
+      [item({ group: "أ" }), item({ group: "ب" }), item({ group: "ب" }), item({})],
+      (k) => `[${k}]`,
+    );
+    expect(groups).toEqual([
+      { key: "ب", label: "[ب]", count: 2 },
+      { key: "أ", label: "[أ]", count: 1 },
+    ]);
+  });
+
+  it("صيغة العدد العربية", () => {
+    expect(arabicCount(1, "خبر", "خبران", "أخبار")).toBe("1 خبر");
+    expect(arabicCount(2, "خبر", "خبران", "أخبار")).toBe("خبران");
+    expect(arabicCount(4, "خبر", "خبران", "أخبار")).toBe("4 أخبار");
+    expect(arabicCount(12, "خبر", "خبران", "أخبار")).toBe("12 خبر");
+  });
+
+  it("ملخص بوت النشر يعد الأخبار والمحررين", () => {
+    const items = [
+      item({ person: "علي الحازمي" }),
+      item({ person: "علي المراني" }),
+      item({ person: "فايز الزيادي" }),
+      item({ person: "علي الحازمي" }),
+    ];
+    expect(summarizeDeskAgentDetail("publisher", items, [])).toBe("4 أخبار نُشرت اليوم · من 3 محررين");
+    expect(summarizeDeskAgentDetail("publisher", [], [])).toBe("لم يُنشر شيء عبر «نشر سبق» اليوم");
+  });
+
+  it("ملخص المترجم يذكر اللغتين، والتغريدات ما ينتظرك", () => {
+    const groups = [
+      { key: "en", label: "English", count: 6 },
+      { key: "ur", label: "اردو", count: 7 },
+    ];
+    expect(summarizeDeskAgentDetail("translator", Array.from({ length: 13 }, () => item({})), groups)).toBe(
+      "13 ترجمة اليوم · English 6 · اردو 7",
+    );
+    const tweets = [item({ tag: { label: "تنتظرك", tone: "wait" } }), item({ tag: { label: "نُشرت", tone: "ok" } })];
+    expect(summarizeDeskAgentDetail("tweets", tweets, [])).toBe("2 مقترح اليوم · 1 بانتظارك");
   });
 });
