@@ -12,7 +12,6 @@ import type {
   DeskAgentDetailResponse,
   DeskAgentId,
   DeskAgentState,
-  DeskAgentTagTone,
 } from "@shared/deskAgents";
 import { deskGet } from "./deskApi";
 import { clock, pad2, when } from "./deskFormat";
@@ -100,8 +99,6 @@ function DayClock({ now }: { now: Date }) {
   );
 }
 
-const TAG_PILL: Record<DeskAgentTagTone, string> = { ok: "green", wait: "amber", bad: "red", neutral: "" };
-
 function isHttpsUrl(url: string | null): url is string {
   if (!url) return false;
   try {
@@ -111,37 +108,65 @@ function isHttpsUrl(url: string | null): url is string {
   }
 }
 
-function AgentTodayRow({ item }: { item: DeskAgentDetailItem }) {
+// ألوان تصميم V2 المعتمد (2026-12-01): خط زمني هادئ بنقطة ملونة وسطر رمادي واحد.
+const DOT: Record<string, string> = { blue: "#1E9BE6", green: "#2F9E6B", purple: "#8B7BD8", red: "#D64550" };
+const GREY = "#6B7A89";
+
+/** السطر الرمادي: الجاهز من الخادم، وإلا «الشخص · التفاصيل». */
+function metaLine(item: DeskAgentDetailItem): string | null {
+  if (item.meta) return item.meta;
+  const parts = [item.person, item.subtitle].filter((p): p is string => !!p);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/** صفوف متتالية تحت عنوان القسم نفسه. */
+function sectionsOf(items: DeskAgentDetailItem[]): { title: string | null; items: DeskAgentDetailItem[] }[] {
+  const out: { title: string | null; items: DeskAgentDetailItem[] }[] = [];
+  for (const item of items) {
+    const last = out[out.length - 1];
+    if (last && (!item.section || item.section === last.title)) last.items.push(item);
+    else out.push({ title: item.section ?? null, items: [item] });
+  }
+  return out;
+}
+
+function AgentTodayRow({ item, first, last, english }: { item: DeskAgentDetailItem; first: boolean; last: boolean; english: boolean }) {
   const linked = isHttpsUrl(item.url);
-  // سطر علوي للوقت والحالة، ثم العنوان، ثم الشخص، ثم التفاصيل (تحسين 2026-12-01).
+  const line = metaLine(item);
   const body = (
-    <span style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0, flex: 1 }}>
-      <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        {item.at && <span className="mono ltr" style={{ fontSize: 15, fontWeight: 600, color: "var(--blue)" }}>{clock(item.at)}</span>}
-        {item.tag && (
-          <span className={`dsk-pill ${TAG_PILL[item.tag.tone] ?? ""}`} style={{ fontSize: 13 }}>
-            {item.tag.label}
+    <span style={{ display: "flex", gap: 10, padding: "0 12px 0 14px", alignItems: "stretch" }}>
+      <span className="mono ltr" style={{ width: 40, flex: "none", fontSize: 13, fontWeight: 500, color: "#0B6FA8", textAlign: "right", paddingTop: 12 }}>
+        {item.at ? clock(item.at) : ""}
+      </span>
+      <span aria-hidden="true" style={{ width: 10, flex: "none", position: "relative" }}>
+        <span style={{ position: "absolute", right: 4, width: 1, top: first ? 17 : 0, bottom: last ? "calc(100% - 17px)" : 0, background: "#E6ECF2" }} />
+        <span style={{ position: "absolute", right: 1, top: 17, width: 7, height: 7, borderRadius: "50%", background: DOT[item.dot] ?? DOT.blue, boxShadow: "0 0 0 2px #fff" }} />
+      </span>
+      <span style={{ flex: 1, minWidth: 0, padding: "11px 0" }}>
+        <span dir={english ? "ltr" : "auto"} style={{ display: "block", fontSize: 15, fontWeight: 500, lineHeight: 1.55, color: "var(--ink)", textAlign: english ? "left" : "start" }}>
+          {item.title}
+        </span>
+        {line && (
+          <span dir="auto" style={{ display: "block", fontSize: 13, lineHeight: 1.5, marginTop: 3, textAlign: "start", color: item.metaTone === "bad" ? "#BF3038" : item.metaTone === "wait" ? "#8A5A00" : GREY }}>
+            {line}
           </span>
         )}
-        {linked && <span aria-hidden="true" style={{ marginInlineStart: "auto", color: "var(--blue)", fontSize: 15 }}>↗</span>}
       </span>
-      <span dir="auto" style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.6, textAlign: "start", color: "var(--ink)" }}>{item.title}</span>
-      {item.person && <span style={{ fontSize: 15, fontWeight: 500, color: "var(--ink)" }}>{item.person}</span>}
-      {item.subtitle && <span dir="auto" style={{ fontSize: 15, color: "var(--ink2)", lineHeight: 1.7, textAlign: "start" }}>{item.subtitle}</span>}
+      {linked && (
+        <span aria-hidden="true" style={{ flex: "none", color: "#B6C0CA", fontSize: 14, paddingTop: 13 }}>
+          ‹
+        </span>
+      )}
     </span>
   );
   if (isHttpsUrl(item.url)) {
     return (
-      <a className="dsk-notif-item" href={item.url} target="_blank" rel="noopener noreferrer" style={{ color: "inherit", textDecoration: "none" }}>
+      <a href={item.url} target="_blank" rel="noopener noreferrer" style={{ color: "inherit", textDecoration: "none", display: "block" }}>
         {body}
       </a>
     );
   }
-  return (
-    <div className="dsk-notif-item" style={{ cursor: "default" }}>
-      {body}
-    </div>
-  );
+  return <div>{body}</div>;
 }
 
 /** «ماذا فعل اليوم»: الصفوف، ومن فعلها، ومرشح الشرائح (من نشر) أو مربعا EN/UR. */
@@ -190,8 +215,8 @@ export function AgentTodayDrawer({
         <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "18px 20px", borderBottom: "1px solid var(--line)" }}>
           <Mascot kind={agent.mascot} size={44} state={MASCOT_STATE[agent.state]} animate={agent.state === "working"} />
           <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-            <h2 style={{ margin: 0, fontSize: 20 }}>{agent.name}</h2>
-            <span style={{ fontSize: 14, color: "var(--ink2)" }}>{agent.now}</span>
+            <h2 style={{ margin: 0, fontSize: 19, fontWeight: 600 }}>{agent.name}</h2>
+            <span style={{ fontSize: 13, color: GREY }}>{data?.role ?? agent.role}</span>
           </div>
           <span style={{ marginInlineStart: "auto", display: "flex", gap: 8 }}>
             {actionLabel && onAction && (
@@ -204,7 +229,7 @@ export function AgentTodayDrawer({
             </button>
           </span>
         </div>
-        <div style={{ overflowY: "auto", flex: 1, display: "flex", flexDirection: "column" }}>
+        <div style={{ overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", background: "#F4F7FB", paddingBottom: 16 }}>
           {q.isLoading && <div className="dsk-empty" style={{ padding: 24 }}>نقرأ ما فعله اليوم…</div>}
           {q.isError && (
             <div className="dsk-err" style={{ margin: 20 }}>
@@ -213,39 +238,48 @@ export function AgentTodayDrawer({
           )}
           {data && (
             <>
-              <div style={{ padding: "16px 20px 8px", fontSize: 17, fontWeight: 600 }}>{data.summary}</div>
+              {Array.isArray(data.stats) && data.stats.length > 0 && (
+                <div style={{ display: "flex", background: "#fff", borderRadius: 18, margin: "16px 18px 12px", boxShadow: "0 1px 3px rgba(27,43,58,.05)" }}>
+                  {data.stats.slice(0, 3).map((st, i) => (
+                    <div key={st.label} style={{ flex: 1, padding: "12px 8px", textAlign: "center", borderInlineStart: i === 0 ? 0 : "1px solid #EEF2F6" }}>
+                      <div className="mono ltr" style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.2, color: "var(--ink)" }}>{st.value}</div>
+                      <div style={{ fontSize: 12, marginTop: 2, color: st.tone === "bad" ? "#BF3038" : GREY }}>{st.label}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
               {tiles && (
-                <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.max(groups.length, 1)}, minmax(0,1fr))`, gap: 10, padding: "4px 20px 12px" }}>
+                <div role="tablist" style={{ display: "flex", background: "#E9EEF3", borderRadius: 12, padding: 3, margin: "0 18px 12px" }}>
                   {groups.map((g) => {
                     const on = g.key === activeGroup;
                     return (
                       <button
                         key={g.key}
                         type="button"
-                        aria-pressed={on}
+                        role="tab"
+                        aria-selected={on}
                         onClick={() => setGroup(g.key)}
                         style={{
+                          flex: 1,
                           border: 0,
-                          borderRadius: 16,
-                          padding: "12px 8px",
+                          borderRadius: 10,
+                          padding: 8,
                           cursor: "pointer",
-                          background: on ? "var(--blue)" : "var(--tint)",
-                          color: on ? "#fff" : "var(--ink)",
-                          display: "flex",
-                          flexDirection: "column",
-                          alignItems: "center",
-                          gap: 2,
+                          background: on ? "#fff" : "transparent",
+                          boxShadow: on ? "0 1px 2px rgba(0,0,0,.06)" : "none",
+                          fontSize: 14,
+                          fontWeight: on ? 500 : 400,
+                          color: on ? "var(--ink)" : "#3A4A59",
                         }}
                       >
-                        <span className="mono" style={{ fontSize: 26, fontWeight: 600, lineHeight: 1.1 }}>{g.count}</span>
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>{g.label}</span>
+                        {g.label} <span className="mono" style={{ color: GREY }}>{g.count}</span>
                       </button>
                     );
                   })}
                 </div>
               )}
               {!tiles && groups.length > 1 && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "4px 20px 12px" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, padding: "0 18px 12px" }}>
                   <button type="button" className={`dsk-chip${activeGroup === null ? " on" : ""}`} onClick={() => setGroup(null)}>
                     الكل <span className="n mono">{allItems.length}</span>
                   </button>
@@ -261,13 +295,28 @@ export function AgentTodayDrawer({
                   ))}
                 </div>
               )}
-              <div style={{ borderTop: "1px solid var(--line)" }}>
-                {items.length === 0 ? (
-                  <div className="dsk-empty" style={{ padding: 24 }}>لا شيء هنا اليوم.</div>
-                ) : (
-                  items.map((item) => <AgentTodayRow key={item.id} item={item} />)
-                )}
-              </div>
+              {items.length === 0 ? (
+                <div className="dsk-empty" style={{ padding: 24 }}>لا شيء هنا اليوم.</div>
+              ) : (
+                sectionsOf(items).map((sec, si) => (
+                  <div key={`${sec.title ?? ""}-${si}`} style={{ padding: "0 18px" }}>
+                    {sec.title && (
+                      <div style={{ fontSize: 12, fontWeight: 500, color: GREY, margin: `${si === 0 ? 0 : 12}px 4px 6px` }}>{sec.title}</div>
+                    )}
+                    <div style={{ background: "#fff", borderRadius: 18, padding: "4px 0", boxShadow: "0 1px 3px rgba(27,43,58,.05)" }}>
+                      {sec.items.map((item, i) => (
+                        <AgentTodayRow
+                          key={item.id}
+                          item={item}
+                          first={i === 0}
+                          last={i === sec.items.length - 1}
+                          english={data.id === "translator" && item.group === "en"}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
               {data.truncated && (
                 <div style={{ padding: "12px 20px", fontSize: 12, color: "var(--ink3)" }}>تظهر أحدث {allItems.length} فقط.</div>
               )}

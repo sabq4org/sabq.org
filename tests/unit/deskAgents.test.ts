@@ -16,6 +16,9 @@ import {
   riyadhClock,
   type DeskAgentRaw,
   riyadhDayLabel,
+  deskAgentStats,
+  deskMetaLine,
+  riyadhPeriodLabel,
 } from "../../shared/deskAgents";
 import { isDeskExternalOnly, type StaffCapabilities } from "../../shared/staffApp";
 
@@ -88,7 +91,7 @@ describe("غرفة الوكلاء — سطر الحال", () => {
   });
 
   it("المترجم: يفصل الإنجليزية عن الأردية", () => {
-    expect(describeDeskAgent(raw({ id: "translator", today: 5, extra: 2 }), "idle", NOW)).toBe("5 ترجمة اليوم (EN 3 · UR 2)");
+    expect(describeDeskAgent(raw({ id: "translator", today: 5, extra: 2 }), "idle", NOW)).toBe("5 ترجمات اليوم (EN 3 · UR 2)");
   });
 
   it("الإشعارات: قبل كم دقيقة", () => {
@@ -128,7 +131,21 @@ describe("غرفة الوكلاء — الصلاحية", () => {
 });
 
 function item(partial: Partial<DeskAgentDetailItem>): DeskAgentDetailItem {
-  return { id: "x", title: "t", subtitle: null, person: null, at: null, tag: null, group: null, url: null, ...partial };
+  return {
+    id: "x",
+    title: "t",
+    subtitle: null,
+    person: null,
+    at: null,
+    tag: null,
+    group: null,
+    url: null,
+    meta: null,
+    metaTone: null,
+    dot: "blue",
+    section: null,
+    ...partial,
+  };
 }
 
 describe("تفاصيل الوكيل — الصلاحية لكل قسم", () => {
@@ -228,5 +245,62 @@ describe("riyadhDayLabel", () => {
     expect(riyadhDayLabel(new Date("2026-12-01T20:00:00Z"), now)).toBeNull(); // 23:00 الرياض
     expect(riyadhDayLabel(new Date("2026-12-01T21:30:00Z"), now)).toBe("غدًا"); // 00:30 الرياض
     expect(riyadhDayLabel(new Date("2026-12-04T09:00:00Z"), now)).toBe("4/12");
+  });
+});
+
+describe("تصميم V2 — السطر الرمادي والأقسام والأرقام", () => {
+  it("السطر الرمادي يتجاهل الفارغ", () => {
+    expect(deskMetaLine(["العالم", null, " ", "حساب البوت العام"])).toBe("العالم · حساب البوت العام");
+    expect(deskMetaLine([null, ""])).toBeNull();
+  });
+
+  it("صباحًا ومساءً بتوقيت الرياض", () => {
+    expect(riyadhPeriodLabel("2026-12-01T08:30:00Z")).toBe("صباحًا"); // 11:30
+    expect(riyadhPeriodLabel("2026-12-01T09:00:00Z")).toBe("مساءً"); // 12:00
+    expect(riyadhPeriodLabel(null)).toBeNull();
+  });
+
+  it("بوت النشر: الأخبار والمحررون وآخر نشر", () => {
+    const items = [
+      item({ person: "علي", at: "2026-12-01T15:22:00Z" }),
+      item({ person: null, group: "حساب البوت العام" }),
+      item({ person: "سارة" }),
+      item({ person: "علي" }),
+    ];
+    expect(deskAgentStats("publisher", items, [])).toEqual([
+      { value: "4", label: "أخبار اليوم", tone: null },
+      { value: "2", label: "محررين", tone: null },
+      { value: "18:22", label: "آخر نشر", tone: null },
+    ]);
+    expect(deskAgentStats("publisher", [], [])[2].value).toBe("—");
+  });
+
+  it("المناوبة: بداية العمل وما تعذّر إرساله بالأحمر", () => {
+    const items = [
+      item({ dot: "green" }),
+      item({ dot: "green" }),
+      item({}),
+      item({ dot: "red", tag: { label: "تعذّر الإرسال", tone: "bad" } }),
+    ];
+    expect(deskAgentStats("duty", items, [])).toEqual([
+      { value: "4", label: "تنبيهات", tone: null },
+      { value: "2", label: "بداية عمل", tone: null },
+      { value: "1", label: "تعذّر إرساله", tone: "bad" },
+    ]);
+    expect(deskAgentStats("duty", items.slice(0, 1), [])[2].tone).toBeNull();
+  });
+
+  it("الجدولة: التالية وعدد الغد، والمترجم: اللغتان", () => {
+    const sched = [item({ at: "2026-12-01T15:15:00Z", section: "اليوم" }), item({ section: "غدًا" }), item({ section: "غدًا" })];
+    expect(deskAgentStats("schedule", sched, []).map((s) => s.value)).toEqual(["3", "18:15", "2"]);
+    const groups = [
+      { key: "en", label: "English", count: 6 },
+      { key: "ur", label: "اردو", count: 7 },
+    ];
+    expect(deskAgentStats("translator", Array.from({ length: 13 }, () => item({})), groups)).toEqual([
+      { value: "13", label: "ترجمة", tone: null },
+      { value: "6", label: "English", tone: null },
+      { value: "7", label: "اردو", tone: null },
+    ]);
   });
 });

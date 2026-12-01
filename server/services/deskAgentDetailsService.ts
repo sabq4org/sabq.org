@@ -7,10 +7,13 @@ import { sql, type SQL } from "drizzle-orm";
 import {
   DESK_AGENT_DETAIL_LIMIT,
   DESK_AGENT_META,
+  deskAgentStats,
+  deskMetaLine,
   deskPersonName,
   groupDeskAgentItems,
   riyadhClock,
   riyadhDayLabel,
+  riyadhPeriodLabel,
   summarizeDeskAgentDetail,
   type DeskAgentDetailItem,
   type DeskAgentDetailResponse,
@@ -98,15 +101,21 @@ async function readPublisher({ start }: ReadContext): Promise<ReadResult> {
   `);
   const items = r.map((row): DeskAgentDetailItem => {
     const person = deskPersonName(row.first_name, row.last_name);
+    const at = iso(row.published_at);
+    const group = person ?? "حساب البوت العام";
     return {
       id: String(row.id),
       title: clip(str(row.title)),
       subtitle: str(row.category),
       person,
-      at: iso(row.published_at),
+      at,
       tag: null,
-      group: person ?? "حساب البوت العام",
+      group,
       url: deskPublicUrl("ar", row.status, row.english_slug ?? row.slug),
+      meta: deskMetaLine([str(row.category), group]),
+      metaTone: null,
+      dot: "blue",
+      section: riyadhPeriodLabel(at),
     };
   });
   return { items, groupStyle: "chips" };
@@ -149,6 +158,11 @@ async function readTranslator({ start }: ReadContext): Promise<ReadResult> {
       tag: auto ? tag("آلي", "neutral") : tag(row.status === "published" ? "يدوي" : "يدوي · مسودة", "ok"),
       group: lang,
       url: deskPublicUrl(lang, row.status, row.slug),
+      meta: deskMetaLine([source ? `عن: ${clip(source, 160)}` : null, person]),
+      metaTone: null,
+      dot: "blue",
+      // القائمة مقسومة بمبدّل English | اردو، فلا أقسام.
+      section: null,
     };
   });
   return {
@@ -184,15 +198,23 @@ async function readTweets({ start }: ReadContext): Promise<ReadResult> {
     const status = String(row.status ?? "");
     const s = TWEET_STATUS[status] ?? { label: status || "—", tone: "neutral" as const };
     const external = str(row.external_post_url);
+    const subtitle = str(row.article_title) ? `عن: ${clip(str(row.article_title), 160)}` : null;
+    const person = deskPersonName(row.first_name, row.last_name);
+    const at = iso(row.created_at);
+    const notice = s.tone === "wait" || s.tone === "bad" ? s.tone : null;
     return {
       id: String(row.id),
       title: clip(str(row.text)),
-      subtitle: str(row.article_title) ? `عن: ${clip(str(row.article_title), 160)}` : null,
-      person: deskPersonName(row.first_name, row.last_name),
-      at: iso(row.created_at),
+      subtitle,
+      person,
+      at,
       tag: tag(s.label, s.tone),
       group: s.label,
       url: external && external.startsWith("https://") ? external : null,
+      meta: deskMetaLine([subtitle, person, notice ? s.label : null]),
+      metaTone: notice,
+      dot: s.tone === "bad" ? "red" : "blue",
+      section: riyadhPeriodLabel(at),
     };
   });
   return { items, groupStyle: "chips" };
@@ -235,16 +257,29 @@ async function readSchedule({ now, capabilities }: ReadContext): Promise<ReadRes
   const labels: Record<string, string> = { news: "خبر", opinion: "رأي", tweet: "تغريدة" };
   const items = r.map((row): DeskAgentDetailItem => {
     const kind = String(row.kind);
+    const subtitle = str(row.subtitle) ? clip(str(row.subtitle), 160) : null;
+    const person = deskPersonName(row.first_name, row.last_name);
+    const dayTagValue = dayTag(row.scheduled_at, now);
+    const meta =
+      kind === "opinion"
+        ? deskMetaLine([labels.opinion, person ? `بقلم ${person}` : null])
+        : kind === "tweet"
+          ? deskMetaLine([labels.tweet, subtitle ? `عن: ${clip(subtitle, 80)}` : null])
+          : deskMetaLine([labels.news, subtitle, person]);
     return {
       id: String(row.id),
       title: clip(str(row.text)),
-      subtitle: str(row.subtitle) ? clip(str(row.subtitle), 160) : null,
-      person: deskPersonName(row.first_name, row.last_name),
+      subtitle,
+      person,
       at: iso(row.scheduled_at),
-      // النوع ظاهر في الشرائح؛ الوسم يبيّن اليوم إن لم يكن اليوم.
-      tag: dayTag(row.scheduled_at, now),
+      // النوع ظاهر في الشرائح؛ الوسم يبيّن اليوم إن لم يكن اليوم (للنسخ السابقة من التطبيق).
+      tag: dayTagValue,
       group: kind,
       url: null,
+      meta,
+      metaTone: null,
+      dot: kind === "opinion" ? "purple" : "blue",
+      section: dayTagValue?.label ?? "اليوم",
     };
   });
   return { items, groupStyle: "chips", groupLabel: (k) => labels[k] ?? k };
@@ -278,15 +313,23 @@ async function readPush({ start }: ReadContext): Promise<ReadResult> {
         : status === "sent" || status === "delivered"
           ? tag("أُرسل", "ok")
           : tag("قيد الإرسال", "wait");
+    const subtitle = str(row.message_body) ? clip(str(row.message_body), 160) : null;
+    const person = deskPersonName(row.first_name, row.last_name);
+    const at = iso(row.created_at);
+    const notice = t && (t.tone === "bad" || t.tone === "wait") ? t.tone : null;
     return {
       id: String(row.id),
       title: clip(str(row.message_title) ?? str(row.article_title)),
-      subtitle: str(row.message_body) ? clip(str(row.message_body), 160) : null,
-      person: deskPersonName(row.first_name, row.last_name),
-      at: iso(row.created_at),
+      subtitle,
+      person,
+      at,
       tag: t,
       group: null,
       url: null,
+      meta: deskMetaLine([subtitle, person, notice ? t?.label : null]),
+      metaTone: notice,
+      dot: notice === "bad" ? "red" : "blue",
+      section: riyadhPeriodLabel(at),
     };
   });
   return { items };
@@ -304,15 +347,21 @@ async function readEmail({ start }: ReadContext): Promise<ReadResult> {
   `);
   const items = r.map((row): DeskAgentDetailItem => {
     const draft = Boolean(row.article_id);
+    const subtitle = draft && str(row.article_title) ? `مسودة: ${clip(str(row.article_title), 160)}` : str(row.sender);
+    const at = iso(row.processed_at);
     return {
       id: String(row.id),
       title: clip(str(row.subject) ?? "(بلا عنوان)"),
-      subtitle: draft && str(row.article_title) ? `مسودة: ${clip(str(row.article_title), 160)}` : str(row.sender),
+      subtitle,
       person: null,
-      at: iso(row.processed_at),
+      at,
       tag: draft ? tag("صار مسودة", "ok") : tag("لم يُعتمد", "neutral"),
       group: null,
       url: null,
+      meta: deskMetaLine([subtitle]),
+      metaTone: null,
+      dot: "blue",
+      section: riyadhPeriodLabel(at),
     };
   });
   return { items };
@@ -342,15 +391,21 @@ async function readOpinionPrep({ start }: ReadContext): Promise<ReadResult> {
         : status === "failed"
           ? tag("تعذّر", "bad")
           : tag("يجهّز الآن", "wait");
+    const at = iso(row.updated_at);
+    const notice = t && (t.tone === "bad" || t.tone === "wait") ? t.tone : null;
     return {
       id: String(row.key),
       title: clip(str(row.title) ?? "مقال رأي"),
       subtitle: writer ? `بقلم ${writer}` : null,
       person: deskPersonName(row.first_name, row.last_name),
-      at: iso(row.updated_at),
+      at,
       tag: t,
       group: null,
       url: deskPublicUrl("opinion", row.article_status, row.slug),
+      meta: deskMetaLine([writer ? `بقلم ${writer}` : null, t?.label]),
+      metaTone: notice,
+      dot: notice === "bad" ? "red" : "purple",
+      section: riyadhPeriodLabel(at),
     };
   });
   return { items };
@@ -390,16 +445,23 @@ async function readDuty({ start, userId }: ReadContext, scope: "all" | "own"): P
       : row.last_error
         ? tag("تعذّر الإرسال", "bad")
         : tag("بانتظار الإرسال", "wait");
+    const shownPerson = person && text?.includes(person) ? null : person;
+    const subtitle = text ? clip(text, 200) : null;
+    const notice = t && (t.tone === "bad" || t.tone === "wait") ? t.tone : null;
     return {
       id: String(row.id),
       title: known ? DUTY_ALERT_LABELS[known] : kind,
-      subtitle: text ? clip(text, 200) : null,
+      subtitle,
       // النص يذكر الاسم غالبًا، فلا نكرره في سطر مستقل.
-      person: person && text?.includes(person) ? null : person,
+      person: shownPerson,
       at: iso(row.created_at),
       tag: t,
       group: null,
       url: null,
+      meta: deskMetaLine([shownPerson, subtitle, t?.label]),
+      metaTone: notice,
+      dot: notice === "bad" ? "red" : kind === "started" ? "green" : "blue",
+      section: "اليوم",
     };
   });
   return { items };
@@ -462,6 +524,7 @@ export async function getDeskAgentDetail(
     ...meta,
     generatedAt: now.toISOString(),
     summary: summarizeDeskAgentDetail(id, items, groups),
+    stats: deskAgentStats(id, items, groups),
     groupStyle: groups.length > 0 ? result.groupStyle ?? null : null,
     groups,
     items,

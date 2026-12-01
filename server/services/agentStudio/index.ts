@@ -313,6 +313,9 @@ export async function listMessages(agentId: string, limit = 80, viewerId?: strin
               summaryAr: card?.summaryAr ?? (run.status === "failed" ? run.errorAr ?? "فشل التشغيل" : ""),
               lines: card?.lines ?? [],
               attention: !!card?.attention,
+              metrics: Array.isArray(card?.metrics) ? card.metrics : [],
+              callout: card?.callout ?? null,
+              note: card?.note ?? null,
               status: run.status as "running" | "succeeded" | "failed",
               meta: runMeta(run),
             }

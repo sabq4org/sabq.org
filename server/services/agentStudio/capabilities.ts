@@ -143,6 +143,16 @@ export function formatCommentQueue(s: CommentQueueStats): AgentRunCard {
     summaryAr: s.pending + s.flagged === 0 ? "لا تعليقات تنتظر" : `${s.pending + s.flagged} تعليقًا ينتظر قرارًا`,
     lines,
     attention,
+    metrics: [
+      { label: s.flagged > 0 ? `معلّقة (${s.flagged} معلّمة)` : "معلّقة", value: String(s.pending + s.flagged) },
+      { label: "جديدة خلال 24 ساعة", value: String(s.last24h) },
+      { label: "نُشرت", value: String(s.approved24h) },
+      { label: "رُفضت", value: String(s.rejected24h) },
+    ],
+    callout:
+      s.oldestPendingMinutes !== null && s.oldestPendingMinutes >= 60
+        ? { text: `أقدم تعليق معلّق منذ ${ago(s.oldestPendingMinutes)}`, tone: "warn" }
+        : null,
   };
 }
 
@@ -209,6 +219,16 @@ export function formatDrafts(s: DraftsStats): AgentRunCard {
   }
   const stale = (s.oldestPendingMinutes ?? 0) >= 180;
   const attention = s.overdueScheduled.length > 0 || stale;
+  const oldest = s.oldestPendingMinutes;
+  const oldestMetric =
+    oldest === null
+      ? { label: "أقدم انتظار", value: "—" }
+      : oldest >= 2880
+        ? { label: "أقدم انتظار", value: String(Math.round(oldest / 1440)), unit: "يومًا" }
+        : oldest >= 120
+          ? { label: "أقدم انتظار", value: String(Math.round(oldest / 60)), unit: "ساعة" }
+          : { label: "أقدم انتظار", value: String(oldest), unit: "دقيقة" };
+  const overdue = s.overdueScheduled[0];
   return {
     title: "المسودات والمراجعة",
     summaryAr: s.overdueScheduled.length
@@ -220,6 +240,15 @@ export function formatDrafts(s: DraftsStats): AgentRunCard {
           : `${s.pendingReview} مادة تنتظر المراجعة`,
     lines,
     attention,
+    metrics: [
+      { label: "تنتظر المراجعة", value: String(s.pendingReview) },
+      { label: "أُعيدت للكاتب", value: String(s.needsChanges) },
+      { label: "نُشرت خلال 24 ساعة", value: String(s.published24h) },
+      { ...oldestMetric, tone: stale ? "warn" : null },
+    ],
+    callout: overdue
+      ? { text: `فات موعد نشرها بـ${ago(overdue.minutesLate)}: ${clip(overdue.title, 60)}`, tone: "bad" }
+      : null,
   };
 }
 
@@ -364,6 +393,14 @@ export function formatSystemHealth(s: SystemHealthStats): AgentRunCard {
   if (s.maxLoopLagMs >= HEALTH_THRESHOLDS.loopLagMs) issues.push(`تأخر في معالجة الطلبات حتى ${s.maxLoopLagMs} ملّي ثانية`);
   const hours = Math.floor(s.uptimeS / 3600);
   const minutes = Math.round(s.uptimeS / 60);
+  const uptime =
+    hours >= 1
+      ? hours === 2
+        ? "ساعتين"
+        : `${hours} ${hours <= 10 && hours >= 3 ? "ساعات" : "ساعة"}`
+      : minutes === 2
+        ? "دقيقتين"
+        : `${minutes} ${minutes <= 10 && minutes >= 3 ? "دقائق" : "دقيقة"}`;
   // سطر لكل حقيقة «اسم: قيمة» حتى يعرضها التطبيق صفًا مستقلًا (تحسين 2026-12-01).
   // التحذيرات والتعثرات أولًا حتى لا يقتطعها حدّ الأسطر في التطبيق.
   const lines = [
@@ -373,14 +410,40 @@ export function formatSystemHealth(s: SystemHealthStats): AgentRunCard {
     `اتصالات القاعدة: ${s.poolTotal}، ينتظر ${s.poolWaiting}`,
     `الذاكرة: ${s.rssMb} ميجا`,
     `أعلى تأخر: ${s.maxLoopLagMs} ملّي ثانية`,
-    `يعمل منذ: ${hours >= 1 ? `${hours} ${hours <= 10 && hours >= 3 ? "ساعات" : "ساعة"}` : `${minutes} ${minutes <= 10 && minutes >= 3 ? "دقائق" : "دقيقة"}`}`,
+    `يعمل منذ: ${uptime}`,
   ];
   lines.push(`القراءة من ${s.leader ? "النسخة القائدة" : "إحدى نسخ الخادم"}؛ النسخة الأخرى قد تختلف قليلًا.`);
+  const extra = [...issues.slice(1), ...(s.failedBotRunsToday > 0 ? [`تشغيلات بوتات تعثرت اليوم: ${s.failedBotRunsToday}`] : [])];
   return {
     title: "صحة الخادم",
     summaryAr: issues.length ? issues[0] : "الخادم والقاعدة بحالة جيدة",
     lines,
     attention: issues.length > 0,
+    metrics: [
+      s.dbConnected
+        ? {
+            label: "استجابة القاعدة",
+            value: s.dbProbeMs === null ? "—" : String(s.dbProbeMs),
+            unit: s.dbProbeMs === null ? null : "ملّي ثانية",
+            tone: s.dbProbeMs !== null && s.dbProbeMs >= HEALTH_THRESHOLDS.dbProbeMs ? "warn" : null,
+          }
+        : { label: "القاعدة", value: "غير متصلة", tone: "warn" },
+      { label: "الذاكرة", value: String(s.rssMb), unit: "ميجا", tone: s.rssMb >= HEALTH_THRESHOLDS.rssMb ? "warn" : null },
+      {
+        label: "أعلى تأخر",
+        value: String(s.maxLoopLagMs),
+        unit: "ملّي ثانية",
+        tone: s.maxLoopLagMs >= HEALTH_THRESHOLDS.loopLagMs ? "warn" : null,
+      },
+      {
+        label: "اتصالات القاعدة",
+        value: String(s.poolTotal),
+        unit: `ينتظر ${s.poolWaiting}`,
+        tone: s.poolWaiting >= HEALTH_THRESHOLDS.poolWaiting ? "warn" : null,
+      },
+    ],
+    callout: extra.length ? { text: extra.join("، "), tone: "warn" } : null,
+    note: `يعمل منذ ${uptime} · ${s.leader ? "من النسخة القائدة" : "من إحدى نسخ الخادم"}`,
   };
 }
 
