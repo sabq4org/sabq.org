@@ -348,7 +348,7 @@ router.get(`${BOT_DRAFTS_BASE_PATH}/me`, requireBotToken, async (req: BotRequest
 });
 
 // «لمن هذا الخبر؟»: الناشرون المسموحون لصاحب التوكن الشخصي (نفس قائمة محرر اللوحة)،
-// وكل الناشرين لـGrok (يختار بطلب المالك).
+// وكل الناشرين للبوتات المشتركة المسموحة (grok-bot وnashr-sabq افتراضيًا).
 router.get(`${BOT_DRAFTS_BASE_PATH}/publishers`, requireBotToken, async (req: BotRequest, res: Response) => {
   try {
     const principal = req.bot?.personal;

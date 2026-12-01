@@ -559,7 +559,7 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 
 ### الناشر — «لمن هذا الخبر؟» (2026-12-01)
 
-من يختار: Grok (`grok-bot`، بطلب المالك فقط) من كل الناشرين؛ التوكن الشخصي لمحرر سبق من قائمته في `user_publisher_access` (مسؤول النظام: الكل)؛ حساب الوكالة لا يختار (أخباره لوكالته)؛ `nashr-sabq` المشترك `403`. القائمة المسموحة للبوتات المشتركة في `BOT_DRAFTS_PUBLISHER_CHOICE_BOTS` (الافتراضي `grok-bot`).
+من يختار: البوتان المشتركان `grok-bot` و`nashr-sabq` من كل الناشرين افتراضيًا؛ التوكن الشخصي لمحرر سبق من قائمته في `user_publisher_access` (مسؤول النظام: الكل)؛ حساب الوكالة لا يختار (أخباره لوكالته). يضيف `BOT_DRAFTS_PUBLISHER_CHOICE_BOTS` أسماء بوتات مشتركة مفصولة بفواصل إلى الافتراضيات ولا يستبدلها؛ غير المسموح له يعود `403`.
 
 - `GET /api/internal/bot-drafts/publishers` → `{ mode, publishers: [{ id, name, canPublish, blockedReason, isUnlimited, remainingCredits, expiresAt }], defaultPublisherId, canChangeAfterPublish }`.
 - `POST` و`PATCH /api/internal/bot-drafts[/:id]`: حقل `onBehalfPublisherId` (معرّف، أو `null` = خبر سبق، أو بلا إرسال = بلا تغيير).

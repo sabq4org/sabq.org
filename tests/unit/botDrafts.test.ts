@@ -66,6 +66,9 @@ vi.mock("../../server/services/botDraftsService", async (original) => ({
 import router from "../../server/routes/botDrafts";
 import {
   BotDraftError,
+  DEFAULT_PUBLISHER_CHOICE_BOTS,
+  sharedBotsWithPublisherChoice,
+  botAllowedPublishers,
   attributionForBotDraftCreate,
   authenticateBotToken,
   generateArabicSlug,
@@ -115,6 +118,29 @@ import {
 import { SABQ_NEWSPAPER_ACCOUNT_ID } from "../../shared/sabqNewspaper";
 import { isCsrfExemptRequest } from "../../server/csrf";
 import sharp from "sharp";
+
+describe("shared bot publisher choice", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([undefined, ""])("keeps both defaults when the env is %s", (value) => {
+    vi.stubEnv("BOT_DRAFTS_PUBLISHER_CHOICE_BOTS", value);
+    expect([...sharedBotsWithPublisherChoice()]).toEqual(["grok-bot", "nashr-sabq"]);
+    expect([...DEFAULT_PUBLISHER_CHOICE_BOTS]).toEqual(["grok-bot", "nashr-sabq"]);
+  });
+
+  it("adds trimmed names without removing defaults or including empty entries", () => {
+    vi.stubEnv("BOT_DRAFTS_PUBLISHER_CHOICE_BOTS", "  extra-bot  , , grok-bot , ");
+    expect([...sharedBotsWithPublisherChoice()]).toEqual(["grok-bot", "nashr-sabq", "extra-bot"]);
+  });
+
+  it("allows defaults and added bots while denying other shared bots", async () => {
+    vi.stubEnv("BOT_DRAFTS_PUBLISHER_CHOICE_BOTS", " extra-bot ");
+    for (const name of ["grok-bot", "nashr-sabq", "extra-bot"]) {
+      expect(await botAllowedPublishers({ name })).toBe("all");
+    }
+    expect(await botAllowedPublishers({ name: "other-bot" })).toBeNull();
+  });
+});
 
 const NASHR = "nashr-secret-token-0123456789abcdef-XYZ";
 const GROK = "grok-secret-token-0123456789abcdef-QWERTY";
