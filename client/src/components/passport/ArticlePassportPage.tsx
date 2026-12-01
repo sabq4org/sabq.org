@@ -548,6 +548,8 @@ export function ArticlePassportPage({ language }: ArticlePassportPageProps) {
   const a = passport.article;
   const ai = passport.aiFootprint;
   const src = passport.source;
+  const publicChannel: InboundChannel =
+    !passport.viewer?.isStaff && src.channel === "publisher" ? "manual" : src.channel;
   const showSources =
     !!src.rawSource ||
     !!src.sourceUrl ||
@@ -888,10 +890,10 @@ export function ArticlePassportPage({ language }: ArticlePassportPageProps) {
                     <Badge
                       variant="secondary"
                       className="text-xs"
-                      data-testid={`badge-channel-${src.channel}`}
+                      data-testid={`badge-channel-${publicChannel}`}
                     >
-                      <ChannelIcon channel={src.channel} />
-                      {t.channels[src.channel]}
+                      <ChannelIcon channel={publicChannel} />
+                      {t.channels[publicChannel]}
                     </Badge>
                     {src.rawSource && src.rawSource !== src.channel && (
                       <Badge variant="outline" className="text-xs" data-testid="badge-raw-source">
@@ -943,7 +945,7 @@ export function ArticlePassportPage({ language }: ArticlePassportPageProps) {
                       </ul>
                     </div>
                   )}
-                  {passport.publisher && (
+                  {passport.viewer?.isStaff && passport.publisher && (
                     <div className="flex items-center gap-3 rounded-md border p-3" data-testid="block-publisher">
                       <Avatar className="h-10 w-10">
                         {passport.publisher.logoUrl && <AvatarImage src={passport.publisher.logoUrl} />}

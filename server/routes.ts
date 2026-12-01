@@ -130,7 +130,7 @@ import { vectorizeArticle } from "./embeddingsService";
 import { trackUserEvent } from "./eventTrackingService";
 import { findSimilarArticles, getPersonalizedRecommendations } from "./similarityEngine";
 import { recommendationService } from "./services/recommendationService";
-import { buildArabicPassport, buildEnglishPassport, buildUrduPassport, isStaffRole } from "./services/articlePassportService";
+import { buildArabicPassport, buildEnglishPassport, buildUrduPassport, isStaffRole, omitPublicArticlePublisher } from "./services/articlePassportService";
 import { generateArticleThumbnail } from "./services/thumbnailService";
 import { liveVisitorTracker } from "./services/liveVisitorTracker";
 import { checkTextForSuspiciousWords, incrementSuspiciousWordFlagCount } from "./utils/suspiciousWordsChecker";
@@ -13127,9 +13127,11 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // and that copy was then served to every logged-in user, so a like
       // appeared to vanish on refresh and the counter stayed at 0. Fetch
       // with no userId so the cached copy is genuinely user-neutral.
-      const cacheKey = `article:detail:anonymous:${slug}`;
+      const cacheKey = `article:detail:anonymous:nopub:${slug}`;
       const article = await withCache(cacheKey, CACHE_TTL.MEDIUM, async () => {
-        const fetchedArticle = await storage.getArticleBySlug(slug, undefined, userRole);
+        const fetchedArticle = omitPublicArticlePublisher(
+          await storage.getArticleBySlug(slug, undefined, userRole),
+        );
         // Only cache published articles
         if (fetchedArticle && fetchedArticle.status === 'published') {
           // mediaAssets تُدمج داخل الحمولة المكيّشة (محايدة للمستخدم) — كانت
@@ -13154,7 +13156,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // If cache returned null, fetch again without caching (for non-published articles)
       let finalArticle = article;
       if (!article) {
-        finalArticle = await storage.getArticleBySlug(slug, undefined, userRole) ?? null;
+        finalArticle = omitPublicArticlePublisher(
+          await storage.getArticleBySlug(slug, undefined, userRole),
+        ) ?? null;
       }
 
       // Fallback: if slug looks like a UUID, try fetching by ID
@@ -13233,7 +13237,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         storage.recordArticleRead(userId, finalArticle.id).catch(() => {});
       }
 
-      res.json(finalArticle);
+      res.json(omitPublicArticlePublisher(finalArticle));
     } catch (error) {
       console.error("Error fetching article:", error);
       res.status(500).json({ message: "Failed to fetch article" });
@@ -24752,7 +24756,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       }
 
 
-      res.json(article);
+      res.json(omitPublicArticlePublisher(article));
     } catch (error) {
       console.error("Error fetching opinion article:", error);
       res.status(500).json({ message: "Failed to fetch opinion article" });
