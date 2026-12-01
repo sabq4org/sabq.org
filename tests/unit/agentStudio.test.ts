@@ -177,6 +177,20 @@ describe("capability formatters", () => {
     expect(formatSpend(rows, 10).attention).toBe(true);
     expect(formatSpend([{ featureKey: "c", todayUsd: 1, avgDailyUsd: 2 }], 10).attention).toBe(false);
   });
+  it("spend card shows a metrics grid with Arabic feature names", () => {
+    const card = formatSpend(
+      [
+        { featureKey: "editorial-edit", todayUsd: 3.26, avgDailyUsd: 4 },
+        { featureKey: "unknown-x", todayUsd: 1.13, avgDailyUsd: 2 },
+      ],
+      18,
+    );
+    expect(card.metrics?.map((m) => m.label)).toEqual(["اليوم حتى الآن", "المعدل اليومي (7 أيام)", "من المعدل", "قفزات"]);
+    expect(card.metrics?.[0]).toMatchObject({ value: "4.39", unit: "$" });
+    expect(card.metrics?.[2]).toMatchObject({ value: "73", unit: "%" });
+    expect(card.note).toBe("الأعلى اليوم: التحرير بأسلوب سبق 3.26$ · unknown-x 1.13$");
+    expect(card.callout).toBeNull();
+  });
   it("comment queue flags old pending items", () => {
     const base = { pending: 3, flagged: 0, oldestPendingMinutes: 20, last24h: 10, approved24h: 6, rejected24h: 1 };
     expect(formatCommentQueue(base).attention).toBe(false);

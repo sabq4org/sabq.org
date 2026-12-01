@@ -9,6 +9,7 @@ import { agentStudioRuns, aiUsageLogs, articles, comments } from "@shared/schema
 import { riyadhDayStartUtc, type AgentRunCard } from "@shared/agentStudio";
 import { runtimeSnapshot } from "../../utils/runtimeDiagnostics";
 import { isLeader } from "../../leaderElection";
+import { DEFAULT_FEATURES } from "../../ai/gateway/defaults";
 import { listStaffHealthBudgets, listStaffHealthModels, type StaffHealthBudget, type StaffHealthModel } from "../staffSystemHealthService";
 
 export interface CapabilityResult {
@@ -83,12 +84,33 @@ export function formatSpend(rows: FeatureSpend[], hoursIntoDay: number): AgentRu
   const dayRunaway = avg > 0 && today >= 2 * avg && today >= 2;
   if (dayRunaway && spikes.length === 0) lines.push(`إجمالي اليوم تجاوز ضعف المعتاد بعد ${Math.max(1, Math.round(hoursIntoDay))} ساعة فقط`);
   const attention = spikes.length > 0 || dayRunaway;
+  const money = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+  const ofAvg = avg > 0 ? Math.round((today / avg) * 100) : null;
+  const warnings = [
+    ...spikes.slice(0, 3).map((s) => `قفزة في ${featureLabel(s.featureKey)}: ${usd(s.todayUsd)} اليوم مقابل ${usd(s.avgDailyUsd)} في اليوم المعتاد`),
+    ...(dayRunaway && spikes.length === 0 ? [`إجمالي اليوم تجاوز ضعف المعتاد بعد ${Math.max(1, Math.round(hoursIntoDay))} ساعة فقط`] : []),
+  ];
   return {
     title: "مراقبة الإنفاق",
     summaryAr: attention ? "إنفاق غير عادي اليوم" : `الإنفاق طبيعي: ${usd(today)} حتى الآن`,
     lines,
     attention,
+    // شبكة V2: الأرقام في خانات، والميزات الأعلى بأسمائها العربية في سطر الملاحظة (ملاحظة علي 2026-12-01).
+    metrics: [
+      { label: "اليوم حتى الآن", value: money(today), unit: "$", tone: attention ? "warn" : undefined },
+      { label: "المعدل اليومي (7 أيام)", value: money(avg), unit: "$" },
+      { label: "من المعدل", value: ofAvg === null ? "—" : String(ofAvg), unit: ofAvg === null ? undefined : "%", tone: dayRunaway ? "warn" : undefined },
+      { label: "قفزات", value: String(spikes.length), tone: spikes.length > 0 ? "warn" : undefined },
+    ],
+    callout: warnings.length ? { text: warnings.join("\n"), tone: "bad" } : null,
+    note: top.length ? `الأعلى اليوم: ${top.map((t) => `${featureLabel(t.featureKey)} ${usd(t.todayUsd)}`).join(" · ")}` : null,
   };
+}
+
+/** اسم الميزة العربي من إعدادات البوابة الافتراضية، وإلا مفتاحها. */
+export function featureLabel(key: string): string {
+  const name = DEFAULT_FEATURES.find((f) => f.featureKey === key)?.displayName;
+  return name ? name.replace(/\s*\((Claude|OpenAI)\)\s*$/, "").trim() : key;
 }
 
 async function spendWatch(): Promise<CapabilityResult> {

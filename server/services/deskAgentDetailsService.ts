@@ -371,7 +371,7 @@ async function readEmail({ start }: ReadContext): Promise<ReadResult> {
 async function readOpinionPrep({ start }: ReadContext): Promise<ReadResult> {
   const r = await rows(sql`
     SELECT s.key, s.updated_at, s.value ->> 'status' AS status, s.value ->> 'scheduledAt' AS scheduled_at,
-           a.title, a.slug, a.status AS article_status,
+           a.title, a.slug, a.status AS article_status, a.scheduled_at AS a_scheduled_at, a.published_at AS a_published_at,
            w.first_name AS w_first, w.last_name AS w_last,
            u.first_name, u.last_name
       FROM system_settings s
@@ -382,39 +382,49 @@ async function readOpinionPrep({ start }: ReadContext): Promise<ReadResult> {
      ORDER BY s.updated_at DESC
      LIMIT ${FETCH}
   `);
-  const items = r.map((row): DeskAgentDetailItem => {
+  // ملاحظة علي 2026-12-01: الترتيب والوقت حسب موعد النشر، والأقسام بالأيام لا «صباحًا/مساءً».
+  // الموعد من المقال نفسه (قد يُعاد جدولته بعد التجهيز)، وإلا من حفظ المجهّز.
+  const now = new Date();
+  const items = r.map((row): DeskAgentDetailItem & { sortAt: number } => {
     const status = String(row.status ?? "");
     const writer = deskPersonName(row.w_first, row.w_last);
+    const published = row.article_status === "published";
+    const publishAt = published
+      ? iso(row.a_published_at)
+      : iso(row.a_scheduled_at) ?? (status === "done" ? iso(row.scheduled_at) : null);
+    const preparedAt = iso(row.updated_at);
     const t =
-      status === "done"
-        ? tag(row.scheduled_at ? `جُدول · ${riyadhClock(iso(row.scheduled_at))}` : "جُدول", "ok")
-        : status === "failed"
-          ? tag("تعذّر", "bad")
-          : tag("يجهّز الآن", "wait");
-    const at = iso(row.updated_at);
+      status === "failed"
+        ? tag("تعذّر", "bad")
+        : status !== "done"
+          ? tag("يجهّز الآن", "wait")
+          : tag(published ? "نُشر" : "جُدول", "ok");
     const notice = t && (t.tone === "bad" || t.tone === "wait") ? t.tone : null;
+    const publishDay = publishAt ? riyadhDayLabel(new Date(publishAt), now) : null;
     return {
       id: String(row.key),
       title: clip(str(row.title) ?? "مقال رأي"),
       subtitle: writer ? `بقلم ${writer}` : null,
       person: deskPersonName(row.first_name, row.last_name),
-      at,
+      at: publishAt ?? preparedAt,
       tag: t,
       group: null,
       url: deskPublicUrl("opinion", row.article_status, row.slug),
-      meta: deskMetaLine([writer ? `بقلم ${writer}` : null, t?.label]),
+      meta: deskMetaLine([writer ? `بقلم ${writer}` : null, preparedAt ? `جُهّز ${riyadhClock(preparedAt)}` : null, notice ? t?.label : null]),
       metaTone: notice,
       dot: notice === "bad" ? "red" : "purple",
-      section: riyadhPeriodLabel(at),
+      section: publishAt ? `${published ? "نُشر" : "يُنشر"} ${publishDay ?? "اليوم"}` : "لم يُجدول بعد",
+      sortAt: publishAt ? Date.parse(publishAt) : Number.MAX_SAFE_INTEGER,
     };
   });
-  return { items };
+  items.sort((a, b) => a.sortAt - b.sortAt);
+  return { items: items.map(({ sortAt: _sortAt, ...item }) => item) };
 }
 
 // ── عين المناوبة: تنبيهات اليوم. المسؤول يرى الكل، ومدير المحتوى تنبيهاته فقط ──
 async function readDuty({ start, userId }: ReadContext, scope: "all" | "own"): Promise<ReadResult> {
   const r = await rows(sql`
-    SELECT d.id, d.kind, d.payload, d.created_at, d.delivered_at, d.last_error,
+    SELECT d.id, d.kind, d.payload, d.created_at, d.delivered_at, d.last_error, d.occurrence_key,
            u.first_name, u.last_name
       FROM content_duty_alerts d
       LEFT JOIN users u ON u.id = d.user_id
@@ -423,7 +433,8 @@ async function readDuty({ start, userId }: ReadContext, scope: "all" | "own"): P
      ORDER BY d.created_at DESC
      LIMIT ${FETCH}
   `);
-  const items = r.map((row): DeskAgentDetailItem => {
+  const shifts = new Map<string, { name: string | null; startAt: number | null; endAt: number | null; latest: number }>();
+  const items = r.map((row): DeskAgentDetailItem & { shift: string; ms: number } => {
     const kind = String(row.kind ?? "");
     const known = (DUTY_ALERT_KINDS as readonly string[]).includes(kind) ? (kind as DutyAlertKind) : null;
     const person = deskPersonName(row.first_name, row.last_name);
@@ -446,6 +457,17 @@ async function readDuty({ start, userId }: ReadContext, scope: "all" | "own"): P
         ? tag("تعذّر الإرسال", "bad")
         : tag("بانتظار الإرسال", "wait");
     const shownPerson = person && text?.includes(person) ? null : person;
+    // كل وردية قسم مستقل (ملاحظة علي 2026-12-01): المفتاح occurrence_key، وحدودها من أرقام التنبيه.
+    const data = payload.data && typeof payload.data === "object" ? (payload.data as Record<string, unknown>) : {};
+    const ms = Date.parse(iso(row.created_at) ?? "") || 0;
+    const shift = str(row.occurrence_key) ?? `alert:${String(row.id)}`;
+    const cur = shifts.get(shift) ?? { name: null, startAt: null, endAt: null, latest: 0 };
+    cur.name ??= person ?? str(payload.userName);
+    const num = (k: string) => (Number.isFinite(Number(data[k])) && data[k] !== null ? Number(data[k]) : null);
+    cur.startAt ??= num("startAt");
+    cur.endAt ??= num("endAt");
+    cur.latest = Math.max(cur.latest, ms);
+    shifts.set(shift, cur);
     const subtitle = text ? clip(text, 200) : null;
     const notice = t && (t.tone === "bad" || t.tone === "wait") ? t.tone : null;
     return {
@@ -461,10 +483,21 @@ async function readDuty({ start, userId }: ReadContext, scope: "all" | "own"): P
       meta: deskMetaLine([shownPerson, subtitle, t?.label]),
       metaTone: notice,
       dot: notice === "bad" ? "red" : kind === "started" ? "green" : "blue",
-      section: "اليوم",
+      section: null,
+      shift,
+      ms,
     };
   });
-  return { items };
+  const label = (k: string) => {
+    const sh = shifts.get(k);
+    if (!sh || k.startsWith("alert:")) return "تنبيهات عامة";
+    const clock = (v: number | null) => (v === null ? null : riyadhClock(new Date(v).toISOString()));
+    const range = sh.startAt !== null ? (sh.endAt !== null ? `${clock(sh.startAt)}–${clock(sh.endAt)}` : `من ${clock(sh.startAt)}`) : null;
+    return deskMetaLine([sh.name ? `وردية ${sh.name}` : "وردية", range]) ?? "وردية";
+  };
+  // الأحدث أولًا: الورديات بآخر تنبيه فيها، وداخل الوردية بالوقت.
+  items.sort((a, b) => (shifts.get(b.shift)?.latest ?? 0) - (shifts.get(a.shift)?.latest ?? 0) || (a.shift === b.shift ? b.ms - a.ms : a.shift.localeCompare(b.shift)));
+  return { items: items.map(({ shift, ms: _ms, ...item }) => ({ ...item, section: label(shift) })) };
 }
 
 export class DeskAgentDetailForbiddenError extends Error {}
