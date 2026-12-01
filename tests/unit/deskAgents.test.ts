@@ -30,6 +30,7 @@ const NO_CAPS: StaffCapabilities = {
   canNews: false,
   canReport: false,
   canWrite: false,
+  canAgentStudio: { view: false, chat: false, manage: false },
 };
 
 describe("غرفة الوكلاء — الحالة", () => {
