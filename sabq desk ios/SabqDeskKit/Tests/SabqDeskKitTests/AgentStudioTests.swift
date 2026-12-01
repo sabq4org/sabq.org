@@ -75,6 +75,49 @@ final class AgentStudioTests: XCTestCase {
         XCTAssertNil(detail.items[2].at)
     }
 
+    func testAgentDetailDecodesV2StatsMetaDotAndSection() throws {
+        let json = """
+        {"id": "duty", "name": "عين المناوبة", "groupStyle": null, "groups": [],
+         "stats": [{"value": "4", "label": "تنبيهات", "tone": null}, {"value": "1", "label": "تعذّر إرساله", "tone": "bad"}],
+         "items": [
+           {"id": "d1", "title": "بدأ العمل", "meta": "بدأ 13:51", "metaTone": null, "dot": "green", "section": "اليوم"},
+           {"id": "d2", "title": "ملخص", "person": "أ", "subtitle": "نشر 9", "metaTone": "bad", "dot": "red"},
+           {"id": "d3", "title": "قديم", "person": "ب", "subtitle": "تفاصيل"}
+         ], "truncated": false}
+        """
+        let detail = try decoder.decode(StaffDeskAgentDetail.self, from: Data(json.utf8))
+        XCTAssertEqual(detail.stats.map(\.value), ["4", "1"])
+        XCTAssertEqual(detail.stats[1].tone, "bad")
+        XCTAssertEqual(detail.items[0].metaLine, "بدأ 13:51")
+        XCTAssertEqual(detail.items[0].dot, "green")
+        XCTAssertEqual(detail.items[0].section, "اليوم")
+        // Older servers: no meta, so «الشخص · التفاصيل»; default dot blue.
+        XCTAssertEqual(detail.items[1].metaLine, "أ · نشر 9")
+        XCTAssertEqual(detail.items[1].metaTone, "bad")
+        XCTAssertEqual(detail.items[2].dot, "blue")
+        XCTAssertNil(detail.items[2].section)
+        // A response without stats still decodes.
+        let old = try decoder.decode(StaffDeskAgentDetail.self, from: Data(#"{"id": "publisher", "items": []}"#.utf8))
+        XCTAssertTrue(old.stats.isEmpty)
+    }
+
+    func testRunDecodesMetricsCalloutAndNote() throws {
+        let json = """
+        {"title": "صحة الخادم", "summaryAr": "جيد", "lines": [], "attention": false, "status": "succeeded", "meta": "بلا تكلفة",
+         "metrics": [{"label": "الذاكرة", "value": "2104", "unit": "ميجا", "tone": "warn"}, {"label": "نُشرت", "value": "39"}],
+         "callout": {"text": "أقدم تعليق منذ 320 يومًا", "tone": "warn"}, "note": "يعمل منذ ساعتين"}
+        """
+        let run = try decoder.decode(StaffStudioRun.self, from: Data(json.utf8))
+        XCTAssertEqual(run.metrics.count, 2)
+        XCTAssertEqual(run.metrics[0].tone, "warn")
+        XCTAssertNil(run.metrics[1].unit)
+        XCTAssertEqual(run.callout?.text, "أقدم تعليق منذ 320 يومًا")
+        XCTAssertEqual(run.note, "يعمل منذ ساعتين")
+        let old = try decoder.decode(StaffStudioRun.self, from: Data(#"{"title": "x", "callout": null}"#.utf8))
+        XCTAssertTrue(old.metrics.isEmpty)
+        XCTAssertNil(old.callout)
+    }
+
     func testMessagesDecodeRunAndActionCards() throws {
         let json = """
         {"messages": [

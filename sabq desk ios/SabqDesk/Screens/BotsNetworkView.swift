@@ -85,7 +85,7 @@ struct BotsNetworkView: View {
         }
         .sheet(item: $roomAgent) { agent in
             RoomAgentSheet(agent: agent)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.fraction(0.9), .large])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -467,7 +467,7 @@ private struct NodeLabel: View {
                 BotMascot(kind: kind, size: size, state: state)
             }
             Text(name)
-                .font(.system(size: small ? 11 : 12, weight: small ? .medium : .semibold))
+                .font(.system(size: small ? 10 : 11, weight: small ? .regular : .semibold))
                 .foregroundStyle(small ? DeskTheme.textSecondary : DeskTheme.textPrimary)
                 .lineLimit(1)
                 .fixedSize()
@@ -502,11 +502,11 @@ struct BotStateChip: View {
     }
 }
 
-/// One of Sabq's automated agents: what it did today, row by row (approved
-/// mockup 2026-12-01): the publisher's news and who sent each through «نشر سبق»,
-/// the translator's EN/UR items, tweets with their state… Tapping a published
-/// row opens the page on sabq.org. Read-only.
-private struct RoomAgentSheet: View {
+/// One of Sabq's automated agents: what it did today (approved mockup V2,
+/// boards 11–14, 2026-12-01). Header, a strip of three numbers, the filter
+/// (chips or EN|UR switch), then a quiet timeline: time, a thin rail with a
+/// coloured dot, the title and one grey line. Rows with a page open it. Read-only.
+struct RoomAgentSheet: View {
     let agent: StaffDeskAgent
     @Environment(AppModel.self) private var app
     @State private var detail: StaffDeskAgentDetail?
@@ -516,26 +516,33 @@ private struct RoomAgentSheet: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: DeskLayout.space16) {
+            VStack(alignment: .leading, spacing: 0) {
                 header
                 if let detail {
-                    Text(detail.summary)
-                        .deskText(DeskType.button)
-                        .foregroundStyle(DeskTheme.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    groupPicker(detail)
-                    rows(detail)
+                    if !detail.stats.isEmpty {
+                        AgentStatsStrip(stats: detail.stats)
+                            .padding(.top, 16)
+                    }
+                    if Self.hasPicker(detail) {
+                        groupPicker(detail)
+                            .padding(.top, 12)
+                    }
+                    timeline(detail)
+                        .padding(.top, Self.hasPicker(detail) ? 0 : 12)
                 } else if let failure {
                     DeskInlineEmpty(systemImage: "exclamationmark.triangle", title: failure, message: "اسحب للأسفل وأعد فتحها بعد قليل.")
+                        .padding(.top, 24)
                 } else {
                     ProgressView()
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, DeskLayout.space32)
                 }
             }
-            .padding(DeskLayout.space24)
+            .padding(.horizontal, 18)
+            .padding(.top, 24)
+            .padding(.bottom, 32)
         }
-        .background(DeskTheme.background)
+        .background(AgentInk.sheet)
         .task { await load() }
         .refreshable { await load() }
         .fullScreenCover(item: $webPage) { page in
@@ -544,74 +551,97 @@ private struct RoomAgentSheet: View {
     }
 
     private var header: some View {
-        HStack(spacing: DeskLayout.space12) {
-            BotMascot(kind: agent.mascot, size: 52, state: agent.botState)
+        HStack(spacing: 12) {
+            BotMascot(kind: agent.mascot, size: 44, state: agent.botState)
+                .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(agent.name).deskText(DeskType.sectionHeading).foregroundStyle(DeskTheme.textPrimary)
-                Text(agent.now)
-                    .deskText(DeskType.excerpt)
-                    .foregroundStyle(DeskTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(agent.name)
+                    .deskText(AgentType.name)
+                    .foregroundStyle(AgentInk.ink)
+                let role = detail?.role ?? agent.role
+                if !role.isEmpty {
+                    Text(role)
+                        .deskText(AgentType.meta)
+                        .foregroundStyle(AgentInk.grey)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private func groupPicker(_ detail: StaffDeskAgentDetail) -> some View {
         if detail.groupStyle == "tiles" {
-            HStack(spacing: DeskLayout.space12) {
-                ForEach(detail.groups) { g in
-                    let selected = g.key == group
-                    Button { group = g.key } label: {
-                        VStack(spacing: 2) {
-                            Text(verbatim: "\(g.count)")
-                                .deskText(DeskType.statValue)
-                                .monospacedDigit()
-                            Text(g.label).deskText(DeskType.metaEmphasis)
-                        }
-                        .foregroundStyle(selected ? Color.white : DeskTheme.textPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 76)
-                        .background(selected ? DeskInk.selected : DeskTheme.surface,
-                                    in: RoundedRectangle(cornerRadius: DeskRadius.medium, style: .continuous))
-                        .shadow(color: DeskTheme.shadow, radius: 4, y: 1)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityLabel("\(g.label)، \(g.count)")
-                }
-            }
+            AgentSegmented(groups: detail.groups, selection: $group)
         } else if detail.groupStyle == "chips", detail.groups.count > 1 {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: DeskLayout.space8) {
-                    SectionChip(title: "الكل", count: detail.items.count, isSelected: group == nil) { group = nil }
+                HStack(spacing: 6) {
+                    AgentChip(title: "الكل", count: detail.items.count, isSelected: group == nil) { group = nil }
                     ForEach(detail.groups) { g in
-                        SectionChip(title: g.label, count: g.count, isSelected: group == g.key) { group = g.key }
+                        AgentChip(title: g.label, count: g.count, isSelected: group == g.key) { group = g.key }
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 2)
             }
         }
     }
 
     @ViewBuilder
-    private func rows(_ detail: StaffDeskAgentDetail) -> some View {
+    private func timeline(_ detail: StaffDeskAgentDetail) -> some View {
         let items = detail.items(in: group)
         if items.isEmpty {
             DeskInlineEmpty(systemImage: "tray", title: "لا شيء هنا اليوم", message: "سيظهر هنا كل ما ينجزه الوكيل خلال اليوم.")
         } else {
-            VStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { Divider().overlay(DeskInk.hairline).padding(.leading, DeskLayout.cardInset) }
-                    AgentDetailRow(item: item) { url in webPage = DeskWebPage(url: url) }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(Self.sections(items).enumerated()), id: \.offset) { index, section in
+                    if let title = section.title {
+                        Text(title)
+                            .deskText(AgentType.section)
+                            .foregroundStyle(AgentInk.grey)
+                            .padding(.horizontal, 4)
+                            .padding(.top, index == 0 ? 0 : 12)
+                            .padding(.bottom, 6)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    VStack(spacing: 0) {
+                        ForEach(Array(section.items.enumerated()), id: \.element.id) { i, item in
+                            AgentTimelineRow(item: item, isFirst: i == 0, isLast: i == section.items.count - 1,
+                                             english: detail.id == "translator" && item.group == "en") { url in
+                                webPage = DeskWebPage(url: url)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .background(AgentInk.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: AgentInk.shadow, radius: 3, y: 1)
+                }
+                if detail.truncated {
+                    Text("تظهر أحدث \(detail.items.count) فقط.")
+                        .deskText(AgentType.meta)
+                        .foregroundStyle(AgentInk.grey)
+                        .padding(.top, 10)
+                        .padding(.horizontal, 4)
                 }
             }
-            .modifier(DeskOutlinedGroup())
-            if detail.truncated {
-                Text("تظهر أحدث \(detail.items.count) فقط.")
-                    .deskText(DeskType.meta)
-                    .foregroundStyle(DeskTheme.textSecondary)
+        }
+    }
+
+    static func hasPicker(_ detail: StaffDeskAgentDetail) -> Bool {
+        detail.groupStyle == "tiles" || (detail.groupStyle == "chips" && detail.groups.count > 1)
+    }
+
+    /// Consecutive rows under the same heading; a row without one stays in the current section.
+    static func sections(_ items: [StaffDeskAgentDetail.Item]) -> [(title: String?, items: [StaffDeskAgentDetail.Item])] {
+        var out: [(title: String?, items: [StaffDeskAgentDetail.Item])] = []
+        for item in items {
+            if let last = out.last, item.section == nil || item.section == last.title {
+                out[out.count - 1].items.append(item)
+            } else {
+                out.append((title: item.section, items: [item]))
             }
         }
+        return out
     }
 
     private func load() async {
@@ -634,120 +664,261 @@ private struct RoomAgentSheet: View {
     }
 }
 
-/// One row (polish 2026-12-01): a meta line with the time and any status, the
-/// title in full ink, then who and what on separate lines. Rows without a page
-/// are plain views, so they never look dimmed.
-private struct AgentDetailRow: View {
-    let item: StaffDeskAgentDetail.Item
-    let open: (URL) -> Void
+/// Colours of the V2 sheet, exactly as in the approved mockup.
+enum AgentInk {
+    static let sheet = DeskTheme.background // #F4F7FB
+    static let card = DeskTheme.surface
+    static let ink = DeskTheme.textPrimary // #1B2B3A
+    static let grey = Color(red: 107 / 255, green: 122 / 255, blue: 137 / 255) // #6B7A89
+    static let faint = Color(red: 138 / 255, green: 151 / 255, blue: 164 / 255) // #8A97A4
+    static let hairline = DeskInk.hairline // #EEF2F6
+    static let rail = Color(red: 230 / 255, green: 236 / 255, blue: 242 / 255) // #E6ECF2
+    static let chevron = Color(red: 182 / 255, green: 192 / 255, blue: 202 / 255) // #B6C0CA
+    static let time = DeskInk.link // #0B6FA8
+    static let selected = DeskInk.selected // #1E9BE6
+    static let red = Color(red: 191 / 255, green: 48 / 255, blue: 56 / 255) // #BF3038
+    static let amber = Color(red: 138 / 255, green: 90 / 255, blue: 0) // #8A5A00
+    static let amberFill = Color(red: 1, green: 246 / 255, blue: 224 / 255) // #FFF6E0
+    static let redFill = Color(red: 253 / 255, green: 236 / 255, blue: 236 / 255)
+    static let segmentTrack = Color(red: 233 / 255, green: 238 / 255, blue: 243 / 255) // #E9EEF3
+    static let segmentIdle = Color(red: 58 / 255, green: 74 / 255, blue: 89 / 255) // #3A4A59
+    static let shadow = Color(red: 27 / 255, green: 43 / 255, blue: 58 / 255).opacity(0.05)
 
-    private static let title = DeskTextRole(size: 17, weight: .semibold, style: .headline, lineSpacing: 3)
-    private static let line = DeskTextRole(size: 15, weight: .regular, style: .subheadline, lineSpacing: 3)
-    private static let person = DeskTextRole(size: 15, weight: .medium, style: .subheadline, lineSpacing: 0)
-    private static let time = DeskTextRole(size: 15, weight: .semibold, style: .subheadline, lineSpacing: 0)
-
-    var body: some View {
-        if let url = item.publicURL {
-            Button { open(url) } label: { content(linked: true) }
-                .buttonStyle(.plain)
-                .accessibilityHint("يفتح الصفحة على سبق")
-        } else {
-            content(linked: false)
+    static func dot(_ name: String) -> Color {
+        switch name {
+        case "green": return Color(red: 47 / 255, green: 158 / 255, blue: 107 / 255) // #2F9E6B
+        case "purple": return Color(red: 139 / 255, green: 123 / 255, blue: 216 / 255) // #8B7BD8
+        case "red": return Color(red: 214 / 255, green: 69 / 255, blue: 80 / 255) // #D64550
+        case "amber": return Color(red: 217 / 255, green: 154 / 255, blue: 30 / 255) // #D99A1E
+        default: return DeskInk.selected // #1E9BE6
         }
-    }
-
-    private func content(linked: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: DeskLayout.space8) {
-                if let at = item.at {
-                    Text(verbatim: RiyadhTime.timeString(at))
-                        .deskText(Self.time)
-                        .monospacedDigit()
-                        .environment(\.layoutDirection, .leftToRight)
-                        .foregroundStyle(DeskInk.link)
-                        .fixedSize()
-                }
-                if let tag = item.tag {
-                    AgentDetailTag(tag: tag)
-                }
-                Spacer(minLength: 0)
-                if linked {
-                    Image(systemName: "arrow.up.left")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DeskInk.link)
-                        .accessibilityHidden(true)
-                }
-            }
-            Text(item.title)
-                .deskText(Self.title)
-                .foregroundStyle(DeskTheme.textPrimary)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            if let person = item.person, !person.isEmpty {
-                Label {
-                    Text(person)
-                        .deskText(Self.person)
-                        .foregroundStyle(DeskTheme.textPrimary.opacity(0.8))
-                } icon: {
-                    Image(systemName: "person.crop.circle")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(DeskInk.link)
-                        .accessibilityHidden(true)
-                }
-                .labelStyle(.titleAndIcon)
-            }
-            if let subtitle = item.subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .deskText(Self.line)
-                    .foregroundStyle(DeskTheme.textSecondary)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, DeskLayout.cardInset)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, minHeight: DeskLayout.touchTarget, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 }
 
-private struct AgentDetailTag: View {
-    let tag: StaffDeskAgentDetail.Tag
+/// Type sizes of the V2 sheet and run cards (regular and medium weights; semibold only for names and numbers).
+enum AgentType {
+    static let name = DeskTextRole(size: 19, weight: .semibold, style: .title3, lineSpacing: 0)
+    static let meta = DeskTextRole(size: 13, weight: .regular, style: .footnote, lineSpacing: 3)
+    static let statValue = DeskTextRole(size: 22, weight: .semibold, style: .title2, lineSpacing: 0)
+    static let small = DeskTextRole(size: 12, weight: .regular, style: .caption, lineSpacing: 0)
+    static let section = DeskTextRole(size: 12, weight: .medium, style: .caption, lineSpacing: 0)
+    static let chip = DeskTextRole(size: 13, weight: .medium, style: .footnote, lineSpacing: 0)
+    static let time = DeskTextRole(size: 13, weight: .medium, style: .footnote, lineSpacing: 0)
+    static let title = DeskTextRole(size: 15, weight: .medium, style: .subheadline, lineSpacing: 5)
+    static let segment = DeskTextRole(size: 14, weight: .medium, style: .subheadline, lineSpacing: 0)
+    static let segmentIdle = DeskTextRole(size: 14, weight: .regular, style: .subheadline, lineSpacing: 0)
+}
+
+/// One white rounded strip with three numbers split by hairlines.
+private struct AgentStatsStrip: View {
+    let stats: [StaffDeskAgentDetail.Stat]
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
+        HStack(spacing: 0) {
+            ForEach(Array(stats.prefix(3).enumerated()), id: \.offset) { index, stat in
+                if index > 0 {
+                    Rectangle().fill(AgentInk.hairline).frame(width: 1)
+                }
+                VStack(spacing: 2) {
+                    Text(verbatim: stat.value)
+                        .deskText(AgentType.statValue)
+                        .monospacedDigit()
+                        .environment(\.layoutDirection, .leftToRight)
+                        .foregroundStyle(AgentInk.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(stat.label)
+                        .deskText(AgentType.small)
+                        .foregroundStyle(stat.tone == "bad" ? AgentInk.red : AgentInk.grey)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .padding(.horizontal, 8)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .background(AgentInk.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: AgentInk.shadow, radius: 3, y: 1)
+    }
+}
+
+/// A pill filter: label then a quieter count; selected is Sabq blue with white text.
+private struct AgentChip: View {
+    let title: String
+    let count: Int
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title)
+                Text(verbatim: "\(count)")
+                    .monospacedDigit()
+                    .opacity(0.75)
+            }
+            .deskText(AgentType.chip)
+            .foregroundStyle(isSelected ? Color.white : AgentInk.ink)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(isSelected ? AgentInk.selected : AgentInk.card, in: Capsule())
+            .shadow(color: AgentInk.shadow, radius: 2, y: 1)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel("\(title)، \(count)")
+    }
+}
+
+/// The translator's English | اردو switch.
+private struct AgentSegmented: View {
+    let groups: [StaffDeskAgentDetail.Group]
+    @Binding var selection: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(groups) { g in
+                let selected = g.key == selection
+                Button { selection = g.key } label: {
+                    HStack(spacing: 4) {
+                        Text(g.label)
+                            .deskText(selected ? AgentType.segment : AgentType.segmentIdle)
+                            .foregroundStyle(selected ? AgentInk.ink : AgentInk.segmentIdle)
+                        Text(verbatim: "\(g.count)")
+                            .deskText(selected ? AgentType.segment : AgentType.segmentIdle)
+                            .monospacedDigit()
+                            .foregroundStyle(AgentInk.grey)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(AgentInk.card)
+                                .shadow(color: Color.black.opacity(0.06), radius: 1, y: 1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityLabel("\(g.label)، \(g.count)")
+            }
+        }
+        .padding(3)
+        .background(AgentInk.segmentTrack, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .animation(.easeOut(duration: 0.18), value: selection)
+    }
+}
+
+/// One timeline row: time column, rail with a coloured dot, the title and one
+/// grey line, and a faint chevron only when the row opens a page.
+private struct AgentTimelineRow: View {
+    let item: StaffDeskAgentDetail.Item
+    let isFirst: Bool
+    let isLast: Bool
+    let english: Bool
+    let open: (URL) -> Void
+
+    var body: some View {
+        if let url = item.publicURL {
+            Button { open(url) } label: { content }
+                .buttonStyle(.plain)
+                .accessibilityHint("يفتح الصفحة على سبق")
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(verbatim: item.at.map { RiyadhTime.timeString($0) } ?? "")
+                .deskText(AgentType.time)
+                .monospacedDigit()
+                .foregroundStyle(AgentInk.time)
+                .environment(\.layoutDirection, .leftToRight)
+                .frame(width: 40, alignment: .leading)
+                .padding(.top, 12)
+            rail
+            VStack(alignment: .leading, spacing: 3) {
+                title
+                if let line = item.metaLine {
+                    Text(line)
+                        .deskText(AgentType.meta)
+                        .foregroundStyle(metaColor)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 11)
+            if item.publicURL != nil {
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(AgentInk.chevron)
+                    .padding(.top, 14)
                     .accessibilityHidden(true)
             }
-            Text(tag.label)
-                .deskText(DeskType.metaEmphasis)
         }
-        .foregroundStyle(colors.fg)
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(colors.bg, in: Capsule())
+        .padding(.leading, 12)
+        .padding(.trailing, 14)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: DeskLayout.touchTarget)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
-    private var icon: String? {
-        switch tag.tone {
-        case "ok": return "checkmark"
-        case "wait": return "clock"
-        case "bad": return "exclamationmark.triangle.fill"
-        default: return tag.label == "غدًا" || tag.label.contains("/") ? "calendar" : nil
+    @ViewBuilder
+    private var title: some View {
+        if english {
+            Text(item.title)
+                .deskText(AgentType.title)
+                .foregroundStyle(AgentInk.ink)
+                .multilineTextAlignment(.leading)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .environment(\.layoutDirection, .leftToRight)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            Text(item.title)
+                .deskText(AgentType.title)
+                .foregroundStyle(AgentInk.ink)
+                .multilineTextAlignment(.leading)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var colors: (fg: Color, bg: Color) {
-        switch tag.tone {
-        case "ok": return (Color(red: 19 / 255, green: 115 / 255, blue: 78 / 255), Color(red: 232 / 255, green: 247 / 255, blue: 239 / 255))
-        case "wait": return (Color(red: 138 / 255, green: 90 / 255, blue: 0), Color(red: 1, green: 244 / 255, blue: 224 / 255))
-        case "bad": return (Color(red: 191 / 255, green: 48 / 255, blue: 56 / 255), Color(red: 253 / 255, green: 236 / 255, blue: 236 / 255))
-        default: return (DeskTheme.textSecondary, Color(red: 240 / 255, green: 243 / 255, blue: 246 / 255))
+    /// A 1pt line through the row with a 7pt dot level with the title's first line.
+    private var rail: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(isFirst ? Color.clear : AgentInk.rail)
+                .frame(width: 1, height: 17)
+            Circle()
+                .fill(AgentInk.dot(item.dot))
+                .frame(width: 7, height: 7)
+                .background(Circle().fill(AgentInk.card).frame(width: 11, height: 11))
+            Rectangle()
+                .fill(isLast ? Color.clear : AgentInk.rail)
+                .frame(width: 1)
+                .frame(maxHeight: .infinity)
+        }
+        .frame(width: 10)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .accessibilityHidden(true)
+    }
+
+    private var metaColor: Color {
+        switch item.metaTone {
+        case "bad": return AgentInk.red
+        case "wait": return AgentInk.amber
+        default: return AgentInk.grey
         }
     }
 }

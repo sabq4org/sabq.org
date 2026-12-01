@@ -109,11 +109,11 @@ struct BotChatView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: DeskLayout.space12) {
             HStack(spacing: DeskLayout.space12) {
-                BotMascot(kind: bot.avatarKey, size: 56, state: bot.state)
-                VStack(alignment: .leading, spacing: 4) {
+                BotMascot(kind: bot.avatarKey, size: 44, state: bot.state)
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: DeskLayout.space8) {
                         Text(bot.name)
-                            .deskText(DeskType.sectionHeading)
+                            .deskText(AgentType.name)
                             .foregroundStyle(DeskTheme.textPrimary)
                             .lineLimit(1)
                         BotStateChip(state: bot.state)
@@ -188,7 +188,7 @@ struct BotChatView: View {
         if let action = message.action, message.kind == "action" {
             actionCard(action)
         } else if let run = message.run, message.kind == "run" {
-            runCard(run)
+            runCard(run, at: message.createdAt)
         } else if message.kind == "error" {
             Label(message.content, systemImage: "exclamationmark.triangle")
                 .deskText(DeskType.meta)
@@ -233,94 +233,110 @@ struct BotChatView: View {
         }
     }
 
-    private func runCard(_ run: StaffStudioRun) -> some View {
-        let facts = Self.runFacts(run.lines.prefix(10))
-        return VStack(alignment: .leading, spacing: DeskLayout.space12) {
-            HStack(spacing: DeskLayout.space8) {
+    /// A task result as in the approved mockup V2 (boards 15–16): status dot,
+    /// kind and time, the one-line result, a 2×2 grid of numbers, an optional
+    /// tinted note, then a quiet footer. Older runs without numbers keep their lines.
+    private func runCard(_ run: StaffStudioRun, at: Date?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
                 Circle()
-                    .fill(run.status == "failed" ? BotInk.error : (run.attention ? BotInk.waiting : BotInk.running))
-                    .frame(width: 8, height: 8)
-                Text(run.title).deskText(DeskType.metaEmphasis).foregroundStyle(DeskTheme.textSecondary)
-                Spacer(minLength: 0)
-                if run.status == "running" { ProgressView().controlSize(.small) }
+                    .fill(runDot(run))
+                    .frame(width: 7, height: 7)
+                Text(run.title)
+                    .deskText(AgentType.chip)
+                    .foregroundStyle(AgentInk.grey)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if run.status == "running" {
+                    ProgressView().controlSize(.small)
+                } else if let at {
+                    Text(verbatim: RiyadhTime.timeString(at))
+                        .deskText(AgentType.small)
+                        .monospacedDigit()
+                        .foregroundStyle(AgentInk.faint)
+                        .environment(\.layoutDirection, .leftToRight)
+                }
             }
             if !run.summaryAr.isEmpty {
                 Text(run.summaryAr)
                     .deskText(RunType.summary)
-                    .foregroundStyle(DeskTheme.textPrimary)
+                    .foregroundStyle(AgentInk.ink)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
             }
-            if !facts.isEmpty {
-                // One fact per row instead of «a · b · c •» paragraphs (polish 2026-12-01).
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
-                        if index > 0 { Divider().overlay(DeskInk.hairline) }
-                        factRow(fact)
+            if !run.metrics.isEmpty {
+                RunMetricsGrid(metrics: Array(run.metrics.prefix(4)))
+                    .padding(.top, 12)
+            } else {
+                let facts = Self.runFacts(run.lines.prefix(10))
+                if !facts.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+                            if index > 0 { Rectangle().fill(AgentInk.hairline).frame(height: 1) }
+                            factRow(fact)
+                        }
                     }
+                    .padding(.top, 8)
                 }
             }
-            if !run.meta.isEmpty {
-                Text(run.meta.replacingOccurrences(of: " · ", with: "  ·  "))
-                    .deskText(DeskType.meta)
-                    .foregroundStyle(DeskTheme.textSecondary)
+            if let callout = run.callout, !callout.text.isEmpty {
+                Text(callout.text)
+                    .deskText(RunType.callout)
+                    .foregroundStyle(callout.tone == "bad" ? AgentInk.red : AgentInk.amber)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(callout.tone == "bad" ? AgentInk.redFill : AgentInk.amberFill,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.top, 12)
+            }
+            let footer = [run.note ?? "", run.meta].filter { !$0.isEmpty }.joined(separator: " · ")
+            if !footer.isEmpty {
+                Text(footer)
+                    .deskText(AgentType.small)
+                    .foregroundStyle(AgentInk.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
             }
         }
-        .padding(DeskLayout.space16)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(DeskOutlinedGroup())
+        .background(AgentInk.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: AgentInk.shadow, radius: 3, y: 1)
+    }
+
+    private func runDot(_ run: StaffStudioRun) -> Color {
+        if run.status == "failed" { return AgentInk.dot("red") }
+        if run.status == "running" { return AgentInk.dot("blue") }
+        return run.attention ? AgentInk.dot("amber") : AgentInk.dot("green")
     }
 
     @ViewBuilder
     private func factRow(_ fact: RunFact) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: DeskLayout.space12) {
-            Image(systemName: Self.factIcon(fact))
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(fact.label == "تنبيه" ? BotInk.waiting : DeskInk.link)
-                .frame(width: 20)
-                .accessibilityHidden(true)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             if let label = fact.label {
                 Text(label)
                     .deskText(RunType.factLabel)
-                    .foregroundStyle(DeskTheme.textSecondary)
+                    .foregroundStyle(AgentInk.grey)
+                    .lineLimit(1)
                     .fixedSize()
-                Spacer(minLength: DeskLayout.space8)
+                Spacer(minLength: 8)
                 Text(fact.value)
                     .deskText(RunType.factValue)
-                    .foregroundStyle(DeskTheme.textPrimary)
-                    .multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(AgentInk.ink)
+                    .lineLimit(1)
+                    .fixedSize()
             } else {
                 Text(fact.value)
                     .deskText(RunType.factLabel)
-                    .foregroundStyle(DeskTheme.textPrimary)
+                    .foregroundStyle(AgentInk.ink)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
         }
-        .padding(.vertical, 9)
-    }
-
-    /// A light icon per fact, matched on its label (or opening words).
-    static func factIcon(_ fact: RunFact) -> String {
-        let key = fact.label ?? fact.value
-        let table: [(String, String)] = [
-            ("تنبيه", "exclamationmark.triangle"),
-            ("تعثر", "exclamationmark.arrow.circlepath"),
-            ("اتصالات", "point.3.connected.trianglepath.dotted"),
-            ("القاعدة", "cylinder.split.1x2"),
-            ("الذاكرة", "memorychip"),
-            ("تأخر", "gauge.with.dots.needle.33percent"),
-            ("يعمل منذ", "clock"),
-            ("القراءة", "info.circle"),
-            ("ميزانية", "creditcard"),
-            ("مجدول", "calendar"),
-            ("فات موعد", "calendar.badge.exclamationmark"),
-            ("تعليق", "text.bubble"),
-            ("قراءة", "eye"),
-            ("نموذج", "cpu"),
-        ]
-        return table.first(where: { key.contains($0.0) })?.1 ?? "smallcircle.filled.circle"
+        .padding(.vertical, 8)
     }
 
     struct RunFact: Equatable {
@@ -337,7 +353,7 @@ struct BotChatView: View {
             if let colon = cleaned.firstIndex(of: ":") {
                 let label = cleaned[..<colon].trimmingCharacters(in: .whitespaces)
                 let value = cleaned[cleaned.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                if !label.isEmpty, !value.isEmpty, label.count <= 22, value.count <= 40 {
+                if !label.isEmpty, !value.isEmpty, label.count <= 18, value.count <= 20, !value.contains("·") {
                     out.append(RunFact(label: label, value: value))
                     continue
                 }
@@ -580,7 +596,59 @@ struct BotChatView: View {
 /// Type for the studio's run and action cards: larger than list meta so a
 /// glance reads the facts (owner's note 2026-12-01: «خط صغير»).
 enum RunType {
-    static let summary = DeskTextRole(size: 17, weight: .semibold, style: .headline, lineSpacing: 3)
-    static let factLabel = DeskTextRole(size: 15, weight: .regular, style: .subheadline, lineSpacing: 2)
-    static let factValue = DeskTextRole(size: 15, weight: .semibold, style: .subheadline, lineSpacing: 2)
+    static let summary = DeskTextRole(size: 16, weight: .semibold, style: .headline, lineSpacing: 5)
+    static let factLabel = DeskTextRole(size: 14, weight: .regular, style: .subheadline, lineSpacing: 3)
+    static let factValue = DeskTextRole(size: 14, weight: .medium, style: .subheadline, lineSpacing: 0)
+    static let callout = DeskTextRole(size: 14, weight: .regular, style: .subheadline, lineSpacing: 3)
+    static let unit = DeskTextRole(size: 13, weight: .regular, style: .footnote, lineSpacing: 0)
+}
+
+/// Two columns of numbers inside a hairline box (mockup V2): small grey name,
+/// large value, optional grey unit; a value past its threshold turns amber.
+struct RunMetricsGrid: View {
+    let metrics: [StaffStudioRun.Metric]
+
+    var body: some View {
+        let rows = stride(from: 0, to: metrics.count, by: 2).map { Array(metrics[$0..<min($0 + 2, metrics.count)]) }
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                if r > 0 { Rectangle().fill(AgentInk.hairline).frame(height: 1) }
+                HStack(spacing: 0) {
+                    cell(row[0])
+                    Rectangle().fill(AgentInk.hairline).frame(width: 1)
+                    if row.count > 1 { cell(row[1]) } else { Color.clear.frame(maxWidth: .infinity) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AgentInk.hairline, lineWidth: 1))
+    }
+
+    private func cell(_ m: StaffStudioRun.Metric) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(m.label)
+                .deskText(AgentType.small)
+                .foregroundStyle(AgentInk.grey)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(verbatim: m.value)
+                    .deskText(AgentType.statValue)
+                    .monospacedDigit()
+                    .foregroundStyle(m.tone == "warn" ? AgentInk.amber : AgentInk.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                if let unit = m.unit, !unit.isEmpty {
+                    Text(unit)
+                        .deskText(RunType.unit)
+                        .foregroundStyle(AgentInk.grey)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
 }

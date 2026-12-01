@@ -122,18 +122,18 @@ export function describeDeskAgent(raw: DeskAgentRaw, state: DeskAgentState, now:
       return n > 0 ? `${n} دفعة اليوم · ${ago(raw.lastAt, now)}` : "لم يرسل اليوم";
     case "publisher":
       if (state === "working") return `نشر ${ago(raw.lastAt, now)} · ${n} اليوم`;
-      return n > 0 ? `${n} خبر اليوم` : "لم ينشر اليوم";
+      return n > 0 ? `${arabicCount(n, "خبر", "خبران", "أخبار")} اليوم` : "لم ينشر اليوم";
     case "opinionPrep":
       if (state === "working") return "يجهّز مقالًا الآن";
-      return n > 0 ? `جهّز ${n} مقال اليوم` : "لا تجهيز اليوم";
+      return n > 0 ? `جهّز ${arabicCount(n, "مقالًا", "مقالين", "مقالات")} اليوم` : "لا تجهيز اليوم";
     case "translator":
       if (state === "working") return `يترجم الآن · ${n} اليوم`;
-      return n > 0 ? `${n} ترجمة اليوم (EN ${n - extra} · UR ${extra})` : "لم يترجم اليوم";
+      return n > 0 ? `${arabicCount(n, "ترجمة", "ترجمتان", "ترجمات")} اليوم (EN ${n - extra} · UR ${extra})` : "لم يترجم اليوم";
     case "email":
       if (state === "working") return `يقرأ البريد · ${extra} مسودة اليوم`;
       return n > 0 ? `قرأ ${n} رسالة · ${extra} مسودة` : "لا بريد اليوم";
     case "duty":
-      return n > 0 ? `${n} تنبيه اليوم · ${ago(raw.lastAt, now)}` : "هادئ، لا فجوات اليوم";
+      return n > 0 ? `${arabicCount(n, "تنبيه", "تنبيهان", "تنبيهات")} اليوم · ${ago(raw.lastAt, now)}` : "هادئ، لا فجوات اليوم";
     default:
       return "";
   }
@@ -171,6 +171,27 @@ export interface DeskAgentDetailItem {
   group: string | null;
   /** رابط الصفحة المنشورة على سبق، أو null. */
   url: string | null;
+  /**
+   * تصميم 2026-12-01 (V2): السطر الرمادي تحت العنوان جاهزًا، مثل «العالم · حساب البوت العام»
+   * أو «رأي · بقلم …». يضم حالة الصف إن احتاجت انتباهًا («· تعذّر الإرسال»).
+   */
+  meta: string | null;
+  /** لون السطر الرمادي: bad أحمر، wait كهرماني، وإلا رمادي. */
+  metaTone: "bad" | "wait" | null;
+  /** لون نقطة الخط الزمني. */
+  dot: DeskAgentDot;
+  /** عنوان القسم الذي يبدأ به الصف: «مساءً»، «صباحًا»، «اليوم»، «غدًا»… أو null. */
+  section: string | null;
+}
+
+/** blue عادي، green بداية عمل، purple رأي، red فشل. */
+export type DeskAgentDot = "blue" | "green" | "purple" | "red";
+
+/** خانة في شريط الأرقام أعلى النافذة (ثلاث خانات). */
+export interface DeskAgentStat {
+  value: string;
+  label: string;
+  tone: "bad" | null;
 }
 
 export interface DeskAgentDetailGroup {
@@ -190,6 +211,8 @@ export interface DeskAgentDetailResponse {
   /** chips = شرائح «الكل» ثم المجموعات (من نشر)، tiles = مربعان يبدّلان القائمة (EN/UR). */
   groupStyle: "chips" | "tiles" | null;
   groups: DeskAgentDetailGroup[];
+  /** شريط الأرقام الثلاثة أعلى النافذة (تصميم V2). */
+  stats: DeskAgentStat[];
   items: DeskAgentDetailItem[];
   /** أكثر من الحد المعروض (DESK_AGENT_DETAIL_LIMIT). */
   truncated: boolean;
@@ -305,4 +328,66 @@ export function riyadhDayLabel(at: Date, now: Date): string | null {
   if (diff === -1) return "أمس";
   const r = new Date(at.getTime() + 3 * 3600_000);
   return `${r.getUTCDate()}/${r.getUTCMonth() + 1}`;
+}
+
+// ── تصميم V2 (2026-12-01): السطر الرمادي، والأقسام، وشريط الأرقام ──
+
+/** يجمع أجزاء السطر الرمادي بـ« · » ويتجاهل الفارغ. */
+export function deskMetaLine(parts: readonly (string | null | undefined)[]): string | null {
+  const line = parts.map((p) => (p ?? "").trim()).filter(Boolean).join(" · ");
+  return line || null;
+}
+
+/** «صباحًا» قبل الظهر بتوقيت الرياض، وإلا «مساءً». */
+export function riyadhPeriodLabel(iso: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms + 3 * 3600_000).getUTCHours() < 12 ? "صباحًا" : "مساءً";
+}
+
+/** اسم المعدود بعد الرقم: المفرد لـ1 و11 فأكثر، والجمع لما بينهما وللصفر. */
+function noun(n: number, one: string, few: string): string {
+  return n === 1 || n > 10 ? one : few;
+}
+
+/** الخانات الثلاث أعلى النافذة، من الصفوف نفسها. */
+export function deskAgentStats(
+  id: DeskAgentId,
+  items: readonly DeskAgentDetailItem[],
+  groups: readonly DeskAgentDetailGroup[],
+): DeskAgentStat[] {
+  const n = items.length;
+  const count = (f: (i: DeskAgentDetailItem) => boolean) => items.filter(f).length;
+  const stat = (value: number | string, label: string, bad = false): DeskAgentStat => ({
+    value: String(value),
+    label,
+    tone: bad ? "bad" : null,
+  });
+  const clock = (iso: string | null | undefined) => riyadhClock(iso) || "—";
+  const failed = count((i) => i.tag?.tone === "bad");
+  switch (id) {
+    case "publisher": {
+      const people = new Set(items.map((i) => i.person).filter(Boolean)).size;
+      return [stat(n, `${noun(n, "خبر", "أخبار")} اليوم`), stat(people, noun(people, "محرر", "محررين")), stat(clock(items[0]?.at), "آخر نشر")];
+    }
+    case "translator": {
+      const g = (k: string) => groups.find((x) => x.key === k)?.count ?? 0;
+      return [stat(n, noun(n, "ترجمة", "ترجمات")), stat(g("en"), "English"), stat(g("ur"), "اردو")];
+    }
+    case "tweets":
+      return [stat(n, noun(n, "مقترح", "مقترحات")), stat(count((i) => i.tag?.tone === "wait"), "بانتظارك"), stat(count((i) => i.tag?.tone === "ok"), "نُشرت")];
+    case "schedule":
+      return [stat(n, "مجدولة"), stat(clock(items[0]?.at), "التالية"), stat(count((i) => i.section === "غدًا"), "غدًا")];
+    case "push":
+      return [stat(n, noun(n, "إشعار", "إشعارات")), stat(count((i) => i.tag?.tone === "ok"), "أُرسلت"), stat(failed, "فشلت", failed > 0)];
+    case "email":
+      return [stat(n, noun(n, "رسالة", "رسائل")), stat(count((i) => i.tag?.tone === "ok"), "صارت مسودة"), stat(clock(items[0]?.at), "آخر رسالة")];
+    case "opinionPrep":
+      return [stat(n, noun(n, "مقال", "مقالات")), stat(count((i) => i.tag?.tone === "ok"), "جُدولت"), stat(failed, "تعذّر", failed > 0)];
+    case "duty":
+      return [stat(n, noun(n, "تنبيه", "تنبيهات")), stat(count((i) => i.dot === "green"), "بداية عمل"), stat(failed, "تعذّر إرساله", failed > 0)];
+    default:
+      return [];
+  }
 }

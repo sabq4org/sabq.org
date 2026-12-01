@@ -1,6 +1,6 @@
 # Sabq Desk Staff Mobile API — واجهة تطبيق الديسك للمنسوبين (`/api/v1/staff/*`)
 
-> آخر مراجعة: 2026-12-01 (تفاصيل الوكيل اليوم `GET …/agents/:id/today`، §16-1). قبلها 2026-11-30 (نسخة الويب ‎/api/desk‎ وغرفة الوكلاء، §2-15 و§2-16). قبلها 2026-10-31 (2FA اختيارية) | المالك: editorial + social-publishing + auth-rbac + push-notifications | الحزمة: `com.sabq.desk` | الحالة: نشط؛ جدول واحد إضافي منذ 2026-10-29 (`staff_desk_events`، §2-12).
+> آخر مراجعة: 2026-12-01 (تصميم V2 لنافذة الوكيل: `stats` و`meta`/`dot`/`section`، وأرقام بطاقات النتائج `metrics`، §16-1 و§17. وقبلها تفاصيل الوكيل اليوم `GET …/agents/:id/today`، §16-1). قبلها 2026-11-30 (نسخة الويب ‎/api/desk‎ وغرفة الوكلاء، §2-15 و§2-16). قبلها 2026-10-31 (2FA اختيارية) | المالك: editorial + social-publishing + auth-rbac + push-notifications | الحزمة: `com.sabq.desk` | الحالة: نشط؛ جدول واحد إضافي منذ 2026-10-29 (`staff_desk_events`، §2-12).
 
 ## الملخص
 
@@ -467,6 +467,7 @@ Content-Type: application/json
 | `duty` | تنبيهات `content_duty_alerts` اليوم ونصها | المسؤول يرى الكل، ومدير المحتوى تنبيهاته فقط، وغيرهما 403 |
 
 - **الرد:** `{ id, name, mascot, role, generatedAt, summary, groupStyle: "chips" | "tiles" | null, groups: [{ key, label, count }], items: [{ id, title, subtitle, person, at, tag: { label, tone: ok | wait | bad | neutral } | null, group, url }], truncated }`.
+- **تصميم V2 (2026-12-01، إضافات متوافقة):** `stats: [{ value, label, tone: "bad" | null }]` ثلاث خانات أعلى النافذة (`deskAgentStats`)، ولكل صف `meta` (السطر الرمادي جاهزًا، مثل «العالم · حساب البوت العام» أو «رأي · بقلم …»، ويضم الحالة إن احتاجت انتباهًا) و`metaTone: bad | wait | null` و`dot: blue | green | purple | red` (أحمر للفشل، أخضر لبداية العمل، بنفسجي للرأي) و`section` (عنوان القسم: «صباحًا»/«مساءً»، أو «اليوم»/«غدًا» للجدولة، أو null للمترجم). الحقول القديمة `summary` و`tag` باقية للنسخ السابقة من التطبيق.
 - `person` اسم الموظف فقط (الأول والأخير)، بلا بريد. `url` رابط الصفحة على سبق للمادة المنشورة فقط، والتطبيق يفتح `https` وحده.
 - معرّف مجهول → 404، ووكيل خارج قسم المستخدم → 403. بلا ذاكرة مؤقتة (`private, no-store`).
 
@@ -475,7 +476,7 @@ Content-Type: application/json
 غلاف رفيع فوق خدمة الاستوديو نفسها (`server/services/agentStudio`)، في `server/routes/staffAgentStudio.ts`، ويختبره `tests/unit/staffAgentStudio.test.ts`. لا منطق جديد ولا جداول جديدة.
 
 - `GET /agent-studio` (`view`): `{ capabilities, studio, room, catalog, models }` في طلب واحد. `studio` = نظرة الاستوديو (البوتات وحالاتها وعداداتها وتكلفتها)، و`room` = غرفة الوكلاء (§16) لمن يملكها أو `null` إن تعذرت قراءتها، و`catalog` = `{ key, labelAr, sampleQuestionAr }` لكل قدرة، و`models` = `{ modelId, label }`.
-- `GET …/agents/:id/messages` (`view`) → `{ messages }`.
+- `GET …/agents/:id/messages` (`view`) → `{ messages }`. بطاقة التشغيل `run` فيها منذ 2026-12-01 (اختياريًا) `metrics: [{ label, value, unit?, tone?: "warn" }]` تُعرض شبكة 2×2، و`callout: { text, tone: warn | bad } | null`، و`note` قبل التكلفة في الذيل. تملؤها بطاقات صحة الخادم وطابور التعليقات والمسودات؛ التشغيلات القديمة بلا أرقام تبقى على `lines`.
 - `POST …/agents/:id/messages { text }` و`POST …/agents/:id/run { capabilityKey }` (`chat`) → `{ messages }` بعد الرد أو التشغيل، بهوية الموظف نفسه.
 - `POST …/agents/:id/actions/:actionId/decide { decision: confirm | cancel }` (`chat`) → `{ action, messages }`. الخدمة لا تقبله إلا ممن طلبه (403 لغيره). التطبيق يطلب Face ID قبل «نفّذ».
 - `PATCH …/agents/:id/status { status: active | paused }` (`manage`) → `{ messages }`. إنشاء البوتات وتعديلها وحذفها والميزانيات وإيقاف الاستوديو كله تبقى في لوحة التحكم.

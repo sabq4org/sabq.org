@@ -33,6 +33,8 @@ struct DeskPreviewTransport: HTTPTransport {
         case "/api/v1/staff/news/categories": body = #"{"categories":[{"id":"c1","name":"محليات"},{"id":"c2","name":"اقتصاد"}]}"#
         case let path where path.hasPrefix("/api/v1/staff/news/edit-requests/"): body = Self.editRequestJSON
         case let path where path.hasPrefix("/api/v1/staff/news/"): body = Self.newsPreviewJSON
+        case let path where path.hasPrefix("/api/v1/staff/agents/") || path.hasPrefix("/api/v1/staff/agent-studio/agents/"):
+            body = Self.agentShotJSON(path: path)
         case let path where path.hasPrefix("/api/v1/staff/system/balances/"):
             // GET …/balances/<p>, POST …/<p>/topup and PUT …/<p>/threshold all answer the detail.
             let provider = path.dropFirst("/api/v1/staff/system/balances/".count).split(separator: "/").first
@@ -487,6 +489,8 @@ enum DeskScreenshotScene: String {
     case news, newspreview, editrequest
     /// «التنبيهات» with the clear buttons, and the alert switches (2026-11-10).
     case notifications, notifprefs
+    /// Agents room V2 (2026-12-01): one agent's sheet each, and two bots' run cards.
+    case agentpublisher, agentduty, agentschedule, agenttranslator, chatserver, chatcomments
 
     static let current = ProcessInfo.processInfo.environment["DESK_SHOT"].flatMap(Self.init(rawValue:))
 
@@ -503,6 +507,7 @@ enum DeskScreenshotScene: String {
         case .notifications: return .notifications
         case .newspreview: return .news(id: "preview-news-1")
         case .editrequest: return .editRequest(id: "preview-req-1")
+        case .agentpublisher, .agentduty, .agentschedule, .agenttranslator, .chatserver, .chatcomments: return nil
         }
     }
 
@@ -532,6 +537,12 @@ private struct DeskScreenshotRouter: View {
     var body: some View {
         if scene == .notifprefs {
             NavigationStack { NotificationPrefsView() }
+        } else if let agent = DeskAgentShots.agent(for: scene) {
+            DeskAgentSheetShot(agent: agent)
+        } else if let bot = DeskAgentShots.bot(for: scene) {
+            NavigationStack {
+                BotChatView(bot: bot, home: StaffAgentStudioHome(capabilities: .init(view: true, chat: true, manage: true))) {}
+            }
         } else {
             MainTabView(initialTab: scene.tab)
                 .background(DeskTheme.background)

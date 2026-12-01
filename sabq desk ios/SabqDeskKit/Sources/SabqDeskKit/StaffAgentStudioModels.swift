@@ -326,8 +326,24 @@ public struct StaffDeskAgentDetail: Decodable, Sendable, Equatable {
     /// `chips` (filter by person/status) | `tiles` (EN/UR switch) | nil.
     public var groupStyle: String?
     public var groups: [Group]
+    /// The three numbers at the top of the sheet (V2, 2026-12-01). Empty on older servers.
+    public var stats: [Stat]
     public var items: [Item]
     public var truncated: Bool
+
+    public struct Stat: Decodable, Sendable, Equatable, Identifiable {
+        public var value: String
+        public var label: String
+        /// `bad` (red label) or nil.
+        public var tone: String?
+        public var id: String { label }
+
+        public init(value: String, label: String, tone: String? = nil) {
+            self.value = value
+            self.label = label
+            self.tone = tone
+        }
+    }
 
     public struct Group: Decodable, Sendable, Equatable, Identifiable {
         public var key: String
@@ -371,9 +387,18 @@ public struct StaffDeskAgentDetail: Decodable, Sendable, Equatable {
         public var tag: Tag?
         public var group: String?
         public var url: String?
+        /// The grey line under the title, ready from the server (V2). Nil on older servers.
+        public var meta: String?
+        /// `bad` | `wait` | nil — colours the grey line.
+        public var metaTone: String?
+        /// Timeline dot: `blue` | `green` | `purple` | `red`.
+        public var dot: String
+        /// Section heading that starts with this row («مساءً»، «غدًا»…), or nil.
+        public var section: String?
 
         public init(id: String, title: String, subtitle: String? = nil, person: String? = nil, at: Date? = nil,
-                    tag: Tag? = nil, group: String? = nil, url: String? = nil) {
+                    tag: Tag? = nil, group: String? = nil, url: String? = nil, meta: String? = nil,
+                    metaTone: String? = nil, dot: String = "blue", section: String? = nil) {
             self.id = id
             self.title = title
             self.subtitle = subtitle
@@ -382,6 +407,10 @@ public struct StaffDeskAgentDetail: Decodable, Sendable, Equatable {
             self.tag = tag
             self.group = group
             self.url = url
+            self.meta = meta
+            self.metaTone = metaTone
+            self.dot = dot
+            self.section = section
         }
 
         public init(from decoder: Decoder) throws {
@@ -394,9 +423,22 @@ public struct StaffDeskAgentDetail: Decodable, Sendable, Equatable {
             tag = try? c.decodeIfPresent(Tag.self, forKey: .tag)
             group = try c.decodeIfPresent(String.self, forKey: .group)
             url = try c.decodeIfPresent(String.self, forKey: .url)
+            meta = try? c.decodeIfPresent(String.self, forKey: .meta)
+            metaTone = try? c.decodeIfPresent(String.self, forKey: .metaTone)
+            dot = (try? c.decodeIfPresent(String.self, forKey: .dot)) ?? "blue"
+            section = try? c.decodeIfPresent(String.self, forKey: .section)
         }
 
-        private enum CodingKeys: String, CodingKey { case id, title, subtitle, person, at, tag, group, url }
+        private enum CodingKeys: String, CodingKey {
+            case id, title, subtitle, person, at, tag, group, url, meta, metaTone, dot, section
+        }
+
+        /// The grey line: the server's ready line, else «الشخص · التفاصيل» (older servers).
+        public var metaLine: String? {
+            if let meta, !meta.isEmpty { return meta }
+            let parts = [person, subtitle].compactMap { $0 }.filter { !$0.isEmpty }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
 
         /// Only an https page on the open web is opened from the sheet.
         public var publicURL: URL? {
@@ -406,7 +448,8 @@ public struct StaffDeskAgentDetail: Decodable, Sendable, Equatable {
     }
 
     public init(id: String, name: String, mascot: String = "star", role: String = "", summary: String = "",
-                groupStyle: String? = nil, groups: [Group] = [], items: [Item] = [], truncated: Bool = false) {
+                groupStyle: String? = nil, groups: [Group] = [], stats: [Stat] = [], items: [Item] = [],
+                truncated: Bool = false) {
         self.id = id
         self.name = name
         self.mascot = mascot
@@ -414,6 +457,7 @@ public struct StaffDeskAgentDetail: Decodable, Sendable, Equatable {
         self.summary = summary
         self.groupStyle = groupStyle
         self.groups = groups
+        self.stats = stats
         self.items = items
         self.truncated = truncated
     }
@@ -427,12 +471,13 @@ public struct StaffDeskAgentDetail: Decodable, Sendable, Equatable {
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         groupStyle = try c.decodeIfPresent(String.self, forKey: .groupStyle)
         groups = (try? c.decodeIfPresent([Group].self, forKey: .groups)) ?? []
+        stats = (try? c.decodeIfPresent([Stat].self, forKey: .stats)) ?? []
         items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
         truncated = (try? c.decodeIfPresent(Bool.self, forKey: .truncated)) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, mascot, role, summary, groupStyle, groups, items, truncated
+        case id, name, mascot, role, summary, groupStyle, groups, stats, items, truncated
     }
 
     /// Rows in the selected group (nil = all).
@@ -465,15 +510,50 @@ public struct StaffStudioRun: Decodable, Sendable, Equatable {
     /// `running` | `succeeded` | `failed`.
     public var status: String
     public var meta: String
+    /// V2 (2026-12-01): numbers shown as a 2×2 grid. Empty for older runs, which keep `lines`.
+    public var metrics: [Metric]
+    public var callout: Callout?
+    /// Short note before the cost in the footer, e.g. «يعمل منذ 7 دقائق · من النسخة القائدة».
+    public var note: String?
+
+    public struct Metric: Decodable, Sendable, Equatable {
+        public var label: String
+        public var value: String
+        public var unit: String?
+        /// `warn` (amber value) or nil.
+        public var tone: String?
+
+        public init(label: String, value: String, unit: String? = nil, tone: String? = nil) {
+            self.label = label
+            self.value = value
+            self.unit = unit
+            self.tone = tone
+        }
+    }
+
+    public struct Callout: Decodable, Sendable, Equatable {
+        public var text: String
+        /// `warn` | `bad`.
+        public var tone: String
+
+        public init(text: String, tone: String = "warn") {
+            self.text = text
+            self.tone = tone
+        }
+    }
 
     public init(title: String, summaryAr: String = "", lines: [String] = [], attention: Bool = false,
-                status: String = "succeeded", meta: String = "") {
+                status: String = "succeeded", meta: String = "", metrics: [Metric] = [],
+                callout: Callout? = nil, note: String? = nil) {
         self.title = title
         self.summaryAr = summaryAr
         self.lines = lines
         self.attention = attention
         self.status = status
         self.meta = meta
+        self.metrics = metrics
+        self.callout = callout
+        self.note = note
     }
 
     public init(from decoder: Decoder) throws {
@@ -484,9 +564,12 @@ public struct StaffStudioRun: Decodable, Sendable, Equatable {
         attention = try c.decodeIfPresent(Bool.self, forKey: .attention) ?? false
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "succeeded"
         meta = try c.decodeIfPresent(String.self, forKey: .meta) ?? ""
+        metrics = (try? c.decodeIfPresent([Metric].self, forKey: .metrics)) ?? []
+        callout = try? c.decodeIfPresent(Callout.self, forKey: .callout)
+        note = try? c.decodeIfPresent(String.self, forKey: .note)
     }
 
-    private enum CodingKeys: String, CodingKey { case title, summaryAr, lines, attention, status, meta }
+    private enum CodingKeys: String, CodingKey { case title, summaryAr, lines, attention, status, meta, metrics, callout, note }
 }
 
 public struct StaffStudioAction: Decodable, Sendable, Equatable, Identifiable {

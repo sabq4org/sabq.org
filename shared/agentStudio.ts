@@ -245,6 +245,23 @@ export interface AgentRunCard {
   lines: string[];
   /** true = في النتيجة ما يستحق انتباه المسؤول (يظهر البوت «يحتاج انتباهك»). */
   attention: boolean;
+  /**
+   * تصميم V2 (2026-12-01): أرقام البطاقة في شبكة 2×2 (قيمة كبيرة واسم صغير ووحدة).
+   * اختيارية: البطاقات القديمة والمهام بلا أرقام تبقى على lines.
+   */
+  metrics?: AgentRunMetric[];
+  /** سطر تنبيه ملوّن تحت الأرقام، مثل «أقدم تعليق معلّق منذ 320 يومًا». */
+  callout?: { text: string; tone: "warn" | "bad" } | null;
+  /** ملاحظة قصيرة تسبق التكلفة في ذيل البطاقة، مثل «يعمل منذ 7 دقائق · من النسخة القائدة». */
+  note?: string | null;
+}
+
+export interface AgentRunMetric {
+  label: string;
+  value: string;
+  unit?: string | null;
+  /** warn = القيمة بلون كهرماني (تجاوزت العتبة). */
+  tone?: "warn" | null;
 }
 
 // ── المرحلة 3: طلبات التنفيذ ──

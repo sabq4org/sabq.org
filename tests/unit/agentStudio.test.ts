@@ -213,6 +213,38 @@ describe("capability formatters", () => {
     expect(many.lines.slice(0, 5).every((l) => l.startsWith("تنبيه:") || l.startsWith("تشغيلات بوتات"))).toBe(true);
     expect(many.lines[4]).toBe("تشغيلات بوتات تعثرت اليوم: 3");
   });
+  it("V2: health/comments/drafts cards carry a 2x2 metric grid", () => {
+    const ok = { dbConnected: true, dbProbeMs: 2, poolWaiting: 0, poolTotal: 17, rssMb: 2104, maxLoopLagMs: 8, uptimeS: 7200, leader: true, failedBotRunsToday: 0 };
+    const h = formatSystemHealth(ok);
+    expect(h.metrics?.map((m) => [m.label, m.value, m.unit ?? null, m.tone ?? null])).toEqual([
+      ["استجابة القاعدة", "2", "ملّي ثانية", null],
+      ["الذاكرة", "2104", "ميجا", "warn"],
+      ["أعلى تأخر", "8", "ملّي ثانية", null],
+      ["اتصالات القاعدة", "17", "ينتظر 0", null],
+    ]);
+    expect(h.note).toBe("يعمل منذ ساعتين · من النسخة القائدة");
+    expect(h.callout).toBeNull();
+    const c = formatCommentQueue({ pending: 958, flagged: 0, oldestPendingMinutes: 320 * 1440, last24h: 40, approved24h: 39, rejected24h: 1 });
+    expect(c.metrics?.map((m) => m.value)).toEqual(["958", "40", "39", "1"]);
+    expect(c.callout).toEqual({ text: "أقدم تعليق معلّق منذ 320 يومًا", tone: "warn" });
+    const d = formatDrafts({ pendingReview: 1, needsChanges: 0, oldestPendingMinutes: 58, scheduledNext24h: [], overdueScheduled: [], published24h: 195 });
+    expect(d.metrics?.map((m) => [m.value, m.unit ?? null])).toEqual([["1", null], ["0", null], ["195", null], ["58", "دقيقة"]]);
+    const late = formatDrafts({
+      pendingReview: 0,
+      needsChanges: 0,
+      oldestPendingMinutes: null,
+      scheduledNext24h: [{ title: "خبر الصباح", at: new Date("2026-12-01T15:15:00Z") }],
+      overdueScheduled: [
+        { title: "خبر أول", minutesLate: 30 },
+        { title: "خبر ثانٍ", minutesLate: 45 },
+      ],
+      published24h: 10,
+    });
+    // المتأخرات كلها في التنبيه، والقادم في الذيل، فلا يضيع ما كان في lines.
+    expect(late.callout?.text.split("\n")).toHaveLength(2);
+    expect(late.callout?.text).toContain("خبر ثانٍ");
+    expect(late.note).toContain("مجدول خلال 24 ساعة: 1");
+  });
 });
 
 describe("friendlyRunError", () => {
