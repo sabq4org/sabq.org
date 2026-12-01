@@ -151,7 +151,6 @@ function AgentTodayRow({ item, first, last, english }: { item: DeskAgentDetailIt
             {line}
           </span>
         )}
-        {linked && <span aria-hidden="true" style={{ marginInlineStart: "auto", color: "var(--blue)", fontSize: 15 }}>↗</span>}
       </span>
       {linked && (
         <span aria-hidden="true" style={{ flex: "none", color: "#B6C0CA", fontSize: 14, paddingTop: 13 }}>

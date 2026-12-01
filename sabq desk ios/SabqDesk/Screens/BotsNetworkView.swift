@@ -467,7 +467,7 @@ private struct NodeLabel: View {
                 BotMascot(kind: kind, size: size, state: state)
             }
             Text(name)
-                .font(.system(size: small ? 11 : 12, weight: small ? .medium : .semibold))
+                .font(.system(size: small ? 10 : 11, weight: small ? .regular : .semibold))
                 .foregroundStyle(small ? DeskTheme.textSecondary : DeskTheme.textPrimary)
                 .lineLimit(1)
                 .fixedSize()
@@ -705,11 +705,6 @@ enum AgentType {
 /// One white rounded strip with three numbers split by hairlines.
 private struct AgentStatsStrip: View {
     let stats: [StaffDeskAgentDetail.Stat]
-
-    private static let title = DeskTextRole(size: 17, weight: .semibold, style: .headline, lineSpacing: 3)
-    private static let line = DeskTextRole(size: 15, weight: .regular, style: .subheadline, lineSpacing: 3)
-    private static let person = DeskTextRole(size: 15, weight: .medium, style: .subheadline, lineSpacing: 0)
-    private static let time = DeskTextRole(size: 15, weight: .semibold, style: .subheadline, lineSpacing: 0)
 
     var body: some View {
         HStack(spacing: 0) {
