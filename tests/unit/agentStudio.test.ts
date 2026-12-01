@@ -229,6 +229,21 @@ describe("capability formatters", () => {
     expect(c.callout).toEqual({ text: "أقدم تعليق معلّق منذ 320 يومًا", tone: "warn" });
     const d = formatDrafts({ pendingReview: 1, needsChanges: 0, oldestPendingMinutes: 58, scheduledNext24h: [], overdueScheduled: [], published24h: 195 });
     expect(d.metrics?.map((m) => [m.value, m.unit ?? null])).toEqual([["1", null], ["0", null], ["195", null], ["58", "دقيقة"]]);
+    const late = formatDrafts({
+      pendingReview: 0,
+      needsChanges: 0,
+      oldestPendingMinutes: null,
+      scheduledNext24h: [{ title: "خبر الصباح", at: new Date("2026-12-01T15:15:00Z") }],
+      overdueScheduled: [
+        { title: "خبر أول", minutesLate: 30 },
+        { title: "خبر ثانٍ", minutesLate: 45 },
+      ],
+      published24h: 10,
+    });
+    // المتأخرات كلها في التنبيه، والقادم في الذيل، فلا يضيع ما كان في lines.
+    expect(late.callout?.text.split("\n")).toHaveLength(2);
+    expect(late.callout?.text).toContain("خبر ثانٍ");
+    expect(late.note).toContain("مجدول خلال 24 ساعة: 1");
   });
 });
 

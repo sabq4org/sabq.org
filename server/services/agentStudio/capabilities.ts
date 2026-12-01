@@ -228,7 +228,7 @@ export function formatDrafts(s: DraftsStats): AgentRunCard {
         : oldest >= 120
           ? { label: "أقدم انتظار", value: String(Math.round(oldest / 60)), unit: "ساعة" }
           : { label: "أقدم انتظار", value: String(oldest), unit: "دقيقة" };
-  const overdue = s.overdueScheduled[0];
+  const overdue = s.overdueScheduled.length > 0;
   return {
     title: "المسودات والمراجعة",
     summaryAr: s.overdueScheduled.length
@@ -246,8 +246,18 @@ export function formatDrafts(s: DraftsStats): AgentRunCard {
       { label: "نُشرت خلال 24 ساعة", value: String(s.published24h) },
       { ...oldestMetric, tone: stale ? "warn" : null },
     ],
+    // كل ما لا تمثله الشبكة يبقى ظاهرًا: المتأخرات كلها (حتى 3) في التنبيه، والقادم خلال 24 ساعة في الذيل.
     callout: overdue
-      ? { text: `فات موعد نشرها بـ${ago(overdue.minutesLate)}: ${clip(overdue.title, 60)}`, tone: "bad" }
+      ? {
+          text: s.overdueScheduled
+            .slice(0, 3)
+            .map((o) => `فات موعد نشرها بـ${ago(o.minutesLate)}: ${clip(o.title, 60)}`)
+            .join("\n"),
+          tone: "bad",
+        }
+      : null,
+    note: s.scheduledNext24h.length
+      ? `مجدول خلال 24 ساعة: ${s.scheduledNext24h.length}، أقربها ${riyadhTime.format(s.scheduledNext24h[0].at)} ${clip(s.scheduledNext24h[0].title, 40)}`
       : null,
   };
 }
