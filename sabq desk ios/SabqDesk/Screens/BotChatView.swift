@@ -363,6 +363,82 @@ struct BotChatView: View {
         return out
     }
 
+    @ViewBuilder
+    private func factRow(_ fact: RunFact) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DeskLayout.space12) {
+            Image(systemName: Self.factIcon(fact))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(fact.label == "تنبيه" ? BotInk.waiting : DeskInk.link)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            if let label = fact.label {
+                Text(label)
+                    .deskText(RunType.factLabel)
+                    .foregroundStyle(DeskTheme.textSecondary)
+                    .fixedSize()
+                Spacer(minLength: DeskLayout.space8)
+                Text(fact.value)
+                    .deskText(RunType.factValue)
+                    .foregroundStyle(DeskTheme.textPrimary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(fact.value)
+                    .deskText(RunType.factLabel)
+                    .foregroundStyle(DeskTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.vertical, 9)
+    }
+
+    /// A light icon per fact, matched on its label (or opening words).
+    static func factIcon(_ fact: RunFact) -> String {
+        let key = fact.label ?? fact.value
+        let table: [(String, String)] = [
+            ("تنبيه", "exclamationmark.triangle"),
+            ("تعثر", "exclamationmark.arrow.circlepath"),
+            ("اتصالات", "point.3.connected.trianglepath.dotted"),
+            ("القاعدة", "cylinder.split.1x2"),
+            ("الذاكرة", "memorychip"),
+            ("تأخر", "gauge.with.dots.needle.33percent"),
+            ("يعمل منذ", "clock"),
+            ("القراءة", "info.circle"),
+            ("ميزانية", "creditcard"),
+            ("مجدول", "calendar"),
+            ("فات موعد", "calendar.badge.exclamationmark"),
+            ("تعليق", "text.bubble"),
+            ("قراءة", "eye"),
+            ("نموذج", "cpu"),
+        ]
+        return table.first(where: { key.contains($0.0) })?.1 ?? "smallcircle.filled.circle"
+    }
+
+    struct RunFact: Equatable {
+        let label: String?
+        let value: String
+    }
+
+    /// One row per summary line; a short «اسم: قيمة» line becomes a label and a value.
+    static func runFacts<S: Sequence>(_ lines: S) -> [RunFact] where S.Element == String {
+        var out: [RunFact] = []
+        for line in lines {
+            let cleaned = line.trimmingCharacters(in: CharacterSet(charactersIn: "•·-– ").union(.whitespacesAndNewlines))
+            guard !cleaned.isEmpty else { continue }
+            if let colon = cleaned.firstIndex(of: ":") {
+                let label = cleaned[..<colon].trimmingCharacters(in: .whitespaces)
+                let value = cleaned[cleaned.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                if !label.isEmpty, !value.isEmpty, label.count <= 22, value.count <= 40 {
+                    out.append(RunFact(label: label, value: value))
+                    continue
+                }
+            }
+            out.append(RunFact(label: nil, value: cleaned))
+        }
+        return out
+    }
+
     private func actionCard(_ action: StaffStudioAction) -> some View {
         let pending = action.status == "pending"
         return VStack(alignment: .leading, spacing: DeskLayout.space12) {
