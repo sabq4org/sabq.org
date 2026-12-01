@@ -85,7 +85,8 @@ struct BotsNetworkView: View {
         }
         .sheet(item: $roomAgent) { agent in
             RoomAgentSheet(agent: agent)
-                .presentationDetents([.height(260)])
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -498,32 +499,217 @@ struct BotStateChip: View {
     }
 }
 
-/// One of Sabq's automated agents: read-only, what it does and what it is doing now.
+/// One of Sabq's automated agents: what it did today, row by row (approved
+/// mockup 2026-12-01): the publisher's news and who sent each through «نشر سبق»,
+/// the translator's EN/UR items, tweets with their state… Tapping a published
+/// row opens the page on sabq.org. Read-only.
 private struct RoomAgentSheet: View {
     let agent: StaffDeskAgent
+    @Environment(AppModel.self) private var app
+    @State private var detail: StaffDeskAgentDetail?
+    @State private var failure: String?
+    @State private var group: String?
+    @State private var webPage: DeskWebPage?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DeskLayout.space12) {
-            HStack(spacing: DeskLayout.space12) {
-                BotMascot(kind: agent.mascot, size: 52, state: agent.botState)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(agent.name).deskText(DeskType.sectionHeading).foregroundStyle(DeskTheme.textPrimary)
-                    Text(agent.role).deskText(DeskType.meta).foregroundStyle(DeskTheme.textSecondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: DeskLayout.space16) {
+                header
+                if let detail {
+                    Text(detail.summary)
+                        .deskText(DeskType.rowTitle)
+                        .foregroundStyle(DeskTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    groupPicker(detail)
+                    rows(detail)
+                } else if let failure {
+                    DeskInlineEmpty(systemImage: "exclamationmark.triangle", title: failure, message: "اسحب للأسفل وأعد فتحها بعد قليل.")
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, DeskLayout.space32)
                 }
             }
-            Text(agent.now)
-                .deskText(DeskType.excerpt)
-                .foregroundStyle(DeskTheme.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let today = agent.today {
-                Text("أنجز اليوم: \(today)")
+            .padding(DeskLayout.space24)
+        }
+        .background(DeskTheme.background)
+        .task { await load() }
+        .refreshable { await load() }
+        .fullScreenCover(item: $webPage) { page in
+            SafariView(url: page.url).ignoresSafeArea()
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: DeskLayout.space12) {
+            BotMascot(kind: agent.mascot, size: 52, state: agent.botState)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(agent.name).deskText(DeskType.sectionHeading).foregroundStyle(DeskTheme.textPrimary)
+                Text(agent.now)
+                    .deskText(DeskType.meta)
+                    .foregroundStyle(DeskTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func groupPicker(_ detail: StaffDeskAgentDetail) -> some View {
+        if detail.groupStyle == "tiles" {
+            HStack(spacing: DeskLayout.space12) {
+                ForEach(detail.groups) { g in
+                    let selected = g.key == group
+                    Button { group = g.key } label: {
+                        VStack(spacing: 2) {
+                            Text(verbatim: "\(g.count)")
+                                .deskText(DeskType.statValue)
+                                .monospacedDigit()
+                            Text(g.label).deskText(DeskType.metaEmphasis)
+                        }
+                        .foregroundStyle(selected ? Color.white : DeskTheme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 76)
+                        .background(selected ? DeskInk.selected : DeskTheme.surface,
+                                    in: RoundedRectangle(cornerRadius: DeskRadius.medium, style: .continuous))
+                        .shadow(color: DeskTheme.shadow, radius: 4, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityLabel("\(g.label)، \(g.count)")
+                }
+            }
+        } else if detail.groupStyle == "chips", detail.groups.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: DeskLayout.space8) {
+                    SectionChip(title: "الكل", count: detail.items.count, isSelected: group == nil) { group = nil }
+                    ForEach(detail.groups) { g in
+                        SectionChip(title: g.label, count: g.count, isSelected: group == g.key) { group = g.key }
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rows(_ detail: StaffDeskAgentDetail) -> some View {
+        let items = detail.items(in: group)
+        if items.isEmpty {
+            DeskInlineEmpty(systemImage: "tray", title: "لا شيء هنا اليوم", message: "سيظهر هنا كل ما ينجزه الوكيل خلال اليوم.")
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Divider().overlay(DeskInk.hairline).padding(.leading, DeskLayout.cardInset) }
+                    AgentDetailRow(item: item) { url in webPage = DeskWebPage(url: url) }
+                }
+            }
+            .modifier(DeskOutlinedGroup())
+            if detail.truncated {
+                Text("تظهر أحدث \(detail.items.count) فقط.")
                     .deskText(DeskType.meta)
                     .foregroundStyle(DeskTheme.textSecondary)
             }
-            Spacer(minLength: 0)
         }
-        .padding(DeskLayout.space24)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DeskTheme.background)
+    }
+
+    private func load() async {
+        do {
+            let result = try await app.client.deskAgentToday(agentID: agent.id)
+            detail = result
+            failure = nil
+            if result.groupStyle == "tiles" {
+                if group == nil || !result.groups.contains(where: { $0.key == group }) {
+                    group = result.groups.first(where: { $0.count > 0 })?.key ?? result.groups.first?.key
+                }
+            } else if let current = group, !result.groups.contains(where: { $0.key == current }) {
+                group = nil
+            }
+        } catch StaffAPIError.forbidden(let message) {
+            failure = message ?? "تفاصيل هذا الوكيل لقسمه فقط"
+        } catch {
+            if detail == nil { failure = "تعذر تحميل ما فعله اليوم" }
+        }
+    }
+}
+
+/// One row: title, then person · subtitle, the time (LTR) and a status tag.
+private struct AgentDetailRow: View {
+    let item: StaffDeskAgentDetail.Item
+    let open: (URL) -> Void
+
+    var body: some View {
+        let url = item.publicURL
+        Button {
+            if let url { open(url) }
+        } label: {
+            HStack(alignment: .top, spacing: DeskLayout.space12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title)
+                        .deskText(DeskType.rowTitle)
+                        .foregroundStyle(DeskTheme.textPrimary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let line = secondLine {
+                        Text(line)
+                            .deskText(DeskType.meta)
+                            .foregroundStyle(DeskTheme.textSecondary)
+                            .lineLimit(2)
+                    }
+                    if let tag = item.tag {
+                        AgentDetailTag(tag: tag)
+                    }
+                }
+                Spacer(minLength: DeskLayout.space8)
+                VStack(alignment: .trailing, spacing: 6) {
+                    if let at = item.at {
+                        Text(verbatim: RiyadhTime.timeString(at))
+                            .deskText(DeskType.metaEmphasis)
+                            .monospacedDigit()
+                            .environment(\.layoutDirection, .leftToRight)
+                            .foregroundStyle(DeskTheme.textSecondary)
+                    }
+                    if url != nil {
+                        Image(systemName: "arrow.up.left.square")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(DeskInk.link)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .padding(.horizontal, DeskLayout.cardInset)
+            .padding(.vertical, DeskLayout.space12)
+            .frame(maxWidth: .infinity, minHeight: DeskLayout.touchTarget, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(url == nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(url != nil ? "يفتح الصفحة على سبق" : "")
+    }
+
+    private var secondLine: String? {
+        let parts = [item.person, item.subtitle].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+private struct AgentDetailTag: View {
+    let tag: StaffDeskAgentDetail.Tag
+
+    var body: some View {
+        Text(tag.label)
+            .deskText(DeskType.tag)
+            .foregroundStyle(colors.fg)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(colors.bg, in: Capsule())
+    }
+
+    private var colors: (fg: Color, bg: Color) {
+        switch tag.tone {
+        case "ok": return (Color(red: 19 / 255, green: 115 / 255, blue: 78 / 255), Color(red: 232 / 255, green: 247 / 255, blue: 239 / 255))
+        case "wait": return (Color(red: 138 / 255, green: 90 / 255, blue: 0), Color(red: 1, green: 244 / 255, blue: 224 / 255))
+        case "bad": return (Color(red: 191 / 255, green: 48 / 255, blue: 56 / 255), Color(red: 253 / 255, green: 236 / 255, blue: 236 / 255))
+        default: return (DeskTheme.textSecondary, Color(red: 240 / 255, green: 243 / 255, blue: 246 / 255))
+        }
     }
 }

@@ -1,0 +1,456 @@
+// تفاصيل وكيل في «غرفة الوكلاء» — GET {/api/desk,/api/v1/staff}/agents/:id/today (2026-12-01).
+// قراءة فقط: ما فعله الوكيل اليوم (يوم الرياض) صفًّا صفًّا، مع اسم الموظف المرتبط.
+// أسماء فقط، لا بريد ولا هواتف. الحد DESK_AGENT_DETAIL_LIMIT صفًّا لكل وكيل.
+// المنطق الخالص (الصلاحية والملخص والتجميع) في shared/deskAgents.ts.
+
+import { sql, type SQL } from "drizzle-orm";
+import {
+  DESK_AGENT_DETAIL_LIMIT,
+  DESK_AGENT_META,
+  deskPersonName,
+  groupDeskAgentItems,
+  riyadhClock,
+  summarizeDeskAgentDetail,
+  type DeskAgentDetailItem,
+  type DeskAgentDetailResponse,
+  type DeskAgentId,
+  type DeskAgentTagTone,
+} from "@shared/deskAgents";
+import { DUTY_ALERT_KINDS, DUTY_ALERT_LABELS, dutyAlertText, type DutyAlertKind } from "@shared/contentDutyAlerts";
+import type { StaffCapabilities } from "@shared/staffApp";
+import { db } from "../db";
+import { riyadhDayRange } from "../utils/riyadhDay";
+import { resolveDutyViewer, rosteredIdsNow } from "./contentDuty/dutyMetricsService";
+
+type Row = Record<string, unknown>;
+
+const FETCH = DESK_AGENT_DETAIL_LIMIT + 1;
+
+function str(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  return s ? s : null;
+}
+
+function iso(v: unknown): string | null {
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function clip(text: string | null, max = 220): string {
+  const t = (text ?? "").replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+function siteUrl(): string {
+  return (process.env.PUBLIC_SITE_URL || process.env.FRONTEND_URL || "https://sabq.org").replace(/\/+$/, "");
+}
+
+/** رابط الصفحة العامة للمادة المنشورة فقط. */
+export function deskPublicUrl(kind: "ar" | "en" | "ur" | "opinion", status: unknown, slug: unknown): string | null {
+  const s = str(slug);
+  if (status !== "published" || !s) return null;
+  const path = kind === "en" ? "en/article" : kind === "ur" ? "ur/article" : kind === "opinion" ? "opinion" : "article";
+  return `${siteUrl()}/${path}/${encodeURIComponent(s)}`;
+}
+
+function tag(label: string, tone: DeskAgentTagTone): DeskAgentDetailItem["tag"] {
+  return { label, tone };
+}
+
+async function rows(query: SQL): Promise<Row[]> {
+  const result = await db.execute<Row>(query);
+  return result.rows;
+}
+
+interface ReadResult {
+  items: DeskAgentDetailItem[];
+  groupLabel?: (key: string) => string;
+  groupStyle?: DeskAgentDetailResponse["groupStyle"];
+}
+
+interface ReadContext {
+  start: Date;
+  now: Date;
+  capabilities: StaffCapabilities;
+  userId: string;
+}
+
+// ── بوت النشر: أخبار source=bot نُشرت اليوم، ومن نشرها عبر «نشر سبق» ──
+async function readPublisher({ start }: ReadContext): Promise<ReadResult> {
+  const r = await rows(sql`
+    SELECT a.id, a.title, a.slug, a.english_slug, a.status, a.published_at,
+           c.name_ar AS category, u.first_name, u.last_name
+      FROM articles a
+      LEFT JOIN categories c ON c.id = a.category_id
+      LEFT JOIN LATERAL (
+        SELECT o.actor_key FROM article_publish_operations o
+         WHERE o.article_id = a.id AND o.status = 'succeeded' AND o.actor_key LIKE 'personal:%'
+         ORDER BY o.completed_at DESC NULLS LAST
+         LIMIT 1
+      ) op ON true
+      LEFT JOIN users u ON u.id = COALESCE(substring(op.actor_key FROM 10), a.submitter_id)
+     WHERE a.source = 'bot' AND a.status = 'published' AND a.published_at >= ${start}
+     ORDER BY a.published_at DESC
+     LIMIT ${FETCH}
+  `);
+  const items = r.map((row): DeskAgentDetailItem => {
+    const person = deskPersonName(row.first_name, row.last_name);
+    return {
+      id: String(row.id),
+      title: clip(str(row.title)),
+      subtitle: str(row.category),
+      person,
+      at: iso(row.published_at),
+      tag: null,
+      group: person ?? "حساب البوت العام",
+      url: deskPublicUrl("ar", row.status, row.english_slug ?? row.slug),
+    };
+  });
+  return { items, groupStyle: "chips" };
+}
+
+// ── المترجم: صفوف en/ur أُنشئت اليوم من خبر عربي ──
+async function readTranslator({ start }: ReadContext): Promise<ReadResult> {
+  const r = await rows(sql`
+    SELECT * FROM (
+      SELECT 'en' AS lang, t.id, t.title, t.slug, t.status, t.created_at,
+             t.seo_metadata ->> 'trigger' AS trigger, src.title AS source_title,
+             u.first_name, u.last_name
+        FROM en_articles t
+        LEFT JOIN articles src ON src.id = t.seo_metadata ->> 'sourceArticleId'
+        LEFT JOIN users u ON u.id = t.seo_metadata ->> 'generatedBy'
+       WHERE t.created_at >= ${start} AND t.seo_metadata ->> 'sourceArticleId' IS NOT NULL
+      UNION ALL
+      SELECT 'ur' AS lang, t.id, t.title, t.slug, t.status, t.created_at,
+             t.seo_metadata ->> 'trigger' AS trigger, src.title AS source_title,
+             u.first_name, u.last_name
+        FROM ur_articles t
+        LEFT JOIN articles src ON src.id = t.seo_metadata ->> 'sourceArticleId'
+        LEFT JOIN users u ON u.id = t.seo_metadata ->> 'generatedBy'
+       WHERE t.created_at >= ${start} AND t.seo_metadata ->> 'sourceArticleId' IS NOT NULL
+    ) x
+    ORDER BY created_at DESC
+    LIMIT ${FETCH}
+  `);
+  const items = r.map((row): DeskAgentDetailItem => {
+    const lang = row.lang === "ur" ? "ur" : "en";
+    const auto = row.trigger === "auto";
+    const person = auto ? null : deskPersonName(row.first_name, row.last_name);
+    const source = str(row.source_title);
+    return {
+      id: String(row.id),
+      title: clip(str(row.title)),
+      subtitle: source ? `عن: ${clip(source, 160)}` : null,
+      person,
+      at: iso(row.created_at),
+      tag: auto ? tag("آلي", "neutral") : tag(row.status === "published" ? "يدوي" : "يدوي · مسودة", "ok"),
+      group: lang,
+      url: deskPublicUrl(lang, row.status, row.slug),
+    };
+  });
+  return {
+    items,
+    groupStyle: "tiles",
+    groupLabel: (k) => (k === "ur" ? "اردو" : "English"),
+  };
+}
+
+const TWEET_STATUS: Record<string, { label: string; tone: DeskAgentTagTone }> = {
+  published: { label: "نُشرت", tone: "ok" },
+  draft: { label: "تنتظرك", tone: "wait" },
+  scheduled: { label: "مجدولة", tone: "wait" },
+  publishing: { label: "تُنشر الآن", tone: "wait" },
+  canceled: { label: "رُفضت", tone: "bad" },
+  rejected: { label: "رُفضت", tone: "bad" },
+  failed: { label: "فشلت", tone: "bad" },
+};
+
+// ── بوت التغريدات: مقترحات اليوم وحالتها ومن اعتمدها أو رفضها ──
+async function readTweets({ start }: ReadContext): Promise<ReadResult> {
+  const r = await rows(sql`
+    SELECT p.id, p.text, p.status, p.created_at, p.external_post_url, a.title AS article_title,
+           u.first_name, u.last_name
+      FROM social_posts p
+      LEFT JOIN articles a ON a.id = p.article_id
+      LEFT JOIN users u ON u.id = COALESCE(p.published_by_user_id, p.canceled_by_user_id)
+     WHERE p.created_at >= ${start}
+     ORDER BY p.created_at DESC
+     LIMIT ${FETCH}
+  `);
+  const items = r.map((row): DeskAgentDetailItem => {
+    const status = String(row.status ?? "");
+    const s = TWEET_STATUS[status] ?? { label: status || "—", tone: "neutral" as const };
+    const external = str(row.external_post_url);
+    return {
+      id: String(row.id),
+      title: clip(str(row.text)),
+      subtitle: str(row.article_title) ? `عن: ${clip(str(row.article_title), 160)}` : null,
+      person: deskPersonName(row.first_name, row.last_name),
+      at: iso(row.created_at),
+      tag: tag(s.label, s.tone),
+      group: s.label,
+      url: external && external.startsWith("https://") ? external : null,
+    };
+  });
+  return { items, groupStyle: "chips" };
+}
+
+// ── مراقب الجدولة: الأخبار والتغريدات المجدولة القادمة (حسب صلاحية القارئ) ──
+async function readSchedule({ now, capabilities }: ReadContext): Promise<ReadResult> {
+  const news = capabilities.canNews || capabilities.canPublisherNews;
+  const opinion = capabilities.canOpinion.view;
+  const social = capabilities.canSocial.view;
+  const parts: SQL[] = [];
+  if (news || opinion) {
+    parts.push(sql`
+      SELECT a.id, a.title AS text, a.scheduled_at,
+             CASE WHEN a.article_type = 'opinion' THEN 'opinion' ELSE 'news' END AS kind,
+             c.name_ar AS subtitle, u.first_name, u.last_name
+        FROM articles a
+        LEFT JOIN categories c ON c.id = a.category_id
+        LEFT JOIN users u ON u.id = COALESCE(a.reporter_id, a.author_id)
+       WHERE a.status = 'scheduled' AND a.scheduled_at >= ${now}
+         AND ${news && opinion ? sql`true` : news ? sql`a.article_type <> 'opinion'` : sql`a.article_type = 'opinion'`}
+    `);
+  }
+  if (social) {
+    parts.push(sql`
+      SELECT p.id, p.text, p.scheduled_at, 'tweet' AS kind,
+             a.title AS subtitle, u.first_name, u.last_name
+        FROM social_posts p
+        LEFT JOIN articles a ON a.id = p.article_id
+        LEFT JOIN users u ON u.id = p.created_by_user_id
+       WHERE p.status = 'scheduled' AND p.scheduled_at >= ${now}
+    `);
+  }
+  if (parts.length === 0) return { items: [] };
+  const r = await rows(sql`
+    SELECT * FROM (${sql.join(parts, sql` UNION ALL `)}) s
+    ORDER BY scheduled_at ASC
+    LIMIT ${FETCH}
+  `);
+  const labels: Record<string, string> = { news: "خبر", opinion: "رأي", tweet: "تغريدة" };
+  const items = r.map((row): DeskAgentDetailItem => {
+    const kind = String(row.kind);
+    return {
+      id: String(row.id),
+      title: clip(str(row.text)),
+      subtitle: str(row.subtitle) ? clip(str(row.subtitle), 160) : null,
+      person: deskPersonName(row.first_name, row.last_name),
+      at: iso(row.scheduled_at),
+      tag: tag(labels[kind] ?? kind, "neutral"),
+      group: kind,
+      url: null,
+    };
+  });
+  return { items, groupStyle: "chips", groupLabel: (k) => labels[k] ?? k };
+}
+
+// ── مرسل الإشعارات: دفعات اليوم (لا صفوف الأجهزة المفردة) ──
+async function readPush({ start }: ReadContext): Promise<ReadResult> {
+  const r = await rows(sql`
+    SELECT l.id, l.message_title, l.message_body, l.status, l.created_at,
+           a.title AS article_title, u.first_name, u.last_name
+      FROM push_notification_logs l
+      LEFT JOIN articles a ON a.id = l.article_id
+      LEFT JOIN push_campaigns pc ON pc.id = l.campaign_id
+      LEFT JOIN users u ON u.id = pc.created_by
+     WHERE l.created_at >= ${start} AND l.operation_type <> 'send_to_device'
+     ORDER BY l.created_at DESC
+     LIMIT ${FETCH}
+  `);
+  const items = r.map((row): DeskAgentDetailItem => {
+    const status = String(row.status ?? "");
+    const t =
+      status === "failed"
+        ? tag("فشل", "bad")
+        : status === "sent" || status === "delivered"
+          ? tag("أُرسل", "ok")
+          : tag("قيد الإرسال", "wait");
+    return {
+      id: String(row.id),
+      title: clip(str(row.message_title) ?? str(row.article_title)),
+      subtitle: str(row.message_body) ? clip(str(row.message_body), 160) : null,
+      person: deskPersonName(row.first_name, row.last_name),
+      at: iso(row.created_at),
+      tag: t,
+      group: null,
+      url: null,
+    };
+  });
+  return { items };
+}
+
+// ── وكيل البريد: رسائل اليوم، وما صار منها مسودة ──
+async function readEmail({ start }: ReadContext): Promise<ReadResult> {
+  const r = await rows(sql`
+    SELECT e.id, e.subject, e.sender, e.processed_at, e.article_id, a.title AS article_title
+      FROM email_agent_processed e
+      LEFT JOIN articles a ON a.id = e.article_id
+     WHERE e.processed_at >= ${start}
+     ORDER BY e.processed_at DESC
+     LIMIT ${FETCH}
+  `);
+  const items = r.map((row): DeskAgentDetailItem => {
+    const draft = Boolean(row.article_id);
+    return {
+      id: String(row.id),
+      title: clip(str(row.subject) ?? "(بلا عنوان)"),
+      subtitle: draft && str(row.article_title) ? `مسودة: ${clip(str(row.article_title), 160)}` : str(row.sender),
+      person: null,
+      at: iso(row.processed_at),
+      tag: draft ? tag("صار مسودة", "ok") : tag("لم يُعتمد", "neutral"),
+      group: null,
+      url: null,
+    };
+  });
+  return { items };
+}
+
+// ── مجهّز الرأي: عمليات «جهّز وجدول» اليوم ──
+async function readOpinionPrep({ start }: ReadContext): Promise<ReadResult> {
+  const r = await rows(sql`
+    SELECT s.key, s.updated_at, s.value ->> 'status' AS status, s.value ->> 'scheduledAt' AS scheduled_at,
+           a.title, a.slug, a.status AS article_status,
+           w.first_name AS w_first, w.last_name AS w_last,
+           u.first_name, u.last_name
+      FROM system_settings s
+      LEFT JOIN articles a ON a.id = substring(s.key FROM 24)
+      LEFT JOIN users w ON w.id = a.author_id
+      LEFT JOIN users u ON u.id = s.value ->> 'actorId'
+     WHERE s.key LIKE 'staff_app.opinion_prep:%' AND s.updated_at >= ${start}
+     ORDER BY s.updated_at DESC
+     LIMIT ${FETCH}
+  `);
+  const items = r.map((row): DeskAgentDetailItem => {
+    const status = String(row.status ?? "");
+    const writer = deskPersonName(row.w_first, row.w_last);
+    const t =
+      status === "done"
+        ? tag(row.scheduled_at ? `جُدول · ${riyadhClock(iso(row.scheduled_at))}` : "جُدول", "ok")
+        : status === "failed"
+          ? tag("تعذّر", "bad")
+          : tag("يجهّز الآن", "wait");
+    return {
+      id: String(row.key),
+      title: clip(str(row.title) ?? "مقال رأي"),
+      subtitle: writer ? `بقلم ${writer}` : null,
+      person: deskPersonName(row.first_name, row.last_name),
+      at: iso(row.updated_at),
+      tag: t,
+      group: null,
+      url: deskPublicUrl("opinion", row.article_status, row.slug),
+    };
+  });
+  return { items };
+}
+
+// ── عين المناوبة: تنبيهات اليوم. المسؤول يرى الكل، ومدير المحتوى تنبيهاته فقط ──
+async function readDuty({ start, userId }: ReadContext, scope: "all" | "own"): Promise<ReadResult> {
+  const r = await rows(sql`
+    SELECT d.id, d.kind, d.payload, d.created_at, d.delivered_at, d.last_error,
+           u.first_name, u.last_name
+      FROM content_duty_alerts d
+      LEFT JOIN users u ON u.id = d.user_id
+     WHERE d.created_at >= ${start}
+       ${scope === "own" ? sql`AND d.user_id = ${userId}` : sql``}
+     ORDER BY d.created_at DESC
+     LIMIT ${FETCH}
+  `);
+  const items = r.map((row): DeskAgentDetailItem => {
+    const kind = String(row.kind ?? "");
+    const known = (DUTY_ALERT_KINDS as readonly string[]).includes(kind) ? (kind as DutyAlertKind) : null;
+    const person = deskPersonName(row.first_name, row.last_name);
+    const payload = row.payload && typeof row.payload === "object" ? (row.payload as Record<string, unknown>) : {};
+    let text: string | null = null;
+    if (known) {
+      try {
+        text = dutyAlertText(known, person ?? "مدير المحتوى", payload);
+      } catch {
+        text = null;
+      }
+    }
+    const t = row.delivered_at
+      ? tag("وصل", "ok")
+      : row.last_error
+        ? tag("تعذّر الإرسال", "bad")
+        : tag("بانتظار الإرسال", "wait");
+    return {
+      id: String(row.id),
+      title: known ? DUTY_ALERT_LABELS[known] : kind,
+      subtitle: text ? clip(text, 200) : null,
+      person,
+      at: iso(row.created_at),
+      tag: t,
+      group: null,
+      url: null,
+    };
+  });
+  return { items };
+}
+
+export class DeskAgentDetailForbiddenError extends Error {}
+
+export async function getDeskAgentDetail(
+  id: DeskAgentId,
+  viewer: { userId: string; capabilities: StaffCapabilities },
+  now: Date = new Date(),
+): Promise<DeskAgentDetailResponse> {
+  const { start } = riyadhDayRange(now);
+  const ctx: ReadContext = { start, now, capabilities: viewer.capabilities, userId: viewer.userId };
+  let result: ReadResult;
+  switch (id) {
+    case "publisher":
+      result = await readPublisher(ctx);
+      break;
+    case "translator":
+      result = await readTranslator(ctx);
+      break;
+    case "tweets":
+      result = await readTweets(ctx);
+      break;
+    case "schedule":
+      result = await readSchedule(ctx);
+      break;
+    case "push":
+      result = await readPush(ctx);
+      break;
+    case "email":
+      result = await readEmail(ctx);
+      break;
+    case "opinionPrep":
+      result = await readOpinionPrep(ctx);
+      break;
+    case "duty": {
+      const dutyViewer = await resolveDutyViewer(viewer.userId, await rosteredIdsNow());
+      if (!dutyViewer || dutyViewer.access === "staff") throw new DeskAgentDetailForbiddenError();
+      result = await readDuty(ctx, dutyViewer.access === "lead" ? "all" : "own");
+      break;
+    }
+    default:
+      throw new DeskAgentDetailForbiddenError();
+  }
+  const truncated = result.items.length > DESK_AGENT_DETAIL_LIMIT;
+  const items = result.items.slice(0, DESK_AGENT_DETAIL_LIMIT);
+  const groups = result.groupStyle ? groupDeskAgentItems(items, result.groupLabel) : [];
+  // المربعان بترتيب ثابت (English ثم اردو) لا حسب العدد.
+  if (id === "translator") {
+    for (const key of ["en", "ur"]) {
+      if (!groups.some((g) => g.key === key)) groups.push({ key, label: result.groupLabel?.(key) ?? key, count: 0 });
+    }
+    groups.sort((a, b) => a.key.localeCompare(b.key));
+  }
+  const meta = DESK_AGENT_META[id];
+  return {
+    id,
+    ...meta,
+    generatedAt: now.toISOString(),
+    summary: summarizeDeskAgentDetail(id, items, groups),
+    groupStyle: groups.length > 0 ? result.groupStyle ?? null : null,
+    groups,
+    items,
+    truncated,
+  };
+}

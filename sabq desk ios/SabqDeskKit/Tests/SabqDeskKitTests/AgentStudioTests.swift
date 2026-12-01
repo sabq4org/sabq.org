@@ -47,6 +47,34 @@ final class AgentStudioTests: XCTestCase {
         XCTAssertEqual(home.room?.agents.first?.botState, .running)
     }
 
+    func testAgentDetailDecodesRowsGroupsAndFilters() throws {
+        let json = """
+        {"id": "publisher", "name": "بوت النشر", "mascot": "drop", "role": "ينشر", "generatedAt": "2026-12-01T11:00:00.000Z",
+         "summary": "3 أخبار نُشرت اليوم · من محررَين", "groupStyle": "chips",
+         "groups": [{"key": "علي الحازمي", "label": "علي الحازمي", "count": 2}, {"key": "فايز", "label": "فايز", "count": 1}],
+         "items": [
+           {"id": "a1", "title": "أمير الرياض يدشن", "subtitle": "محليات", "person": "علي الحازمي", "at": "2026-12-01T10:58:00.000Z",
+            "tag": null, "group": "علي الحازمي", "url": "https://sabq.org/article/riyadh"},
+           {"id": "a2", "title": "الهلال يتأهل", "subtitle": null, "person": "علي الحازمي", "at": "2026-12-01T09:00:00Z",
+            "tag": {"label": "نُشرت", "tone": "ok"}, "group": "علي الحازمي", "url": "javascript:alert(1)"},
+           {"id": "a3", "title": "طقس", "person": "فايز", "group": "فايز"}
+         ], "truncated": false}
+        """
+        let detail = try decoder.decode(StaffDeskAgentDetail.self, from: Data(json.utf8))
+        XCTAssertEqual(detail.summary, "3 أخبار نُشرت اليوم · من محررَين")
+        XCTAssertEqual(detail.groupStyle, "chips")
+        XCTAssertEqual(detail.groups.map(\.count), [2, 1])
+        XCTAssertEqual(detail.items.count, 3)
+        XCTAssertEqual(detail.items(in: nil).count, 3)
+        XCTAssertEqual(detail.items(in: "فايز").map(\.id), ["a3"])
+        XCTAssertNotNil(detail.items[0].at)
+        XCTAssertEqual(detail.items[0].publicURL?.host, "sabq.org")
+        // Only https pages open from the sheet.
+        XCTAssertNil(detail.items[1].publicURL)
+        XCTAssertEqual(detail.items[1].tag, .init(label: "نُشرت", tone: "ok"))
+        XCTAssertNil(detail.items[2].at)
+    }
+
     func testMessagesDecodeRunAndActionCards() throws {
         let json = """
         {"messages": [
