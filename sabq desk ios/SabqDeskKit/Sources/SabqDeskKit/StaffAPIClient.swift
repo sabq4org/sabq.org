@@ -370,6 +370,10 @@ public struct StaffAPIClient: Sendable {
 
     // MARK: - Bots network (agent studio, 2026-12-01)
 
+    /// A chat turn runs up to five model calls plus tools on the server, so it
+    /// may take well over the default 30 s.
+    public static let botTurnTimeout: TimeInterval = 120
+
     /// «شبكة البوتات»: the studio's bots, the agents room and the task catalog. 403 without `canAgentStudio.view`.
     public func agentStudio() async throws -> StaffAgentStudioHome {
         try await send("GET", "/api/v1/staff/agent-studio")
@@ -383,14 +387,14 @@ public struct StaffAPIClient: Sendable {
     /// Sends a message; the reply (and any «نفّذ» card) comes back in the whole conversation.
     public func sendBotMessage(botID: String, text: String) async throws -> [StaffStudioMessage] {
         let page: StaffStudioMessages = try await send("POST", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/messages",
-                                                       body: StudioMessageBody(text: text))
+                                                       body: StudioMessageBody(text: text), timeout: Self.botTurnTimeout)
         return page.messages
     }
 
     /// «شغّل الآن» for one of the bot's tasks.
     public func runBotTask(botID: String, capabilityKey: String) async throws -> [StaffStudioMessage] {
         let page: StaffStudioMessages = try await send("POST", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/run",
-                                                       body: StudioRunBody(capabilityKey: capabilityKey))
+                                                       body: StudioRunBody(capabilityKey: capabilityKey), timeout: Self.botTurnTimeout)
         return page.messages
     }
 
@@ -398,7 +402,7 @@ public struct StaffAPIClient: Sendable {
     public func decideBotAction(botID: String, actionID: String, confirm: Bool) async throws -> [StaffStudioMessage] {
         let page: StaffStudioMessages = try await send(
             "POST", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/actions/\(try pathID(actionID))/decide",
-            body: StudioDecideBody(decision: confirm ? "confirm" : "cancel"))
+            body: StudioDecideBody(decision: confirm ? "confirm" : "cancel"), timeout: Self.botTurnTimeout)
         return page.messages
     }
 
@@ -458,7 +462,7 @@ public struct StaffAPIClient: Sendable {
     // MARK: - Transport
 
     func makeRequest(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil,
-                     authorized: Bool = true) throws -> URLRequest {
+                     authorized: Bool = true, timeout: TimeInterval = 30) throws -> URLRequest {
         guard var components = URLComponents(url: configuration.baseURL.appendingPathComponent(path),
                                              resolvingAgainstBaseURL: false) else {
             throw StaffAPIError.validation(message: nil)
@@ -469,7 +473,7 @@ public struct StaffAPIClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(configuration.installationID, forHTTPHeaderField: "X-Installation-Id")
         if let body {
@@ -492,9 +496,11 @@ public struct StaffAPIClient: Sendable {
     }
 
     private func send<Response: Decodable, Body: Encodable>(_ method: String, _ path: String, body: Body,
-                                                             authorized: Bool = true) async throws -> Response {
+                                                             authorized: Bool = true,
+                                                             timeout: TimeInterval = 30) async throws -> Response {
         let data = try StaffJSON.makeEncoder().encode(body)
-        return try await perform(makeRequest(method, path, body: data, authorized: authorized), authorized: authorized)
+        return try await perform(makeRequest(method, path, body: data, authorized: authorized, timeout: timeout),
+                                 authorized: authorized)
     }
 
     private func perform<Response: Decodable>(_ request: URLRequest, authorized: Bool) async throws -> Response {

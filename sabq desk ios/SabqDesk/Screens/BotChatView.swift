@@ -411,7 +411,10 @@ struct BotChatView: View {
     private func loadMessages() async {
         do {
             let fresh = try await app.client.botMessages(botID: bot.id)
-            if fresh != messages { messages = fresh }
+            if fresh != messages {
+                if loaded, fresh.count > messages.count { errorText = nil }
+                messages = fresh
+            }
             loaded = true
         } catch {
             guard !Task.isCancelled else { return }
@@ -462,6 +465,13 @@ struct BotChatView: View {
             await refreshBot()
             onChange()
         } catch {
+            if case .network? = error as? StaffAPIError {
+                // The server may still finish (a long chat turn): keep the question,
+                // reload instead of handing it back, so a resend never repeats it.
+                errorText = "لم يصل الرد بعد. سيظهر هنا حين يكتمل."
+                await loadMessages()
+                return
+            }
             messages.removeAll { $0.id.hasPrefix("local-") }
             if let restoreDraft, draft.isEmpty { draft = restoreDraft }
             if !app.handle(error) { errorText = Self.message(error) }
