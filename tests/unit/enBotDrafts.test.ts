@@ -174,9 +174,9 @@ describe("English bot drafts HTTP contract", () => {
     expect((await call("GET", "/api/internal/bot-drafts/en/en-1/operations/not-a-uuid")).status).toBe(400);
 
     state.schedule.mockResolvedValue({ ...draft, status: "scheduled" });
-    expect((await call("POST", "/api/internal/bot-drafts/en/en-1/schedule", { publishAt: "2026-12-01T18:30:00+03:00" })).status).toBe(200);
+    expect((await call("POST", "/api/internal/bot-drafts/en/en-1/schedule", { publishAt: "2099-12-01T18:30:00+03:00" })).status).toBe(200);
     state.reschedule.mockResolvedValue({ ...draft, status: "scheduled" });
-    expect((await call("PATCH", "/api/internal/bot-drafts/en/en-1/schedule", { publishAt: "2026-12-01T21:00:00+03:00" })).status).toBe(200);
+    expect((await call("PATCH", "/api/internal/bot-drafts/en/en-1/schedule", { publishAt: "2099-12-01T21:00:00+03:00" })).status).toBe(200);
     state.unschedule.mockResolvedValue(draft);
     expect((await call("DELETE", "/api/internal/bot-drafts/en/en-1/schedule", {})).status).toBe(200);
 

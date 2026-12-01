@@ -755,14 +755,14 @@ describe("POST /api/internal/bot-drafts/:id/verdict", () => {
 });
 
 describe("POST /api/internal/bot-drafts/:id/schedule", () => {
-  const future = "2026-12-01T18:30:00+03:00";
+  const future = "2099-12-01T18:30:00+03:00";
 
   it("schedules with a timezone-aware publishAt and confirms the time", async () => {
     state.schedule.mockResolvedValueOnce(
       draft({
         status: "scheduled",
         updatable: false,
-        scheduledAt: "2026-12-01T15:30:00.000Z",
+        scheduledAt: "2099-12-01T15:30:00.000Z",
         editUrl: "https://sabq.org/dashboard/articles/art-1/edit",
         publicUrl: "https://sabq.org/article/abc12xy",
       }),
@@ -772,7 +772,7 @@ describe("POST /api/internal/bot-drafts/:id/schedule", () => {
     expect(await response.json()).toMatchObject({
       status: "scheduled",
       updatable: false,
-      scheduledAt: "2026-12-01T15:30:00.000Z",
+      scheduledAt: "2099-12-01T15:30:00.000Z",
       editUrl: "https://sabq.org/dashboard/articles/art-1/edit",
     });
     expect(state.schedule).toHaveBeenCalledWith(
@@ -792,7 +792,7 @@ describe("POST /api/internal/bot-drafts/:id/schedule", () => {
     expect(past.status).toBe(400);
     expect((await past.json()).message).toContain("الماضي");
 
-    const naive = await call("POST", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2026-12-01T18:30:00" });
+    const naive = await call("POST", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2099-12-01T18:30:00" });
     expect(naive.status).toBe(400);
     expect((await naive.json()).message).toContain("+03:00");
 
@@ -818,7 +818,7 @@ describe("POST /api/internal/bot-drafts/:id/schedule", () => {
 });
 
 describe("post-publish bot draft controls", () => {
-  const future = "2026-12-01T18:30:00+03:00";
+  const future = "2099-12-01T18:30:00+03:00";
   const published = () =>
     draft({
       status: "published",
@@ -864,17 +864,17 @@ describe("post-publish bot draft controls", () => {
 
   it("reschedules with the same publishAt rules as the first schedule", async () => {
     state.reschedule.mockResolvedValueOnce(
-      draft({ status: "scheduled", updatable: false, scheduledAt: "2026-12-01T15:30:00.000Z" }),
+      draft({ status: "scheduled", updatable: false, scheduledAt: "2099-12-01T15:30:00.000Z" }),
     );
     const response = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: future });
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ status: "scheduled", scheduledAt: "2026-12-01T15:30:00.000Z" });
+    expect(await response.json()).toMatchObject({ status: "scheduled", scheduledAt: "2099-12-01T15:30:00.000Z" });
     expect(state.reschedule).toHaveBeenCalledWith({ name: "legacy-bot" }, "art-1", new Date(future), expect.anything());
     expect(state.schedule).not.toHaveBeenCalled();
 
     const past = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2020-01-01T00:00:00Z" });
     expect(past.status).toBe(400);
-    const naive = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2026-12-01T18:30:00" });
+    const naive = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2099-12-01T18:30:00" });
     expect(naive.status).toBe(400);
     expect((await naive.json()).message).toContain("+03:00");
     const smuggled = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: future, scheduledAt: future });
