@@ -2197,8 +2197,8 @@ html[data-dashboard-theme] .text-indigo-600,
     text-decoration: underline !important;
   }
 
-  /* Remove backgrounds for print */
-  * {
+  /* Remove backgrounds for print (the monthly duty report keeps its own colors) */
+  *:where(:not(#monthly-report-print *)) {
     background: transparent !important;
     box-shadow: none !important;
   }

@@ -207,6 +207,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "legacy-openai-completion", displayName: "استدعاء OpenAI قديم", category: "general", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "reader-recommendations", displayName: "توصيات القراءة القديمة", category: "general", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "reader-assistant", displayName: "مساعد القارئ القديم", category: "general", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
+  // التقرير الشهري لمدراء المحتوى: فقرة قصيرة من الأرقام فقط، بزر من المسؤول (~3 سنتات للتقرير).
+  { featureKey: "duty-monthly-report", displayName: "التقرير الشهري للمناوبين", category: "analysis", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "moment-insights", displayName: "رؤى نشاط اللحظة", category: "general", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
 
   // ── Phase-3 wave 0: traffic still flowing through the ai-manager façade.

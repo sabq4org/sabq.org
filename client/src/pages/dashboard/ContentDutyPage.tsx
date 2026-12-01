@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { FileText, RefreshCw } from "lucide-react";
+import { Link } from "wouter";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { DutyShiftView } from "@/components/dashboard/content-duty/DutyShiftView";
 import { DutyTeamView } from "@/components/dashboard/content-duty/DutyTeamView";
@@ -66,6 +67,16 @@ export default function ContentDutyPage() {
             <h1 className="m-0 text-2xl font-bold">المناوبة الآن</h1>
             <p className="mt-1 text-sm text-[#55667A]">حضور مديري المحتوى وإنتاجهم والمواد المنتظرة، بتوقيت الرياض</p>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+          {canSeeNumbers ? (
+            <Link
+              href="/dashboard/content-duty/reports"
+              className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-[#0B6FA8] shadow-[0_1px_4px_rgba(27,43,58,.06)] hover:bg-[#F1F6FB]"
+            >
+              <FileText className="h-4 w-4" aria-hidden="true" />
+              التقارير الشهرية
+            </Link>
+          ) : null}
           {tabs.length > 1 ? (
             <nav aria-label="أقسام غرفة المناوبة" className="flex gap-1 rounded-full bg-white p-1 shadow-[0_1px_4px_rgba(27,43,58,.06)]">
               {tabs.map((t) => (
@@ -81,6 +92,7 @@ export default function ContentDutyPage() {
               ))}
             </nav>
           ) : null}
+          </div>
         </header>
 
         {roster.isLoading ? (

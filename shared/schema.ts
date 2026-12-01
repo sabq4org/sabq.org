@@ -16365,6 +16365,30 @@ export const dutyChatPresence = pgTable("duty_chat_presence", {
   lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
 });
 
+// «التقرير الشهري» لكل مدير محتوى (migrations/20261201_content_duty_monthly_reports.sql).
+// الأرقام تُحفظ وقت الإصدار (metrics) لأن دقائق الحضور تُحذف بعد 90 يومًا. draft للمسؤول فقط، approved يراه الزميل.
+export const contentDutyMonthlyReports = pgTable("content_duty_monthly_reports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  month: date("month").notNull(),
+  metrics: jsonb("metrics").$type<Record<string, unknown>>().notNull(),
+  status: text("status").notNull().default("draft"),
+  aiSummary: text("ai_summary"),
+  aiModel: text("ai_model"),
+  aiGeneratedAt: timestamp("ai_generated_at"),
+  managerNote: text("manager_note"),
+  colleagueComment: text("colleague_comment"),
+  colleagueCommentedAt: timestamp("colleague_commented_at"),
+  generatedBy: varchar("generated_by").references(() => users.id, { onDelete: "set null" }),
+  generatedAt: timestamp("generated_at").notNull().defaultNow(),
+  approvedBy: varchar("approved_by").references(() => users.id, { onDelete: "set null" }),
+  approvedAt: timestamp("approved_at"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("content_duty_monthly_reports_user_month_key").on(table.userId, table.month),
+  index("idx_content_duty_monthly_reports_month").on(table.month),
+]);
+
 // ملفات ومستندات كتّاب الرأي (PDF مثل محاضر الاجتماعات والتعاميم) — يرفعها فريق التحرير وتظهر للكتّاب للتحميل.
 // migrations/20261123_opinion_writer_files.sql
 export const opinionWriterFiles = pgTable("opinion_writer_files", {

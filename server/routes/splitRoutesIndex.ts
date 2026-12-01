@@ -159,6 +159,7 @@ import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
 import servicePagesRouter from "./servicePages";
 import contentDutyRouter from "./contentDuty";
+import contentDutyMonthlyReportsRouter from "./contentDutyMonthlyReports";
 import dutyChatRouter from "./dutyChat";
 import irabRouter from "./irab";
 
@@ -351,6 +352,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(infathRouter);
   app.use(servicePagesRouter);
   app.use(contentDutyRouter);
+  app.use(contentDutyMonthlyReportsRouter);
   app.use(dutyChatRouter);
   // «أعرِب»: إعراب الجمل للعموم (docs/systems/irab/SYSTEM.md)
   app.use(irabRouter);

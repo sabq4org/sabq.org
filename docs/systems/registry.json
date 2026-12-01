@@ -353,6 +353,13 @@
         "client/src/hooks/useDutyChat.ts",
         "client/src/components/dashboard/duty-chat/**",
         "tests/unit/dutyChat.test.ts",
+        "shared/contentDutyMonthlyReport.ts",
+        "server/routes/contentDutyMonthlyReports.ts",
+        "migrations/20261201_content_duty_monthly_reports.sql",
+        "client/src/pages/dashboard/ContentDutyReportsPage.tsx",
+        "client/src/pages/dashboard/ContentDutyReportPage.tsx",
+        "client/src/hooks/useContentDutyMonthlyReports.ts",
+        "tests/unit/contentDutyMonthlyReport.test.ts",
         "client/src/components/NewsMap.tsx",
         "client/src/components/NewsMapHudhud.tsx",
         "client/src/lib/hudhudMap.ts",
@@ -675,7 +682,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-11-30"
+      "lastReviewed": "2026-12-01"
     },
     {
       "id": "ifox",
