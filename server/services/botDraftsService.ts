@@ -969,19 +969,18 @@ export function personalOwnershipWhere(bot?: BotIdentity): SQL | undefined {
   );
 }
 
-/**
- * البوتات المشتركة التي تختار الناشر بطلب المالك (2026-12-01): Grok فقط افتراضيًا.
- * BOT_DRAFTS_PUBLISHER_CHOICE_BOTS="grok-bot,..." يغيّر القائمة. «نشر سبق» المشترك لا يختار.
- */
-function sharedBotsWithPublisherChoice(): Set<string> {
-  const raw = process.env.BOT_DRAFTS_PUBLISHER_CHOICE_BOTS;
-  const names = (raw === undefined ? "grok-bot" : raw).split(",").map((n) => n.trim()).filter(Boolean);
-  return new Set(names);
+/** البوتات المشتركة التي تختار من كل الناشرين افتراضيًا. */
+export const DEFAULT_PUBLISHER_CHOICE_BOTS = ["grok-bot", "nashr-sabq"] as const;
+
+/** يضيف متغير البيئة أسماء إلى الافتراضيات، ولا يستبدلها. */
+export function sharedBotsWithPublisherChoice(raw = process.env.BOT_DRAFTS_PUBLISHER_CHOICE_BOTS): Set<string> {
+  const names = (raw ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+  return new Set([...DEFAULT_PUBLISHER_CHOICE_BOTS, ...names]);
 }
 
 /**
- * الناشرون الذين يختار منهم هذا البوت: Grok = كل الناشرين، التوكن الشخصي =
- * قائمة صاحبه (نفس محرر اللوحة)، وغيرهما = لا اختيار (null).
+ * البوتات المشتركة المسموحة تختار من كل الناشرين، والتوكن الشخصي من قائمة صاحبه،
+ * والبوتات المشتركة الأخرى لا تملك الاختيار (null).
  */
 export async function botAllowedPublishers(bot: BotIdentity): Promise<"all" | Set<string> | null> {
   if (bot.personal) {
