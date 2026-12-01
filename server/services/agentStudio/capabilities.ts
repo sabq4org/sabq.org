@@ -365,15 +365,16 @@ export function formatSystemHealth(s: SystemHealthStats): AgentRunCard {
   const hours = Math.floor(s.uptimeS / 3600);
   const minutes = Math.round(s.uptimeS / 60);
   // سطر لكل حقيقة «اسم: قيمة» حتى يعرضها التطبيق صفًا مستقلًا (تحسين 2026-12-01).
+  // التحذيرات والتعثرات أولًا حتى لا يقتطعها حدّ الأسطر في التطبيق.
   const lines = [
+    ...issues.map((i) => `تنبيه: ${i}`),
+    ...(s.failedBotRunsToday > 0 ? [`تشغيلات بوتات تعثرت اليوم: ${s.failedBotRunsToday}`] : []),
     `القاعدة: ${s.dbConnected ? `متصلة${s.dbProbeMs !== null ? `، ${s.dbProbeMs} ملّي ثانية` : ""}` : "غير متصلة"}`,
     `اتصالات القاعدة: ${s.poolTotal}، ينتظر ${s.poolWaiting}`,
     `الذاكرة: ${s.rssMb} ميجا`,
     `أعلى تأخر: ${s.maxLoopLagMs} ملّي ثانية`,
     `يعمل منذ: ${hours >= 1 ? `${hours} ${hours <= 10 && hours >= 3 ? "ساعات" : "ساعة"}` : `${minutes} ${minutes <= 10 && minutes >= 3 ? "دقائق" : "دقيقة"}`}`,
-    ...issues.map((i) => `تنبيه: ${i}`),
   ];
-  if (s.failedBotRunsToday > 0) lines.push(`تشغيلات بوتات تعثرت اليوم: ${s.failedBotRunsToday}`);
   lines.push(`القراءة من ${s.leader ? "النسخة القائدة" : "إحدى نسخ الخادم"}؛ النسخة الأخرى قد تختلف قليلًا.`);
   return {
     title: "صحة الخادم",

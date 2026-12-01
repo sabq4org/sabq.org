@@ -234,7 +234,7 @@ struct BotChatView: View {
     }
 
     private func runCard(_ run: StaffStudioRun) -> some View {
-        let facts = Self.runFacts(run.lines.prefix(8))
+        let facts = Self.runFacts(run.lines.prefix(10))
         return VStack(alignment: .leading, spacing: DeskLayout.space12) {
             HStack(spacing: DeskLayout.space8) {
                 Circle()
