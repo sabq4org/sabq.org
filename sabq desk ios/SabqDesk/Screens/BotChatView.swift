@@ -250,11 +250,20 @@ struct BotChatView: View {
                 if run.status == "running" {
                     ProgressView().controlSize(.small)
                 } else if let at {
-                    Text(verbatim: RiyadhTime.timeString(at))
-                        .deskText(AgentType.small)
-                        .monospacedDigit()
-                        .foregroundStyle(AgentInk.faint)
-                        .environment(\.layoutDirection, .leftToRight)
+                    // Older cards say which day they are from (two «18:00» cards were indistinguishable).
+                    HStack(spacing: 4) {
+                        if let day = RiyadhTime.dayLabel(at) {
+                            Text(verbatim: day)
+                                .deskText(AgentType.small)
+                                .foregroundStyle(AgentInk.faint)
+                                .environment(\.layoutDirection, .leftToRight)
+                        }
+                        Text(verbatim: RiyadhTime.timeString(at))
+                            .deskText(AgentType.small)
+                            .monospacedDigit()
+                            .foregroundStyle(AgentInk.faint)
+                            .environment(\.layoutDirection, .leftToRight)
+                    }
                 }
             }
             if !run.summaryAr.isEmpty {

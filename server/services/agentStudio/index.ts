@@ -7,6 +7,7 @@
  */
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import { db } from "../../db";
+import { riyadhDayLabel } from "@shared/deskAgents";
 import {
   agentStudioActions,
   agentStudioAgents,
@@ -799,6 +800,12 @@ export async function runDueAssignments(now = new Date()): Promise<number> {
 // حلقة أدوات: النموذج يطلب أداة قراءة بمعطيات ← نشغّلها ← يرى النتيجة ← يطلب أخرى أو يجيب.
 // البوابة لا تدعم استدعاء الأدوات الأصلي، فالبروتوكول JSON يتحقق منه parseAgentStep.
 
+/** «اليوم 13:00» أو «أمس 18:00» أو «29/11 18:00» بتوقيت الرياض. */
+function riyadhStamp(at: Date, now = new Date()): string {
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Riyadh", hour: "2-digit", minute: "2-digit", hour12: false }).format(at);
+  return `${riyadhDayLabel(at, now) ?? "اليوم"} ${clock}`;
+}
+
 function chatSystemPrompt(agent: AgentStudioAgentRow, specialty: string[], tools: ChatTool[], actions: ChatAction[]): string {
   const toolList = tools.length
     ? tools.map((t) => `- ${t.name}: ${t.description} المعطيات: ${t.argsHint}`).join("\n")
@@ -824,7 +831,8 @@ function chatSystemPrompt(agent: AgentStudioAgentRow, specialty: string[], tools
     "3. إن لم تكفِ النتيجة فاطلب أداة أخرى. لا تكرر الأداة نفسها بالمعطيات نفسها.",
     "4. لا تخترع أرقامًا أو حقائق أبدًا؛ كل رقم من نتيجة أداة. إذا لم تجد أداة مناسبة فقل ذلك بوضوح واقترح ما تستطيعه.",
     "5. إذا طُلب فعل له أداة تنفيذ: اجلب ما تحتاجه بأدوات القراءة أولًا (مثل id التعليق)، ثم اطلب أداة التنفيذ مرة واحدة، واكتب في reply جملة قصيرة تقدّم البطاقة. لا تقل أبدًا إنك نفّذت؛ المسؤول هو من يضغط «نفّذ». إذا أعادت الأداة سببًا أو سؤالًا فانقله للمسؤول بوضوح ولا تخمّن (خاصة في الأشخاص والأدوار). فعل بلا أداة تنفيذ: قل إنه غير متاح للبوت بعد، ويتم من صفحته في اللوحة.",
-    "6. أسلوبك: عربية مختصرة وودودة، أرقام لاتينية، نقاط عند تعدد العناصر. لا تذكر أسماء الأدوات للمسؤول. حوّل الدقائق إلى ساعات أو أيام حين تكبر.",
+    "6. نتائج المهام السابقة في المحادثة لقطات قديمة بتاريخها. أي سؤال عن أرقام أو حال «الآن» أو «اليوم» (الأكثر قراءة، الإنفاق، التعليقات، الخادم...) اطلب له الأداة من جديد دائمًا، ولا تنقل أرقام لقطة قديمة.",
+    "7. أسلوبك: عربية مختصرة وودودة، أرقام لاتينية، نقاط عند تعدد العناصر. لا تذكر أسماء الأدوات للمسؤول. حوّل الدقائق إلى ساعات أو أيام حين تكبر.",
     "",
     "ردك دائمًا JSON واحد فقط بأحد شكلين:",
     '{"action":"tool","tool":"<اسم الأداة>","args":{...},"reply":"<ما تبحث عنه بكلمات قليلة>"}',
@@ -887,7 +895,9 @@ export async function chat(agentId: string, text: string, userId: string): Promi
       } else if (m.kind === "run") {
         const card = runs.find((r) => r.id === m.runId)?.card as AgentRunCard | null | undefined;
         if (!card) continue;
-        content = `[نتيجة مهمة «${card.title}»] ${card.summaryAr}\n${card.lines.join("\n")}`;
+        // لقطة قديمة: نوسمها بوقتها حتى لا يعيد النموذج أرقامها كأنها الآن (ملاحظة علي 2026-12-01).
+        const when = m.createdAt ? riyadhStamp(m.createdAt) : "وقت سابق";
+        content = `[نتيجة مهمة «${card.title}» — لقطة قديمة من ${when}، أرقامها لا تصلح جوابًا الآن] ${card.summaryAr}\n${card.lines.join("\n")}`;
       }
       const role = m.authorType === "user" ? "user" : "assistant";
       // دمج المتتالي من نفس الدور (Claude يشترط التناوب)

@@ -152,4 +152,12 @@ final class AgentStudioTests: XCTestCase {
                                      from: Data(#"{"canTickets": false, "canSocial": {"view": true, "publish": false, "schedule": false, "reject": false}}"#.utf8))
         XCTAssertEqual(old.canAgentStudio, .init())
     }
+
+    func testRunCardDayLabelSeparatesOldCards() {
+        // 2025-12-01 20:05 Riyadh
+        let now = Date(timeIntervalSince1970: 1_764_608_700)
+        XCTAssertNil(RiyadhTime.dayLabel(now.addingTimeInterval(-2 * 3600), relativeTo: now))
+        XCTAssertEqual(RiyadhTime.dayLabel(now.addingTimeInterval(-26 * 3600), relativeTo: now), "أمس")
+        XCTAssertEqual(RiyadhTime.dayLabel(now.addingTimeInterval(-50 * 3600), relativeTo: now), "29/11")
+    }
 }
