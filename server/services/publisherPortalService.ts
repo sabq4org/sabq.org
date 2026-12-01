@@ -96,7 +96,11 @@ export type PublishingGate = {
 export async function getPublishingGate(userId: string): Promise<PublishingGate> {
   const publisher = await resolvePublisherForUser(userId);
   if (!publisher) return { allowed: true, code: "NO_PUBLISHER", publisher: null };
+  return getPublisherGate(publisher);
+}
 
+/** بوابة وكالة بعينها (التعطيل ونافذة النشر) — تُستخدم أيضًا عند النشر نيابة عنها. */
+export async function getPublisherGate(publisher: Publisher): Promise<PublishingGate> {
   if (!publisher.isActive) {
     return {
       allowed: false,

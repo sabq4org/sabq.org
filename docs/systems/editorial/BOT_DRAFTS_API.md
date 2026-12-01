@@ -557,6 +557,16 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 
 سقف خاص: 10 طلبات في الدقيقة لكل بوت (`BOT_DRAFTS_EXTRAS_RATE_LIMIT`) فوق سقف الكتابة العام.
 
+### الناشر — «لمن هذا الخبر؟» (2026-12-01)
+
+من يختار: Grok (`grok-bot`، بطلب المالك فقط) من كل الناشرين؛ التوكن الشخصي لمحرر سبق من قائمته في `user_publisher_access` (مسؤول النظام: الكل)؛ حساب الوكالة لا يختار (أخباره لوكالته)؛ `nashr-sabq` المشترك `403`. القائمة المسموحة للبوتات المشتركة في `BOT_DRAFTS_PUBLISHER_CHOICE_BOTS` (الافتراضي `grok-bot`).
+
+- `GET /api/internal/bot-drafts/publishers` → `{ mode, publishers: [{ id, name, canPublish, blockedReason, isUnlimited, remainingCredits, expiresAt }], defaultPublisherId, canChangeAfterPublish }`.
+- `POST` و`PATCH /api/internal/bot-drafts[/:id]`: حقل `onBehalfPublisherId` (معرّف، أو `null` = خبر سبق، أو بلا إرسال = بلا تغيير).
+- `PATCH /api/internal/bot-drafts/:id/publisher` بجسم `{ "onBehalfPublisherId": "<id>" | null }` لأي حالة: مسودة البوت، المجدولة (يبقى الموعد ويُخصم عند النشر)، أو أي خبر منشور. الأخبار والإنفوجرافيك فقط (`422` للرأي).
+- خبر منشور: يُعاد لرصيد الناشر القديم (`credit_refunded`) ويُخصم من الجديد في معاملة واحدة. بلا رصيد للجديد: `403 forbidden_action` و`details.reason="NO_CREDITS"` ولا يتغير شيء. التوكن الشخصي لغير مسؤول النظام: `409` و`details.reason="PUBLISHER_LOCKED"`.
+- وكالة موقوفة أو انتهت نافذتها: `403` و`details.reason="PUBLISHER_<code>"`.
+
 ### أكواد الأخطاء
 
 | HTTP | `code` | متى |

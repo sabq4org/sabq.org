@@ -214,6 +214,8 @@ import { EditorTitleCheckNotice } from "@/components/articles/TitleCheckBadge";
 import { isAvifFile, transcodeAvifInBrowser } from "@/lib/browserImageTranscode";
 import { uploadNewsImage, newsImageUploadLabel, NEWS_IMAGE_MAX_BYTES, type NewsImageUploadProgress } from "@/lib/newsImageUpload";
 import { displayTimeZone } from "@/lib/displayTimeZone";
+import { PublisherOnBehalfField } from "@/components/PublisherOnBehalfField";
+import { ON_BEHALF_PUBLISHER_FIELD, type PublisherChoicesResponse } from "@shared/publisherOnBehalf";
 
 // تعطيل مؤقت لحاجز توثيق حقوق الصورة عند النشر.
 // غيّر القيمة إلى true لإعادة الخطوة دون استرجاع الكود المحذوف.
@@ -260,6 +262,8 @@ export default function ArticleEditor() {
   const NEWSPAPER_ACCOUNT_ID = 'RnP7eDOAl5T5rGpib9_8d';
   const [reporterId, setReporterId] = useState<string | null>(isNewArticle ? NEWSPAPER_ACCOUNT_ID : null);
   const [opinionAuthorId, setOpinionAuthorId] = useState<string | null>(null);
+  // «الناشر»: undefined = لم يُحدد بعد (لا يُرسل)، null = خبر سبق، وإلا معرّف الوكالة.
+  const [onBehalfPublisherId, setOnBehalfPublisherId] = useState<string | null | undefined>(undefined);
   const [articleType, setArticleType] = useState<"news" | "opinion" | "analysis" | "column" | "infographic" | "weekly_photos">(
     typeParam || "news"
   );
@@ -715,6 +719,18 @@ export default function ArticleEditor() {
     staleTime: 0,
   });
 
+  // النشر نيابة عن الناشرين: من يرى حقل «الناشر» وما يختار منه (الخادم يقرر).
+  const { data: publisherChoicesRaw } = useQuery<PublisherChoicesResponse | null>({
+    queryKey: ["/api/publisher-choices"],
+    enabled: !!user && !isUserLoading,
+    staleTime: 60_000,
+  });
+  const publisherChoices = publisherChoicesRaw?.mode === "choose" ? publisherChoicesRaw : null;
+  useEffect(() => {
+    if (!isNewArticle || !publisherChoices || onBehalfPublisherId !== undefined) return;
+    setOnBehalfPublisherId(publisherChoices.defaultPublisherId ?? null);
+  }, [isNewArticle, publisherChoices, onBehalfPublisherId]);
+
   // Fetch media assets for this article
   const { data: mediaAssetsRaw, refetch: refetchMediaAssets } = useQuery<any[]>({
     // fresh: قائمة المرفقات في المحرر تُقرأ بلا كاش، فلا يعود مرفق حُذف للتو
@@ -908,6 +924,7 @@ export default function ArticleEditor() {
         validated: validReporterId,
       });
       setReporterId(validReporterId);
+      setOnBehalfPublisherId((article as { publisherId?: string | null }).publisherId ?? null);
       // Set opinionAuthorId from article.authorId for opinion articles
       if (article.articleType === "opinion") {
         setOpinionAuthorId(article.authorId || null);
@@ -1809,6 +1826,9 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
         articleData.newsletterSubtitle = newsletterSubtitle;
         articleData.newsletterExcerpt = newsletterExcerpt;
         articleData.reporterId = validReporterId;
+        if (publisherChoices && onBehalfPublisherId !== undefined) {
+          articleData[ON_BEHALF_PUBLISHER_FIELD] = onBehalfPublisherId;
+        }
         articleData.newsType = newsType;
         articleData.isFeatured = isFeatured;
         articleData.isReading = isReading;
@@ -5050,11 +5070,29 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 <div className="space-y-1.5 pt-3 border-t border-border/60">
                   {articleType !== "opinion" ? (
                     <>
+                      {publisherChoices && (
+                        <div className="pb-3">
+                          <PublisherOnBehalfField
+                            choices={publisherChoices}
+                            value={onBehalfPublisherId ?? null}
+                            onChange={setOnBehalfPublisherId}
+                            locked={article?.status === "published" && !publisherChoices.canChangeAfterPublish}
+                            publishedPublisherId={article?.status === "published" ? ((article as { publisherId?: string | null }).publisherId ?? null) : undefined}
+                          />
+                        </div>
+                      )}
                       <Label className="text-xs font-semibold text-muted-foreground">المراسل</Label>
-                      <ReporterSelect
-                        value={reporterId}
-                        onChange={setReporterId}
-                      />
+                      {publisherChoices && onBehalfPublisherId ? (
+                        <div className="flex items-center justify-between rounded-md bg-muted px-3 py-2 text-sm font-medium" data-testid="reporter-locked-sabq">
+                          <span>صحيفة سبق</span>
+                          <span className="text-xs text-muted-foreground">خبر ناشر</span>
+                        </div>
+                      ) : (
+                        <ReporterSelect
+                          value={reporterId}
+                          onChange={setReporterId}
+                        />
+                      )}
                     </>
                   ) : (
                     <>

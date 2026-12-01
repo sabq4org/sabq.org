@@ -1010,6 +1010,8 @@ export const articles = pgTable("articles", {
     publisherUserId?: string;
     publisherTokenId?: string;
     publisherOwnerUserId?: string;
+    /** «نشر سبق»: الناشر الذي اختاره محرر سبق لهذا الخبر (النشر نيابة عن الناشرين). */
+    onBehalfPublisherId?: string;
     scheduleFailure?: { at: string; reason: string };
   }>(),
   sourceUrl: text("source_url"), // URL of the original source
@@ -7128,6 +7130,8 @@ export const enArticles = pgTable("en_articles", {
     publisherUserId?: string;
     publisherTokenId?: string;
     publisherOwnerUserId?: string;
+    /** «نشر سبق»: الناشر الذي اختاره محرر سبق لهذا الخبر (النشر نيابة عن الناشرين). */
+    onBehalfPublisherId?: string;
     publisherId?: string | null;
     scheduleFailure?: { at: string; reason: string };
   }>(),
@@ -10273,6 +10277,20 @@ export const publisherCampaignArticles = pgTable("publisher_campaign_articles", 
 ]);
 
 export type PublisherCampaign = typeof publisherCampaigns.$inferSelect;
+
+// النشر نيابة عن الناشرين (2026-12-01): الناشرون الذين يظهرون لمحرر من فريق سبق
+// في حقل «الناشر» بمحرر الخبر و«نشر سبق». مسؤول النظام يرى كل الناشرين بلا صفوف.
+// يختلف عن users.linkedPublisherId (موظف الوكالة: كل أخباره لها ويدخل بوابتها).
+// migrations/20261201_user_publisher_access.sql
+export const userPublisherAccess = pgTable("user_publisher_access", {
+  userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  publisherId: varchar("publisher_id").references(() => publishers.id, { onDelete: "cascade" }).notNull(),
+  grantedBy: varchar("granted_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.publisherId] }),
+  index("user_publisher_access_publisher_idx").on(table.publisherId),
+]);
 
 // طلبات تسجيل الناشرين من الرابط العام /publisher/register (2026-11-18).
 // المتقدم لا يضع كلمة مرور: عند القبول تُنشأ كلمة مؤقتة وتُرسل لبريد الدخول.

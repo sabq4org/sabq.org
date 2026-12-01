@@ -24,6 +24,8 @@
 // ----------------------------------------------------------------------------
 
 import { Router, type NextFunction, type Request, type Response } from "express";
+import { choicesFor, listPublisherChoices } from "../services/publisherOnBehalfService";
+import { z } from "zod";
 import { botNewsEditor } from "./botNewsEditor";
 import rateLimit from "express-rate-limit";
 import multer from "multer";
@@ -76,6 +78,8 @@ import {
   updateBotDraft,
   updateBotDraftVisibility,
   type BotIdentity,
+  botAllowedPublishers,
+  setBotArticlePublisher,
 } from "../services/botDraftsService";
 import { isLegacyNashr } from "../services/botEditorLegacyAudit";
 import { NASHR_ACTION_CAPABILITY, isLegacyLifecycleBody, nashrArticleScope, runNashrAction } from "../services/botEditorLifecycle";
@@ -342,6 +346,44 @@ router.get(`${BOT_DRAFTS_BASE_PATH}/me`, requireBotToken, async (req: BotRequest
     tokenId: principal.tokenId, expiresAt: principal.expiresAt, capabilities: principal.capabilities,
   });
 });
+
+// «لمن هذا الخبر؟»: الناشرون المسموحون لصاحب التوكن الشخصي (نفس قائمة محرر اللوحة)،
+// وكل الناشرين لـGrok (يختار بطلب المالك).
+router.get(`${BOT_DRAFTS_BASE_PATH}/publishers`, requireBotToken, async (req: BotRequest, res: Response) => {
+  try {
+    const principal = req.bot?.personal;
+    if (principal) return res.json(await listPublisherChoices(principal.userId));
+    const allowed = await botAllowedPublishers(req.bot!);
+    if (!allowed) return sendError(res, 403, { code: "forbidden_action", message: "هذا البوت لا يملك اختيار الناشر" });
+    res.json(await choicesFor(allowed));
+  } catch (error) {
+    handleError(res, error, "publishers");
+  }
+});
+
+const publisherChangeSchema = z.object({ onBehalfPublisherId: z.string().trim().max(64).nullable() }).strict();
+
+// تغيير ناشر مادة في أي حالة (مسودة، مجدولة، منشورة). المنشور يُنقل خصمه.
+router.patch(
+  `${BOT_DRAFTS_BASE_PATH}/:id/publisher`,
+  requireBotToken,
+  botWriteLimiter,
+  async (req: BotRequest, res: Response) => {
+    const parsed = publisherChangeSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return sendError(res, 400, {
+        code: "validation_error",
+        message: "أرسل onBehalfPublisherId: معرّف الناشر، أو null لخبر سبق",
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      res.json(await setBotArticlePublisher(req.bot!, req.params.id, parsed.data.onBehalfPublisherId, requestContext(req)));
+    } catch (error) {
+      handleError(res, error, "publisher");
+    }
+  },
+);
 
 const HISTORY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const HISTORY_MAX_IDS = 100;

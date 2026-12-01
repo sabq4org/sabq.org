@@ -207,6 +207,12 @@ const sourceArticleId = z
   .max(64, "sourceArticleId طويل جداً")
   .nullable();
 
+/**
+ * «لمن هذا الخبر؟»: معرّف ناشر من GET /publishers، أو null = خبر سبق.
+ * لحامل توكن شخصي غير مرتبط بوكالة فقط؛ الخادم يتحقق أنه مسموح له.
+ */
+const onBehalfPublisherId = z.string().trim().max(64, "onBehalfPublisherId طويل جداً").nullable();
+
 /** POST /api/internal/bot-drafts */
 export const botDraftCreateSchema = z
   .object({
@@ -228,6 +234,7 @@ export const botDraftCreateSchema = z
     riskLabel: riskLabel.optional(),
     infographic: infographic.optional(),
     infographicBannerUrl: infographicBannerUrl.optional(),
+    onBehalfPublisherId: onBehalfPublisherId.optional(),
   })
   .strict();
 
@@ -278,6 +285,7 @@ export const botDraftUpdateSchema = z
     updateReason: updateReason.optional(),
     infographic: infographic.optional(),
     infographicBannerUrl: infographicBannerUrl.optional(),
+    onBehalfPublisherId: onBehalfPublisherId.optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, { message: "لا توجد حقول للتحديث" });
