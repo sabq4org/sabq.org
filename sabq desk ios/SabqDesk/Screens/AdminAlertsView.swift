@@ -87,7 +87,7 @@ struct AdminAlertsView: View {
                 }
                 if let body = alert.body, !body.isEmpty {
                     Text(body)
-                        .deskText(DeskType.meta)
+                        .deskText(DeskType.excerpt)
                         .foregroundStyle(DeskTheme.textSecondary)
                         .lineLimit(3)
                 }
@@ -102,10 +102,10 @@ struct AdminAlertsView: View {
     private func timeLabel(_ date: Date) -> some View {
         switch RiyadhTime.alertLabel(date) {
         case .clock(let time):
-            LTRText(text: time, role: DeskType.timestamp, color: DeskTheme.textSecondary)
+            LTRText(text: time, role: DeskType.meta, color: DeskTheme.textSecondary)
         case .phrase(let phrase):
             Text(verbatim: phrase)
-                .deskText(DeskType.timestamp)
+                .deskText(DeskType.meta)
                 .foregroundStyle(DeskTheme.textSecondary)
                 .lineLimit(1)
                 .fixedSize()

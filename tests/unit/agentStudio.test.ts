@@ -208,6 +208,10 @@ describe("capability formatters", () => {
     expect(formatSystemHealth({ ...ok, dbConnected: false }).summaryAr).toContain("غير متصلة");
     expect(formatSystemHealth({ ...ok, rssMb: 2100 }).attention).toBe(true);
     expect(formatSystemHealth({ ...ok, poolWaiting: 8 }).attention).toBe(true);
+    const many = formatSystemHealth({ ...ok, dbConnected: false, rssMb: 2100, poolWaiting: 8, maxLoopLagMs: 2000, failedBotRunsToday: 3 });
+    // التحذيرات والتعثرات أولًا حتى لا يقتطعها حدّ الأسطر في التطبيق.
+    expect(many.lines.slice(0, 5).every((l) => l.startsWith("تنبيه:") || l.startsWith("تشغيلات بوتات"))).toBe(true);
+    expect(many.lines[4]).toBe("تشغيلات بوتات تعثرت اليوم: 3");
   });
 });
 

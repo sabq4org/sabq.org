@@ -268,30 +268,41 @@ export function summarizeDeskAgentDetail(id: DeskAgentId, items: readonly DeskAg
     case "translator": {
       if (n === 0) return "لا ترجمات اليوم";
       const parts = groups.map((g) => `${g.label} ${g.count}`);
-      return `${n} ترجمة اليوم · ${parts.join(" · ")}`;
+      return `${arabicCount(n, "ترجمة", "ترجمتان", "ترجمات")} اليوم · ${parts.join(" · ")}`;
     }
     case "tweets": {
       if (n === 0) return "لا مقترحات تغريد اليوم";
       const waiting = items.filter((i) => i.tag?.tone === "wait").length;
-      return `${n} مقترح اليوم${waiting > 0 ? ` · ${waiting} بانتظارك` : ""}`;
+      return `${arabicCount(n, "مقترح", "مقترحان", "مقترحات")} اليوم${waiting > 0 ? ` · ${waiting} بانتظارك` : ""}`;
     }
     case "schedule":
-      return n === 0 ? "لا شيء مجدول" : `${n} مجدولة قادمة`;
+      return n === 0 ? "لا شيء مجدول" : `${arabicCount(n, "مادة مجدولة", "مادتان مجدولتان", "مواد مجدولة")} قادمة`;
     case "push": {
       if (n === 0) return "لم يُرسل إشعار اليوم";
       const failed = items.filter((i) => i.tag?.tone === "bad").length;
-      return `${n} إشعار اليوم${failed > 0 ? ` · ${failed} فشل` : ""}`;
+      return `${arabicCount(n, "إشعار", "إشعاران", "إشعارات")} اليوم${failed > 0 ? ` · ${failed} فشل` : ""}`;
     }
     case "email": {
       if (n === 0) return "لا بريد اليوم";
       const drafts = items.filter((i) => i.tag?.tone === "ok").length;
-      return `${n} رسالة اليوم · ${drafts} صارت مسودة`;
+      return `${arabicCount(n, "رسالة", "رسالتان", "رسائل")} اليوم · ${drafts} صارت مسودة`;
     }
     case "opinionPrep":
-      return n === 0 ? "لا تجهيز اليوم" : `${n} مقال جُهّز اليوم`;
+      return n === 0 ? "لا تجهيز اليوم" : `${arabicCount(n, "مقال جُهّز", "مقالان جُهّزا", "مقالات جُهّزت")} اليوم`;
     case "duty":
-      return n === 0 ? "لا تنبيهات اليوم" : `${n} تنبيه اليوم`;
+      return n === 0 ? "لا تنبيهات اليوم" : `${arabicCount(n, "تنبيه", "تنبيهان", "تنبيهات")} اليوم`;
     default:
       return "";
   }
+}
+
+/** يوم الموعد بتوقيت الرياض مقارنة باليوم: null لليوم، و«غدًا»، وإلا «يوم/شهر». */
+export function riyadhDayLabel(at: Date, now: Date): string | null {
+  const day = (d: Date) => Math.floor((d.getTime() + 3 * 3600_000) / 86_400_000);
+  const diff = day(at) - day(now);
+  if (diff === 0) return null;
+  if (diff === 1) return "غدًا";
+  if (diff === -1) return "أمس";
+  const r = new Date(at.getTime() + 3 * 3600_000);
+  return `${r.getUTCDate()}/${r.getUTCMonth() + 1}`;
 }

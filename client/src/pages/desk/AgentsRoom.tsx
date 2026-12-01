@@ -112,23 +112,23 @@ function isHttpsUrl(url: string | null): url is string {
 }
 
 function AgentTodayRow({ item }: { item: DeskAgentDetailItem }) {
-  const second = [item.person, item.subtitle].filter(Boolean).join(" · ");
+  const linked = isHttpsUrl(item.url);
+  // سطر علوي للوقت والحالة، ثم العنوان، ثم الشخص، ثم التفاصيل (تحسين 2026-12-01).
   const body = (
-    <>
-      <span style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0, flex: 1 }}>
-        <span dir="auto" style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.6, textAlign: "start" }}>{item.title}</span>
-        {second && <span style={{ fontSize: 13, color: "var(--ink2)", lineHeight: 1.6 }}>{second}</span>}
+    <span style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0, flex: 1 }}>
+      <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {item.at && <span className="mono ltr" style={{ fontSize: 15, fontWeight: 600, color: "var(--blue)" }}>{clock(item.at)}</span>}
         {item.tag && (
-          <span className={`dsk-pill ${TAG_PILL[item.tag.tone] ?? ""}`} style={{ alignSelf: "flex-start", fontSize: 12 }}>
+          <span className={`dsk-pill ${TAG_PILL[item.tag.tone] ?? ""}`} style={{ fontSize: 13 }}>
             {item.tag.label}
           </span>
         )}
+        {linked && <span aria-hidden="true" style={{ marginInlineStart: "auto", color: "var(--blue)", fontSize: 15 }}>↗</span>}
       </span>
-      <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flex: "none" }}>
-        {item.at && <span className="mono ltr" style={{ fontSize: 13, color: "var(--ink2)" }}>{clock(item.at)}</span>}
-        {isHttpsUrl(item.url) && <span aria-hidden="true" style={{ color: "var(--blue)", fontSize: 13 }}>↗</span>}
-      </span>
-    </>
+      <span dir="auto" style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.6, textAlign: "start", color: "var(--ink)" }}>{item.title}</span>
+      {item.person && <span style={{ fontSize: 15, fontWeight: 500, color: "var(--ink)" }}>{item.person}</span>}
+      {item.subtitle && <span dir="auto" style={{ fontSize: 15, color: "var(--ink2)", lineHeight: 1.7, textAlign: "start" }}>{item.subtitle}</span>}
+    </span>
   );
   if (isHttpsUrl(item.url)) {
     return (
@@ -190,8 +190,8 @@ export function AgentTodayDrawer({
         <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "18px 20px", borderBottom: "1px solid var(--line)" }}>
           <Mascot kind={agent.mascot} size={44} state={MASCOT_STATE[agent.state]} animate={agent.state === "working"} />
           <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-            <h2 style={{ margin: 0, fontSize: 18 }}>{agent.name}</h2>
-            <span style={{ fontSize: 12, color: "var(--ink2)" }}>{agent.now}</span>
+            <h2 style={{ margin: 0, fontSize: 20 }}>{agent.name}</h2>
+            <span style={{ fontSize: 14, color: "var(--ink2)" }}>{agent.now}</span>
           </div>
           <span style={{ marginInlineStart: "auto", display: "flex", gap: 8 }}>
             {actionLabel && onAction && (
@@ -213,7 +213,7 @@ export function AgentTodayDrawer({
           )}
           {data && (
             <>
-              <div style={{ padding: "16px 20px 8px", fontSize: 15, fontWeight: 600 }}>{data.summary}</div>
+              <div style={{ padding: "16px 20px 8px", fontSize: 17, fontWeight: 600 }}>{data.summary}</div>
               {tiles && (
                 <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.max(groups.length, 1)}, minmax(0,1fr))`, gap: 10, padding: "4px 20px 12px" }}>
                   {groups.map((g) => {

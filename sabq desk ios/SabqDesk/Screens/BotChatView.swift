@@ -125,7 +125,7 @@ struct BotChatView: View {
                             .lineLimit(2)
                     }
                     Text(metaLine)
-                        .deskText(DeskType.timestamp)
+                        .deskText(DeskType.meta)
                         .foregroundStyle(DeskTheme.textTertiary)
                         .lineLimit(2)
                 }
@@ -199,9 +199,10 @@ struct BotChatView: View {
                             in: RoundedRectangle(cornerRadius: DeskRadius.medium, style: .continuous))
         } else if message.authorType == "system" {
             Text(message.content)
-                .deskText(DeskType.timestamp)
+                .deskText(DeskType.meta)
                 .foregroundStyle(DeskTheme.textSecondary)
-                .padding(.horizontal, 10)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 4)
                 .background(DeskInk.chip, in: Capsule())
                 .frame(maxWidth: .infinity)
@@ -209,7 +210,7 @@ struct BotChatView: View {
             HStack {
                 Spacer(minLength: 48)
                 Text(message.content)
-                    .deskText(DeskType.excerpt)
+                    .deskText(DeskType.body)
                     .foregroundStyle(DeskTheme.textPrimary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -220,7 +221,7 @@ struct BotChatView: View {
             HStack(alignment: .top, spacing: DeskLayout.space8) {
                 BotMascot(kind: bot.avatarKey, size: 28)
                 Text(message.content)
-                    .deskText(DeskType.excerpt)
+                    .deskText(DeskType.body)
                     .foregroundStyle(DeskTheme.textPrimary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -233,31 +234,117 @@ struct BotChatView: View {
     }
 
     private func runCard(_ run: StaffStudioRun) -> some View {
-        VStack(alignment: .leading, spacing: DeskLayout.space8) {
+        let facts = Self.runFacts(run.lines.prefix(10))
+        return VStack(alignment: .leading, spacing: DeskLayout.space12) {
             HStack(spacing: DeskLayout.space8) {
                 Circle()
                     .fill(run.status == "failed" ? BotInk.error : (run.attention ? BotInk.waiting : BotInk.running))
                     .frame(width: 8, height: 8)
-                Text(run.title).deskText(DeskType.metaEmphasis).foregroundStyle(DeskTheme.textPrimary)
+                Text(run.title).deskText(DeskType.metaEmphasis).foregroundStyle(DeskTheme.textSecondary)
                 Spacer(minLength: 0)
                 if run.status == "running" { ProgressView().controlSize(.small) }
             }
             if !run.summaryAr.isEmpty {
-                Text(run.summaryAr).deskText(DeskType.excerpt).foregroundStyle(DeskTheme.textPrimary)
+                Text(run.summaryAr)
+                    .deskText(RunType.summary)
+                    .foregroundStyle(DeskTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(Array(run.lines.prefix(6).enumerated()), id: \.offset) { _, line in
-                Text("• \(line)")
+            if !facts.isEmpty {
+                // One fact per row instead of «a · b · c •» paragraphs (polish 2026-12-01).
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+                        if index > 0 { Divider().overlay(DeskInk.hairline) }
+                        factRow(fact)
+                    }
+                }
+            }
+            if !run.meta.isEmpty {
+                Text(run.meta.replacingOccurrences(of: " · ", with: "  ·  "))
                     .deskText(DeskType.meta)
                     .foregroundStyle(DeskTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            if !run.meta.isEmpty {
-                Text(run.meta).deskText(DeskType.timestamp).foregroundStyle(DeskTheme.textTertiary)
             }
         }
         .padding(DeskLayout.space16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(DeskOutlinedGroup())
+    }
+
+    @ViewBuilder
+    private func factRow(_ fact: RunFact) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DeskLayout.space12) {
+            Image(systemName: Self.factIcon(fact))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(fact.label == "تنبيه" ? BotInk.waiting : DeskInk.link)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            if let label = fact.label {
+                Text(label)
+                    .deskText(RunType.factLabel)
+                    .foregroundStyle(DeskTheme.textSecondary)
+                    .fixedSize()
+                Spacer(minLength: DeskLayout.space8)
+                Text(fact.value)
+                    .deskText(RunType.factValue)
+                    .foregroundStyle(DeskTheme.textPrimary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(fact.value)
+                    .deskText(RunType.factLabel)
+                    .foregroundStyle(DeskTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.vertical, 9)
+    }
+
+    /// A light icon per fact, matched on its label (or opening words).
+    static func factIcon(_ fact: RunFact) -> String {
+        let key = fact.label ?? fact.value
+        let table: [(String, String)] = [
+            ("تنبيه", "exclamationmark.triangle"),
+            ("تعثر", "exclamationmark.arrow.circlepath"),
+            ("اتصالات", "point.3.connected.trianglepath.dotted"),
+            ("القاعدة", "cylinder.split.1x2"),
+            ("الذاكرة", "memorychip"),
+            ("تأخر", "gauge.with.dots.needle.33percent"),
+            ("يعمل منذ", "clock"),
+            ("القراءة", "info.circle"),
+            ("ميزانية", "creditcard"),
+            ("مجدول", "calendar"),
+            ("فات موعد", "calendar.badge.exclamationmark"),
+            ("تعليق", "text.bubble"),
+            ("قراءة", "eye"),
+            ("نموذج", "cpu"),
+        ]
+        return table.first(where: { key.contains($0.0) })?.1 ?? "smallcircle.filled.circle"
+    }
+
+    struct RunFact: Equatable {
+        let label: String?
+        let value: String
+    }
+
+    /// One row per summary line; a short «اسم: قيمة» line becomes a label and a value.
+    static func runFacts<S: Sequence>(_ lines: S) -> [RunFact] where S.Element == String {
+        var out: [RunFact] = []
+        for line in lines {
+            let cleaned = line.trimmingCharacters(in: CharacterSet(charactersIn: "•·-– ").union(.whitespacesAndNewlines))
+            guard !cleaned.isEmpty else { continue }
+            if let colon = cleaned.firstIndex(of: ":") {
+                let label = cleaned[..<colon].trimmingCharacters(in: .whitespaces)
+                let value = cleaned[cleaned.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                if !label.isEmpty, !value.isEmpty, label.count <= 22, value.count <= 40 {
+                    out.append(RunFact(label: label, value: value))
+                    continue
+                }
+            }
+            out.append(RunFact(label: nil, value: cleaned))
+        }
+        return out
     }
 
     private func actionCard(_ action: StaffStudioAction) -> some View {
@@ -271,7 +358,7 @@ struct BotChatView: View {
                 Spacer(minLength: 0)
                 if pending, let minutes = action.minutesLeft() {
                     Text("ينتهي خلال \(minutes) د")
-                        .deskText(DeskType.timestamp)
+                        .deskText(DeskType.meta)
                         .foregroundStyle(DeskTheme.textTertiary)
                 }
             }
@@ -283,9 +370,9 @@ struct BotChatView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(action.details.enumerated()), id: \.offset) { _, detail in
                         HStack(alignment: .firstTextBaseline, spacing: DeskLayout.space8) {
-                            Text(detail.label).deskText(DeskType.meta).foregroundStyle(DeskTheme.textSecondary)
+                            Text(detail.label).deskText(RunType.factLabel).foregroundStyle(DeskTheme.textSecondary)
                             Text(detail.value)
-                                .deskText(DeskType.meta)
+                                .deskText(RunType.factValue)
                                 .foregroundStyle(DeskTheme.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -488,4 +575,12 @@ struct BotChatView: View {
     private static func message(_ error: Error) -> String {
         (error as? StaffAPIError)?.userMessage ?? error.localizedDescription
     }
+}
+
+/// Type for the studio's run and action cards: larger than list meta so a
+/// glance reads the facts (owner's note 2026-12-01: «خط صغير»).
+enum RunType {
+    static let summary = DeskTextRole(size: 17, weight: .semibold, style: .headline, lineSpacing: 3)
+    static let factLabel = DeskTextRole(size: 15, weight: .regular, style: .subheadline, lineSpacing: 2)
+    static let factValue = DeskTextRole(size: 15, weight: .semibold, style: .subheadline, lineSpacing: 2)
 }
