@@ -86,6 +86,7 @@ import { staffDeskClearSchema, staffDeskNotificationsQuerySchema, staffDeskUnrea
 import { registerStaffNewsRoutes } from "./staffNewsDesk";
 import { registerStaffDeskCountsRoutes } from "./staffDeskCounts";
 import { registerDeskAgentsRoutes } from "./deskAgents";
+import { registerStaffAgentStudioRoutes } from "./staffAgentStudio";
 import { registerStaffOpinionTitleRoutes } from "./staffOpinionTitle";
 import {
   AiBalanceInputError,
@@ -1386,6 +1387,9 @@ registerStaffDeskCountsRoutes(subRouter, { requireStaffAuth: requireStaffAuth as
 
 // ── 5د) «غرفة الوكلاء» (/agents) لنسخة الويب — المسار في routes/deskAgents.ts.
 registerDeskAgentsRoutes(subRouter, { requireStaffAuth: requireStaffAuth as unknown as RequestHandler, sendError });
+
+// ── 5هـ) «شبكة البوتات» (/agent-studio/*) — المسار في routes/staffAgentStudio.ts.
+registerStaffAgentStudioRoutes(subRouter, { requireStaffAuth: requireStaffAuth as unknown as RequestHandler, sendError });
 
 // ── 6) مركز التنبيهات (/notifications) — 2026-10-29 ──────────────────
 // خط زمني لأحداث التغريدات ومقالات الرأي وأخبار «نشر سبق». كل عضو يرى
