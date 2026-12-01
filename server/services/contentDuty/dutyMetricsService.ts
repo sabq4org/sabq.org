@@ -92,6 +92,8 @@ export interface DutyData {
   items: DeskItem[];
   breakingIds: Set<string>;
   lastAction: Map<string, { articleId: string; at: number }>;
+  /** نشر بلا ناشر مسجّل نُسب لآخر من حفظ المادة (المجدول خاصة)، لكل مستخدم. للتقرير الشهري. */
+  inferredPublishes: Map<string, VersionEvent[]>;
 }
 
 interface VersionRow { articleId: string; actorId: string | null; action: string; at: Date | string }
@@ -199,6 +201,13 @@ export async function loadDutyData(from: number, to: number, userIds: readonly s
   const inferredRows: VersionRow[] = inferred.map((v) => ({ articleId: v.articleId, actorId: v.actorId, action: v.action, at: new Date(v.at) }));
   const deskVersions = [...deskVersionsRecorded, ...inferredRows];
   const idSet = new Set(ids);
+  const inferredPublishes = new Map<string, VersionEvent[]>();
+  for (const v of inferred) {
+    if (!v.actorId || !idSet.has(v.actorId) || v.at < from || v.at >= to) continue;
+    const list = inferredPublishes.get(v.actorId) ?? [];
+    list.push({ articleId: v.articleId, actorId: v.actorId, action: v.action, at: v.at });
+    inferredPublishes.set(v.actorId, list);
+  }
   const versionRows = [
     ...mergePublishEvents(versionRowsRaw, publishEventRows),
     ...inferredRows.filter((v) => v.actorId && idSet.has(v.actorId) && new Date(v.at).getTime() >= from && new Date(v.at).getTime() < to),
@@ -251,10 +260,10 @@ export async function loadDutyData(from: number, to: number, userIds: readonly s
   const items = buildDeskItems(deskArticles, deskVersions.map((v) => ({
     articleId: v.articleId, actorId: v.actorId, action: v.action, at: new Date(v.at).getTime(),
   })));
-  return { minutes, ownVersions, ownReviews, items, breakingIds, lastAction };
+  return { minutes, ownVersions, ownReviews, items, breakingIds, lastAction, inferredPublishes };
 }
 
-function reportFor(
+export function reportFor(
   occ: DutyOccurrence,
   data: DutyData,
   now: number,
