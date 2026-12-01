@@ -13,8 +13,12 @@ public struct SocialActionSet: Sendable, Equatable {
 extension StaffCapabilities {
     public var canOpenInbox: Bool { canTickets || canSocial.view }
 
-    /// The «النظام» tab: system health and/or admin alerts.
-    public var canSystemTab: Bool { canSystemHealth || canAdminAlerts }
+    /// The «النظام» tab: system health and/or admin alerts, and «شبكة البوتات»
+    /// (which then leads the tab bar and opens first, decision 2026-12-01).
+    public var canSystemTab: Bool { canSystemHealth || canAdminAlerts || canAgentStudio.view }
+
+    /// The bots network is the app's home: the system tab moves first and is named «البوتات».
+    public var botsHome: Bool { canAgentStudio.view }
 
     /// Anything to show besides «حسابي».
     public var canOpenApp: Bool { canOpenInbox || canSystemTab || canOpinion.view || canNews }

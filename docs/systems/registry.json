@@ -675,7 +675,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-11-30"
+      "lastReviewed": "2026-12-01"
     },
     {
       "id": "ifox",
@@ -1679,9 +1679,11 @@
         "server/jobs/agentStudioJob.ts",
         "client/src/pages/dashboard/AgentStudio/**",
         "migrations/20261129_agent_studio_foundation.sql",
-        "tests/unit/agentStudio.test.ts"
+        "tests/unit/agentStudio.test.ts",
+        "server/routes/staffAgentStudio.ts",
+        "tests/unit/staffAgentStudio.test.ts"
       ],
-      "lastReviewed": "2026-11-29"
+      "lastReviewed": "2026-12-01"
     },
     {
       "id": "economy-live",

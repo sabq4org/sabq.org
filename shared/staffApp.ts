@@ -133,6 +133,19 @@ export interface StaffCapabilities {
   canReport: boolean;
   /** يرسل مقال رأي من التطبيق: دور كاتب (opinion_author/columnist/…). */
   canWrite: boolean;
+  /**
+   * «شبكة البوتات» (استوديو البوتات في التطبيق، منذ 2026-12-01): agent_studio.view/chat/manage.
+   * اختياري في فك ترميز iOS (الافتراضي كله false).
+   */
+  canAgentStudio: StaffAgentStudioCapabilities;
+}
+
+export interface StaffAgentStudioCapabilities {
+  view: boolean;
+  /** محادثة البوتات و«شغّل الآن» و«نفّذ». */
+  chat: boolean;
+  /** إيقاف البوت مؤقتًا واستئنافه (الإنشاء والتعديل على الويب فقط). */
+  manage: boolean;
 }
 
 export interface StaffOpinionCapabilities {
@@ -176,6 +189,7 @@ export function emptyStaffCapabilities(): StaffCapabilities {
     canNews: false,
     canReport: false,
     canWrite: false,
+    canAgentStudio: { view: false, chat: false, manage: false },
   };
 }
 

@@ -368,6 +368,47 @@ public struct StaffAPIClient: Sendable {
         try await send("PUT", "/api/v1/staff/me/alert-prefs", body: update)
     }
 
+    // MARK: - Bots network (agent studio, 2026-12-01)
+
+    /// «شبكة البوتات»: the studio's bots, the agents room and the task catalog. 403 without `canAgentStudio.view`.
+    public func agentStudio() async throws -> StaffAgentStudioHome {
+        try await send("GET", "/api/v1/staff/agent-studio")
+    }
+
+    public func botMessages(botID: String) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send("GET", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/messages")
+        return page.messages
+    }
+
+    /// Sends a message; the reply (and any «نفّذ» card) comes back in the whole conversation.
+    public func sendBotMessage(botID: String, text: String) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send("POST", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/messages",
+                                                       body: StudioMessageBody(text: text))
+        return page.messages
+    }
+
+    /// «شغّل الآن» for one of the bot's tasks.
+    public func runBotTask(botID: String, capabilityKey: String) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send("POST", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/run",
+                                                       body: StudioRunBody(capabilityKey: capabilityKey))
+        return page.messages
+    }
+
+    /// «نفّذ» (`confirm`) or «إلغاء» (`cancel`) on a pending action card.
+    public func decideBotAction(botID: String, actionID: String, confirm: Bool) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send(
+            "POST", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/actions/\(try pathID(actionID))/decide",
+            body: StudioDecideBody(decision: confirm ? "confirm" : "cancel"))
+        return page.messages
+    }
+
+    /// Pause or resume a bot (`canAgentStudio.manage`).
+    public func setBotPaused(botID: String, paused: Bool) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send("PATCH", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/status",
+                                                       body: StudioStatusBody(status: paused ? "paused" : "active"))
+        return page.messages
+    }
+
     // MARK: - Model balances (admins)
 
     /// «أرصدة النماذج», most urgent first. 403 without `canSystemHealth`.

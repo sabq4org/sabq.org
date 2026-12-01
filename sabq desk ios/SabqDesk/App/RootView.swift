@@ -102,6 +102,10 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $tab) {
+            // «البوتات» leads the tab bar for studio members (decision 2026-12-01).
+            if model.capabilities.botsHome {
+                systemTab
+            }
             if model.capabilities.canSocial.view {
                 DeskView(openAccount: openAccount)
                     .tabItem { Label("المكتب", systemImage: "tray.full") }
@@ -126,11 +130,8 @@ struct MainTabView: View {
                     .badge(model.unread.tickets)
                     .tag(Tab.messages)
             }
-            if model.capabilities.canSystemTab {
-                SystemView(section: $systemSection)
-                    .tabItem { Label("النظام", systemImage: "waveform.path.ecg") }
-                    .badge(model.urgentAlerts)
-                    .tag(Tab.system)
+            if model.capabilities.canSystemTab, !model.capabilities.botsHome {
+                systemTab
             }
             if !model.capabilities.accountInHeader {
                 SettingsView()
@@ -154,13 +155,28 @@ struct MainTabView: View {
         }
         .onAppear {
             tab = initialTab ?? firstTab
-            if !model.capabilities.canAdminAlerts { systemSection = .health }
+            if model.capabilities.botsHome {
+                systemSection = .bots
+            } else if !model.capabilities.canAdminAlerts {
+                systemSection = .health
+            }
             route(model.pendingLink)
         }
         .onChange(of: model.pendingLink) { _, link in route(link) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refreshUnread() } }
         }
+    }
+
+    /// «النظام», or «البوتات» when the bots network is the home.
+    private var systemTab: some View {
+        let bots = model.capabilities.botsHome
+        return SystemView(section: $systemSection, openTab: { tab = $0 }, openAccount: openAccount)
+            .tabItem {
+                Label(bots ? "البوتات" : "النظام", systemImage: bots ? "circle.hexagongrid" : "waveform.path.ecg")
+            }
+            .badge(model.urgentAlerts)
+            .tag(Tab.system)
     }
 
     /// The header avatar: the tab when it exists, else the account sheet.
@@ -174,6 +190,7 @@ struct MainTabView: View {
 
     private var firstTab: Tab {
         let caps = model.capabilities
+        if caps.botsHome { return .system }
         if caps.canSocial.view { return .desk }
         if caps.canNews { return .news }
         if caps.canOpinion.view { return .opinion }
@@ -228,6 +245,7 @@ struct MainTabView: View {
         case .morningDigest?:
             // «موجز الصباح»: أول تبويب يراه العضو، حيث بطاقة ما ينتظره.
             model.pendingLink = nil
+            if caps.botsHome { systemSection = .bots }
             tab = firstTab
         case nil: break
         }
