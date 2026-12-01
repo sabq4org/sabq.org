@@ -112,8 +112,8 @@ import { sendEditorPublishAlert, getPublisherName, sendReporterPublishEmail, sen
 import { awardPoints } from "./services/loyalty";
 import { safeErrorPayload } from "./utils/safeError";
 import { chargePublishInTx, deductPublisherCreditSafely } from "./services/publisherCreditService";
+import { applyPublisherMoveInTx, resolvePublisherStamp } from "./services/publisherOnBehalfService";
 import { getPublishingGate, submitPortalArticle, notifyPublisherUser, getPortalArticles, trustedPublisherCanPublish, resolvePublisherForUser } from "./services/publisherPortalService";
-import { SABQ_NEWSPAPER_ACCOUNT_ID } from "@shared/sabqNewspaper";
 import { LOYALTY_ACTIONS } from "@shared/loyalty";
 import { partialWithoutDefaults } from "@shared/zodPartial";
 import { notifyArticleStakeholders } from "./services/editorialNotifications";
@@ -7446,11 +7446,10 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         authorId = opinionAuthorId;
       }
 
-      // حسابات الوكالات: الإسناد الظاهر للقارئ دائماً «صحيفة سبق»
-      const creatorPublisher = await resolvePublisherForUser(req.user.id);
-      if (creatorPublisher) {
-        parsed.data.reporterId = SABQ_NEWSPAPER_ACCOUNT_ID;
-      }
+      // ختم الناشر (حساب وكالة أو اختيار «الناشر»)؛ الإسناد الظاهر للقارئ «صحيفة سبق».
+      const publisherStamp = await resolvePublisherStamp({ userId: req.user.id, requested: req.body?.onBehalfPublisherId, existing: null, nextStatus: parsed.data.status });
+      if (!publisherStamp.ok) return res.status(publisherStamp.httpStatus).json({ message: publisherStamp.message, code: publisherStamp.code });
+      if (publisherStamp.stamp) Object.assign(parsed.data, publisherStamp.stamp);
 
       // Validate reporterId if provided
       if (parsed.data.reporterId) {
@@ -7499,12 +7498,6 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         ...parsed.data,
         authorId,
       };
-
-      if (creatorPublisher) {
-        articleData.reporterId = SABQ_NEWSPAPER_ACCOUNT_ID;
-        articleData.publisherId = creatorPublisher.id;
-        articleData.isPublisherNews = true;
-      }
 
       // Opinion: authorId may be the writer; track the entering editor separately.
       if (
@@ -7945,13 +7938,10 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         delete parsed.data.status;
       }
 
-      // حسابات الوكالات: الإسناد الظاهر للقارئ دائماً «صحيفة سبق»
-      const updaterPublisher = await resolvePublisherForUser(req.user.id);
-      if (updaterPublisher) {
-        parsed.data.reporterId = SABQ_NEWSPAPER_ACCOUNT_ID;
-        (parsed.data as { publisherId?: string }).publisherId = updaterPublisher.id;
-        (parsed.data as { isPublisherNews?: boolean }).isPublisherNews = true;
-      }
+      // ختم الناشر (حساب وكالة أو اختيار «الناشر»)؛ الإسناد الظاهر للقارئ «صحيفة سبق».
+      const publisherStamp = await resolvePublisherStamp({ userId: req.user.id, requested: req.body?.onBehalfPublisherId, existing: existingArticle, nextStatus: parsed.data.status });
+      if (!publisherStamp.ok) return res.status(publisherStamp.httpStatus).json({ message: publisherStamp.message, code: publisherStamp.code });
+      if (publisherStamp.stamp) Object.assign(parsed.data, publisherStamp.stamp);
 
       // Validate reporterId if provided
       if (parsed.data.reporterId) {
@@ -8180,6 +8170,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             .set({ ...updateData, updatedAt: nextArticleVersion })
             .where(and(eq(articles.id, articleId), matchesArticleVersion(expectedDate), articleLockAllowsWriter(userId)))
             .returning();
+          if (updated && publisherStamp.moveCharge) await applyPublisherMoveInTx(tx, { articleId, toPublisherId: publisherStamp.moveCharge.toPublisherId, performedBy: userId });
           return updated;
         },
         { reason: "admin-patch-breaking-clear" },

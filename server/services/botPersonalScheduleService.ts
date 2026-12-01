@@ -3,6 +3,7 @@ import { SABQ_NEWSPAPER_ACCOUNT_ID } from "@shared/sabqNewspaper";
 import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { authenticatePublisherTokenId } from "./botPublisherTokenService";
+import { assertCanChoosePublisher } from "./publisherOnBehalfService";
 import { chargePublishInTx, deductPublisherCreditSafely, PUBLISHER_NO_CREDITS_MESSAGE, type CreditTx } from "./publisherCreditService";
 import { logArticleEvent } from "./articleEventsService";
 import { logActivity } from "../rbac";
@@ -19,7 +20,12 @@ export async function personalBotScheduledReleaseAllowed(article: ScheduledArtic
   if (!owner || !tokenId) return false;
   const principal = await authenticatePublisherTokenId(tokenId);
   if (!principal || principal.userId !== owner || !principal.capabilities.includes("publish")) return false;
-  if ((principal.publisherId ?? null) !== article.publisherId) return false;
+  if ((principal.publisherId ?? null) !== article.publisherId) {
+    // محرر سبق ختم الخبر لناشر اختاره: يبقى مسموحًا له وصالحًا عند الموعد.
+    if (principal.publisherId || !article.publisherId) return false;
+    if (article.sourceMetadata?.onBehalfPublisherId !== article.publisherId) return false;
+    if (!(await assertCanChoosePublisher(principal.userId, article.publisherId)).ok) return false;
+  }
   if (article.articleType !== "news") return false;
   if ((article.reporterId || article.authorId) !== SABQ_NEWSPAPER_ACCOUNT_ID) return false;
   // Personal bot news uses the server-owned newspaper byline. Its execution

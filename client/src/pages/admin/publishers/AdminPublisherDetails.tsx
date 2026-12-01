@@ -25,6 +25,7 @@ import { EditCreditExpiryDialog } from "@/components/admin/publishers/EditCredit
 import { PublisherSocialModeCard } from "@/components/admin/publishers/PublisherSocialModeCard";
 import { CreatePublisherDialog } from "@/components/admin/publishers/CreatePublisherDialog";
 import { PublisherMembersCard } from "@/components/admin/publishers/PublisherMembersCard";
+import { PublisherEditorsCard } from "@/components/admin/publishers/PublisherEditorsCard";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { formatDate, formatDateShort, formatNumber } from "@/lib/format";
@@ -509,6 +510,9 @@ export default function AdminPublisherDetails() {
             </CardContent>
           </Card>
 
+          <div className="xl:col-span-3">
+            <PublisherEditorsCard publisherId={publisherId!} publisherName={publisher.agencyName} />
+          </div>
           <div className="xl:col-span-3">
             <PublisherMembersCard publisherId={publisherId!} />
           </div>

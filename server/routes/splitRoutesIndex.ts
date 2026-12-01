@@ -139,6 +139,7 @@ import promoteCorrespondentRouter from "./promoteCorrespondent";
 import publisherPortalRouter from "./publisherPortal";
 import publisherCampaignsRouter from "./publisherCampaigns";
 import publisherApplicationsRouter from "./publisherApplications";
+import publisherOnBehalfRouter from "./publisherOnBehalf";
 import smartBlocksRouter from "./smartBlocks";
 import sahraaTvBlockRouter from "./sahraaTvBlock";
 import wcNumbersReportRouter from "./wcNumbersReport";
@@ -265,6 +266,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(promoteCorrespondentRouter);
   app.use(publisherCampaignsRouter);
   app.use(publisherApplicationsRouter);
+  app.use(publisherOnBehalfRouter);
   app.use(publisherPortalRouter);
   app.use(deployWebhooksRouter);
   app.use(mailersendWebhookRouter);

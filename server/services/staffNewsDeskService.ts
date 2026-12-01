@@ -38,6 +38,7 @@ import {
 } from "./botDraftPublishEffects";
 import { logArticleEvent } from "./articleEventsService";
 import { denyBannedWords } from "./publishBannedWordsService";
+import { chargePublishInTx, publisherHasUsableCredit, PUBLISHER_NO_CREDITS_MESSAGE, type CreditTx } from "./publisherCreditService";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SITE_ORIGIN = "https://sabq.org";
@@ -372,6 +373,17 @@ export async function publishNewsFromDesk(input: {
           versionGuard(input.expectedUpdatedAt),
         ))
         .returning();
+      // خبر مختوم بناشر: يُخصم من رصيده داخل معاملة النشر نفسها، وبلا رصيد لا يُنشر.
+      if (row?.publisherId) {
+        // tx معاملة drizzle حقيقية (runInTransaction على db)، فيها execute للقفل الاستشاري.
+        const charge = await chargePublishInTx(tx as unknown as CreditTx, {
+          publisherId: row.publisherId,
+          articleId: row.id,
+          performedBy: input.actorId,
+          note: row.title,
+        });
+        if (charge === "no_credits") throw new StaffNewsDeskError(403, "forbidden", PUBLISHER_NO_CREDITS_MESSAGE);
+      }
       return row as Article | undefined;
     },
     { reason: "staff-desk-publish-breaking-clear" },
@@ -381,6 +393,7 @@ export async function publishNewsFromDesk(input: {
   queueBotDraftPublishEffects(releaseRow(updated), "staff-desk", {
     actorName: input.actorName,
     excludeUserId: input.actorId,
+    // الخصم تم داخل المعاملة أعلاه.
     chargePublisherCredit: false,
     reason: "staff-desk-publish",
   });
@@ -418,6 +431,9 @@ export async function scheduleNewsFromDesk(input: {
   const existing = await loadNewsArticle(input.articleId);
   assertDecidable(existing);
   await assertNoBannedWords(existing, input.actorId, "scheduled");
+  if (existing.publisherId && !(await publisherHasUsableCredit(existing.publisherId))) {
+    throw new StaffNewsDeskError(403, "forbidden", PUBLISHER_NO_CREDITS_MESSAGE);
+  }
   const categoryId = await assertCategory(input.categoryId);
   const now = new Date();
 
