@@ -274,6 +274,11 @@ struct BotChatView: View {
     @ViewBuilder
     private func factRow(_ fact: RunFact) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: DeskLayout.space12) {
+            Image(systemName: Self.factIcon(fact))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(fact.label == "تنبيه" ? BotInk.waiting : DeskInk.link)
+                .frame(width: 20)
+                .accessibilityHidden(true)
             if let label = fact.label {
                 Text(label)
                     .deskText(RunType.factLabel)
@@ -294,6 +299,28 @@ struct BotChatView: View {
             }
         }
         .padding(.vertical, 9)
+    }
+
+    /// A light icon per fact, matched on its label (or opening words).
+    static func factIcon(_ fact: RunFact) -> String {
+        let key = fact.label ?? fact.value
+        let table: [(String, String)] = [
+            ("تنبيه", "exclamationmark.triangle"),
+            ("تعثر", "exclamationmark.arrow.circlepath"),
+            ("اتصالات", "point.3.connected.trianglepath.dotted"),
+            ("القاعدة", "cylinder.split.1x2"),
+            ("الذاكرة", "memorychip"),
+            ("تأخر", "gauge.with.dots.needle.33percent"),
+            ("يعمل منذ", "clock"),
+            ("القراءة", "info.circle"),
+            ("ميزانية", "creditcard"),
+            ("مجدول", "calendar"),
+            ("فات موعد", "calendar.badge.exclamationmark"),
+            ("تعليق", "text.bubble"),
+            ("قراءة", "eye"),
+            ("نموذج", "cpu"),
+        ]
+        return table.first(where: { key.contains($0.0) })?.1 ?? "smallcircle.filled.circle"
     }
 
     struct RunFact: Equatable {

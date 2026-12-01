@@ -684,9 +684,17 @@ private struct AgentDetailRow: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             if let person = item.person, !person.isEmpty {
-                Text(person)
-                    .deskText(Self.person)
-                    .foregroundStyle(DeskTheme.textPrimary.opacity(0.8))
+                Label {
+                    Text(person)
+                        .deskText(Self.person)
+                        .foregroundStyle(DeskTheme.textPrimary.opacity(0.8))
+                } icon: {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(DeskInk.link)
+                        .accessibilityHidden(true)
+                }
+                .labelStyle(.titleAndIcon)
             }
             if let subtitle = item.subtitle, !subtitle.isEmpty {
                 Text(subtitle)
@@ -709,13 +717,29 @@ private struct AgentDetailTag: View {
     let tag: StaffDeskAgentDetail.Tag
 
     var body: some View {
-        Text(tag.label)
-            .deskText(DeskType.metaEmphasis)
-            .foregroundStyle(colors.fg)
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(colors.bg, in: Capsule())
+        HStack(spacing: 4) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            Text(tag.label)
+                .deskText(DeskType.metaEmphasis)
+        }
+        .foregroundStyle(colors.fg)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(colors.bg, in: Capsule())
+    }
+
+    private var icon: String? {
+        switch tag.tone {
+        case "ok": return "checkmark"
+        case "wait": return "clock"
+        case "bad": return "exclamationmark.triangle.fill"
+        default: return tag.label == "غدًا" || tag.label.contains("/") ? "calendar" : nil
+        }
     }
 
     private var colors: (fg: Color, bg: Color) {
