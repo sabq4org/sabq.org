@@ -2,8 +2,9 @@ import SabqDeskDesign
 import SabqDeskKit
 import SwiftUI
 
-/// The two screens of «النظام».
+/// The screens of «النظام»; «البوتات» leads when the member can see the studio.
 enum SystemSection: String, CaseIterable, Identifiable, Hashable {
+    case bots
     case alerts
     case health
 
@@ -11,6 +12,7 @@ enum SystemSection: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
+        case .bots: return "البوتات"
         case .alerts: return "التنبيهات"
         case .health: return "حالة النظام"
         }
@@ -19,14 +21,20 @@ enum SystemSection: String, CaseIterable, Identifiable, Hashable {
 
 /// «النظام» (admins only): «تنبيهات الإدارة» and «حالة النظام» behind two
 /// chips under the screen's header. A member with only one of the two
-/// permissions sees no chips.
+/// permissions sees no chips. With `agent_studio.view` the tab becomes
+/// «البوتات»: the live network first, the other two as chips under it
+/// (decision 2026-12-01).
 struct SystemView: View {
     @Environment(AppModel.self) private var app
     @Binding var section: SystemSection
+    /// Switches the tab bar from the network's hub.
+    var openTab: (MainTabView.Tab) -> Void = { _ in }
+    var openAccount: () -> Void = {}
     @State private var path: [DeskDeepLink] = []
 
     private var sections: [SystemSection] {
         var result: [SystemSection] = []
+        if app.capabilities.botsHome { result.append(.bots) }
         if app.capabilities.canAdminAlerts { result.append(.alerts) }
         if app.capabilities.canSystemHealth { result.append(.health) }
         return result
@@ -34,6 +42,10 @@ struct SystemView: View {
 
     private var shownSection: SystemSection {
         sections.contains(section) ? section : (sections.first ?? .health)
+    }
+
+    private var title: String {
+        app.capabilities.botsHome ? "البوتات" : "النظام"
     }
 
     private var picker: SystemSectionPicker? {
@@ -44,6 +56,8 @@ struct SystemView: View {
         NavigationStack(path: $path) {
             Group {
                 switch shownSection {
+                case .bots:
+                    BotsNetworkView(picker: picker, openTab: openTab, openAccount: openAccount)
                 case .alerts:
                     AdminAlertsView(openSystem: { section = .health }, open: { path = [$0] }, picker: picker)
                 case .health:
@@ -53,7 +67,7 @@ struct SystemView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DeskTheme.background)
             // Read by the back button of pushed screens; the bar itself is hidden here.
-            .navigationTitle("النظام")
+            .navigationTitle(title)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: DeskDeepLink.self) { link in
                 switch link {
@@ -137,6 +151,8 @@ struct DeskSectionHeader: View {
 struct DeskPillButtonStyle: ButtonStyle {
     var primary = true
     @Environment(\.isEnabled) private var isEnabled
+
+    init(primary: Bool = true) { self.primary = primary }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

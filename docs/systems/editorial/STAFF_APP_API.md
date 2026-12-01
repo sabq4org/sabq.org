@@ -49,6 +49,7 @@ Content-Type: application/json
 | **جدولة المقترح** | `POST /social/:id/schedule` | `social_publish.schedule` |
 | **رفض المقترح** | `POST /social/:id/reject` | `social_publish.manage_scheduled` **أو** `social_publish.create` |
 | **صحة النظام وتنبيهات الإدارة وتفضيلاتها وأرصدة النماذج** | `GET /system/health`، `GET /alerts`، `GET`/`PUT /me/alert-prefs`، `GET /system/balances[/:provider]` | `ai_hub.view` (`capabilities.canSystemHealth` / `canAdminAlerts`)؛ بدونها `403 forbidden` |
+| **شبكة البوتات (استوديو البوتات)** | `GET /agent-studio`، `GET`/`POST /agent-studio/agents/:id/messages`، `POST …/run`، `POST …/actions/:actionId/decide`، `PATCH …/status` | `agent_studio.view` للقراءة، و`agent_studio.chat` للمحادثة و«شغّل الآن» و«نفّذ / إلغاء»، و`agent_studio.manage` للإيقاف والاستئناف (`capabilities.canAgentStudio`)؛ بدونها `403 forbidden` |
 | **حفظ شحنة/ميزانية أو حد تنبيه رصيد** | `POST /system/balances/:provider/topup`، `PUT /system/balances/:provider/threshold` | `ai_hub.view` + `ai_hub.manage` (`capabilities.canManageBalances`)؛ من يملك العرض فقط يرد `403 forbidden` برسالة «تحديث الأرصدة وحدود التنبيه يتطلب صلاحية إدارة مركز الذكاء الاصطناعي» |
 
 ### د) سجل التدقيق (`activity_logs`) ومحددات المعدل
@@ -105,6 +106,7 @@ Content-Type: application/json
 - `canSystemHealth` و`canAdminAlerts` كلاهما = `ai_hub.view`.
 - `canManageBalances` = `ai_hub.view` و`ai_hub.manage` معاً (حفظ الشحنات والميزانية وحدود التنبيه في §2-10). الخوادم الأقدم لا ترسله، فيعدّه التطبيق `false`.
 - `canOpinion` (منذ 2026-10-28، `computeStaffOpinionCapabilities` في `shared/staffApp.ts`): `view` = `opinion.review` أو `articles.schedule`؛ `schedule` = `articles.schedule` أو `articles.publish`؛ `publish` = `articles.publish`؛ `returnToWriter` = `opinion.review` أو `articles.edit_any`. كل فعل يشترط `view` أيضاً. الخوادم الأقدم لا ترسله، فيعدّه التطبيق كله `false`.
+- `canAgentStudio` (منذ 2026-12-01) = `{ view, chat, manage }` من `agent_studio.view` و`agent_studio.chat` و`agent_studio.manage`، وكل فعل يشترط `view`. `view` يجعل «البوتات» أول تبويب في التطبيق مكان «النظام». الخوادم الأقدم لا ترسله فيعدّه التطبيق كله `false`.
 - `canPublisherNews` (منذ 2026-10-29) = `articles.publish`: يفتح تبويب «أخبار» في مركز التنبيهات وإشعار أخبار «نشر سبق». الخوادم الأقدم لا ترسله فيعدّه التطبيق `false`.
 - `canNews` (منذ 2026-10-31) = `articles.publish`: يمهّد لتبويب «الأخبار» (مسودات المراسلين وطلبات التعديل) في المرحلة 1. `canReport` = دور مراسل (`reporter | correspondent | journalist`) و`canWrite` = دور كاتب رأي (`opinion_author | columnist | article_author | article_writer | writer | author`)، بالقواعد نفسها في `POST /api/v1/articles/submit` (`classifyMobileSubmitter` في `shared/mobileSubmission.ts`). الخوادم الأقدم لا ترسلها فيعدّها التطبيق `false`.
 - `alertPrefs` يُعاد لكل عضو (منذ 2026-10-26): `{ aiAlerts, adminAlerts, writerMessages, socialProposals, opinionDrafts, publisherNews, quietHours }`. إن تعذّرت قراءته تُعاد القيم الافتراضية (كلها مفعّلة، `quietHours: "off"`) بدل إفشال `/me`.
@@ -448,6 +450,17 @@ Content-Type: application/json
 
 - **الحالة:** `working` إن كان آخر أثر خلال 10 دقائق، `waiting` إن كان له موعد قادم خلال 6 ساعات، وإلا `idle`. فشل استعلام وكيل يعيد `today=null` فتظهر حالته `unknown` («تعذّرت القراءة») ولا يسقط الرد.
 - **الرد:** `{ generatedAt, agents: [{ id, name, mascot, role, state, now, today, lastAt, nextAt?, extra?, errors? }] }` مع `Cache-Control: private, no-store`. نسخة لكل نسخة خادم لمدة 20 ثانية (single-flight)، وهي قراءة غير مشتركة فلا تحتاج Redis.
+
+### 17. شبكة البوتات `/api/v1/staff/agent-studio/*` (و`/api/desk/agent-studio/*`) — منذ 2026-12-01
+
+غلاف رفيع فوق خدمة الاستوديو نفسها (`server/services/agentStudio`)، في `server/routes/staffAgentStudio.ts`، ويختبره `tests/unit/staffAgentStudio.test.ts`. لا منطق جديد ولا جداول جديدة.
+
+- `GET /agent-studio` (`view`): `{ capabilities, studio, room, catalog, models }` في طلب واحد. `studio` = نظرة الاستوديو (البوتات وحالاتها وعداداتها وتكلفتها)، و`room` = غرفة الوكلاء (§16) لمن يملكها أو `null` إن تعذرت قراءتها، و`catalog` = `{ key, labelAr, sampleQuestionAr }` لكل قدرة، و`models` = `{ modelId, label }`.
+- `GET …/agents/:id/messages` (`view`) → `{ messages }`.
+- `POST …/agents/:id/messages { text }` و`POST …/agents/:id/run { capabilityKey }` (`chat`) → `{ messages }` بعد الرد أو التشغيل، بهوية الموظف نفسه.
+- `POST …/agents/:id/actions/:actionId/decide { decision: confirm | cancel }` (`chat`) → `{ action, messages }`. الخدمة لا تقبله إلا ممن طلبه (403 لغيره). التطبيق يطلب Face ID قبل «نفّذ».
+- `PATCH …/agents/:id/status { status: active | paused }` (`manage`) → `{ messages }`. إنشاء البوتات وتعديلها وحذفها والميزانيات وإيقاف الاستوديو كله تبقى في لوحة التحكم.
+- معرّف غير UUID = `404` قبل الخدمة، وحقل غير معروف = `400` (zod `.strict()`)، وأخطاء الخدمة تصل برسالتها وحالتها (`not_found | forbidden | conflict | validation_error`). الكتابة محدودة بـ20 طلبًا في الدقيقة لكل موظف (`STAFF_AGENT_STUDIO_WRITE_RATE_LIMIT`).
 
 ## 3) صيغة الأخطاء الموحدة (Error Format)
 

@@ -1,5 +1,6 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { classifyMobileSubmitter } from "@shared/mobileSubmission";
+import { AGENT_STUDIO_PERMISSIONS } from "@shared/agentStudio";
 import { db } from "../db";
 import {
   articles,
@@ -158,6 +159,9 @@ export async function resolveStaffCapabilitiesAndRoles(
     canArticlesSchedule,
     canArticlesPublish,
     canArticlesEditAny,
+    canStudioView,
+    canStudioChat,
+    canStudioManage,
   ] = await Promise.all([
     typeof getUserRoleNames === "function"
       ? getUserRoleNames(userId).catch(() => (legacyRole ? [legacyRole] : []))
@@ -174,6 +178,9 @@ export async function resolveStaffCapabilitiesAndRoles(
     userHasPermission(userId, PERMISSION_CODES.ARTICLES_SCHEDULE),
     userHasPermission(userId, PERMISSION_CODES.ARTICLES_PUBLISH),
     userHasPermission(userId, PERMISSION_CODES.ARTICLES_EDIT_ANY),
+    userHasPermission(userId, AGENT_STUDIO_PERMISSIONS.view),
+    userHasPermission(userId, AGENT_STUDIO_PERMISSIONS.chat),
+    userHasPermission(userId, AGENT_STUDIO_PERMISSIONS.manage),
   ]);
 
   const roleList =
@@ -213,6 +220,11 @@ export async function resolveStaffCapabilitiesAndRoles(
       canNews: Boolean(canArticlesPublish),
       canReport: submitter.isReporter,
       canWrite: submitter.isWriter,
+      canAgentStudio: {
+        view: Boolean(canStudioView),
+        chat: Boolean(canStudioView && canStudioChat),
+        manage: Boolean(canStudioView && canStudioManage),
+      },
     },
   };
 }

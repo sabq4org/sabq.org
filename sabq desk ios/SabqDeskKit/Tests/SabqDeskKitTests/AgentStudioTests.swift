@@ -1,0 +1,84 @@
+import XCTest
+@testable import SabqDeskKit
+
+/// «شبكة البوتات» (2026-12-01): decoding of /api/v1/staff/agent-studio and the
+/// capability that moves the network to the first tab.
+final class AgentStudioTests: XCTestCase {
+    private let decoder = StaffJSON.makeDecoder()
+
+    func testHomeDecodesStudioRoomAndCatalog() throws {
+        let json = """
+        {
+          "capabilities": {"view": true, "chat": true, "manage": false},
+          "studio": {
+            "ready": true, "paused": false, "costTodayUsd": 0.42, "costMonthUsd": 6.1,
+            "counts": {"running": 1, "waiting": 2, "error": 0, "paused": 1},
+            "agents": [{
+              "id": "11111111-2222-3333-4444-555555555555", "slug": "drafts", "name": "مراقب المسودات",
+              "avatarKey": "sprout", "roleDescription": "يتابع المواد", "modelId": "claude-haiku-5-5",
+              "status": "active", "state": "waiting", "stateDetail": "4 مواد تنتظر",
+              "lastMessage": null, "lastActivityAt": "2026-12-01T07:02:00.000Z", "nextRunAt": null,
+              "costTodayUsd": 0.08, "costMonthUsd": 1.2, "monthlyBudgetUsd": 5, "dailyRunLimit": 100,
+              "usedToday": 3, "pausedReason": null, "consecutiveFailures": 0,
+              "assignments": [{"capabilityKey": "drafts_review", "schedule": "h3", "isEnabled": true, "nextRunAt": null, "lastRunAt": null}]
+            }, {
+              "id": "b2", "name": "بوت جديد", "state": "something_new", "status": "paused"
+            }]
+          },
+          "room": {"generatedAt": "2026-12-01T10:00:00.000Z", "agents": [
+            {"id": "tweets", "name": "بوت التغريدات", "mascot": "cloud", "role": "يقترح", "state": "working", "now": "يكتب", "today": 4, "lastAt": null}
+          ]},
+          "catalog": [{"key": "drafts_review", "labelAr": "المسودات والمراجعة", "sampleQuestionAr": "وش أقدم مادة؟"}],
+          "models": [{"modelId": "claude-haiku-5-5", "label": "Claude Haiku 5.5"}]
+        }
+        """
+        let home = try decoder.decode(StaffAgentStudioHome.self, from: Data(json.utf8))
+        XCTAssertEqual(home.capabilities, .init(view: true, chat: true, manage: false))
+        XCTAssertEqual(home.studio.counts.waiting, 2)
+        XCTAssertEqual(home.studio.agents.count, 2)
+        let bot = home.studio.agents[0]
+        XCTAssertEqual(bot.state, .waiting)
+        XCTAssertEqual(bot.enabledTasks.first?.scheduleLabel, "كل 3 ساعات")
+        XCTAssertEqual(home.capability("drafts_review")?.sampleQuestionAr, "وش أقدم مادة؟")
+        XCTAssertEqual(home.modelLabel("claude-haiku-5-5"), "Claude Haiku 5.5")
+        // Unknown state reads as idle; a sparse row still decodes.
+        XCTAssertEqual(home.studio.agents[1].state, .idle)
+        XCTAssertTrue(home.studio.agents[1].isPaused)
+        XCTAssertEqual(home.room?.agents.first?.botState, .running)
+    }
+
+    func testMessagesDecodeRunAndActionCards() throws {
+        let json = """
+        {"messages": [
+          {"id": "m1", "authorType": "agent", "kind": "run", "content": "", "createdAt": "2026-12-01T09:00:00Z",
+           "run": {"title": "المسودات", "summaryAr": "4 مواد", "lines": ["أ"], "attention": true, "status": "succeeded", "meta": "مجدول"},
+           "action": null},
+          {"id": "m2", "authorType": "agent", "kind": "action", "content": "", "createdAt": "2026-12-01T10:23:00Z", "run": null,
+           "action": {"id": "a1", "key": "comment_reject", "status": "pending", "summaryAr": "رفض تعليق",
+                      "details": [{"label": "السبب", "value": "إساءة"}], "resultAr": null, "errorAr": null, "link": null,
+                      "expiresAt": "2026-12-01T10:38:00.000Z", "decidedAt": null, "canDecide": true}}
+        ]}
+        """
+        let page = try decoder.decode(StaffStudioMessages.self, from: Data(json.utf8))
+        XCTAssertEqual(page.messages.count, 2)
+        XCTAssertEqual(page.messages[0].run?.attention, true)
+        let action = try XCTUnwrap(page.messages[1].action)
+        XCTAssertTrue(action.canDecide)
+        XCTAssertEqual(action.details.first?.value, "إساءة")
+        let now = try XCTUnwrap(StaffJSON.parseDate("2026-12-01T10:24:00Z"))
+        XCTAssertEqual(action.minutesLeft(now: now), 14)
+    }
+
+    func testStudioViewMakesTheNetworkTheHome() throws {
+        var caps = StaffCapabilities(canSocial: .init(view: true))
+        XCTAssertFalse(caps.botsHome)
+        XCTAssertFalse(caps.canSystemTab)
+        caps.canAgentStudio = .init(view: true)
+        XCTAssertTrue(caps.botsHome)
+        XCTAssertTrue(caps.canSystemTab)
+        // An older server without the key keeps everything off.
+        let old = try decoder.decode(StaffCapabilities.self,
+                                     from: Data(#"{"canTickets": false, "canSocial": {"view": true, "publish": false, "schedule": false, "reject": false}}"#.utf8))
+        XCTAssertEqual(old.canAgentStudio, .init())
+    }
+}
