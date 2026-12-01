@@ -523,9 +523,12 @@ struct RoomAgentSheet: View {
                         AgentStatsStrip(stats: detail.stats)
                             .padding(.top, 16)
                     }
-                    groupPicker(detail)
-                        .padding(.top, 12)
+                    if Self.hasPicker(detail) {
+                        groupPicker(detail)
+                            .padding(.top, 12)
+                    }
                     timeline(detail)
+                        .padding(.top, Self.hasPicker(detail) ? 0 : 12)
                 } else if let failure {
                     DeskInlineEmpty(systemImage: "exclamationmark.triangle", title: failure, message: "اسحب للأسفل وأعد فتحها بعد قليل.")
                         .padding(.top, 24)
@@ -622,6 +625,10 @@ struct RoomAgentSheet: View {
                 }
             }
         }
+    }
+
+    static func hasPicker(_ detail: StaffDeskAgentDetail) -> Bool {
+        detail.groupStyle == "tiles" || (detail.groupStyle == "chips" && detail.groups.count > 1)
     }
 
     /// Consecutive rows under the same heading; a row without one stays in the current section.
