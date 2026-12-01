@@ -33447,7 +33447,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         arabicName,
         englishName,
         email: normalizedEmail,
-        phone,
+        phone: normalizePhone(phone) ?? String(phone).trim(), // +9665… حتى لو كُتب بأرقام عربية أو 05
         jobTitle: jobTitle || "كاتب رأي",
         bio: bio || null,
         city,
