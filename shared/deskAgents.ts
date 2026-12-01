@@ -211,7 +211,7 @@ export function canSeeDeskAgentDetail(id: DeskAgentId, c: StaffCapabilities): bo
     case "tweets":
       return c.canSocial.view;
     case "schedule":
-      return news || c.canSocial.view;
+      return news || c.canSocial.view || c.canOpinion.view;
     case "publisher":
     case "translator":
     case "email":

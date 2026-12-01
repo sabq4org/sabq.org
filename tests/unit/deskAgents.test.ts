@@ -153,6 +153,11 @@ describe("تفاصيل الوكيل — الصلاحية لكل قسم", () => {
     expect(canSeeDeskAgentDetail("opinionPrep", { ...NO_CAPS, canOpinion: { ...NO_CAPS.canOpinion, view: true } })).toBe(true);
   });
 
+  it("الجدولة لمن يرى الأخبار أو التواصل أو الرأي", () => {
+    expect(canSeeDeskAgentDetail("schedule", { ...NO_CAPS, canTickets: true })).toBe(false);
+    expect(canSeeDeskAgentDetail("schedule", { ...NO_CAPS, canOpinion: { ...NO_CAPS.canOpinion, view: true } })).toBe(true);
+  });
+
   it("الإشعارات لمشرف الأخبار أو صحة النظام", () => {
     expect(canSeeDeskAgentDetail("push", { ...NO_CAPS, canTickets: true })).toBe(false);
     expect(canSeeDeskAgentDetail("push", { ...NO_CAPS, canSystemHealth: true })).toBe(true);
