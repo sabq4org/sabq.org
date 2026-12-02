@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addToTokenIndex,
   buildTokenIndex,
   canonicalUrl,
   classifyItem,
@@ -79,6 +80,20 @@ describe("duplicate detection — same event, different outlets", () => {
     const index = buildTokenIndex(candidates);
     expect(findMatchingStory(eventTokens("OPEC+ keeps oil output steady, Riyadh signals patience on prices"), candidates, index)).toBe("s2");
     expect(findMatchingStory(eventTokens("Magnitude 7.1 earthquake strikes off Japan"), candidates, index)).toBeNull();
+  });
+
+  it("finds a story through tokens added after it was created", () => {
+    const story = { id: "s1", tokens: eventTokens("Riyadh hosts Gaza ceasefire talks") };
+    const candidates = [story];
+    const index = buildTokenIndex(candidates);
+    // مادة ثانية تضيف كلمات جديدة للقصة
+    const extra = eventTokens("Hamas Israel delegations arrive Riyadh ceasefire talks");
+    const before = story.tokens.length;
+    story.tokens = Array.from(new Set([...story.tokens, ...extra]));
+    const third = eventTokens("Hamas Israel delegations arrive for talks");
+    expect(findMatchingStory(third, candidates, index)).toBeNull(); // الفهرس القديم يفوتها
+    addToTokenIndex(index, 0, story.tokens.slice(before));
+    expect(findMatchingStory(third, candidates, index)).toBe("s1");
   });
 
   it("counts Reuters once whether named or by domain", () => {

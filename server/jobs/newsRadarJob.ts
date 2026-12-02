@@ -4,7 +4,7 @@
  */
 import cron from "node-cron";
 import { isLeader } from "../leaderElection";
-import { runNewsRadarCycle } from "../services/newsRadar/cycle";
+import { CYCLE_BUSY, runNewsRadarCycle } from "../services/newsRadar/cycle";
 
 let running = false;
 
@@ -13,7 +13,7 @@ async function tick(): Promise<void> {
   running = true;
   try {
     const summary = await runNewsRadarCycle();
-    if (summary && (summary.newItems || summary.analyzed || summary.fetchErrors)) {
+    if (summary && summary !== CYCLE_BUSY && (summary.newItems || summary.analyzed || summary.fetchErrors)) {
       console.log(
         `[NewsRadar Job] sources=${summary.sources} new=${summary.newItems} fresh=${summary.fresh} ` +
           `stories=${summary.newStories} analyzed=${summary.analyzed} cost=${summary.costUsd.toFixed(4)}USD ` +

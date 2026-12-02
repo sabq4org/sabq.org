@@ -3,7 +3,7 @@
  * التشغيل/الإيقاف في system_settings بالمفتاح news_radar_enabled (غيابه = متوقف).
  */
 import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
-import { db } from "../../db";
+import { db, pool } from "../../db";
 import {
   newsRadarDaily,
   newsRadarItems,
@@ -308,4 +308,33 @@ export async function cleanupOld(now: Date = new Date()): Promise<void> {
   await db
     .delete(newsRadarStories)
     .where(and(lt(newsRadarStories.lastSeenAt, cutoff), sql`${newsRadarStories.draftArticleId} IS NULL`));
+}
+
+// ───────────────────────── قفل الدورة ─────────────────────────
+
+/** رقم ثابت للقفل الاستشاري لدورة رادار v2 (مختلف عن قفل القيادة 12345) */
+const CYCLE_LOCK_ID = 2330_0001;
+export const LOCK_BUSY = Symbol("news-radar-lock-busy");
+
+/**
+ * يشغّل fn وهو ممسك بقفل استشاري على اتصال محجوز من الـpool (القفل مرتبط
+ * بالجلسة، فيُفك على الاتصال نفسه). إن كان القفل مأخوذًا يعيد LOCK_BUSY فورًا.
+ * إن انقطع الاتصال يسقط القفل تلقائيًا مع الجلسة.
+ */
+export async function withCycleLock<T>(fn: () => Promise<T>): Promise<T | typeof LOCK_BUSY> {
+  const client = await (pool as any).connect();
+  let locked = false;
+  try {
+    const res = await client.query("SELECT pg_try_advisory_lock($1) AS locked", [CYCLE_LOCK_ID]);
+    locked = res.rows?.[0]?.locked === true;
+    if (!locked) return LOCK_BUSY;
+    return await fn();
+  } finally {
+    if (locked) {
+      await client.query("SELECT pg_advisory_unlock($1)", [CYCLE_LOCK_ID]).catch((e: unknown) =>
+        console.error("[NewsRadar] advisory unlock failed:", e)
+      );
+    }
+    client.release();
+  }
 }

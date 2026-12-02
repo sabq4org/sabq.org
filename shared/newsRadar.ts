@@ -231,6 +231,15 @@ export function buildTokenIndex(candidates: readonly StoryCandidate[]): Map<stri
   return idx;
 }
 
+/** يضيف كلمات مرشح (جديد أو موسَّع) إلى الفهرس في مكانه، دون إعادة بنائه */
+export function addToTokenIndex(idx: Map<string, number[]>, position: number, tokens: readonly string[]): void {
+  for (const token of tokens) {
+    const list = idx.get(token);
+    if (!list) idx.set(token, [position]);
+    else if (!list.includes(position)) list.push(position);
+  }
+}
+
 // ───────────────────────── الحداثة ─────────────────────────
 
 export function freshnessStatus(

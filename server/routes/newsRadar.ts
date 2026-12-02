@@ -6,7 +6,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { requireAuth, requireRole } from "../rbac";
 import { setNewsRadarEnabled, setSourceActive } from "../services/newsRadar/repo";
-import { runNewsRadarCycle } from "../services/newsRadar/cycle";
+import { CYCLE_BUSY, runNewsRadarCycle } from "../services/newsRadar/cycle";
 import {
   checkAllSources,
   createDraftFromStory,
@@ -75,6 +75,7 @@ export function registerNewsRadarRoutes(app: Express): void {
   app.post("/api/news-radar/run", requireAuth, SYSTEM_ADMIN_ONLY, async (_req, res) => {
     try {
       const summary = await runNewsRadarCycle();
+      if (summary === CYCLE_BUSY) return res.status(409).json({ message: "دورة جارية الآن، انتظر دقيقة" });
       if (!summary) return res.status(503).json({ message: "الرادار متوقف" });
       res.json(summary);
     } catch (error) {

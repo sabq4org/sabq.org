@@ -68,6 +68,8 @@ export interface BatchResult {
   analyses: NewsRadarAnalysis[];
   model: string;
   costUsd: number;
+  /** استجابة مبتورة: لا تحليلات، لكن تكلفتها تُحتسب في السقف اليومي */
+  truncated?: boolean;
 }
 
 export async function analyzeBatch(stories: AnalysisInput[], saudi: boolean): Promise<BatchResult> {
@@ -77,7 +79,10 @@ export async function analyzeBatch(stories: AnalysisInput[], saudi: boolean): Pr
     prompt: buildPrompt(stories, saudi),
     options: { maxTokens: 300 * stories.length + 400, jsonMode: true },
   });
-  if (response.truncated) throw new Error(`[NewsRadar] truncated response from ${response.modelId}`);
+  if (response.truncated) {
+    console.warn(`[NewsRadar] truncated response from ${response.modelId}; batch of ${stories.length} stays pending`);
+    return { analyses: [], model: response.modelId, costUsd: response.estimatedCostUsd || 0, truncated: true };
+  }
   const ids = new Set(stories.map((s) => s.id));
   return {
     analyses: parseNewsRadarAnalysis(response.content, saudi).filter((a) => ids.has(a.id)),

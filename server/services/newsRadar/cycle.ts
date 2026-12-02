@@ -8,6 +8,7 @@
 import pLimit from "p-limit";
 import {
   NEWS_RADAR_DEFAULTS,
+  addToTokenIndex,
   buildTokenIndex,
   canonicalUrl,
   classifyItem,
@@ -40,6 +41,8 @@ import {
   saveAnalysis,
   sourcesDue,
   type NewItemRow,
+  LOCK_BUSY,
+  withCycleLock,
 } from "./repo";
 
 const FETCH_CONCURRENCY = 4;
@@ -112,7 +115,7 @@ export async function ingest(
     isNew: false,
     dirty: false,
   }));
-  let index = buildTokenIndex(stories);
+  const index = buildTokenIndex(stories);
 
   const rows: NewItemRow[] = [];
   let freshCount = 0;
@@ -160,7 +163,10 @@ export async function ingest(
       if (merged === "saudi" && story.lane !== "saudi") story.becameSaudi = true;
       story.lane = merged;
       if (!story.publishers.includes(pubKey)) story.publishers = [...story.publishers, pubKey];
+      const before = story.tokens.length;
       story.tokens = Array.from(new Set([...story.tokens, ...tokens])).slice(0, 40);
+      // الكلمات المضافة تدخل الفهرس فورًا، وإلا فاتت المطابقةَ مادةٌ ثالثة تشترك معها فقط
+      addToTokenIndex(index, stories.indexOf(story), story.tokens.slice(before));
       story.dirty = true;
     } else {
       const id = await createStory({
@@ -173,7 +179,7 @@ export async function ingest(
       });
       story = { id, tokens, lane: verdict.lane, publishers: [pubKey], isNew: true, dirty: false };
       stories.push(story);
-      index = buildTokenIndex(stories);
+      addToTokenIndex(index, stories.length - 1, tokens);
       newStories++;
     }
     rows.push({ ...base, storyId: story.id, status: "fresh" });
@@ -241,7 +247,9 @@ export async function analyzePending(): Promise<Pick<NewsRadarCycleSummary, "ana
       }
       analyzed += result.analyses.length;
       costUsd += result.costUsd;
+      // تُسجَّل التكلفة حتى لو بُترت الاستجابة، ليبقى السقف اليومي صادقًا
       await bumpDaily({ analyzed: result.analyses.length, costUsd: result.costUsd });
+      if (result.truncated) break;
     } catch (error) {
       console.error("[NewsRadar] analysis batch failed:", error instanceof Error ? error.message : error);
     }
@@ -251,7 +259,19 @@ export async function analyzePending(): Promise<Pick<NewsRadarCycleSummary, "ana
 
 let lastCleanup = 0;
 
-export async function runNewsRadarCycle(): Promise<NewsRadarCycleSummary | null> {
+/** يُعاد عند وجود دورة جارية في نسخة أخرى أو في الطلب نفسه */
+export const CYCLE_BUSY = "busy" as const;
+
+/**
+ * نقطة الدخول الوحيدة للدورة (الجدولة و«تشغيل الآن»): قفل استشاري في Postgres
+ * يمنع دورتين متوازيتين عبر النسختين، فلا تُدفع تكلفة تحليل القصص نفسها مرتين.
+ */
+export async function runNewsRadarCycle(): Promise<NewsRadarCycleSummary | null | typeof CYCLE_BUSY> {
+  const result = await withCycleLock(runCycleUnlocked);
+  return result === LOCK_BUSY ? CYCLE_BUSY : result;
+}
+
+async function runCycleUnlocked(): Promise<NewsRadarCycleSummary | null> {
   if (!(await isNewsRadarEnabled())) return null;
   const due = await sourcesDue();
   const limit = pLimit(FETCH_CONCURRENCY);
