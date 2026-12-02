@@ -1691,6 +1691,8 @@ const ROUTE_HANDLERS: RouteHandler[] = [
             href: service.path,
             title: service.navLabel,
           })),
+          { href: "/sports", title: "مباريات اليوم والرياضة" },
+          { href: "/roshn", title: "دوري روشن السعودي: جدول المباريات والترتيب" },
         ],
       );
       const latest = buildLinkListHtml(
@@ -2479,11 +2481,19 @@ const ROUTE_HANDLERS: RouteHandler[] = [
     pattern: /^\/sports2?\/?$/,
     handle: async () => {
       const description =
-        "بوابة سبق الرياضية: نتائج مباشرة وجدول المباريات بتوقيت الرياض، ترتيب دوري روشن وكبرى الدوريات العالمية، مركز الانتقالات، وتوقعات الجماهير — تغطية لحظة بلحظة.";
+        "تابع مباريات اليوم بتوقيت الرياض ونتائج الدوري السعودي (دوري روشن) لحظة بلحظة، وجدول الترتيب، والهدّافين، ومركز الانتقالات على صحيفة سبق.";
       const image = `${SITE_URL}/branding/sports-og-image.png`;
-      const intro = `<section style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;" aria-hidden="true"><h1>رياضة سبق — تغطية الملاعب لحظة بلحظة</h1><p>${escapeHtml(description)}</p></section>`;
+      const intro = `<section style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;" aria-hidden="true"><h1>مباريات اليوم والرياضة — تغطية الملاعب لحظة بلحظة</h1><p>${escapeHtml(description)}</p></section>`;
+      const hubLinks = buildLinkListHtml("محاور رياضة سبق", [
+        { href: "/roshn", title: "دوري روشن السعودي: جدول المباريات والترتيب" },
+        { href: "/sports/matches", title: "جدول مباريات اليوم المباشرة" },
+        { href: "/sports/transfers", title: "مركز الانتقالات وأخبار الصفقات" },
+        { href: "/kings-cup", title: "كأس خادم الحرمين الشريفين" },
+        { href: "/world-cup", title: "كأس العالم 2026" },
+        { href: "/predictions", title: "توقعات المباريات" },
+      ]);
       return {
-        title: "رياضة سبق — مباريات مباشرة وانتقالات وترتيب الدوريات | سبق",
+        title: "مباريات اليوم والرياضة: جدول دوري روشن والنتائج المباشرة | سبق",
         description,
         image,
         imageWidth: 1200,
@@ -2493,7 +2503,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         type: "website",
         locale: "ar_SA",
         twitterSite: "@sabq",
-        semanticHtml: intro,
+        semanticHtml: `${intro}${hubLinks}`,
         jsonLd: {
           "@context": "https://schema.org",
           "@graph": [
@@ -3117,11 +3127,18 @@ const ROUTE_HANDLERS: RouteHandler[] = [
     pattern: /^\/roshn\/?$/,
     handle: async () => {
       const description =
-        "دوري روشن السعودي — تغطية حية لحظة بلحظة: جدول المباريات بتوقيت الرياض، ترتيب الدوري، الهدّافون وصنّاع الأهداف، مركز مباراة تفصيلي، وأخبار الأندية على صحيفة سبق.";
+        "جدول مباريات الدوري السعودي (دوري روشن) اليوم بتوقيت الرياض، والترتيب المحدّث، وقائمة الهدّافين وصنّاع الأهداف، ونتائج الأندية لحظة بلحظة على سبق.";
       const image = `${SITE_URL}/branding/sports-og-image.png`;
-      const intro = `<section style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;" aria-hidden="true"><h1>دوري روشن السعودي — تغطية حية من سبق</h1><p>${escapeHtml(description)}</p></section>`;
+      const intro = `<section style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;" aria-hidden="true"><h1>دوري روشن السعودي — جدول المباريات وترتيب الدوري اليوم</h1><p>${escapeHtml(description)}</p></section>`;
+      const hubLinks = buildLinkListHtml("تغطية دوري روشن والرياضة", [
+        { href: "/sports", title: "مباريات اليوم والرياضة" },
+        { href: "/sports/matches", title: "جدول مباريات اليوم المباشرة" },
+        { href: "/sports/transfers", title: "مركز الانتقالات" },
+        { href: "/kings-cup", title: "كأس خادم الحرمين الشريفين" },
+        { href: "/world-cup", title: "كأس العالم 2026" },
+      ]);
       return {
-        title: "دوري روشن السعودي — مباريات وترتيب وهدّافون | سبق",
+        title: "دوري روشن السعودي: جدول المباريات وترتيب الدوري اليوم | سبق",
         description,
         image,
         imageWidth: 1200,
@@ -3131,7 +3148,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         type: "website",
         locale: "ar_SA",
         twitterSite: "@sabq",
-        semanticHtml: intro,
+        semanticHtml: `${intro}${hubLinks}`,
         jsonLd: {
           "@context": "https://schema.org",
           "@graph": [
