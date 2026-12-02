@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { articles, categories } from '@shared/schema';
 import { db } from '../db';
 import { aiGateway } from '../ai/gateway';
-import { SABQ_FALLBACK_EDITOR_MODEL, SABQ_PRIMARY_EDITOR_MODEL } from '../ai/sabqEditorialPrompt';
+import { SABQ_PRIMARY_EDITOR_MODEL } from '../ai/sabqEditorialPrompt';
 import { storage } from '../storage';
 import { isBulletinStorageConfigured, synthesizeBulletin, uploadBulletinAudio } from './audioBulletinAudio';
 
@@ -287,19 +287,21 @@ async function writeScript(candidates: CandidateStory[], userId: string | null):
     `العنوان: ${c.title}`,
     `النص: ${c.body}`,
   ].join('\n')).join('\n\n---\n\n');
-  const call = (modelId: string) => aiGateway.complete({
+  // بلا modelId: نموذج الميزة من مركز الذكاء (OpenAI أولًا منذ 2026-12-02 لتخفيف حمل Claude،
+  // وClaude في سلسلة البدائل). عند فشل تحليل النص نعيد المحاولة على محرر Claude المعتمد.
+  const call = (modelId?: string) => aiGateway.complete({
     feature: 'audio-bulletin-script',
     userId: userId ?? undefined,
-    model: { provider: modelId.startsWith('claude') ? 'anthropic' : 'openai', modelId },
+    ...(modelId ? { model: { provider: modelId.startsWith('claude') ? 'anthropic' as const : 'openai' as const, modelId } } : {}),
     messages: [{ role: 'system', content: SCRIPT_INSTRUCTION }, { role: 'user', content: material }],
     // No temperature: newer Claude models reject it.
     options: { maxTokens: 6000, jsonMode: true },
   });
   try {
-    return parseScript((await call(SABQ_PRIMARY_EDITOR_MODEL)).content, candidates);
+    return parseScript((await call()).content, candidates);
   } catch (error) {
     console.warn(`[AudioBulletin] primary script model failed: ${error instanceof Error ? error.message : 'unknown'}`);
-    return parseScript((await call(SABQ_FALLBACK_EDITOR_MODEL)).content, candidates);
+    return parseScript((await call(SABQ_PRIMARY_EDITOR_MODEL)).content, candidates);
   }
 }
 

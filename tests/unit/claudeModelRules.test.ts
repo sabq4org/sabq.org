@@ -14,7 +14,8 @@ vi.mock("../../server/ai/gateway", () => ({ aiGateway: { complete: vi.fn() } }))
 import { claudeRequestRules } from "../../server/ai/gateway/claudeModelRules";
 import { anthropicAdapter } from "../../server/ai/gateway/adapters/anthropic";
 import { parseModelJson } from "../../server/ai/editorGatewayText";
-import { DEFAULT_FEATURES } from "../../server/ai/gateway/defaults";
+import { DEFAULT_FEATURES, getDefaultModel } from "../../server/ai/gateway/defaults";
+import { isReasoningStyleModel, openaiReasoningEffort } from "../../server/ai/gateway/adapters/openai";
 
 const MESSAGES = [
   { role: "system" as const, content: "تعليمات" },
@@ -85,7 +86,8 @@ describe("parseModelJson", () => {
 });
 
 describe("Claude-first editorial defaults", () => {
-  it.each(["editor-summarize", "editor-headlines", "editor-seo-analysis", "editor-smart-content", "proofread", "en-translate", "ur-translate"])(
+  // 2026-12-02: التحرير العميق والعناوين والتدقيق تبقى على Claude.
+  it.each(["editor-headlines", "proofread", "irab"])(
     "%s starts on Claude with a GPT fallback",
     (key) => {
       const cfg = DEFAULT_FEATURES.find((f) => f.featureKey === key);
@@ -93,4 +95,45 @@ describe("Claude-first editorial defaults", () => {
       expect(cfg?.fallbackChain.some((f) => f.provider === "openai")).toBe(true);
     },
   );
+});
+
+describe("Claude offload to OpenAI (2026-12-02)", () => {
+  it.each([
+    "editor-summarize", "editor-seo-analysis", "editor-smart-content", "en-translate", "ur-translate",
+    "audio-bulletin-script", "opinion-desk-prepare", "opinion-writer-style-profile", "duty-monthly-report",
+    "infographic-ai", "en-auto-translate-select", "image-scene-brief",
+    "article-classification", "comment-moderation", "reply-polish",
+  ])("%s starts on a gpt-6 model with Claude as the first fallback", (key) => {
+    const cfg = DEFAULT_FEATURES.find((f) => f.featureKey === key);
+    expect(cfg?.primary.provider).toBe("openai");
+    expect(cfg?.primary.modelId).toMatch(/^gpt-6/);
+    expect(cfg?.fallbackChain[0]?.provider).toBe("anthropic");
+  });
+
+  it("never routes offloaded features to models OpenAI is shutting down", () => {
+    for (const f of DEFAULT_FEATURES) {
+      if (f.primary.modelId.startsWith("gpt-6")) {
+        expect(["gpt-4o-mini", "gpt-4o", "gpt-5.1"]).not.toContain(f.fallbackChain[0]?.modelId);
+      }
+    }
+  });
+
+  it("keeps deep editing and headlines on Claude", () => {
+    expect(DEFAULT_FEATURES.find((f) => f.featureKey === "editorial-edit")?.primary.provider).toBe("anthropic");
+    expect(DEFAULT_FEATURES.find((f) => f.featureKey === "editor-headlines")?.primary.provider).toBe("anthropic");
+  });
+
+  it("prices every gpt-6 model it routes to", () => {
+    for (const id of ["gpt-6.1-terra", "gpt-6-luna"]) {
+      expect(getDefaultModel("openai", id)?.costPer1MOutput).toBeGreaterThan(0);
+    }
+  });
+
+  it("gpt-6 requests use max_completion_tokens, no temperature, and reasoning off", () => {
+    expect(isReasoningStyleModel("gpt-6.1-terra")).toBe(true);
+    expect(isReasoningStyleModel("gpt-6-luna")).toBe(true);
+    expect(isReasoningStyleModel("gpt-4o-mini")).toBe(false);
+    expect(openaiReasoningEffort("gpt-6-luna")).toBe("none");
+    expect(openaiReasoningEffort("gpt-5.1")).toBeUndefined();
+  });
 });
