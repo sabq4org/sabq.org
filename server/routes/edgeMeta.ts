@@ -76,6 +76,7 @@ import { buildServicePageEdgeMeta } from "../services/servicePageEdgeMeta";
 import { isKnownSpaTopLevelPath } from "../utils/spaTopLevelRoutes";
 import { AI_POLICY_ALLOWED, AI_POLICY_FORBIDDEN, AI_POLICY_INTRO } from "@shared/aiPolicyContent";
 import { serviceLinkForArticle, withServiceLinkHtml } from "@shared/servicePages/articleLink";
+import { SERVICE_PAGES } from "@shared/servicePages/catalog";
 import { getEnHeroImageText } from "@shared/enArticleImageText";
 import { archivePage, archiveHref, normalizeSeoPath, SEO_ARCHIVE_PAGE_SIZE } from "../utils/seoArchive";
 
@@ -1682,6 +1683,16 @@ const ROUTE_HANDLERS: RouteHandler[] = [
           title: c.nameAr || "",
         })),
       );
+      const services = buildLinkListHtml(
+        "مواعيدك والخدمات",
+        [
+          { href: "/mawaeed", title: "مواعيدك: الرواتب والإجازات" },
+          ...SERVICE_PAGES.map((service) => ({
+            href: service.path,
+            title: service.navLabel,
+          })),
+        ],
+      );
       const latest = buildLinkListHtml(
         "أحدث الأخبار على سبق",
         rows.map((r) => ({
@@ -1689,7 +1700,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
           title: r.title || "",
         })),
       );
-      const semanticHtml = [sections, latest].filter(Boolean).join("") || undefined;
+      const semanticHtml = [sections, services, latest].filter(Boolean).join("") || undefined;
       // LCP fix: describe the hero image so the Pages middleware can inject a
       // <link rel="preload" as="image"> into the SPA shell's <head>. The SPA
       // only discovers this image after React boots + homepage-lite returns
