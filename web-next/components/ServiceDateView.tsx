@@ -30,7 +30,12 @@ export function ServiceDateView({
   const laterRows = model.rows.filter((row) => !row.isNext);
   const displayTone = model.tone ?? "salary";
   const nextTitle = model.next ? compactServiceOccurrenceTitle(model.next.title ?? "", model.next.startsOn, displayTone) : "";
-  const nextHeading = displayTone === "school" ? "الإجازة القادمة" : "الصرف القادم";
+  const nextHeading = displayTone === "school"
+    ? (model.next?.isOngoing ? "الإجازة الجارية" : "الإجازة القادمة")
+    : (model.next?.isOngoing ? "الصرف الجاري" : "الصرف القادم");
+  const activeRegionLabel = displayTone === "school"
+    ? model.regions.find((item) => item.id === model.region)?.label ?? null
+    : null;
   return (
     <>
       <SiteHeader />
@@ -71,10 +76,26 @@ export function ServiceDateView({
             {model.next && (
               <section aria-label="بطاقة الموعد القادم" className="overflow-hidden border-s-4 border-primary bg-muted/40">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
-                  <p className="text-sm font-bold text-foreground">
-                    {displayTone === "school" && nextTitle ? nextTitle : `${nextHeading}${nextTitle ? ` · ${nextTitle}` : ""}`}
-                  </p>
-                  <span className={badgeClasses(nextCertainty)}>{model.next.certaintyLabel}</span>
+                  <div className="min-w-0">
+                    {displayTone === "school" ? (
+                      <>
+                        <p className="text-xs font-bold text-primary">{nextHeading}</p>
+                        {nextTitle ? <p className="text-base font-extrabold text-foreground">{nextTitle}</p> : null}
+                      </>
+                    ) : (
+                      <p className="text-sm font-bold text-foreground">
+                        {`${nextHeading}${nextTitle ? ` · ${nextTitle}` : ""}`}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeRegionLabel ? (
+                      <span className="inline-flex items-center rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
+                        تعليم {activeRegionLabel}
+                      </span>
+                    ) : null}
+                    <span className={badgeClasses(nextCertainty)}>{model.next.certaintyLabel}</span>
+                  </div>
                 </div>
                 <div className="grid divide-y divide-border sm:grid-cols-2 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
                   <div className="p-5">
