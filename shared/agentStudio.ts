@@ -27,9 +27,15 @@ export const AGENT_MASCOTS = [
 ] as const;
 export type AgentMascot = (typeof AGENT_MASCOTS)[number];
 
+/** الشخصيات (2026-12-02): المفتاح المخزن في القاعدة ثابت، والرسم صورة شخصية. */
+export const AGENT_MASCOT_IMAGES: Record<AgentMascot, string> = {
+  cloud: "pom", star: "bea", ghost: "ash", drop: "zip", flame: "scout", sprout: "sprig",
+  dallah: "atlas", coral: "pip", blob: "romy", mushroom: "zest", sun: "nugget", palm: "jojo",
+};
+
 export const AGENT_MASCOT_LABELS: Record<AgentMascot, string> = {
-  star: "نجمة", blob: "كائن بنفسجي", coral: "قطرة مرجانية", sprout: "برعم", cloud: "غيمة", flame: "لهب",
-  drop: "قطرة ماء", sun: "شمس", ghost: "شبح", mushroom: "فطر", dallah: "دلة قهوة", palm: "نخلة",
+  cloud: "بوم", star: "بيا", ghost: "آش", drop: "زِب", flame: "سكاوت", sprout: "سبريغ",
+  dallah: "أطلس", coral: "بِب", blob: "رومي", mushroom: "زِست", sun: "ناغِت", palm: "جوجو",
 };
 
 /** النماذج المسموحة للبوت. الافتراضي رخيص؛ التشغيل عبر aiGateway بتحديد النموذج صراحة. */
