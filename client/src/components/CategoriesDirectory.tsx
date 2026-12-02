@@ -37,7 +37,7 @@ const PULSE_BADGE_STYLES: Record<CategoryPulseLevel, string> = {
 };
 
 function categoryHref(category: CategoryWithStats) {
-  return `/category/${category.slug}`;
+  return `/category/${category.englishSlug || category.slug}`;
 }
 
 function categoryAccentColor(color?: string | null) {

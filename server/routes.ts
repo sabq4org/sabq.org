@@ -23363,6 +23363,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         items.push({
           category: {
             slug: cat.slug,
+            englishSlug: cat.englishSlug || null,
             name: cat.nameAr,
             icon: cat.icon || "folder",
           },

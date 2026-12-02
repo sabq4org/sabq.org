@@ -208,6 +208,10 @@
 ## توحيد الأرشفة الثلاثية (AR / EN / UR) — 2026-11-30
 - **مراكز اكتشاف الأردية وروابط اللغات:** نُقل `/ur` إلى معالج ديناميكي يحقن `semanticHtml` بأقسام الأردية وآخر 60 خبراً وروابط النسخ الشقيقة، وحُدّث `/ur/category/:slug` لحقن آخر 40 خبراً في القسم. أُضيف رابط `/ur` في `web-next/components/SiteFooter.tsx` و`ur` في `hreflang` الرئيسيات الثلاث، وصُحِّح `BreadcrumbList` للأردية في `ArticleView.tsx`.
 - **حافة Pages (`functions/_middleware.js`):** أُضيف `isIndexNowKeyPath` لتمرير `/{INDEXNOW_KEY}.txt` إلى الـ API، وحذف JSON-LD وRSS العربي على `/en*` و`/ur*` مع حقن RSS الموافق للغة، ودعم `?page=N` لـ `/en|ur/category/:slug`، وتوطين صفحة `410 Gone`.
+
+## توحيد روابط الأقسام الداخلية وتوافق slugRedirect — 2026-12-02
+- **الروابط الداخلية للأقسام (`englishSlug || slug`):** استكمالًا لتحويلات 301 في #2321، وُحّدت روابط الأقسام العربية في مكوّنات SPA العامة (`Footer`, `CategoryPills`, `CategoriesDirectory`, `QuadCategoriesBlock`, `ArticleDetail`, `InfographicDetail`, `InfographicMetaPanel`, `LiteSidebar`, `ArchivePage`) مع إرجاع `englishSlug` إضافيًا في `/api/blocks/quad-categories` لإزالة الروابط الداخلية المؤدية إلى `/category/saudi` وأشباهه وتفادي قفزات 301 وتضارب canonical.
+- **توافق التشغيل المفرد (`server/middleware/slugRedirect.ts`):** أُزيل قيد `containsArabic` عن مسار `/category/:slug` ليطابق سلوك `edgeMeta.ts` في تحويل أي `slug` غير مطابق لـ `englishSlug` بـ 301. الحارس: `tests/unit/slugRedirectQuery.test.ts`.
 - **خرائط الأقسام وRSS و301:** أُضيفت أقسام `en_categories` و`ur_categories` النشطة إلى `sitemap-categories.xml` (`categories_v2`)، وخلاصات `/api/rss/ur/articles(.json)` و`/api/rss/en/articles.json`، وتحويل 301 للمسارات المكررة `/ar/privacy|terms|accessibility-statement`. الحارس: `tests/unit/trilingualEdgeSeo.test.ts`.
 
 ## إغلاق فجوات التحويل 301 وSoft 404 والروابط الداخلية — 2026-12-02

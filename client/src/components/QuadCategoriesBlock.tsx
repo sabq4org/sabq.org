@@ -20,6 +20,7 @@ const getIcon = (iconName: string) => {
 interface CategoryColumnData {
   category: {
     slug: string;
+    englishSlug?: string | null;
     name: string;
     icon: string;
   };
@@ -225,7 +226,7 @@ function MobileCompactList({ items }: { items: CategoryColumnData[] }) {
               <span className="w-1 h-[18px] rounded-full flex-shrink-0" style={{ backgroundColor: accent }} aria-hidden="true" />
               <h3 className="text-base font-bold flex-1 min-w-0 truncate">{item.category.name}</h3>
               <Link
-                href={`/category/${item.category.slug}`}
+                href={`/category/${item.category.englishSlug || item.category.slug}`}
                 className="text-xs font-semibold text-primary whitespace-nowrap py-1"
                 data-testid={`mobile-category-more-${item.category.slug}`}
               >
