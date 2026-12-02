@@ -29,6 +29,7 @@ export interface WcNewsItem {
   id: string;
   title: string;
   slug: string;
+  englishSlug?: string | null;
   excerpt: string | null;
   imageUrl: string | null;
   imageFocalPoint: { x: number; y: number } | null;
@@ -216,11 +217,11 @@ export default function WorldCupNewsBlock() {
         <CardContent className="p-0">
           <div className="dark:divide-y">
             {items.map((item) => (
-              <Link key={item.id} href={`/article/${item.slug}`}>
+              <Link key={item.id} href={`/article/${item.englishSlug || item.slug}`}>
                 <div
                   className="block group cursor-pointer"
-                  onMouseEnter={() => prefetchArticle(item.slug)}
-                  onTouchStart={() => prefetchArticle(item.slug)}
+                  onMouseEnter={() => prefetchArticle(item.englishSlug || item.slug)}
+                  onTouchStart={() => prefetchArticle(item.englishSlug || item.slug)}
                 >
                   <div className="p-4 hover-elevate active-elevate-2 transition-all">
                     <div className="flex gap-3">
@@ -255,12 +256,12 @@ export default function WorldCupNewsBlock() {
       {/* الشاشات الكبيرة: صفّان × 4 أعمدة — نفس شبكة «أخبارك الذكية» */}
       <div className="hidden lg:grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {items.map((item) => (
-          <Link key={item.id} href={`/article/${item.slug}`}>
+          <Link key={item.id} href={`/article/${item.englishSlug || item.slug}`}>
             <Card
               className="cursor-pointer h-full overflow-hidden rounded-none border-neutral-300/70 dark:border-neutral-700"
               data-testid={`card-wc-news-${item.id}`}
-              onMouseEnter={() => prefetchArticle(item.slug)}
-              onTouchStart={() => prefetchArticle(item.slug)}
+              onMouseEnter={() => prefetchArticle(item.englishSlug || item.slug)}
+              onTouchStart={() => prefetchArticle(item.englishSlug || item.slug)}
             >
               <MatchVisual item={item} showBadge={false} />
 

@@ -11,6 +11,7 @@ interface OpinionArticle {
   title: string;
   excerpt?: string;
   slug: string;
+  englishSlug?: string | null;
   imageUrl?: string;
   publishedAt?: string;
   updatedAt?: string;
@@ -111,7 +112,7 @@ export function RelatedOpinionsSection({
           testId={`opinion-sidebar-${article.id}`}
           item={{
             id: article.id,
-            href: `/opinion/${article.slug}`,
+            href: `/opinion/${article.englishSlug || article.slug}`,
             title: article.title,
             // Opinion pieces without artwork keep the author's photo inside the same frame.
             imageUrl: article.imageUrl || article.author?.profileImageUrl || null,

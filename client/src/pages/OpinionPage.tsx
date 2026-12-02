@@ -75,7 +75,7 @@ function WriterAvatar({ name, src, size = "h-11 w-11" }: { name: string; src?: s
 function OpinionRow({ article, eager }: { article: FrontArticle; eager?: boolean }) {
   const name = getOpinionAuthorName(article);
   const role = cleanOpinionAuthorBio(article.author?.bio, name);
-  const href = `/opinion/${article.slug}`;
+  const href = `/opinion/${article.englishSlug || article.slug}`;
   const writerHref = authorHref(name);
   const image = article.imageUrl || article.thumbnailUrl;
   const summary = article.excerpt || article.aiSummary || "";
@@ -394,7 +394,7 @@ export default function OpinionPage() {
                         <li key={a.id} className="flex gap-3 py-3 border-t border-border/60">
                           <span className="text-lg sm:text-xl font-bold text-primary w-5 shrink-0">{i + 1}</span>
                           <div className="flex flex-col gap-0.5 min-w-0">
-                            <Link href={`/opinion/${a.slug}`} className="text-[15px] font-semibold leading-relaxed text-foreground hover:text-primary">
+                            <Link href={`/opinion/${a.englishSlug || a.slug}`} className="text-[15px] font-semibold leading-relaxed text-foreground hover:text-primary">
                               {a.title}
                             </Link>
                             <span className="text-xs sm:text-[13px] text-muted-foreground">
@@ -438,7 +438,7 @@ export default function OpinionPage() {
                       </div>
                     </div>
                     {spotlight.article && (
-                      <Link href={`/opinion/${spotlight.article.slug}`} className="text-[15px] font-semibold leading-relaxed text-foreground hover:text-primary">
+                      <Link href={`/opinion/${spotlight.article.englishSlug || spotlight.article.slug}`} className="text-[15px] font-semibold leading-relaxed text-foreground hover:text-primary">
                         {spotlightFemale ? "آخر مقالاتها" : "آخر مقالاته"}: {spotlight.article.title}
                       </Link>
                     )}
