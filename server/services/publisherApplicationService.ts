@@ -42,6 +42,19 @@ export async function hasPendingPublisherApplication(loginEmail: string, email: 
   return !!row;
 }
 
+/**
+ * هل بريد الدخول مسجّل لحساب قائم في سبق؟ القبول ينشئ حسابًا جديدًا بهذا البريد،
+ * فنرفضه عند التقديم بدل أن يتعطل الطلب عند القبول (2026-12-02).
+ */
+export async function isLoginEmailRegistered(loginEmail: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(sql`lower(${users.email}) = ${loginEmail.trim().toLowerCase()}`)
+    .limit(1);
+  return !!row;
+}
+
 export async function createPublisherApplication(
   data: InsertPublisherApplication,
 ): Promise<PublisherApplication> {

@@ -17,6 +17,7 @@ import {
   approvePublisherApplication,
   createPublisherApplication,
   hasPendingPublisherApplication,
+  isLoginEmailRegistered,
   listPublisherApplications,
   rejectPublisherApplication,
 } from "../services/publisherApplicationService";
@@ -123,6 +124,13 @@ router.post("/api/publisher-applications", submitLimiter, parseLogo, async (req:
     const data = parsed.data;
 
     if (!req.file) return res.status(400).json({ message: "شعار الوكالة مطلوب", field: "logo" });
+
+    if (await isLoginEmailRegistered(data.loginEmail)) {
+      return res.status(409).json({
+        message: "هذا البريد مسجّل لحساب في سبق. اكتب بريدًا آخر خاصًا بالوكالة لتسجيل الدخول.",
+        field: "loginEmail",
+      });
+    }
 
     if (await hasPendingPublisherApplication(data.loginEmail, data.email)) {
       return res.status(409).json({ message: "لديكم طلب قيد المراجعة بنفس البريد. سنرد عليكم قريبًا." });
