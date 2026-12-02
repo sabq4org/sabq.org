@@ -99,19 +99,19 @@ export function PublisherEditorsCard({ publisherId, publisherName }: { publisher
   });
 
   return (
-    <Card data-testid="card-publisher-editors">
+    <Card className="border-border/60 shadow-none" data-testid="card-publisher-editors">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <PenLine className="h-4 w-4 text-primary" aria-hidden="true" />
+          <PenLine className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
           محررو سبق المسموح لهم بالنشر لها
         </CardTitle>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          يرون «{publisherName}» في حقل «الناشر» عند كتابة الخبر، في اللوحة و«نشر سبق». لا يدخلون بوابة الوكالة، وأخبارهم لسبق تبقى لسبق.
+          يرون «{publisherName}» في حقل «الناشر» عند كتابة الخبر دون دخول بوابة الوكالة.
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
         {notReady ? (
-          <p className="rounded-2xl bg-amber-50 px-3 py-2 text-sm text-amber-800">القائمة تنتظر تنفيذ ملف SQL على قاعدة الإنتاج.</p>
+          <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">القائمة تنتظر تنفيذ ملف SQL على قاعدة الإنتاج.</p>
         ) : (
           <>
             <div className="relative">
@@ -119,15 +119,15 @@ export function PublisherEditorsCard({ publisherId, publisherName }: { publisher
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="اكتب اسم الزميل من فريق سبق"
-                className="rounded-full pr-9"
+                placeholder="اكتب اسم الزميل من فريق سبق..."
+                className="rounded-xl pr-9"
                 aria-label="ابحث عن زميل لإضافته"
                 data-testid="input-editor-search"
               />
             </div>
 
             {debounced.length >= 2 && (
-              <div className="divide-y divide-border/60 rounded-2xl border border-border/60" data-testid="editor-candidates">
+              <div className="divide-y divide-border/60 rounded-xl border border-border/60" data-testid="editor-candidates">
                 {candidatesQuery.isLoading ? (
                   <div className="flex items-center gap-2 px-3 py-3 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />جارٍ البحث…</div>
                 ) : candidates.length === 0 ? (
