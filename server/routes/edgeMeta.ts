@@ -234,11 +234,16 @@ async function computeSlugRedirect(path: string, host = ""): Promise<string | nu
     const slug = safeDecode(rawSlug);
     const table = lang === "en" ? enArticles : urArticles;
     const [own] = await db
-      .select({ id: table.id })
+      .select({ id: table.id, englishSlug: table.englishSlug, status: table.status })
       .from(table)
       .where(or(eq(table.englishSlug, slug), eq(table.slug, slug))!)
       .limit(1);
-    if (own) return null;
+    if (own) {
+      if (own.status === "published" && own.englishSlug && own.englishSlug !== slug) {
+        return `/${lang}/article/${encodeURIComponent(own.englishSlug)}`;
+      }
+      return null;
+    }
     const [ar] = await db
       .select({ id: articles.id, englishSlug: articles.englishSlug, slug: articles.slug })
       .from(articles)
@@ -261,22 +266,24 @@ async function computeSlugRedirect(path: string, host = ""): Promise<string | nu
     const decodedSlug = safeDecode(rawSlug);
     const archiveCanonical = await resolveArchiveCanonical(decodedSlug);
     if (archiveCanonical) return archiveCanonical;
-    const needsLookup = containsArabic(decodedSlug) || routeType === "news";
-    if (needsLookup) {
-      const where = containsArabic(decodedSlug)
-        ? eq(articles.slug, decodedSlug)
-        : or(eq(articles.englishSlug, decodedSlug), eq(articles.slug, decodedSlug));
-      const [row] = await db
-        .select({ englishSlug: articles.englishSlug })
-        .from(articles)
-        .where(where!)
-        .limit(1);
-      if (row?.englishSlug) {
-        return `/article/${row.englishSlug}`;
-      }
-      if (routeType === "news") {
-        return `/article/${rawSlug}`;
-      }
+    const isArabic = containsArabic(decodedSlug);
+    const where = isArabic
+      ? eq(articles.slug, decodedSlug)
+      : or(eq(articles.englishSlug, decodedSlug), eq(articles.slug, decodedSlug));
+    const [row] = await db
+      .select({ englishSlug: articles.englishSlug, status: articles.status })
+      .from(articles)
+      .where(where!)
+      .limit(1);
+    if (
+      row?.englishSlug &&
+      row.englishSlug !== decodedSlug &&
+      (isArabic || routeType === "news" || row.status === "published")
+    ) {
+      return `/article/${encodeURIComponent(row.englishSlug)}`;
+    }
+    if (routeType === "news") {
+      return `/article/${rawSlug}`;
     }
   }
 
@@ -284,15 +291,16 @@ async function computeSlugRedirect(path: string, host = ""): Promise<string | nu
   if (categoryMatch) {
     const [, rawSlug] = categoryMatch;
     const decodedSlug = safeDecode(rawSlug);
-    if (containsArabic(decodedSlug)) {
-      const [row] = await db
-        .select({ englishSlug: categories.englishSlug })
-        .from(categories)
-        .where(eq(categories.slug, decodedSlug))
-        .limit(1);
-      if (row?.englishSlug) {
-        return `/category/${row.englishSlug}`;
-      }
+    const where = containsArabic(decodedSlug)
+      ? eq(categories.slug, decodedSlug)
+      : or(eq(categories.englishSlug, decodedSlug), eq(categories.slug, decodedSlug));
+    const [row] = await db
+      .select({ englishSlug: categories.englishSlug })
+      .from(categories)
+      .where(where!)
+      .limit(1);
+    if (row?.englishSlug && row.englishSlug !== decodedSlug) {
+      return `/category/${encodeURIComponent(row.englishSlug)}`;
     }
   }
 
@@ -2228,7 +2236,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
     handle: async (m) => {
       const id = safeDecode(m[1]);
       // /omq/stats and /omq (without id) are SPA listings — skip DB lookup.
-      if (id === "stats") return null;
+      if (id === "stats") return defaultMeta("/omq/stats");
       // /api/omq/:id serves a published analysis only; a completed-but-
       // unpublished one gets the same generic block as a missing id.
       const row = publishedRow((await db
@@ -3642,7 +3650,7 @@ router.get("/api/edge/seo-meta", async (req, res) => {
           edgeMetaCache.set(cacheKey, payload, EDGE_META_MATCH_TTL);
           return payload;
         }
-        const missing = { ...defaultMeta(path), robots: "noindex, follow" };
+        const missing = notFoundMeta(path);
         edgeMetaCache.set(cacheKey, missing, EDGE_META_MISS_TTL);
         return missing;
       }

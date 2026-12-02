@@ -140,6 +140,7 @@ async function renderHomeMarkdown(origin: string): Promise<string> {
     .select({
       title: articles.title,
       slug: articles.slug,
+      englishSlug: articles.englishSlug,
       excerpt: articles.excerpt,
       publishedAt: articles.publishedAt,
     })
@@ -162,7 +163,7 @@ async function renderHomeMarkdown(origin: string): Promise<string> {
   lines.push("## أحدث الأخبار");
   lines.push("");
   for (const a of latest) {
-    const url = `${origin}/article/${a.slug}`;
+    const url = `${origin}/article/${a.englishSlug || a.slug}`;
     lines.push(`- [${(a.title || "").trim()}](${url})`);
     if (a.excerpt) lines.push(`  - ${a.excerpt.trim()}`);
   }
@@ -178,6 +179,7 @@ async function renderArticleMarkdown(slug: string, origin: string): Promise<stri
       title: articles.title,
       subtitle: articles.subtitle,
       slug: articles.slug,
+      englishSlug: articles.englishSlug,
       content: articles.content,
       excerpt: articles.excerpt,
       imageUrl: articles.imageUrl,
@@ -221,7 +223,7 @@ async function renderArticleMarkdown(slug: string, origin: string): Promise<stri
   if (categoryName) meta.push(`القسم: ${categoryName}`);
   if (authorName) meta.push(`الكاتب: ${authorName}`);
   if (article.publishedAt) meta.push(`النشر: ${new Date(article.publishedAt).toISOString()}`);
-  meta.push(`الرابط: ${origin}/article/${article.slug}`);
+  meta.push(`الرابط: ${origin}/article/${article.englishSlug || article.slug}`);
   if (meta.length) {
     lines.push(meta.join(" · "));
     lines.push("");
@@ -254,6 +256,7 @@ async function renderCategoryMarkdown(slug: string, origin: string): Promise<str
     .select({
       title: articles.title,
       slug: articles.slug,
+      englishSlug: articles.englishSlug,
       excerpt: articles.excerpt,
       publishedAt: articles.publishedAt,
     })
@@ -270,12 +273,12 @@ async function renderCategoryMarkdown(slug: string, origin: string): Promise<str
     lines.push(cat.description);
     lines.push("");
   }
-  lines.push(`الرابط: ${origin}/category/${cat.slug}`);
+  lines.push(`الرابط: ${origin}/category/${cat.englishSlug || cat.slug}`);
   lines.push("");
   lines.push("## آخر المقالات");
   lines.push("");
   for (const a of list) {
-    lines.push(`- [${(a.title || "").trim()}](${origin}/article/${a.slug})`);
+    lines.push(`- [${(a.title || "").trim()}](${origin}/article/${a.englishSlug || a.slug})`);
     if (a.excerpt) lines.push(`  - ${a.excerpt.trim()}`);
   }
   return lines.join("\n");

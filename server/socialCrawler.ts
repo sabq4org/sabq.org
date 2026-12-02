@@ -187,7 +187,7 @@ function generateArticleHTML(article: any, baseUrl: string): string {
   // Support both camelCase and snake_case for imageUrl - ensure absolute URL
   const rawImageUrl = article.imageUrl || article.image_url || '';
   const seoImage = ensureAbsoluteUrl(rawImageUrl, baseUrl);
-  const articleUrl = `${baseUrl}/article/${article.slug}`;
+  const articleUrl = `${baseUrl}/article/${article.englishSlug || article.english_slug || article.slug}`;
   
   const safeSeoTitle = escapeHtml(seoTitle);
   const safeSeoDescription = escapeHtml(seoDescription);

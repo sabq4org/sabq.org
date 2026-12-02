@@ -23277,6 +23277,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         let articlesQuery = db
           .select({
             article: articleCardSelect,
+            englishSlug: articles.englishSlug,
             author: { id: users.id, firstName: users.firstName, lastName: users.lastName },
           })
           .from(articles)
@@ -23332,7 +23333,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           id: featuredData.article.id,
           title: featuredData.article.title,
           image: featuredData.article.imageUrl,
-          href: `/article/${featuredData.article.slug}`,
+          href: `/article/${featuredData.englishSlug || featuredData.article.slug}`,
           meta: {
             age: hoursAgo < 1 ? "منذ دقائق" : hoursAgo < 24 ? `منذ ${hoursAgo}س` : `منذ ${Math.floor(hoursAgo / 24)}ي`,
             readMins: 3,
@@ -23351,7 +23352,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           return {
             id: item.article.id,
             title: item.article.title,
-            href: `/article/${item.article.slug}`,
+            href: `/article/${item.englishSlug || item.article.slug}`,
             meta: {
               views: item.article.views,
               age: hoursAgo < 1 ? "دقائق" : hoursAgo < 24 ? `${hoursAgo}س` : `${Math.floor(hoursAgo / 24)}ي`,
@@ -23662,7 +23663,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           id: featuredData.article.id,
           title: featuredData.article.title,
           image: featuredData.article.imageUrl,
-          href: `/en/article/${featuredData.article.slug}`,
+          href: `/en/article/${featuredData.article.englishSlug || featuredData.article.slug}`,
           meta: {
             age: hoursAgo < 1 ? "minutes ago" : hoursAgo < 24 ? `${hoursAgo}h` : `${Math.floor(hoursAgo / 24)}d`,
             readMins: 3,
@@ -23681,7 +23682,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           return {
             id: item.article.id,
             title: item.article.title,
-            href: `/en/article/${item.article.slug}`,
+            href: `/en/article/${item.article.englishSlug || item.article.slug}`,
             meta: {
               views: item.article.views,
               age: hoursAgo < 1 ? "min" : hoursAgo < 24 ? `${hoursAgo}h` : `${Math.floor(hoursAgo / 24)}d`,
@@ -23942,7 +23943,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           id: featuredArticle.id,
           title: featuredArticle.title,
           image: featuredArticle.imageUrl,
-          href: `/ur/article/${featuredArticle.slug}`,
+          href: `/ur/article/${featuredArticle.englishSlug || featuredArticle.slug}`,
           meta: {
             age: hoursAgo < 1 ? "منٹ قبل" : hoursAgo < 24 ? `${hoursAgo} گھنٹے قبل` : `${Math.floor(hoursAgo / 24)} دن قبل`,
             readMins: 3,
@@ -23961,7 +23962,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           return {
             id: item.id,
             title: item.title,
-            href: `/ur/article/${item.slug}`,
+            href: `/ur/article/${item.englishSlug || item.slug}`,
             meta: {
               views: item.views,
               age: hoursAgo < 1 ? "منٹ" : hoursAgo < 24 ? `${hoursAgo}گھ` : `${Math.floor(hoursAgo / 24)}د`,

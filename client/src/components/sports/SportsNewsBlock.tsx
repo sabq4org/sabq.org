@@ -14,6 +14,7 @@ interface NewsHit {
   id: string;
   title: string;
   slug: string;
+  englishSlug?: string | null;
   imageUrl: string | null;
 }
 
@@ -45,7 +46,7 @@ export function SportsNewsBlock({
         {items.map((a) => (
           <Link
             key={a.id}
-            href={`/article/${a.slug}`}
+            href={`/article/${a.englishSlug || a.slug}`}
             className="group flex items-center gap-3 rounded-xl border border-border p-2.5 hover:bg-muted/50 transition-colors"
           >
             {a.imageUrl ? (

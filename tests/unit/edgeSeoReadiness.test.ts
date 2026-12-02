@@ -166,4 +166,30 @@ describe('public SEO projections', () => {
     f.rows = [[], []];
     expect((await request('/api/edge/slug-redirect', {}, {path:'/ur/article/missing'})).body.redirect).toBeNull();
   });
+  it('redirects non-Arabic duplicate slugs to canonical englishSlug across articles, localized articles, and categories', async () => {
+    f.rows = [[{id:'e2', englishSlug:'HfVI3WU', status:'published'}]];
+    expect((await request('/api/edge/slug-redirect', {}, {path:'/en/article/air-defense-ras-tanura'})).body.redirect).toBe('/en/article/HfVI3WU');
+    f.rows = [[{id:'e2', englishSlug:'HfVI3WU', status:'published'}]];
+    expect((await request('/api/edge/slug-redirect', {}, {path:'/en/article/HfVI3WU'})).body.redirect).toBeNull();
+    f.rows = [[{id:'e3', englishSlug:'HfVI3WU', status:'archived'}]];
+    expect((await request('/api/edge/slug-redirect', {}, {path:'/en/article/archived-slug'})).body.redirect).toBeNull();
+    f.rows = [[{englishSlug:'mzza5x9', status:'published'}]];
+    expect((await request('/api/edge/slug-redirect', {}, {path:'/article/saudi-tariff-2027'})).body.redirect).toBe('/article/mzza5x9');
+    f.rows = [[{englishSlug:'mzza5x9', status:'published'}]];
+    expect((await request('/api/edge/slug-redirect', {}, {path:'/article/mzza5x9'})).body.redirect).toBeNull();
+    f.rows = [[{englishSlug:'local'}]];
+    expect((await request('/api/edge/slug-redirect', {}, {path:'/category/saudi'})).body.redirect).toBe('/category/local');
+    f.rows = [[{englishSlug:'local'}]];
+    expect((await request('/api/edge/slug-redirect', {}, {path:'/category/local'})).body.redirect).toBeNull();
+  });
+  it('returns real 404 meta for missing dynamic entities while keeping /omq/stats at 200', async () => {
+    f.rows = [[]];
+    const missing = await request('/api/edge/seo-meta', {}, {path:'/article/does-not-exist-xyz'});
+    expect(missing.body.status).toBe(404);
+    expect(missing.body.robots).toBe('noindex, follow');
+    expect(missing.body.canonical).toBe('');
+    const stats = await request('/api/edge/seo-meta', {}, {path:'/omq/stats'});
+    expect(stats.body.status).toBeUndefined();
+    expect(stats.body.robots).toBe('index,follow');
+  });
 });

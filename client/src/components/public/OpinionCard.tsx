@@ -103,7 +103,7 @@ export function OpinionCard({
 }) {
   const name = getOpinionAuthorName(article);
   const roleLabel = cleanOpinionAuthorBio(article.author?.bio, name);
-  const href = `/opinion/${article.slug}`;
+  const href = `/opinion/${article.englishSlug || article.slug}`;
   const authorHref =
     name && name !== "كاتب رأي" ? `/author/${encodeURIComponent(name)}` : null;
   const publishedDate = validDate(article.publishedAt);
