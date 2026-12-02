@@ -78,6 +78,11 @@
 - دمج اختياري لطلبات متطابقة أثناء التنفيذ داخل العملية فقط، ومعزول بالعميل والميزة وكامل body؛ الخريطة محدودة بـ128 طلباً لكل عميل. لا كاش لنتائج مكتملة ولا منع لإعادة التوليد المقصودة. كل نقل مدفوع يسجل مرة واحدة، ونتائج المشتركين نسخ مستقلة.
 - ظهور المفاتيح الجديدة في تبويب الميزات والتحكم بتعطيلها يحتاج seed إضافياً عبر `scripts/seed-ai-hub.ts` (إضافة الناقص فقط؛ لا يبدّل إعدادات قائمة). تسجيل الاستخدام يعمل دون seed. لا DDL ولا تشغيل seed إنتاجي ضمن هذا التغيير. هذه مرحلة تغطية لمسارات التحرير المحددة، وليست ادعاء تغطية كل تكامل OpenAI في المستودع.
 
+## البوتات تفضّل Claude — 2026-12-02
+
+- قرار المالك بعد قياس البطء: كل نص ذكاء اصطناعي يُطلب من مسارات البوتات (`/api/internal/bot-*`: Grok و«نشر سبق» و«مكتب سبق» والمناوبة) يُخدم من Claude أولًا، واللوحة والمهام الخلفية تبقى على إعداداتها. قبلها كان موجز البوت على GPT-6.1 Terra يأخذ 4.7–8.1ث مقابل 1.7–2.5ث على Sonnet 5.5.
+- `server/ai/gateway/botAiContext.ts`: وسيط في `splitRoutesIndex.ts` يشغّل الطلب داخل `AsyncLocalStorage`، فيصل السياق إلى الأعمال التي يبدأها الطلب (`setImmediate` في تجهيز مقال الرأي). في `gateway.prepare` لعمليات `complete` فقط: إن كان أول نموذج من OpenAI وفي السلسلة Claude، يُقدَّم أول Claude ويبقى OpenAI بديلًا بعده. لا يتغير اختيار نموذج صريح (`req.model`) ولا ميزة سلسلتها بلا Claude، ويسري على صفوف `ai_feature_configs` في القاعدة أيضًا.
+
 ## تخفيف حمل Claude إلى OpenAI — 2026-12-02
 
 - **ما انتقل** (`defaults.ts`): GPT-6.1 Terra أولًا ثم Sonnet 5.5 ثم Gemini Flash لـ`editor-smart-content`، `editor-summarize`، `editor-seo-analysis`، `en-translate`، `ur-translate`، `audio-bulletin-script`، `opinion-desk-prepare`، `opinion-writer-style-profile`، `duty-monthly-report`، `infographic-ai`. GPT-6 Luna أولًا ثم Haiku 5.5 لـ`article-classification`، `comment-moderation`، `reply-polish`، `en-auto-translate-select`، `image-scene-brief`.

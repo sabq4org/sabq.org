@@ -164,6 +164,7 @@ import contentDutyRouter from "./contentDuty";
 import contentDutyMonthlyReportsRouter from "./contentDutyMonthlyReports";
 import dutyChatRouter from "./dutyChat";
 import irabRouter from "./irab";
+import { botAiContextMiddleware } from "../ai/gateway/botAiContext";
 
 /**
  * Registers all route modules that were split out of the monolithic server/routes.ts.
@@ -234,6 +235,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(meetingsRouter);
   app.use(meetingMinutesRouter);
   app.use(meetingArchiveRouter);
+  // طلبات البوتات (/api/internal/bot-*) تفضّل Claude في نصوص الذكاء الاصطناعي (2026-12-02).
+  app.use(botAiContextMiddleware);
   // النسخة الإنجليزية أولاً حتى لا يلتقط راوتر العربية المسار /en كمعرّف مادة.
   app.use(enBotDraftsRouter);
   // بحث القارئ في النسخة الإنجليزية — GET /api/en/search (en_articles المنشورة فقط)
