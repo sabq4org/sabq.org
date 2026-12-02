@@ -201,5 +201,20 @@ describe('public SEO projections', () => {
     expect(home.body.semanticHtml).toContain('href="/services/government-salaries-date"');
     expect(home.body.semanticHtml).toContain('href="/services/social-security-date"');
     expect(home.body.semanticHtml).toContain('href="/services/pensions-date"');
+    expect(home.body.semanticHtml).toContain('href="/sports"');
+    expect(home.body.semanticHtml).toContain('href="/roshn"');
+  });
+  it('gives /sports and /roshn search-focused titles, descriptions, and crawlable hub links', async () => {
+    const sports = await request('/api/edge/seo-meta', {}, {path:'/sports'});
+    expect(sports.body.title).toContain('مباريات اليوم');
+    expect(sports.body.title).toContain('دوري روشن');
+    expect(sports.body.semanticHtml).toContain('href="/roshn"');
+    expect(sports.body.semanticHtml).toContain('href="/sports/matches"');
+    const roshn = await request('/api/edge/seo-meta', {}, {path:'/roshn'});
+    expect(roshn.body.title).toContain('دوري روشن السعودي');
+    expect(roshn.body.title).toContain('جدول المباريات');
+    expect(roshn.body.description).toContain('الدوري السعودي');
+    expect(roshn.body.semanticHtml).toContain('href="/sports"');
+    expect(roshn.body.semanticHtml).toContain('href="/sports/matches"');
   });
 });
