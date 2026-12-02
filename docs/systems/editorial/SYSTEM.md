@@ -205,6 +205,13 @@
   (السيرة منسوخة من `users.bio` فلا يتغير العرض). `PATCH /api/admin/users/:id/staff`
   يقبل المسح، وكل تعديل يمسح كاش الملف في كل النسخ ويطهّر حافة Cloudflare.
   تعديل النبذة بعد الاعتماد لا يُنشر حتى اعتماد جديد.
+- **صورة الكاتب أمام مقالاته (2026-12-02):** صفحة المقال وصفحة `/reporter/:slug`
+  وبطاقات OG تقدّم `staff.profile_image` على `users.profile_image_url`، وكانت الأولى
+  نسخة تُلتقط مرة عند إنشاء صف `staff`، فتغيير الكاتب صورته لا يصل لمقالاته.
+  المُشغِّل `trg_users_sync_staff_profile_image` على `users`
+  (`migrations/20261202_staff_profile_image_follows_user.sql`) ينسخ كل تغيير في
+  `profile_image_url` إلى `staff.profile_image`، فيغطي الويب والتطبيقات ولوحة
+  المسؤول دون كود. لا واجهة تكتب `staff.profile_image` منفصلة.
 - **رقم البطاقة الصحفية — نظام مركزي (منذ 2026-07-30):** الصيغة `SBQ-PR-0042`
   مشتقة من تسلسل الرقم الوظيفي `SBQ-0042` (رقم واحد للمنسوب في كل الأنظمة)،
   ويولّده `server/services/pressCardNumberService.ts` عبر
