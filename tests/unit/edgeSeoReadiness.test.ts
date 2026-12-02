@@ -192,4 +192,14 @@ describe('public SEO projections', () => {
     expect(stats.body.status).toBeUndefined();
     expect(stats.body.robots).toBe('index,follow');
   });
+  it('exposes /mawaeed and all five /services/* links in homepage semanticHtml', async () => {
+    f.rows = [[], [], []];
+    const home = await request('/api/edge/seo-meta', {}, {path:'/'});
+    expect(home.body.semanticHtml).toContain('href="/mawaeed"');
+    expect(home.body.semanticHtml).toContain('href="/services/school-calendar-date"');
+    expect(home.body.semanticHtml).toContain('href="/services/citizen-account-date"');
+    expect(home.body.semanticHtml).toContain('href="/services/government-salaries-date"');
+    expect(home.body.semanticHtml).toContain('href="/services/social-security-date"');
+    expect(home.body.semanticHtml).toContain('href="/services/pensions-date"');
+  });
 });

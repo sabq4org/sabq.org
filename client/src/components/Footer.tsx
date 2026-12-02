@@ -12,6 +12,7 @@ import {
   ChevronDown
 } from "lucide-react";
 import { SiX, SiTiktok, SiWhatsapp, SiGoogleplay, SiApple, SiHuawei } from "react-icons/si";
+import { SERVICE_PAGES } from "@shared/servicePages/catalog";
 import sabqLogo from "../../../public/branding/identity/sabq-logo-white.svg";
 
 function MobileCollapsible({ title, children }: { title: string; children: ReactNode }) {
@@ -161,6 +162,21 @@ export function Footer() {
           </ul>
         </MobileCollapsible>
 
+        {/* Collapsible Mawaeed Services */}
+        <MobileCollapsible title="مواعيدك">
+          <ul className="flex flex-wrap gap-x-3 gap-y-1">
+            {SERVICE_PAGES.map((service) => (
+              <li key={service.id}>
+                <Link href={service.path}>
+                  <span className="text-xs text-[#b2c3d0] hover:text-white">
+                    {service.navLabel}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </MobileCollapsible>
+
         {/* Collapsible Info */}
         <MobileCollapsible title="معلومات">
           <ul className="flex flex-wrap gap-x-3 gap-y-1">
@@ -275,6 +291,22 @@ export function Footer() {
                   <Link href={`/category/${cat.englishSlug || cat.slug}`}>
                     <span className="text-sm text-[#b2c3d0] hover:text-white transition-colors">
                       {cat.nameAr}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Mawaeed Services */}
+          <div>
+            <h4 className="font-medium text-sm mb-3">مواعيدك</h4>
+            <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
+              {SERVICE_PAGES.map((service) => (
+                <li key={service.id}>
+                  <Link href={service.path}>
+                    <span className="text-sm text-[#b2c3d0] hover:text-white transition-colors">
+                      {service.navLabel}
                     </span>
                   </Link>
                 </li>

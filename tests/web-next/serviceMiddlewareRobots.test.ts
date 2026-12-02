@@ -17,6 +17,8 @@ vi.mock("next/server", () => ({
 }));
 
 import { middleware } from "../../web-next/middleware";
+import { SERVICE_FOOTER_LINKS } from "../../web-next/components/SiteFooter";
+import { SERVICE_PAGES } from "../../shared/servicePages/catalog";
 
 const SERVICE_PATHS = [
   "/services/school-calendar-date",
@@ -91,5 +93,11 @@ describe("web-next route headers", () => {
     const stagingHeaders = await staging.headers();
     expect(stagingHeaders[0].headers).toContainEqual(expect.objectContaining({ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }));
     expect(stagingHeaders[0].headers).toContainEqual(expect.objectContaining({ key: "Cache-Control", value: "private, no-store" }));
+  });
+
+  it("keeps SiteFooter direct /services/* links in 1:1 parity with SERVICE_PAGES", () => {
+    expect(SERVICE_FOOTER_LINKS).toEqual(
+      SERVICE_PAGES.map((page) => ({ label: page.navLabel, href: page.path })),
+    );
   });
 });
