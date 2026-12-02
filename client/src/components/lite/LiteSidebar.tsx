@@ -239,7 +239,7 @@ export function LiteSidebar({ open, onClose }: LiteSidebarProps) {
                       {activeCategories.map((category) => (
                         <div
                           key={category.id}
-                          onClick={() => handleNavigate(`/category/${category.slug}`)}
+                          onClick={() => handleNavigate(`/category/${category.englishSlug || category.slug}`)}
                           className="flex items-center justify-between p-3 rounded-lg hover:bg-white/10 cursor-pointer transition-colors"
                           data-testid={`link-lite-category-${category.slug}`}
                         >

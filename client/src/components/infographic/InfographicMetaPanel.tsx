@@ -178,7 +178,7 @@ export function InfographicMetaPanel({ article, className }: InfographicMetaPane
         <>
           <Separator className="bg-white/10 dark:bg-white/5" />
           <motion.div variants={itemVariants}>
-            <Link href={`/category/${article.category.slug}`}>
+            <Link href={`/category/${article.category.englishSlug || article.category.slug}`}>
               <Badge 
                 variant="outline"
                 className={cn(

@@ -1100,7 +1100,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
       <main className="article-detail-main container mx-auto px-4 sm:px-6 lg:px-8 py-8 max-w-7xl">
         <nav aria-label="مسار التنقل" className="article-breadcrumbs">
           <Link href="/">الرئيسية</Link>
-          {article.category && <><ChevronRight aria-hidden="true" /><Link href={`/category/${article.category.slug}`}>{article.category.nameAr}</Link></>}
+          {article.category && <><ChevronRight aria-hidden="true" /><Link href={`/category/${article.category.englishSlug || article.category.slug}`}>{article.category.nameAr}</Link></>}
           <ChevronRight aria-hidden="true" />
           <span aria-current="page">تفاصيل الخبر</span>
         </nav>

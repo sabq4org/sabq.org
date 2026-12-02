@@ -39,6 +39,7 @@ interface Category {
   id: string;
   nameAr: string;
   slug: string;
+  englishSlug?: string | null;
 }
 
 export function Footer() {
@@ -150,7 +151,7 @@ export function Footer() {
           <ul className="flex flex-wrap gap-x-3 gap-y-1">
             {mainCategories.map((cat) => (
               <li key={cat.id}>
-                <Link href={`/category/${cat.slug}`}>
+                <Link href={`/category/${cat.englishSlug || cat.slug}`}>
                   <span className="text-xs text-[#b2c3d0] hover:text-white">
                     {cat.nameAr}
                   </span>
@@ -271,7 +272,7 @@ export function Footer() {
             <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
               {mainCategories.map((cat) => (
                 <li key={cat.id}>
-                  <Link href={`/category/${cat.slug}`}>
+                  <Link href={`/category/${cat.englishSlug || cat.slug}`}>
                     <span className="text-sm text-[#b2c3d0] hover:text-white transition-colors">
                       {cat.nameAr}
                     </span>

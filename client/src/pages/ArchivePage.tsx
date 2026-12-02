@@ -71,7 +71,7 @@ export default function ArchivePage() {
                     variant="secondary"
                     size="sm"
                   >
-                    <Link href={`/category/${category.slug}`}>
+                    <Link href={`/category/${category.englishSlug || category.slug}`}>
                       {category.nameAr}
                     </Link>
                   </Button>
