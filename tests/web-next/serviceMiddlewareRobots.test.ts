@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("next/link", () => ({
+  default: "a",
+}));
+
 vi.mock("next/server", () => ({
   NextResponse: class {
     headers: Headers;
