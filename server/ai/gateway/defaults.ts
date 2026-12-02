@@ -18,6 +18,10 @@ export interface DefaultModel extends Omit<ResolvedModel, "isActive"> {
 
 export const DEFAULT_MODELS: DefaultModel[] = [
   // ── OpenAI ──
+  // جيل gpt-6 (2026-12-02: تخفيف حمل Claude). الأسعار القياسية من developers.openai.com/api/docs/models.
+  // يُرسل لهما reasoning_effort=none وبلا temperature (adapters/openai.ts).
+  { provider: "openai", modelId: "gpt-6.1-terra", displayName: "GPT-6.1 Terra", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 1, costPer1MOutput: 5, costPerUnit: 0, priority: 5 },
+  { provider: "openai", modelId: "gpt-6-luna", displayName: "GPT-6 Luna", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 0.1, costPer1MOutput: 0.5, costPerUnit: 0, priority: 15 },
   { provider: "openai", modelId: "gpt-5.1", displayName: "GPT-5.1", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 1.25, costPer1MOutput: 10, costPerUnit: 0, priority: 10 },
   { provider: "openai", modelId: "o3-mini", displayName: "o3-mini", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 1.1, costPer1MOutput: 4.4, costPerUnit: 0, priority: 30 },
   { provider: "openai", modelId: "gpt-4o", displayName: "GPT-4o", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 2.5, costPer1MOutput: 10, costPerUnit: 0, priority: 40 },
@@ -57,6 +61,8 @@ const SONNET: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-4-6" }
 const HAIKU: ModelRef = { provider: "anthropic", modelId: "claude-haiku-4-5" };
 const SONNET_5_5: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
 const HAIKU_5_5: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
+const GPT_TERRA: ModelRef = { provider: "openai", modelId: "gpt-6.1-terra" };
+const GPT_LUNA: ModelRef = { provider: "openai", modelId: "gpt-6-luna" };
 const GEMINI_PRO: ModelRef = { provider: "gemini", modelId: "gemini-3-pro-preview" };
 const GEMINI_FLASH: ModelRef = { provider: "gemini", modelId: DEFAULT_GEMINI_FLASH_MODEL };
 const EMBED_LARGE: ModelRef = { provider: "openai", modelId: "text-embedding-3-large" };
@@ -71,6 +77,11 @@ const CHAIN_AFTER_MINI: ModelRef[] = [HAIKU, GEMINI_FLASH];
 // Claude أولًا وGPT احتياطي (2026-11-09: تقليل الاعتماد على GPT في التحرير).
 const CHAIN_AFTER_CLAUDE: ModelRef[] = [GPT_5_1, GEMINI_FLASH];
 const CHAIN_AFTER_CLAUDE_LIGHT: ModelRef[] = [GPT_4O_MINI, GEMINI_FLASH];
+// 2026-12-02: تخفيف حمل Claude — المهام المساندة (موجز، ترجمة، تصنيف، SEO، تحليل)
+// تذهب لـOpenAI أولًا وClaude احتياطي. يبقى على Claude: التحرير العميق
+// (editorial-edit) والعناوين (editor-headlines) والتدقيق اللغوي والإعراب وكتّاب الرأي.
+const CHAIN_AFTER_TERRA: ModelRef[] = [SONNET_5_5, GEMINI_FLASH];
+const CHAIN_AFTER_LUNA: ModelRef[] = [HAIKU_5_5, GEMINI_FLASH];
 
 export interface DefaultFeature {
   featureKey: string;
@@ -88,11 +99,11 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "editorial-research", displayName: "البحث التحريري الموثق", category: "editorial", primary: { provider: "openai", modelId: "gpt-6-astra" }, fallbackChain: [], allowFailover: false },
   // ── Editorial generation ──
   // نص «نشرة سَبْق» الصوتية؛ بلا temperature لأن نماذج Claude الأحدث ترفضه.
-  { featureKey: "audio-bulletin-script", displayName: "نص النشرة الصوتية", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 6000 },
+  { featureKey: "audio-bulletin-script", displayName: "نص النشرة الصوتية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA, maxTokens: 6000 },
   { featureKey: "newsletter-editorial", displayName: "تحرير سبق في ٣ دقائق", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 3000, temperature: 0.2 },
   // ترجمة الخبر العربي للنسخة الإنجليزية (زر الترجمة + الترجمة الآلية كل ساعتين).
-  { featureKey: "en-translate", displayName: "الترجمة للنسخة الإنجليزية", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE, maxTokens: 8000, temperature: 0.3 },
-  { featureKey: "ur-translate", displayName: "الترجمة للنسخة الأوردية", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE, maxTokens: 12000, temperature: 0.3 },
+  { featureKey: "en-translate", displayName: "الترجمة للنسخة الإنجليزية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA, maxTokens: 8000, temperature: 0.3 },
+  { featureKey: "ur-translate", displayName: "الترجمة للنسخة الأوردية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA, maxTokens: 12000, temperature: 0.3 },
   { featureKey: "content-tools", displayName: "أدوات المحتوى الذكية", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   // التدقيق اللغوي للمحرر (نص + عنوان): بدائل خفيفة وسريعة لأن المهمة قصيرة، والمهلة
   // تُضبط في proofreadService (25ث) بدل الافتراضي.
@@ -126,8 +137,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "meeting-minutes", displayName: "مُدوِّن سبق AI — محضر الاجتماعات", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT, maxTokens: 4000 },
   // التصنيف مهمة «اختيار من قائمة» لا تحتاج Sonnet (وسيطه 7.6ث مقابل 2.9ث لـgpt-5.1
   // في ai_usage_logs) — وهو الفرع الأبطأ في «التوليد الشامل» (تشخيص 2026-08-28).
-  { featureKey: "article-classification", displayName: "تصنيف المقالات", category: "analysis", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
-  { featureKey: "en-auto-translate-select", displayName: "اختيار أخبار الترجمة الإنجليزية", category: "analysis", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE, maxTokens: 3000 },
+  { featureKey: "article-classification", displayName: "تصنيف المقالات", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA },
+  { featureKey: "en-auto-translate-select", displayName: "اختيار أخبار الترجمة الإنجليزية", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 3000 },
   { featureKey: "sentiment-analysis", displayName: "تحليل المشاعر", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "content-analyzer", displayName: "محلل الجودة التحريرية", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "smart-categories", displayName: "التصنيفات الذكية", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
@@ -143,17 +154,17 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "calendar-coverage-angles", displayName: "زوايا تغطية المناسبات", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 1500 },
   { featureKey: "media-caption", displayName: "أوصاف الوسائط", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
   // «جهّز وجدول» في تطبيق الديسك: موجز ونقاط وكلمات مفتاحية وSEO لمقال الرأي في نداء واحد
-  { featureKey: "opinion-desk-prepare", displayName: "تجهيز مقال الرأي (مكتب سبق)", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "opinion-desk-prepare", displayName: "تجهيز مقال الرأي (مكتب سبق)", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
   { featureKey: "opinion-writer-ideas", displayName: "كتّاب الرأي — أفكار", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "opinion-writer-coach", displayName: "كتّاب الرأي — المدرب", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "opinion-writer-first-reader", displayName: "كتّاب الرأي — القارئ الأول", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
-  { featureKey: "opinion-writer-style-profile", displayName: "كتّاب الرأي — بصمة الأسلوب", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "opinion-writer-style-profile", displayName: "كتّاب الرأي — بصمة الأسلوب", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
   { featureKey: "mobile-article-enrichment", displayName: "إثراء مقالات الجوال", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "seo-generator", displayName: "مولّد SEO", category: "seo", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
 
   // ── Moderation / communications ──
-  { featureKey: "comment-moderation", displayName: "إشراف التعليقات", category: "moderation", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT },
-  { featureKey: "reply-polish", displayName: "تحرير ردود التواصل", category: "agents", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT, maxTokens: 800, temperature: 0.4 },
+  { featureKey: "comment-moderation", displayName: "إشراف التعليقات", category: "moderation", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA },
+  { featureKey: "reply-polish", displayName: "تحرير ردود التواصل", category: "agents", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 800, temperature: 0.4 },
   { featureKey: "social-post-suggest", displayName: "اقتراح منشور X", category: "agents", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT, maxTokens: 400, temperature: 0.6 },
 
   // ── Agents ──
@@ -175,21 +186,21 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "editor-openai-images", displayName: "صور GPT — محرر الويب", category: "media", primary: { provider: "openai", modelId: "gpt-image-2.5-flare" }, fallbackChain: [], allowFailover: false },
   { featureKey: "image-generation", displayName: "توليد الصور", category: "media", primary: GPT_IMAGE, fallbackChain: [] },
   // وصف مشهد صور الأخبار التلقائية (نص قصير قبل توليد الصورة) — سريع ورخيص
-  { featureKey: "image-scene-brief", displayName: "وصف مشهد صور الأخبار", category: "media", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "image-scene-brief", displayName: "وصف مشهد صور الأخبار", category: "media", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA },
   { featureKey: "nano-banana-images", displayName: "صور نانو بنانا", category: "media", primary: NANO_BANANA, fallbackChain: [] },
   { featureKey: "smart-thumbnail", displayName: "الصور المصغرة الذكية", category: "media", primary: GPT_4O, fallbackChain: [] },
   { featureKey: "visual-ai", displayName: "الذكاء البصري", category: "media", primary: GPT_4O, fallbackChain: [] },
-  { featureKey: "infographic-ai", displayName: "الإنفوجرافيك الذكي", category: "media", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "infographic-ai", displayName: "الإنفوجرافيك الذكي", category: "media", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
 
   // ── Audio (voice/provider selection stays in ttsProviderRegistry) ──
   { featureKey: "audio-newsletter", displayName: "النشرات الصوتية", category: "audio", primary: OPENAI_TTS, fallbackChain: [] },
 
   // Legacy OpenAI transports: fixed caller model/payload; Hub disable switch + usage only.
-  { featureKey: "editor-summarize", displayName: "موجز المحرر", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "editor-summarize", displayName: "موجز المحرر", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
   { featureKey: "editor-headlines", displayName: "عناوين المحرر", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "editor-credibility", displayName: "تقييم المصداقية", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
-  { featureKey: "editor-seo-analysis", displayName: "تحليل SEO للمحرر", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
-  { featureKey: "editor-smart-content", displayName: "توليد العناصر التحريرية", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "editor-seo-analysis", displayName: "تحليل SEO للمحرر", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
+  { featureKey: "editor-smart-content", displayName: "توليد العناصر التحريرية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
   { featureKey: "editor-rewrite", displayName: "إعادة صياغة المحرر", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "editor-media-keywords", displayName: "كلمات البحث عن الوسائط", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "editor-auto-format", displayName: "التنسيق الذكي", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
@@ -208,7 +219,7 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "reader-recommendations", displayName: "توصيات القراءة القديمة", category: "general", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "reader-assistant", displayName: "مساعد القارئ القديم", category: "general", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   // التقرير الشهري لمدراء المحتوى: فقرة قصيرة من الأرقام فقط، بزر من المسؤول (~3 سنتات للتقرير).
-  { featureKey: "duty-monthly-report", displayName: "التقرير الشهري للمناوبين", category: "analysis", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "duty-monthly-report", displayName: "التقرير الشهري للمناوبين", category: "analysis", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
   { featureKey: "moment-insights", displayName: "رؤى نشاط اللحظة", category: "general", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
 
   // ── Phase-3 wave 0: traffic still flowing through the ai-manager façade.

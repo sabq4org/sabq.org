@@ -26,9 +26,16 @@ function getClient(): OpenAI {
   return client;
 }
 
-// gpt-5.x / o-series use max_completion_tokens and reject temperature.
-function isReasoningStyleModel(modelId: string): boolean {
-  return /^(gpt-5|o[13])/.test(modelId);
+// gpt-5.x / gpt-6.x / o-series use max_completion_tokens and reject temperature.
+export function isReasoningStyleModel(modelId: string): boolean {
+  return /^(gpt-[56]|o[13])/.test(modelId);
+}
+
+// جيل gpt-6 يفكّر بجهد «medium» افتراضيًا، وتفكيره يُحتسب توكنات خرج ويأكل من
+// max_completion_tokens (فيقطع ردود الميزات ذات الحد الصغير مثل وصف المشهد 400).
+// المهام المنقولة من Claude كانت تعمل والتفكير مطفأ (claudeModelRules.ts)، فنطفئه هنا أيضًا.
+export function openaiReasoningEffort(modelId: string): "none" | undefined {
+  return /^gpt-6/.test(modelId) ? "none" : undefined;
 }
 
 export const openaiAdapter: ProviderAdapter = {
@@ -48,6 +55,8 @@ export const openaiAdapter: ProviderAdapter = {
     }
     if (isReasoningStyleModel(modelId)) {
       if (params.maxTokens) body.max_completion_tokens = params.maxTokens;
+      const effort = openaiReasoningEffort(modelId);
+      if (effort) body.reasoning_effort = effort;
     } else {
       if (params.maxTokens) body.max_tokens = params.maxTokens;
       if (params.temperature !== undefined) body.temperature = params.temperature;
