@@ -6,6 +6,7 @@
 import pLimit from "p-limit";
 import pRetry from "p-retry";
 import { CircuitBreaker } from "./circuitBreaker";
+import { isBotAiRequest, preferClaudeFirst } from "./botAiContext";
 import { isRetryableWithinModel, normalizeProviderError } from "./errors";
 import { executeWithFailover, type FailoverOutcome } from "./failover";
 import { computeCostUsd, type UsageForCost } from "./costs";
@@ -263,6 +264,8 @@ export class AIGateway {
       candidates = [override];
     } else {
       candidates = dedupeCandidates([...(cfg.primary ? [cfg.primary] : []), ...cfg.fallbackChain]);
+      // طلبات البوتات تفضّل Claude في النصوص (botAiContext.ts)، وOpenAI يبقى بديلًا.
+      if (op === "complete" && isBotAiRequest()) candidates = preferClaudeFirst(candidates);
     }
 
     if (candidates.length === 0) {
