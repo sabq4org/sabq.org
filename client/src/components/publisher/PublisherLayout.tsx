@@ -274,7 +274,7 @@ export function PublisherLayout({ children }: PublisherLayoutProps) {
                         <AgencyLogo logoUrl={publisher?.logoUrl} agencyName={agencyName} />
                         <div className="min-w-0 flex-1">
                           <p
-                            className="truncate text-base font-bold leading-snug tracking-tight"
+                            className="line-clamp-2 break-words text-base font-bold leading-snug tracking-tight"
                             data-testid="text-agency-name-sidebar"
                             title={agencyName}
                           >
