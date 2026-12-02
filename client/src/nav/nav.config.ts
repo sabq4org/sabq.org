@@ -348,7 +348,7 @@ export const navConfig: NavItem[] = [
       {
         id: "smart_radar",
         labelKey: "nav.smart_radar",
-        labelAr: "رادار سبق الذكي",
+        labelAr: "رادار سبق",
         path: "/dashboard/radar",
         icon: Radar,
         // ظاهر لمسؤول النظام فقط — requireRoles يتجاهل تحويل system_admin→admin وwildcard الصلاحيات
