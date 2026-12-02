@@ -1,6 +1,6 @@
 # استوديو بوتات سبق (`agent-studio`)
 
-> آخر مراجعة: 2026-12-01 | المالك: فريق التحرير التقني | **الحالة: المرحلة الثالثة — تنفيذ بتأكيد «نفّذ» (تعليقات، تصنيفات، أدوار)**
+> آخر مراجعة: 2026-12-02 | المالك: فريق التحرير التقني | **الحالة: المرحلة الثالثة — تنفيذ بتأكيد «نفّذ» (تعليقات، تصنيفات، أدوار)**
 
 ## الغرض
 صفحة في لوحة التحكم (`/dashboard/agents`) يضيف فيها المسؤول بوتات بشخصيات، ويسند لكل بوت مهام من كتالوج ثابت، ويحادثه فيقرأ البيانات ويجيب على سؤاله، ويرى أيها يعمل وأيها متعثر. القدرات المجدولة تعرض بطاقة، والمحادثة تقرأ بأدوات. **الكتابة الوحيدة: طلبات التنفيذ** (المرحلة 3)، ولا تُنفَّذ إلا بـ«نفّذ» ممن طلبها.
@@ -19,9 +19,9 @@
 ## نقاط الدخول
 | الطبقة | المسار |
 |---|---|
-| الواجهة | `/dashboard/agents` — `client/src/pages/dashboard/AgentStudio/` (القائمة، المحادثة، نافذة البوت، الشخصيات SVG في `Mascot.tsx`) |
+| الواجهة | `/dashboard/agents` — `client/src/pages/dashboard/AgentStudio/` (القائمة، المحادثة، نافذة البوت، الشخصيات صور في `Mascot.tsx`) |
 | API | `GET /api/admin/agent-studio/overview`، `GET …/catalog`، `POST …/agents`، `PATCH …/agents/:id`، `DELETE …/agents/:id` (يتطلب `confirmName`)، `GET/POST …/agents/:id/messages`، `POST …/agents/:id/run`، `POST …/agents/:id/actions/:actionId/decide` (`confirm | cancel`)، `PATCH …/settings`، `GET …/cost-estimate` (متوسط تكلفة الرسالة لكل نموذج من آخر 30 يومًا، احتياطي ثابت تحت 5 رسائل) — `server/routes/agentStudio.ts` |
-| تطبيق مكتب سبق (iOS) | `GET/POST /api/v1/staff/agent-studio/*` — `server/routes/staffAgentStudio.ts` (عقده في `docs/systems/editorial/STAFF_APP_API.md` §17). الشاشة «البوتات» أول تبويب لمن يملك `agent_studio.view`: شبكة متحركة (`sabq desk ios/SabqDesk/Screens/BotsNetworkView.swift`) ومحادثة البوت مع «نفّذ» بعد Face ID (`BotChatView.swift`)، والشخصيات نفسها مرسومة في `SabqDesk/Components/BotMascot.swift`. الإنشاء والتعديل والميزانيات تبقى على الويب |
+| تطبيق مكتب سبق (iOS) | `GET/POST /api/v1/staff/agent-studio/*` — `server/routes/staffAgentStudio.ts` (عقده في `docs/systems/editorial/STAFF_APP_API.md` §17). الشاشة «البوتات» أول تبويب لمن يملك `agent_studio.view`: شبكة متحركة (`sabq desk ios/SabqDesk/Screens/BotsNetworkView.swift`) ومحادثة البوت مع «نفّذ» بعد Face ID (`BotChatView.swift`)، والشخصيات نفسها صور في `SabqDesk/Components/BotMascot.swift`. الإنشاء والتعديل والميزانيات تبقى على الويب |
 | الخدمة | `server/services/agentStudio/index.ts` |
 | الجداول (إضافية) | `agent_studio_agents` (حذف ناعم `deleted_at`)، `agent_studio_assignments`، `agent_studio_runs`، `agent_studio_messages` — `migrations/20261129_agent_studio_foundation.sql` + أعمدة الحدود `migrations/20261129_agent_studio_phase2_limits.sql` + `agent_studio_actions` وعمود `action_id` `migrations/20261129_agent_studio_phase3_actions.sql` |
 | أدوات المحادثة | `server/services/agentStudio/chatTools.ts` |
@@ -48,3 +48,6 @@
 - مراقب المهام الخلفية: لا يوجد سجل تشغيل للمهام الخلفية بعد (يحتاج جدول نبضات).
 - أفعال لاحقة: النشر عبر publish-first، الرد على قارئ، شريط العاجل، إيقاف/تفعيل حساب. التنفيذ الآلي بلا تأكيد (قرار 1) غير مسموح.
 - مخزن الاشتراكات والمفاتيح ومراقب انتهائها: مرحلة 3.5.
+
+## الشخصيات (2026-12-02)
+مفتاح الشخصية المخزن (`avatarKey`، `AGENT_MASCOTS` في `shared/agentStudio.ts`) لم يتغير، فلا SQL. الرسم صار صورة شخصية لكل مفتاح عبر `AGENT_MASCOT_IMAGES` (بوم، بيا، آش، زِب، سكاوت، سبريغ، أطلس، بِب، رومي، زِست، ناغِت، جوجو): الويب من `client/public/desk-assets/mascots/<name>.webp` (192px)، وiOS من `Assets.xcassets/BotMascot-<name>.imageset`. أي مفتاح جديد يحتاج صورة في المكانين وسطرًا في الخريطتين (`shared/agentStudio.ts` و`BotMascot.characters`).

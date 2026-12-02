@@ -1696,9 +1696,10 @@
         "migrations/20261129_agent_studio_foundation.sql",
         "tests/unit/agentStudio.test.ts",
         "server/routes/staffAgentStudio.ts",
-        "tests/unit/staffAgentStudio.test.ts"
+        "tests/unit/staffAgentStudio.test.ts",
+        "client/public/desk-assets/mascots/**"
       ],
-      "lastReviewed": "2026-12-01"
+      "lastReviewed": "2026-12-02"
     },
     {
       "id": "economy-live",
