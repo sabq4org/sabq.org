@@ -1,6 +1,6 @@
 # المِرقَب / الرادار (`radar`)
 
-> آخر مراجعة: 2026-10-08 | المالك: editorial
+> آخر مراجعة: 2026-12-02 | المالك: editorial
 
 ## الغرض
 رصد إخباري كثيف (RSS + حسابات X) + إشارات كمية (قصص/زخم/صلة) وتنبيهات للمحررين.
@@ -9,7 +9,28 @@
 - **داخل النطاق:** `server/services/radar/**`, `server/routes/radar.ts`, `server/jobs/radarJob.ts`, `SmartRadar`, حزم البذر، تقارير القبول.
 - **خارج النطاق:** SEO/SSR. فجوات التغطية — نظام `editorial` (`coverageGapMatcher`) يستهلك قصص/مواد الرادار.
 
-## نقاط الدخول
+## رادار سبق للأخبار v2 (2026-12-02) — الإصدار الحالي
+أُعيد بناؤه من الصفر بطلب المالك بعد استنزاف التوكنز والتكرار والأخبار القديمة في الإصدار الأول. **الصفحة `/dashboard/radar` تعرض v2**، والقديم للعرض فقط في `/dashboard/radar-legacy` ومقفل إجباريًا (`RADAR_FORCE_DISABLED = true` في `flags.ts`).
+
+| الطبقة | المسار |
+|--------|--------|
+| منطق صافٍ (حداثة، ممرات، تكرار، فك التحليل) | `shared/newsRadar.ts` + `tests/unit/newsRadar.test.ts` |
+| خدمة | `server/services/newsRadar/` (`fetcher`, `cycle`, `analyst`, `repo`, `service`) |
+| API | `server/routes/newsRadar.ts` → `/api/news-radar/*` (مسؤول النظام فقط) |
+| جدولة | `server/jobs/newsRadarJob.ts` كل 5 دقائق، القائد فقط |
+| واجهة | `client/src/pages/dashboard/NewsRadar.tsx` (النموذج المعتمد: https://claude.ai/artifact/7FuvEFLV9dhFDVRAajDgpt) |
+| جداول | `news_radar_sources`, `news_radar_stories`, `news_radar_items`, `news_radar_daily` — `migrations/20261202_news_radar_v2.sql` (يشمل 33 مصدرًا والصلاحيات) |
+
+- **التشغيل:** `system_settings.news_radar_enabled` (boolean). غيابه = متوقف. يُقرأ من DB في كل دورة، وفشل القراءة = متوقف. زر «تشغيل الرادار» في اللوحة.
+- **فحص المصادر:** `POST /api/news-radar/sources/check` جلب فقط بلا إدراج وبلا ذكاء اصطناعي، يعمل والرادار متوقف، ويحدّث صحة كل مصدر (`last_error`, `newest_item_at`). المصدر الذي أحدث مادة فيه أقدم من 72 ساعة يظهر «متوقف».
+- **الخط بلا نموذج:** رابط قانوني (`url_key` فريد) ← حداثة صارمة (تاريخ نشر فعلي ≤ 24 ساعة، بلا تاريخ = يُستبعد) ← استبعاد المنافذ السعودية/المملوكة سعوديًا (`isSaudiOutlet`) ← الممر (saudi/region/world/sport) ← ضم لقصة قائمة خلال 36 ساعة بتطابق كلمات الحدث (فهرس مقلوب، كلمات الموضوع العامة مثل Saudi/Iran لا تُحسب).
+- **متى ندفع:** السعودي والمنطقة دائمًا؛ الرياضة عند ناشرَين مستقلين؛ العالم عند 3 ناشرين. نداء واحد لكل 15 قصة. القصة لا تُعاد للتحليل إلا إذا صارت «سعودية» بعد تحليلها.
+- **النماذج (محور النماذج، بلا Claude):** `news-radar` = GPT-6 Luna (احتياط Terra)، `news-radar-saudi` = GPT-6.1 Terra (احتياط Luna). السقف اليومي `NEWS_RADAR_DAILY_COST_CAP_USD` (افتراضي 1$) من `news_radar_daily.cost_usd`.
+- **السوشيال:** عمود `kind='social'` محجوز ولا يُجلب في هذا الإصدار. رصدات X القديمة باقية في `radar_sources` والرادار القديم مقفل.
+- **المسودة:** «حوّل لمسودة» ينشئ مقالًا `draft` بالعنوان والنبذة العربيين وروابط المصادر، بلا ذكاء اصطناعي.
+- **التنظيف:** حذف مواد/قصص v2 فقط بعد 14 يومًا (عدا القصص المحولة لمسودة).
+
+## الإصدار الأول (مقفل منذ 2026-12-02) — نقاط الدخول
 | الطبقة | المسار |
 |--------|--------|
 | Backend | `server/services/radar/` (cycle, triage, gates, clusterer, momentum, relevance, topicFilter) |

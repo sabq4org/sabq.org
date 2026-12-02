@@ -2105,6 +2105,18 @@ if (!(globalThis as any).__sabqServer) {
         }, BACKGROUND_JOB_DELAY);
       }
 
+      // رادار سبق للأخبار v2 — متوقف حتى يُفعَّل من اللوحة، والقيادة تُفحص داخل الدورة
+      if (enableBackgroundWorkers) {
+        setTimeout(async () => {
+          try {
+            const { startNewsRadarJob } = await import("./jobs/newsRadarJob");
+            startNewsRadarJob();
+          } catch (error) {
+            console.error("[Server] Error starting news radar job:", error);
+          }
+        }, BACKGROUND_JOB_DELAY);
+      }
+
       // رصد البنك المركزي السعودي (اقتصاد سبق الحي): نفس النمط — فحص القيادة داخل الدورة
       if (enableBackgroundWorkers) {
         setTimeout(async () => {

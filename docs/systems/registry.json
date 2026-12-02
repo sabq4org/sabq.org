@@ -814,7 +814,7 @@
       "nameEn": "Smart Radar",
       "status": "active",
       "category": "intelligence",
-      "summary": "رصد إخباري كثيف + قصص مجمّعة وزخم وصلة سعودية؛ مفتاح تشغيل شامل يحفظ الحالة. أوقفه المالك مؤقتًا في 2026-10-08.",
+      "summary": "رادار سبق للأخبار v2 (2026-12-02): الإعلام الأجنبي عن السعودية مع الاتجاه، والمنطقة والعالم والرياضة؛ حذف التكرار والحداثة قبل أي نموذج، GPT-6 بسقف يومي. الإصدار الأول مقفل إجباريًا.",
       "docPath": "docs/systems/radar/SYSTEM.md",
       "relatedDocs": [
         "docs/RADAR_X_WATCHES.md",
@@ -832,18 +832,26 @@
         "scripts/radar-coverage-report.ts",
         "scripts/radar-phase1-acceptance.ts",
         "docs/RADAR_X_WATCHES.md",
-        "docs/radar-source-licensing.md"
+        "docs/radar-source-licensing.md",
+        "shared/newsRadar.ts",
+        "server/services/newsRadar/**",
+        "server/routes/newsRadar.ts",
+        "server/jobs/newsRadarJob.ts",
+        "client/src/pages/dashboard/NewsRadar.tsx",
+        "migrations/20261202_news_radar_v2.sql"
       ],
       "aiFeatureKeys": [
         "radar",
         "radar-clustering",
-        "radar-relevance"
+        "radar-relevance",
+        "news-radar",
+        "news-radar-saudi"
       ],
       "dashboardPath": "/dashboard/radar",
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-10-08"
+      "lastReviewed": "2026-12-02"
     },
     {
       "id": "audio-newsletter",

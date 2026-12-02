@@ -129,6 +129,10 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "sports-intel-match-live", displayName: "استخبارات — بطاقة مباشرة", category: "sports", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "sports-intel-match-post", displayName: "استخبارات — بطاقة بعد المباراة", category: "sports", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "radar", displayName: "رادار سبق الذكي", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
+  // رادار سبق v2 (2026-12-02): OpenAI فقط وبلا Claude (رصيد Claude منخفض). Luna للفرز والتلخيص،
+  // وTerra لأخبار السعودية في الإعلام الأجنبي لدقة الحكم على الاتجاه. كل منهما احتياط للآخر.
+  { featureKey: "news-radar", displayName: "رادار سبق — تلخيص الأخبار", category: "editorial", primary: GPT_LUNA, fallbackChain: [GPT_TERRA], maxTokens: 5000 },
+  { featureKey: "news-radar-saudi", displayName: "رادار سبق — السعودية في الإعلام الأجنبي", category: "editorial", primary: GPT_TERRA, fallbackChain: [GPT_LUNA], maxTokens: 5000 },
   { featureKey: "ifox-content", displayName: "iFox — توليد المحتوى", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "ifox-quality", displayName: "iFox — فحص الجودة", category: "editorial", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "ifox-strategy", displayName: "iFox — الاستراتيجية", category: "editorial", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },

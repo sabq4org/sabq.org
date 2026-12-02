@@ -16677,3 +16677,87 @@ export const agentStudioActions = pgTable("agent_studio_actions", {
   index("idx_agent_studio_actions_agent").on(table.agentId, table.status),
 ]);
 export type AgentStudioActionRow = typeof agentStudioActions.$inferSelect;
+
+// ───── رادار سبق للأخبار v2 (2026-12-02) — جداول مستقلة عن radar_* القديم ─────
+// المنطق الصافي في shared/newsRadar.ts؛ الخدمة في server/services/newsRadar/.
+
+export const newsRadarSources = pgTable("news_radar_sources", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  url: text("url").notNull().unique(),
+  // rss | social — social محفوظ للمستقبل ولا يُجلب في هذا الإصدار
+  kind: text("kind").notNull().default("rss"),
+  // saudi | region | world | sport | google_saudi
+  lane: text("lane").notNull().default("world"),
+  fetchIntervalMinutes: integer("fetch_interval_minutes").notNull().default(15),
+  isActive: boolean("is_active").notNull().default(true),
+  lastFetchedAt: timestamp("last_fetched_at"),
+  lastSuccessAt: timestamp("last_success_at"),
+  newestItemAt: timestamp("newest_item_at"),
+  lastItemCount: integer("last_item_count"),
+  lastError: text("last_error"),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export type NewsRadarSourceRow = typeof newsRadarSources.$inferSelect;
+
+export const newsRadarStories = pgTable("news_radar_stories", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  lane: text("lane").notNull(),
+  // pending | analyzed | ignored | drafted
+  status: text("status").notNull().default("pending"),
+  titleOriginal: text("title_original").notNull(),
+  linkOriginal: text("link_original").notNull(),
+  tokens: text("tokens").array().notNull().default(sql`'{}'::text[]`),
+  publishers: text("publishers").array().notNull().default(sql`'{}'::text[]`),
+  publisherCount: integer("publisher_count").notNull().default(1),
+  titleAr: text("title_ar"),
+  summaryAr: text("summary_ar"),
+  sentiment: text("sentiment"), // positive | neutral | negative (السعودي فقط)
+  reasonAr: text("reason_ar"),
+  importance: integer("importance"),
+  isOld: boolean("is_old").notNull().default(false),
+  model: text("model"),
+  costUsd: real("cost_usd"),
+  firstPublishedAt: timestamp("first_published_at").notNull(),
+  lastSeenAt: timestamp("last_seen_at").defaultNow().notNull(),
+  analyzedAt: timestamp("analyzed_at"),
+  actedBy: varchar("acted_by"),
+  draftArticleId: varchar("draft_article_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_news_radar_stories_seen").on(table.lastSeenAt.desc()),
+  index("idx_news_radar_stories_lane_status").on(table.lane, table.status),
+]);
+export type NewsRadarStoryRow = typeof newsRadarStories.$inferSelect;
+
+export const newsRadarItems = pgTable("news_radar_items", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sourceId: varchar("source_id").references(() => newsRadarSources.id, { onDelete: "cascade" }).notNull(),
+  storyId: varchar("story_id").references(() => newsRadarStories.id, { onDelete: "set null" }),
+  urlKey: text("url_key").notNull().unique(),
+  link: text("link").notNull(),
+  title: text("title").notNull(),
+  description: text("description"),
+  publisher: text("publisher"),
+  // fresh | stale | no_date | saudi_outlet | off_topic
+  status: text("status").notNull(),
+  publishedAt: timestamp("published_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_news_radar_items_story").on(table.storyId),
+  index("idx_news_radar_items_created").on(table.createdAt),
+]);
+export type NewsRadarItemRow = typeof newsRadarItems.$inferSelect;
+
+/** عدّادات يومية بتوقيت الرياض لقمع اللوحة وسقف الكلفة */
+export const newsRadarDaily = pgTable("news_radar_daily", {
+  day: date("day").primaryKey(),
+  fetched: integer("fetched").notNull().default(0),
+  fresh: integer("fresh").notNull().default(0),
+  stories: integer("stories").notNull().default(0),
+  analyzed: integer("analyzed").notNull().default(0),
+  costUsd: real("cost_usd").notNull().default(0),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+export type NewsRadarDailyRow = typeof newsRadarDaily.$inferSelect;

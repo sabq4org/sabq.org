@@ -99,6 +99,7 @@ import sportsTournamentsRouter from "./sportsTournaments";
 import { registerSportsLiveStreamRoutes } from "./sportsLiveStream";
 import { registerEconomyRoutes } from "./economyRoutes";
 import { registerRadarRoutes } from "./radar";
+import { registerNewsRadarRoutes } from "./newsRadar";
 import { registerCoverageGapRoutes } from "./coverageGaps";
 import { registerSportmonksNewsRoutes } from "./sportmonksNews";
 import { registerSportsNamesRoutes } from "./sportsNames";
@@ -294,6 +295,7 @@ export function registerSplitRoutes(app: Express) {
   // اقتصاد سبق الحي — بيانات ساما + SSE
   registerEconomyRoutes(app);
   registerRadarRoutes(app);
+  registerNewsRadarRoutes(app);
   registerCoverageGapRoutes(app);
   registerSportmonksNewsRoutes(app);
   registerSportsNamesRoutes(app);

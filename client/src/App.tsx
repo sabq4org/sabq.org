@@ -366,6 +366,7 @@ const WorldDaysManagement = lazy(() => retryImport(() => import("@/pages/dashboa
 const MawaeedManagement = lazy(() => retryImport(() => import("@/pages/dashboard/MawaeedManagement")));
 const InfathManagement = lazy(() => retryImport(() => import("@/pages/dashboard/InfathManagement")));
 const SmartRadar = lazy(() => retryImport(() => import("@/pages/dashboard/SmartRadar")));
+const NewsRadar = lazy(() => retryImport(() => import("@/pages/dashboard/NewsRadar")));
 const RssFeedsManager = lazy(() => retryImport(() => import("@/pages/dashboard/RssFeedsManager")));
 const SportmonksNewsImporter = lazy(() => retryImport(() => import("@/pages/dashboard/SportmonksNewsImporter")));
 const SportsNamesManager = lazy(() => retryImport(() => import("@/pages/dashboard/SportsNamesManager")));
@@ -998,8 +999,22 @@ function Router() {
           )}
         </Route>
 
-        {/* Smart Radar — رادار سبق الذكي (مسؤول النظام فقط) */}
+        {/* رادار سبق للأخبار v2 (2026-12-02) — مسؤول النظام فقط */}
         <Route path="/dashboard/radar">
+          {() => (
+            <ProtectedRoute
+              requireStaff={true}
+              requireRoles={["system_admin", "system.admin", "superadmin", "super_admin"]}
+            >
+              <Suspense fallback={<PageLoader />}>
+                <NewsRadar />
+              </Suspense>
+            </ProtectedRoute>
+          )}
+        </Route>
+
+        {/* الرادار القديم للعرض فقط — مقفل إجباريًا (RADAR_FORCE_DISABLED) */}
+        <Route path="/dashboard/radar-legacy">
           {() => (
             <ProtectedRoute
               requireStaff={true}

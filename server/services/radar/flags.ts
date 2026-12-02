@@ -6,7 +6,9 @@
  * أُعيد التفعيل 2026-07-31 بقرار المالك مع إطلاق ممرات «عين على السعودية»
  * (كان مقفلًا منذ ~2026-07-19 ضمن حملة خفض الصرف).
  */
-export const RADAR_FORCE_DISABLED = false;
+// 2026-12-02: أُقفل نهائيًا مع إطلاق «رادار سبق للأخبار» v2 (server/services/newsRadar)
+// بطلب المالك بعد استنزاف التوكنز. الصفحة القديمة تبقى للعرض في /dashboard/radar-legacy.
+export const RADAR_FORCE_DISABLED = true;
 
 export function isRadarForceDisabled(): boolean {
   return RADAR_FORCE_DISABLED;
