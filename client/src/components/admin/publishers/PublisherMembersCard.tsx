@@ -120,10 +120,10 @@ export function PublisherMembersCard({ publisherId }: { publisherId: string }) {
       && createForm.lastName.trim().length >= 2;
 
   return (
-    <Card className="border-border/60 h-full" data-testid="card-publisher-members">
-      <CardHeader className="flex flex-row items-center justify-between pb-3">
+    <Card className="border-border/60 shadow-none" data-testid="card-publisher-members">
+      <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <Users className="h-4 w-4" />
+          <Users className="h-4 w-4 text-muted-foreground" />
           مستخدمو الوكالة
           {members.length > 0 && <Badge variant="secondary">{members.length}</Badge>}
         </CardTitle>
@@ -138,22 +138,24 @@ export function PublisherMembersCard({ publisherId }: { publisherId: string }) {
             {[...Array(2)].map((_, i) => <Skeleton key={i} className="h-12" />)}
           </div>
         ) : members.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">لا يوجد مستخدمون مرتبطون بالوكالة</p>
+          <p className="py-6 text-center text-sm text-muted-foreground">لا يوجد مستخدمون مرتبطون بالوكالة</p>
         ) : (
-          <div className="divide-y rounded-xl border">
+          <div className="divide-y divide-border/60 rounded-xl border border-border/60">
             {members.map((member) => (
               <div
                 key={member.id}
-                className="flex items-center gap-3 px-3 py-2.5"
+                className="flex items-center gap-3 px-3.5 py-2.5"
                 data-testid={`member-row-${member.id}`}
               >
-                <Avatar className="h-9 w-9">
+                <Avatar className="h-9 w-9 shrink-0">
                   {member.profileImageUrl && <AvatarImage src={member.profileImageUrl} alt={memberName(member)} />}
-                  <AvatarFallback>{memberName(member).slice(0, 1)}</AvatarFallback>
+                  <AvatarFallback className="text-xs font-medium">{memberName(member).slice(0, 1)}</AvatarFallback>
                 </Avatar>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 text-right">
                   <p className="truncate text-sm font-medium">{memberName(member)}</p>
-                  <p className="truncate text-xs text-muted-foreground" dir="ltr">{member.email}</p>
+                  <p className="truncate text-right text-xs text-muted-foreground">
+                    <span dir="ltr" className="inline-block">{member.email}</span>
+                  </p>
                 </div>
                 {member.isOwner ? (
                   <Badge className="gap-1 border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" variant="outline">
