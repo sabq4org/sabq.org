@@ -1,7 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { normalizeTextForTts } from '../utils/arabicTtsNormalize';
+import { stripTextForTts } from '../utils/arabicTtsNormalize';
 
 export class HumainTtsError extends Error {
   constructor(public readonly code: string) { super(code); this.name = 'HumainTtsError'; }
@@ -10,10 +10,16 @@ export function isContentRejection(error: unknown): boolean {
   return error instanceof HumainTtsError && ['TTS_INPUT_NOT_ALLOWED', 'TTS_INVALID_INPUT'].includes(error.code);
 }
 
-/** Count Unicode code points after number normalization. Never truncate news text. */
-export function splitHumainText(text: string, limit = 450): string[] {
+/**
+ * HUMAIN reads digits, years with «م»/«هـ», units («م²») and percentages itself, and
+ * our word expansion made them worse (2026-12, HUMAIN's report), so only markup is
+ * removed. 1,500 code points per request since 2026-12, markup not counted; 1,400
+ * keeps a margin. Counts Unicode code points. Never truncates news text.
+ */
+export const HUMAIN_CHUNK_LIMIT = 1400;
+export function splitHumainText(text: string, limit = HUMAIN_CHUNK_LIMIT): string[] {
   if (limit < 2) throw new Error('Invalid chunk limit');
-  const remaining = Array.from(normalizeTextForTts(text, { language: 'ar' }).trim());
+  const remaining = Array.from(stripTextForTts(text));
   if (!remaining.length || remaining.length > 4000) throw new HumainTtsError('TTS_INVALID_INPUT');
   const chunks: string[] = [];
   while (remaining.length) {
@@ -36,7 +42,7 @@ export function splitHumainText(text: string, limit = 450): string[] {
 
 // News speaking style (HUMAIN, 2026-11). Only `value=` parses; `style=`/`name=`
 // fail with TTS_EMOTION_MARKUP_INVALID, and an unknown value is silently ignored.
-// The ~30-char wrapper still fits the 450 chunk limit under HUMAIN's 500.
+// Markup is not counted toward HUMAIN's 1,500 code points.
 export function withNewsStyle(text: string): string {
   return `<emotion value="news">${text.replace(/[<>]/g, ' ')}</emotion>`;
 }

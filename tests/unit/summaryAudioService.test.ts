@@ -7,6 +7,8 @@ vi.mock('../../server/services/googleTts', () => ({ getGoogleTTSService: () => (
 vi.mock('../../server/services/summaryAudioSettings', () => ({ loadSummaryAudioSettings: mocks.load }));
 const store = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn() }));
 vi.mock('../../server/services/summaryAudioStore', () => ({ readStoredSummaryAudio: store.read, storeSummaryAudio: store.write }));
+const lameMock = vi.hoisted(() => ({ has: vi.fn(), encode: vi.fn() }));
+vi.mock('../../server/utils/lameMp3', () => ({ hasLame: lameMock.has, wavToMp3: lameMock.encode }));
 const settings = { primaryProvider: 'humain' as const, humainVoiceId: 'humain-voice', elevenlabsVoiceId: 'eleven-voice' };
 const geminiSettings = { ...settings, primaryProvider: 'gemini' as const };
 const wav = () => { const audio = Buffer.alloc(48); audio.write('RIFF', 0); audio.write('WAVE', 8); audio.write('fmt ', 12); audio.write('data', 36); return audio; };
@@ -14,7 +16,7 @@ let service: typeof import('../../server/services/summaryAudioService');
 beforeEach(async () => {
   vi.resetAllMocks(); vi.resetModules(); vi.stubEnv('HUMAIN_VOICE_API_KEY', 'unit-test-key'); vi.stubEnv('GEMINI_API_KEY', 'unit-test-gemini-key');
   mocks.load.mockResolvedValue(settings); mocks.gemini.mockResolvedValue(wav()); mocks.humain.mockResolvedValue(Buffer.from('wav')); mocks.eleven.mockResolvedValue(Buffer.from('mp3')); mocks.google.mockResolvedValue(Buffer.from('google'));
-  store.read.mockResolvedValue(null);
+  store.read.mockResolvedValue(null); lameMock.has.mockResolvedValue(false);
   service = await import('../../server/services/summaryAudioService');
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
@@ -251,5 +253,30 @@ describe('summary clip kept once (R2 copy, no second paid fallback, synthesis li
     expect(mocks.gemini).not.toHaveBeenCalled();
     calls.forEach(call => call.resolve(Buffer.from('wav')));
     await Promise.all(running);
+  });
+});
+
+describe('stored clip format', () => {
+  it('serves and stores HUMAIN WAV as MP3 when lame is available', async () => {
+    lameMock.has.mockResolvedValue(true); lameMock.encode.mockResolvedValue(Buffer.from('mp3-bytes'));
+    const result = await service.getSummaryAudio('mp3-id', 'نص', { persist: true });
+    expect(result).toMatchObject({ provider: 'humain', contentType: 'audio/mpeg', cache: 'MISS' });
+    expect(result.buffer.toString()).toBe('mp3-bytes');
+    expect(lameMock.encode).toHaveBeenCalledWith(Buffer.from('wav'), 64);
+    expect(store.write).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ contentType: 'audio/mpeg' }));
+  });
+
+  it('keeps the WAV when encoding fails, so the reader still gets audio', async () => {
+    lameMock.has.mockResolvedValue(true); lameMock.encode.mockRejectedValue(new Error('lame crashed'));
+    const result = await service.getSummaryAudio('wav-id', 'نص');
+    expect(result).toMatchObject({ provider: 'humain', contentType: 'audio/wav' });
+  });
+
+  it('logs HUMAIN\'s error code when it falls back', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.humain.mockRejectedValueOnce(new Error('TTS_EMOTION_MARKUP_INVALID'));
+    await service.generateSummaryAudio('نص', settings);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('HUMAIN unavailable (TTS_EMOTION_MARKUP_INVALID)'));
+    warn.mockRestore();
   });
 });
