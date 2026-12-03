@@ -247,6 +247,7 @@ const SCRIPT_INSTRUCTION = `أنت محرر النشرة الصوتية في ص�
 - ادمج الأخبار المتصلة بالحدث نفسه في فقرة واحدة واذكر كل معرّفاتها.
 - كل فقرة جملتان أو ثلاث. عند الانتقال إلى مجموعة جديدة مهّد لها بعبارة قصيرة مثل «وخليجياً،». داخل المجموعة ادخل في الخبر مباشرة، واستخدم الربط فقط إذا كانت هناك صلة واضحة بين الخبرين.
 - لا تضف أي معلومة أو رقم أو اسم أو تاريخ غير موجود في المواد. لا آراء ولا تعليق.
+- التزم بمفردات سبق الواردة في الخبر نفسه، ولا تبدّلها بمرادفات وكالات الأنباء. إذا وصف الخبر الوفاة بـ«استشهد/استشهاد/شهيد/شهداء» فاستخدم الصيغة نفسها، ولا تكتب «قُتل/قتلى/مقتل/لقي حتفه». وكذلك الألقاب الرسمية والتسميات المعتمدة تبقى كما وردت.
 - اكتب الأرقام بالكلمات كما تُنطق (مئة وستة وثلاثون هدفاً، واحد وثلاثة أعشار بالمئة).
 - لا ترحيب ولا ختام؛ يضيفهما النظام. بلا عناوين أو رموز أو تنسيق.
 - إذا ذكرت الصحيفة فاكتبها «سَبْق» مشكولة.
@@ -281,6 +282,49 @@ export function parseScript(raw: string, candidates: CandidateStory[]): Bulletin
   return items;
 }
 
+// ── vocabulary guard ───────────────────────────────────────────────────
+
+function normalizeArabic(text: string): string {
+  return text.replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا');
+}
+
+function arabicWords(text: string): string[] {
+  return normalizeArabic(text).split(/[^\u0621-\u064A]+/).filter(Boolean);
+}
+
+/** «قُتل» وأخواتها بعد حذف التشكيل وحروف العطف والجر الملتصقة. */
+const KILLING_WORDS = new Set(['قتل', 'قتلوا', 'قتلت', 'قتلا', 'قتلى', 'القتلى', 'مقتل', 'مقتله', 'مقتلها', 'مقتلهم', 'حتفه', 'حتفها', 'حتفهم']);
+
+function killingWords(text: string): string[] {
+  return arabicWords(text)
+    .map(word => (KILLING_WORDS.has(word) ? word : /^[وفب]/.test(word) && KILLING_WORDS.has(word.slice(1)) ? word.slice(1) : null))
+    .filter((word): word is string => word !== null);
+}
+
+function usesMartyrdom(text: string): boolean {
+  const normalized = normalizeArabic(text);
+  return /استشهد|استشهاد|شهيد|شهداء/.test(normalized);
+}
+
+/**
+ * فقرات تصف وفاة بـ«قُتل/قتلى/مقتل» بينما أخبارها المصدر تقول «استشهد/شهداء».
+ * كلمة القتل التي وردت في الخبر نفسه (اقتباس مثلًا) لا تُعد مخالفة.
+ */
+export function vocabularyConflicts(items: BulletinItem[], candidates: CandidateStory[]): BulletinItem[] {
+  const byId = new Map(candidates.map(c => [c.id, c]));
+  return items.filter(item => {
+    const source = item.articleIds.map(id => byId.get(id)).filter(Boolean)
+      .map(c => `${c!.title}\n${c!.body}`).join('\n');
+    if (!usesMartyrdom(source)) return false;
+    const sourceWords = new Set(killingWords(source));
+    return killingWords(item.text).some(word => !sourceWords.has(word));
+  });
+}
+
+function vocabularyNote(conflicts: BulletinItem[]): string {
+  return `تنبيه: في محاولة سابقة كُتبت «قُتل/قتلى/مقتل» في أخبار تقول «استشهد/شهداء»، ومنها: ${conflicts.map(c => `«${c.label}»`).join('، ')}. استخدم مفردات الخبر نفسه.`;
+}
+
 async function writeScript(candidates: CandidateStory[], userId: string | null): Promise<BulletinItem[]> {
   const material = candidates.map(c => [
     `ID: ${c.id}`,
@@ -290,20 +334,28 @@ async function writeScript(candidates: CandidateStory[], userId: string | null):
   ].join('\n')).join('\n\n---\n\n');
   // بلا modelId: نموذج الميزة من مركز الذكاء (OpenAI أولًا منذ 2026-12-02 لتخفيف حمل Claude،
   // وClaude في سلسلة البدائل). عند فشل تحليل النص نعيد المحاولة على محرر Claude المعتمد.
-  const call = (modelId?: string) => aiGateway.complete({
+  const call = (modelId?: string, note?: string) => aiGateway.complete({
     feature: 'audio-bulletin-script',
     userId: userId ?? undefined,
     ...(modelId ? { model: { provider: modelId.startsWith('claude') ? 'anthropic' as const : 'openai' as const, modelId } } : {}),
-    messages: [{ role: 'system', content: SCRIPT_INSTRUCTION }, { role: 'user', content: material }],
+    messages: [{ role: 'system', content: SCRIPT_INSTRUCTION }, { role: 'user', content: note ? `${material}\n\n${note}` : material }],
     // No temperature: newer Claude models reject it.
     options: { maxTokens: 6000, jsonMode: true },
   });
+  let note: string | undefined;
   try {
-    return parseScript((await call()).content, candidates);
+    const items = parseScript((await call()).content, candidates);
+    const conflicts = vocabularyConflicts(items, candidates);
+    if (conflicts.length === 0) return items;
+    console.warn(`[AudioBulletin] primary script changed source vocabulary in ${conflicts.length} item(s); retrying on the editor model`);
+    note = vocabularyNote(conflicts);
   } catch (error) {
     console.warn(`[AudioBulletin] primary script model failed: ${error instanceof Error ? error.message : 'unknown'}`);
-    return parseScript((await call(SABQ_PRIMARY_EDITOR_MODEL)).content, candidates);
   }
+  const items = parseScript((await call(SABQ_PRIMARY_EDITOR_MODEL, note)).content, candidates);
+  const left = vocabularyConflicts(items, candidates);
+  if (left.length > 0) console.warn(`[AudioBulletin] editor model still changed source vocabulary in ${left.length} item(s); the editor must fix them before approval`);
+  return items;
 }
 
 // ── operations ──────────────────────────────────────────────────────────

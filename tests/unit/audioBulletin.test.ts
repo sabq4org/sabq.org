@@ -18,6 +18,7 @@ import {
   publicBulletin,
   rankCandidates,
   updateBulletinDraft,
+  vocabularyConflicts,
   vowelSabq,
   type Bulletin,
   type BulletinState,
@@ -89,6 +90,36 @@ describe("bulletin script", () => {
     expect(items.map((i) => i.label)).toEqual(["الأول", "الثاني", "الثالث"]);
     expect(items[0].articleIds).toEqual(["a"]);
     expect(items[0].href).toBe("/article/a");
+  });
+
+  describe("keeps Sabq's vocabulary from the source stories", () => {
+    const story = (id: string, title: string, body: string): CandidateStory => ({
+      id, title, href: `/article/${id}`, category: null, newsType: "regular", views: 0, isFeatured: false, publishedAt: new Date(), body,
+    });
+    const sources = [
+      story("m1", "الأردن يعزي سوريا باستشهاد ضباط سوريين خلال تدريب بحري مشترك", "الضباط الذين استشهدوا صباح الخميس"),
+      story("m2", "جامعة الدول العربية تعزي سوريا في ضحايا حادث التدريب", "أعربت الجامعة عن تعازيها"),
+      story("q1", "مقتل مسلحين في اشتباك", "أعلنت الشرطة مقتل مسلحين اثنين"),
+    ];
+    const item = (articleIds: string[], text: string) => ({ id: text, articleIds, href: null, label: "فقرة", text });
+
+    it("flags «قُتل» written over a story that says «استشهد»", () => {
+      const bad = item(["m1", "m2"], "قُتل عدد من الضباط السوريين وأصيب آخرون في حادث خلال تدريب بحري مشترك.");
+      expect(vocabularyConflicts([bad], sources)).toEqual([bad]);
+      expect(vocabularyConflicts([item(["m1"], "وسقط قتلى في الحادث.")], sources)).toHaveLength(1);
+      expect(vocabularyConflicts([item(["m1"], "أُعلن عن مقتلهم صباح الخميس.")], sources)).toHaveLength(1);
+    });
+
+    it("accepts the source wording and leaves other stories alone", () => {
+      expect(vocabularyConflicts([item(["m1", "m2"], "استشهد عدد من الضباط السوريين وأصيب آخرون.")], sources)).toEqual([]);
+      expect(vocabularyConflicts([item(["q1"], "قُتل مسلحان في اشتباك مع الشرطة.")], sources)).toEqual([]);
+      expect(vocabularyConflicts([item(["m1"], "انتقلت فرق القتال إلى الموقع.")], sources)).toEqual([]);
+    });
+
+    it("allows a killing word the source story itself used", () => {
+      const quoted = [story("m3", "استشهاد جنديين", "وقال البيان إن الهجوم أدى إلى مقتل جنديين")];
+      expect(vocabularyConflicts([item(["m3"], "أدى الهجوم إلى مقتل جنديين.")], quoted)).toEqual([]);
+    });
   });
 
   it("rejects a script with fewer than three usable stories", () => {
