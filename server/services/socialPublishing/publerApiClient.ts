@@ -787,15 +787,31 @@ export interface FindPublerRowInput {
 }
 
 /**
- * يختار صف Publer للتغريدة. بمعرف التغريدة: تطابق تام في post_link.
- * بدونه: النص/الرابط، ويُرفض الغموض (أكثر من صف) حتى لا نحذف تغريدة أخرى.
+ * تطابق نصي تام للحذف (لا رجعة فيه): النص كاملاً بعد توحيد المسافات، مع إسقاط
+ * رابط الخبر من آخره إن وُجد. لا نستعمل مطابقة الاسترجاع التقريبية هنا.
  */
-export function findPublerRowForDelete(
+function exactTextMatchesForDelete(row: Record<string, unknown>, text: string, linkUrl?: string | null): boolean {
+  const link = (linkUrl ?? "").trim();
+  const strip = (value: string) => {
+    const norm = collapseWs(value).trim();
+    return link && norm.endsWith(link) ? norm.slice(0, -link.length).trim() : norm;
+  };
+  const wanted = strip(text);
+  if (wanted.length < MIN_TEXT_SIGNAL) return false;
+  const rowText = typeof row.text === "string" ? strip(row.text) : "";
+  if (rowText !== wanted) return false;
+  if (!link) return true;
+  const attached = typeof row.url === "string" ? row.url.trim() : "";
+  const full = typeof row.text === "string" ? row.text : "";
+  return attached === link || full.includes(link);
+}
+
+/** مرشحو الحذف في صفحة واحدة: تطابق تام بمعرف التغريدة، أو تطابقات نصية تامة. */
+export function matchPublerRowsForDelete(
   rows: readonly unknown[],
   input: FindPublerRowInput,
-): { id: string; ambiguous?: false } | { id: null; ambiguous: boolean } {
-  const body = tweetBody(input.text, input.linkUrl);
-  const textHits: string[] = [];
+): { exactId: string | null; textIds: string[] } {
+  const textIds = new Set<string>();
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     const record = row as Record<string, unknown>;
@@ -803,16 +819,27 @@ export function findPublerRowForDelete(
     if (input.accountId && accountId && accountId !== input.accountId) continue;
     const id = publerRowId(record);
     if (!id) continue;
-    const status = statusFromPostFields(record);
     if (input.tweetId) {
-      if (status?.tweetId === input.tweetId) return { id };
+      if (statusFromPostFields(record)?.tweetId === input.tweetId) return { exactId: id, textIds: [] };
       continue;
     }
-    if (contentMatches(record, body, input.linkUrl)) textHits.push(id);
+    if (exactTextMatchesForDelete(record, input.text, input.linkUrl)) textIds.add(id);
   }
-  const unique = Array.from(new Set(textHits));
-  if (unique.length === 1) return { id: unique[0] };
-  return { id: null, ambiguous: unique.length > 1 };
+  return { exactId: null, textIds: Array.from(textIds) };
+}
+
+/**
+ * يختار صف Publer للتغريدة من صفحة واحدة. بمعرف التغريدة: تطابق تام في post_link.
+ * بدونه: نص مطابق تماماً لصف واحد فقط، ويُرفض الغموض حتى لا نحذف تغريدة أخرى.
+ */
+export function findPublerRowForDelete(
+  rows: readonly unknown[],
+  input: FindPublerRowInput,
+): { id: string; ambiguous?: false } | { id: null; ambiguous: boolean } {
+  const { exactId, textIds } = matchPublerRowsForDelete(rows, input);
+  if (exactId) return { id: exactId };
+  if (textIds.length === 1) return { id: textIds[0] };
+  return { id: null, ambiguous: textIds.length > 1 };
 }
 
 export async function deletePublishedPublerPost(
@@ -827,7 +854,8 @@ export async function deletePublishedPublerPost(
   const window = publerPublishedWindow(post.publishedAt);
   let rowId: string | null = null;
   let rowState = "";
-  let ambiguous = false;
+  // بلا معرف تغريدة نجمع المرشحين من كل الصفحات والحالات قبل القرار: صف واحد فقط يُحذف.
+  const textCandidates = new Map<string, string>();
   // published_deleted أخيراً: محاولة سابقة انتهت مهلتها وقد تكون حذفت فعلاً
   search: for (const state of ["published", "published_posted", "published_deleted"]) {
     for (const page of DELETE_LOOKUP_PAGES) {
@@ -838,24 +866,29 @@ export async function deletePublishedPublerPost(
           retryable: true,
         });
       }
-      const hit = findPublerRowForDelete(fetched.rows, {
+      const { exactId, textIds } = matchPublerRowsForDelete(fetched.rows, {
         tweetId,
         text: post.text,
         linkUrl: post.linkUrl,
         accountId: publerAccountId,
       });
-      if (hit.id) {
-        rowId = hit.id;
+      if (exactId) {
+        rowId = exactId;
         rowState = state;
         break search;
       }
-      if (hit.ambiguous) ambiguous = true;
+      for (const id of textIds) if (!textCandidates.has(id)) textCandidates.set(id, state);
       if (fetched.rows.length === 0) break;
     }
   }
+  if (!rowId && !tweetId && textCandidates.size === 1) {
+    const [[id, state]] = Array.from(textCandidates.entries());
+    rowId = id;
+    rowState = state;
+  }
   if (!rowId) {
     throw new SocialProviderError(
-      ambiguous
+      textCandidates.size > 1
         ? "وُجدت أكثر من تغريدة بالنص نفسه في Publer — احذفها يدوياً من X"
         : "لم نجد التغريدة في Publer — احذفها يدوياً من X",
       { retryable: false },

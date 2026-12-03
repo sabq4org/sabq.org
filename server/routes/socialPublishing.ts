@@ -494,9 +494,11 @@ router.post(
   },
 );
 
-const deletePostSchema = z.object({
-  reason: z.string().max(DELETE_REASON_MAX).nullish(),
-});
+const deletePostSchema = z
+  .object({
+    reason: z.string().max(DELETE_REASON_MAX).nullish(),
+  })
+  .strict();
 
 // حذف تغريدة منشورة من X (لا رجعة فيه). صلاحية النشر الفوري: من يحق له
 // إصدار التغريدة يحق له سحبها. الصف يبقى في السجل بحالة deleted.
@@ -509,7 +511,10 @@ router.post(
     try {
       const parsed = deletePostSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        return res.status(400).json({ message: "السبب طويل جداً" });
+        return res.status(400).json({
+          code: "validation_error",
+          message: "طلب الحذف غير صالح: السبب نص حتى 300 حرف، ولا حقول أخرى",
+        });
       }
       const post = await deletePublishedPost(req.params.id, requestUserId(req), parsed.data.reason);
       res.json(post);

@@ -46,6 +46,16 @@ describe("findPublerRowForDelete", () => {
     const two = [row({ id: "a", post_link: null }), row({ id: "b", post_link: null })];
     expect(findPublerRowForDelete(two, { tweetId: null, text: TEXT })).toEqual({ id: null, ambiguous: true });
   });
+
+  it("بلا معرف تغريدة: لا يقبل تشابه المقدمة ولا رابط الخبر وحده", () => {
+    const update = row({ post_link: null, text: `${TEXT} — تحديث: الدفاع المدني يرفع التحذير` });
+    expect(findPublerRowForDelete([update], { tweetId: null, text: TEXT }).id).toBeNull();
+    const link = "https://sabq.org/s/abc";
+    const sameLink = row({ post_link: null, text: `خبر آخر تماماً عن الطقس ${link}` });
+    expect(findPublerRowForDelete([sameLink], { tweetId: null, text: `${TEXT} ${link}`, linkUrl: link }).id).toBeNull();
+    const exact = row({ post_link: null, text: `${TEXT}\n${link}` });
+    expect(findPublerRowForDelete([exact], { tweetId: null, text: `${TEXT} ${link}`, linkUrl: link })).toEqual({ id: "pub-1" });
+  });
 });
 
 describe("deletePublishedPublerPost", () => {
@@ -91,6 +101,23 @@ describe("deletePublishedPublerPost", () => {
     vi.stubGlobal("fetch", fetchMock);
     await expect(deletePublishedPublerPost("acc-1", input)).resolves.toEqual({ publerPostId: "pub-1", jobId: "" });
     expect(fetchMock.mock.calls.every(([, init]) => (init as RequestInit).method === "GET")).toBe(true);
+  });
+
+  it("بلا معرف تغريدة: نصان متطابقان في صفحتين = غموض بلا حذف", async () => {
+    vi.stubEnv("PUBLER_API_KEY", "k");
+    vi.stubEnv("PUBLER_WORKSPACE_ID", "w");
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("state=published&")) {
+        if (u.endsWith("page=0")) return jsonResponse(200, { posts: [row({ id: "a", post_link: null })] });
+        if (u.endsWith("page=1")) return jsonResponse(200, { posts: [row({ id: "b", post_link: null })] });
+      }
+      return jsonResponse(200, { posts: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const noId = { ...input, externalPostId: "publer:job-1", externalPostUrl: null };
+    await expect(deletePublishedPublerPost("acc-1", noId)).rejects.toThrow(/أكثر من تغريدة/);
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit).method === "DELETE")).toBe(false);
   });
 
   it("لا صف مطابق = خطأ واضح بلا حذف", async () => {
