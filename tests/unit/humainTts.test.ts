@@ -61,14 +61,23 @@ describe('HUMAIN bounded worker', () => {
   });
 });
 describe('Arabic text and PCM validation', () => {
-  it('splits normalized code points without losing news text or splitting emoji surrogates', () => {
-    const text = 'أخبار الرياض 📻 اليوم. '.repeat(65).trim();
+  it('splits code points at 1400 without losing news text or splitting emoji surrogates', () => {
+    const text = 'أخبار الرياض 📻 اليوم. '.repeat(150).trim();
     const chunks = splitHumainText(text);
-    expect(chunks.every(c => Array.from(c).length <= 450)).toBe(true);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every(c => Array.from(c).length <= 1400)).toBe(true);
     expect(chunks.join(' ')).toBe(text);
   });
-  it('counts expanded number words and rejects empty/oversized text without truncation', () => {
-    expect(splitHumainText('بلغت النسبة 25%').join(' ')).not.toMatch(/25/);
+  it('keeps a typical summary in one request', () => {
+    const summary = 'خبر قصير عن الرياض. '.repeat(30).trim();
+    expect(Array.from(summary).length).toBeGreaterThan(450);
+    expect(splitHumainText(summary)).toHaveLength(1);
+  });
+  it('sends numbers, years with م/هـ and units as written, only removing markup', () => {
+    const text = '<p>زيادة 7.2% عن عام 2024م وفي 1447هـ على أرض مساحتها 15 ألف م²</p>';
+    expect(splitHumainText(text)).toEqual(['زيادة 7.2% عن عام 2024م وفي 1447هـ على أرض مساحتها 15 ألف م²']);
+  });
+  it('rejects empty/oversized text without truncation', () => {
     expect(() => splitHumainText(' ')).toThrow(); expect(() => splitHumainText('س'.repeat(4001))).toThrow();
   });
   it('rejects malformed PCM', () => { expect(() => pcmToWav(Buffer.from([1]))).toThrow(); expect(() => pcmToWav(Buffer.alloc(0))).toThrow(); });

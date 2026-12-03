@@ -42,8 +42,8 @@ WORKDIR /app
 # System Chromium for admin HTML→PDF (PR client report) and any other
 # puppeteer callers. Alpine's bundled chrome from npm does not ship in
 # this image (PUPPETEER_SKIP_DOWNLOAD below), so we point Puppeteer at
-# the distro binary instead. `lame` encodes the audio news bulletin to MP3
-# (server/services/audioBulletinAudio.ts).
+# the distro binary instead. `lame` encodes the audio news bulletin and «استمع» clips to MP3
+# (server/utils/lameMp3.ts).
 RUN apk add --no-cache \
       chromium \
       nss \

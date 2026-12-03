@@ -3,18 +3,12 @@
  * وتُحسب بدايات الفقرات من عدد العينات فعلياً (لا تقدير). الملف يُرفع مرة واحدة إلى
  * R2 (media.sabq.org) فيسمعه كل الزوار من الحافة دون توليد لكل مستمع.
  */
-import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { hasLame, mp3ToWav, wavToMp3 } from '../utils/lameMp3';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { isContentRejection } from './humainTts';
 import { isGeminiContentRejection } from './geminiTts';
 import { loadSummaryAudioSettings } from './summaryAudioSettings';
 import { summaryVoiceOrder, synthesizeWithSummaryVoice, type SummaryVoiceProvider } from './summaryAudioService';
-
-const run = promisify(execFile);
 
 /** Silence between paragraphs, so the listener hears the move to the next story. */
 export const PARAGRAPH_GAP_SEC = 0.7;
@@ -106,32 +100,10 @@ export function joinPcm(parts: PcmAudio[], gapSec = PARAGRAPH_GAP_SEC): { audio:
   return { audio: { ...first, data: Buffer.concat(chunks) }, starts };
 }
 
-async function lame(args: string[], input: Buffer, inputName: string, outputName: string): Promise<Buffer> {
-  const dir = await mkdtemp(join(tmpdir(), 'sabq-bulletin-'));
-  try {
-    const inPath = join(dir, inputName);
-    const outPath = join(dir, outputName);
-    await writeFile(inPath, input);
-    await run('lame', [...args, inPath, outPath], { timeout: 120_000 });
-    return await readFile(outPath);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-let lameAvailable: boolean | null = null;
-async function hasLame(): Promise<boolean> {
-  if (lameAvailable === null) {
-    lameAvailable = await run('lame', ['--version'], { timeout: 10_000 }).then(() => true, () => false);
-    if (!lameAvailable) console.warn('[AudioBulletin] lame not installed: bulletins will be stored as WAV');
-  }
-  return lameAvailable;
-}
-
 async function toPcm(buffer: Buffer, contentType: string): Promise<PcmAudio> {
   if (contentType === 'audio/wav') return parseWav(buffer);
   if (!(await hasLame())) throw new Error('BULLETIN_MP3_DECODER_MISSING');
-  return parseWav(await lame(['--quiet', '--decode'], buffer, 'in.mp3', 'out.wav'));
+  return parseWav(await mp3ToWav(buffer));
 }
 
 export interface BulletinAudioResult {
@@ -165,7 +137,7 @@ export async function synthesizeBulletin(paragraphs: string[]): Promise<Bulletin
       const durationSec = pcmDurationSec(audio);
       if (await hasLame()) {
         // Speech in mono: 64 kbps keeps a three-minute bulletin near 1.5 MB.
-        const mp3 = await lame(['--quiet', '-m', 'm', '-b', '64'], wav, 'in.wav', 'out.mp3');
+        const mp3 = await wavToMp3(wav, 64);
         return { buffer: mp3, contentType: 'audio/mpeg', provider, durationSec, starts };
       }
       return { buffer: wav, contentType: 'audio/wav', provider, durationSec, starts };
