@@ -45,7 +45,7 @@ import {
 } from "@shared/contentDutyMonthlyReport";
 import { retainedPct } from "@shared/smartEditRuns";
 import { ContentDutyNotReadyError, displayName, getThresholds, listActiveShifts, listExceptions } from "./dutyRosterStore";
-import { loadDutyData, loadRoster, reportFor, trackingSince } from "./dutyMetricsService";
+import { countsForDuty, loadDutyData, loadRoster, reportFor, trackingSince } from "./dutyMetricsService";
 import { completeEditorText } from "../../ai/editorGatewayText";
 
 const MINUTE = 60_000;
@@ -85,7 +85,7 @@ async function sitePublishTimes(from: number, to: number): Promise<number[]> {
   const rows = await db
     .select({ at: articles.publishedAt })
     .from(articles)
-    .where(and(eq(articles.status, "published"), gte(articles.publishedAt, new Date(from)), lt(articles.publishedAt, new Date(to))));
+    .where(and(countsForDuty, eq(articles.status, "published"), gte(articles.publishedAt, new Date(from)), lt(articles.publishedAt, new Date(to))));
   return rows.flatMap((r) => (r.at ? [new Date(r.at).getTime()] : [])).sort((a, b) => a - b);
 }
 
@@ -205,14 +205,16 @@ async function loadExtras(userIds: string[], from: number, to: number): Promise<
       .where(and(inArray(staffActivityMinutes.userId, userIds), eq(staffActivityMinutes.kind, "action"), gte(staffActivityMinutes.minute, f), lt(staffActivityMinutes.minute, t))),
     db.select({ by: articleEditRequests.decidedBy, createdAt: articleEditRequests.createdAt, decidedAt: articleEditRequests.decidedAt })
       .from(articleEditRequests)
-      .where(and(inArray(articleEditRequests.decidedBy, userIds), inArray(articleEditRequests.status, ["approved", "rejected"]), gte(articleEditRequests.decidedAt, f), lt(articleEditRequests.decidedAt, t))),
+      .innerJoin(articles, eq(articles.id, articleEditRequests.articleId))
+      .where(and(countsForDuty, inArray(articleEditRequests.decidedBy, userIds), inArray(articleEditRequests.status, ["approved", "rejected"]), gte(articleEditRequests.decidedAt, f), lt(articleEditRequests.decidedAt, t))),
     db.select({ by: articles.reviewedBy, n: sql<number>`count(*)::int` })
       .from(articles)
-      .where(and(inArray(articles.reviewedBy, userIds), gte(articles.reviewedAt, f), lt(articles.reviewedAt, t)))
+      .where(and(eq(articles.articleType, "opinion"), inArray(articles.reviewedBy, userIds), gte(articles.reviewedAt, f), lt(articles.reviewedAt, t)))
       .groupBy(articles.reviewedBy),
     db.select({ userId: smartEditRuns.userId, adoption: smartEditRuns.adoption })
       .from(smartEditRuns)
-      .where(and(inArray(smartEditRuns.userId, userIds), eq(smartEditRuns.status, "success"), gte(smartEditRuns.createdAt, f), lt(smartEditRuns.createdAt, t)))
+      .leftJoin(articles, eq(articles.id, smartEditRuns.articleId))
+      .where(and(countsForDuty, inArray(smartEditRuns.userId, userIds), eq(smartEditRuns.status, "success"), gte(smartEditRuns.createdAt, f), lt(smartEditRuns.createdAt, t)))
       .catch(() => [] as Array<{ userId: string | null; adoption: unknown }>),
     db.select({ to: dutyChatMessages.recipientId, kind: dutyChatMessages.kind, createdAt: dutyChatMessages.createdAt, readAt: dutyChatMessages.readAt, ackedAt: dutyChatMessages.ackedAt })
       .from(dutyChatMessages)
