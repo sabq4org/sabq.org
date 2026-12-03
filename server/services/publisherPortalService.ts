@@ -14,6 +14,7 @@ import {
   publisherRequests,
   publishers,
   roles,
+  socialPosts,
   userRoles,
   users,
   type Publisher,
@@ -176,6 +177,18 @@ export async function notifyPublisherUser(
   }
 }
 
+/** نفس LIVE_STATUSES في publisherSocialService: أي تغريدة منشورة/مجدولة للخبر تغلق الطلب. */
+const LIVE_SOCIAL_STATUSES = ["scheduled", "processing", "published"];
+
+async function getLiveSocialArticleIds(articleIds: string[]): Promise<Set<string>> {
+  if (articleIds.length === 0) return new Set();
+  const rows = await db
+    .select({ articleId: socialPosts.articleId })
+    .from(socialPosts)
+    .where(and(inArray(socialPosts.articleId, articleIds), inArray(socialPosts.status, LIVE_SOCIAL_STATUSES)));
+  return new Set(rows.map((row) => row.articleId).filter((id): id is string => Boolean(id)));
+}
+
 export async function getPortalArticles(
   publisher: Publisher,
   opts: { status?: string; searchQuery?: string; page?: number; limit?: number } = {},
@@ -208,9 +221,10 @@ export async function getPortalArticles(
     db.select({ count: sql<number>`count(*)` }).from(articles).where(where),
   ]);
 
-  const [compared, placements] = await Promise.all([
+  const [compared, placements, socialLiveIds] = await Promise.all([
     withUsualComparison(rows),
     getArticlePlacements(rows),
+    getLiveSocialArticleIds(rows.filter((row) => row.status === "published").map((row) => row.id)),
   ]);
 
   return {
@@ -234,6 +248,8 @@ export async function getPortalArticles(
       authorName: formatAuthorName(row.authorFirstName, row.authorLastName),
       vsUsual: row.vsUsual,
       placements: placements.get(row.id) ?? null,
+      // للخبر تغريدة منشورة أو مجدولة: لا يُطلب له نشر اجتماعي آخر (حالة live في publisherSocialService).
+      socialPostLive: socialLiveIds.has(row.id),
     })),
     total: Number(count) || 0,
     page,
