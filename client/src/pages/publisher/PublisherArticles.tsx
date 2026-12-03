@@ -57,6 +57,8 @@ interface Article {
   authorName: string | null;
   vsUsual?: VsUsual | null;
   placements?: ArticlePlacements | null;
+  /** للخبر تغريدة منشورة أو مجدولة: يختفي زر «نشر اجتماعي». */
+  socialPostLive?: boolean;
 }
 
 function deriveState(article: Article): "published" | "pending" | "needs_changes" | "rejected" | "draft" {
@@ -299,7 +301,9 @@ export default function PublisherArticles() {
                   const viewHref = article.englishSlug ? `/article/${article.englishSlug}` : `/article/${article.id}`;
                   const publishedAt = formatDateTime(article.publishedAt || article.createdAt);
                   const socialHoursLeft =
-                    state === "published" && socialEnabled ? socialHoursRemaining(article.publishedAt) : null;
+                    state === "published" && socialEnabled && !article.socialPostLive
+                      ? socialHoursRemaining(article.publishedAt)
+                      : null;
 
                   return (
                     <li

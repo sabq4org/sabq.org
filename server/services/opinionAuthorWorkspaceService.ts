@@ -2,7 +2,7 @@ import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzl
 import { db } from "../db";
 import { aiGateway } from "../ai/gateway";
 import { memoryCache } from "../memoryCache";
-import { articles, comments, editorialNotifications, worldDays } from "@shared/schema";
+import { articles, comments, editorialNotifications, socialPosts, worldDays } from "@shared/schema";
 
 export type WriterIdea = {
   id: string;
@@ -74,6 +74,22 @@ function deskNextAction(status: string, reviewStatus: string | null): string {
 
 // كل قسم من المساحة باستعلام محدود مستقل بدل جلب كل مقالات الكاتب بنصها الكامل
 // ثم الترتيب في الذاكرة. لا عمود content في أي منها: الاستجابة لا تعيد النص.
+/** حالات مقترح التغريدة التي تمنع مقترحًا جديدًا لنفس المقال. */
+const WRITER_LIVE_SOCIAL_STATUSES = ["scheduled", "processing", "published"];
+
+async function getWriterLiveSocialArticleIds(userId: string, articleIds: string[]): Promise<Set<string>> {
+  if (articleIds.length === 0) return new Set();
+  const rows = await db
+    .select({ articleId: socialPosts.articleId })
+    .from(socialPosts)
+    .where(and(
+      inArray(socialPosts.articleId, articleIds),
+      eq(socialPosts.createdByUserId, userId),
+      inArray(socialPosts.status, WRITER_LIVE_SOCIAL_STATUSES),
+    ));
+  return new Set(rows.map((row) => row.articleId).filter((id): id is string => Boolean(id)));
+}
+
 export async function getOpinionAuthorWorkspace(userId: string, options: WriterWorkspaceOptions = {}) {
   const scope = writerOpinionScope(userId);
   const trackingLimit = options.trackingLimit === undefined
@@ -189,6 +205,13 @@ export async function getOpinionAuthorWorkspace(userId: string, options: WriterW
     trackingTotal = row?.count ?? 0;
   }
 
+  // مقالات نُشر مقترح تغريدتها (أو جُدول): زر «اقتراح منشور X» يختفي عنها،
+  // فالخادم يرفض مقترحًا ثانيًا لها بـ409 (submitOpinionAuthorSocialProposal).
+  const socialLiveIds = await getWriterLiveSocialArticleIds(
+    userId,
+    trackingRows.filter((article) => article.status === "published").map((article) => article.id),
+  );
+
   const desk = deskRows.map((article) => ({
     id: article.id,
     title: article.title,
@@ -218,6 +241,7 @@ export async function getOpinionAuthorWorkspace(userId: string, options: WriterW
       reviewedAt: article.reviewedAt,
       updatedAt: article.updatedAt || article.createdAt,
       createdAt: article.createdAt,
+      socialPostLive: socialLiveIds.has(article.id),
     })),
     // حقل إضافي اختياري: العملاء الحاليون يتجاهلونه ويستلمون القائمة كاملة.
     trackingPage: {

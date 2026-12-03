@@ -80,7 +80,7 @@ describe("writer workspace queries", () => {
     const workspace = await getOpinionAuthorWorkspace("writer-1", { trackingLimit: 2 });
     expect(workspace.trackingPage).toEqual({ total: 5, offset: 0, limit: 2, hasMore: true });
     expect(Object.keys(workspace.tracking[0]).sort()).toEqual(
-      ["createdAt", "id", "publishedAt", "reviewNotes", "reviewStatus", "reviewedAt", "scheduledAt", "status", "title", "updatedAt"],
+      ["createdAt", "id", "publishedAt", "reviewNotes", "reviewStatus", "reviewedAt", "scheduledAt", "socialPostLive", "status", "title", "updatedAt"],
     );
     expect(workspace.tracking[0].updatedAt).toBe(now);
     expect(workspace.monthlyBrief.publishedCount).toBe(2);

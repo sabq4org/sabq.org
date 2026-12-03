@@ -36,6 +36,8 @@ nonisolated struct WriterTrackingArticle: Decodable, Identifiable {
     let scheduledAt: String?
     let publishedAt: String?
     let updatedAt: String?
+    /// نُشر مقترح التغريدة أو جُدول (من الخادم): يختفي زر «اقتراح منشور X».
+    let socialPostLive: Bool
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: FlexKey.self)
@@ -47,6 +49,7 @@ nonisolated struct WriterTrackingArticle: Decodable, Identifiable {
         scheduledAt = try? c.decode(String.self, forKey: FlexKey("scheduledAt"))
         publishedAt = try? c.decode(String.self, forKey: FlexKey("publishedAt"))
         updatedAt = try? c.decode(String.self, forKey: FlexKey("updatedAt"))
+        socialPostLive = (try? c.decode(Bool.self, forKey: FlexKey("socialPostLive"))) ?? false
     }
 }
 
@@ -1333,7 +1336,7 @@ struct WriterWorkspaceView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if article.status == "published" && writerSocialWindowOpen(article.publishedAt) {
+                if article.status == "published" && !article.socialPostLive && writerSocialWindowOpen(article.publishedAt) {
                     Button {
                         socialTarget = article
                     } label: {
