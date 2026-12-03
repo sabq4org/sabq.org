@@ -332,8 +332,8 @@ async function writeScript(candidates: CandidateStory[], userId: string | null):
     `العنوان: ${c.title}`,
     `النص: ${c.body}`,
   ].join('\n')).join('\n\n---\n\n');
-  // بلا modelId: نموذج الميزة من مركز الذكاء (OpenAI أولًا منذ 2026-12-02 لتخفيف حمل Claude،
-  // وClaude في سلسلة البدائل). عند فشل تحليل النص نعيد المحاولة على محرر Claude المعتمد.
+  // Claude أولًا (محرر سبق المعتمد `SABQ_EDITOR_MODEL`) منذ 2026-12-03؛ نموذج الميزة في مركز الذكاء
+  // احتياط عند فشل Claude أو فشل تحليل النص.
   const call = (modelId?: string, note?: string) => aiGateway.complete({
     feature: 'audio-bulletin-script',
     userId: userId ?? undefined,
@@ -344,17 +344,18 @@ async function writeScript(candidates: CandidateStory[], userId: string | null):
   });
   let note: string | undefined;
   try {
-    const items = parseScript((await call()).content, candidates);
+    const items = parseScript((await call(SABQ_PRIMARY_EDITOR_MODEL)).content, candidates);
     const conflicts = vocabularyConflicts(items, candidates);
     if (conflicts.length === 0) return items;
-    console.warn(`[AudioBulletin] primary script changed source vocabulary in ${conflicts.length} item(s); retrying on the editor model`);
+    console.warn(`[AudioBulletin] script changed source vocabulary in ${conflicts.length} item(s); retrying with a note`);
     note = vocabularyNote(conflicts);
   } catch (error) {
-    console.warn(`[AudioBulletin] primary script model failed: ${error instanceof Error ? error.message : 'unknown'}`);
+    console.warn(`[AudioBulletin] Claude script failed: ${error instanceof Error ? error.message : 'unknown'}`);
   }
-  const items = parseScript((await call(SABQ_PRIMARY_EDITOR_MODEL, note)).content, candidates);
+  // بعد تنبيه المفردات نعيد على Claude نفسه؛ بعد فشله نذهب إلى نموذج الميزة.
+  const items = parseScript((await (note ? call(SABQ_PRIMARY_EDITOR_MODEL, note) : call())).content, candidates);
   const left = vocabularyConflicts(items, candidates);
-  if (left.length > 0) console.warn(`[AudioBulletin] editor model still changed source vocabulary in ${left.length} item(s); the editor must fix them before approval`);
+  if (left.length > 0) console.warn(`[AudioBulletin] script still changed source vocabulary in ${left.length} item(s); the editor must fix them before approval`);
   return items;
 }
 
