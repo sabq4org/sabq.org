@@ -1,6 +1,6 @@
 # النشر الاجتماعي (`social-publishing`)
 
-> آخر مراجعة: 2026-11-18 (تغريدة المحرر من «نشر سبق» تقبل `scheduledAt` و`videoUrl`: جدولة مباشرة لصاحب `social_publish.schedule` أو موعد مطلوب في `requestedAt` مع المقترح، وفيديو واحد عبر Publer، ومساران جديدان `video-upload-url` و`:id/cancel`، بلا SQL)؛ قبلها 2026-11-13 (Webhook مباشر لتنبيهات مقترحات التغريدات `type=social_proposal` عبر `sendDeskAlertWebhook` بجانب البريد عند ضبط `DESK_ALERT_WEBHOOK_URL`)؛ قبلها 2026-11-10 (تغريدة المحرر من «نشر سبق» عبر `POST /api/internal/bot-desk/social/tweets`: نشر مباشر لصاحب `social_publish.publish_now` أو مقترح للمكتب بعلامة `requestedAt` بلا وكالة؛ مقفلة حتى `BOT_DESK_EDITOR_TWEETS=on`، المنطق في `editorTweetService.ts`)؛ قبلها 2026-11-03 (مهلة طلب التغريدة صارت 72 ساعة لكتّاب الرأي والوكالات)؛ قبلها 2026-10-24 (مسارات `/api/internal/bot-desk/social/*` لمراجعة مقترحات الكتّاب والوكالات وتنبيهات البريد القابلة للتحليل آلياً) | المالك: editorial + platform
+> آخر مراجعة: 2026-12-03 (حذف التغريدة المنشورة من X: `deletePublishedPost` + `provider.deletePost` — Publer عبر `DELETE /posts/{id}/destroy_single` بعد إيجاد الصف في `GET /posts` بمعرف التغريدة، وX API عبر `DELETE /2/tweets/:id`؛ مساران `POST /api/social-publishing/posts/:id/delete` (`publish_now`) و`POST /api/internal/bot-desk/social/tweets/:id/delete` (صاحبها + `publish_now`)؛ حالة `deleted`، بلا SQL)؛ قبلها 2026-11-18 (تغريدة المحرر من «نشر سبق» تقبل `scheduledAt` و`videoUrl`: جدولة مباشرة لصاحب `social_publish.schedule` أو موعد مطلوب في `requestedAt` مع المقترح، وفيديو واحد عبر Publer، ومساران جديدان `video-upload-url` و`:id/cancel`، بلا SQL)؛ قبلها 2026-11-13 (Webhook مباشر لتنبيهات مقترحات التغريدات `type=social_proposal` عبر `sendDeskAlertWebhook` بجانب البريد عند ضبط `DESK_ALERT_WEBHOOK_URL`)؛ قبلها 2026-11-10 (تغريدة المحرر من «نشر سبق» عبر `POST /api/internal/bot-desk/social/tweets`: نشر مباشر لصاحب `social_publish.publish_now` أو مقترح للمكتب بعلامة `requestedAt` بلا وكالة؛ مقفلة حتى `BOT_DESK_EDITOR_TWEETS=on`، المنطق في `editorTweetService.ts`)؛ قبلها 2026-11-03 (مهلة طلب التغريدة صارت 72 ساعة لكتّاب الرأي والوكالات)؛ قبلها 2026-10-24 (مسارات `/api/internal/bot-desk/social/*` لمراجعة مقترحات الكتّاب والوكالات وتنبيهات البريد القابلة للتحليل آلياً) | المالك: editorial + platform
 
 ## الغرض
 نشر أخبار سبق على منصة X من لوحة التحكم: فوري أو مجدول، بنص من العنوان أو
@@ -37,7 +37,11 @@
   الاعتماد مشفر AES-256-GCM بصيغة `v1:iv:tag:ct` بمفتاح مشتق من
   `SOCIAL_PUBLISH_TOKEN_SECRET` (وإلا `SESSION_SECRET`). لا يُعاد للعميل أبداً.
 - `social_posts` — المنشور وحالته: `draft | scheduled | processing |
-  published | failed | canceled` + `attempts` + `lockedAt` + المعرف/الرابط الخارجي.
+  published | failed | canceled | deleted` + `attempts` + `lockedAt` + المعرف/الرابط الخارجي.
+  `deleted` (منذ 2026-12-03) = نُشرت ثم حُذفت من X بلا رجعة؛ تُعاد استعمال
+  الأعمدة: `canceledByUserId` = من حذف، `lastError` = سبب الحذف، `updatedAt` = وقته،
+  وسطر `delete_post` في `social_post_attempts`. أثناء الحذف يُقفل الصف المنشور
+  بـ`lockedAt` (لا مسار آخر يقفل صفاً منشوراً)، والفشل يفك القفل ويبقيه `published`.
   `article_id` **nullable** منذ 2026-08-07 (null = تغريدة مستقلة من زر
   «تغريدة جديدة»)، مع `media_kind` (`none|image|video`) و`media_urls`
   (حتى 4 صور أو فيديو واحد — `validateComposeMedia`). الفيديو يُرفع
