@@ -99,7 +99,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "editorial-research", displayName: "البحث التحريري الموثق", category: "editorial", primary: { provider: "openai", modelId: "gpt-6-astra" }, fallbackChain: [], allowFailover: false },
   // ── Editorial generation ──
   // نص «نشرة سَبْق» الصوتية؛ بلا temperature لأن نماذج Claude الأحدث ترفضه.
-  { featureKey: "audio-bulletin-script", displayName: "نص النشرة الصوتية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA, maxTokens: 6000 },
+  // النشرة الصوتية عادت إلى Claude في 2026-12-03: gpt-6.1-terra بدّل «استشهد» بـ«قُتل».
+  { featureKey: "audio-bulletin-script", displayName: "نص النشرة الصوتية", category: "editorial", primary: SONNET_5_5, fallbackChain: [GPT_TERRA, GEMINI_FLASH], maxTokens: 6000 },
   { featureKey: "newsletter-editorial", displayName: "تحرير سبق في ٣ دقائق", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 3000, temperature: 0.2 },
   // ترجمة الخبر العربي للنسخة الإنجليزية (زر الترجمة + الترجمة الآلية كل ساعتين).
   { featureKey: "en-translate", displayName: "الترجمة للنسخة الإنجليزية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA, maxTokens: 8000, temperature: 0.3 },

@@ -100,7 +100,7 @@ describe("Claude-first editorial defaults", () => {
 describe("Claude offload to OpenAI (2026-12-02)", () => {
   it.each([
     "editor-summarize", "editor-seo-analysis", "editor-smart-content", "en-translate", "ur-translate",
-    "audio-bulletin-script", "opinion-desk-prepare", "opinion-writer-style-profile", "duty-monthly-report",
+    "opinion-desk-prepare", "opinion-writer-style-profile", "duty-monthly-report",
     "infographic-ai", "en-auto-translate-select", "image-scene-brief",
     "article-classification", "comment-moderation", "reply-polish",
   ])("%s starts on a gpt-6 model with Claude as the first fallback", (key) => {
@@ -116,6 +116,12 @@ describe("Claude offload to OpenAI (2026-12-02)", () => {
         expect(["gpt-4o-mini", "gpt-4o", "gpt-5.1"]).not.toContain(f.fallbackChain[0]?.modelId);
       }
     }
+  });
+
+  it("moves the audio bulletin script back to Claude with OpenAI as fallback (2026-12-03)", () => {
+    const cfg = DEFAULT_FEATURES.find((f) => f.featureKey === "audio-bulletin-script");
+    expect(cfg?.primary.provider).toBe("anthropic");
+    expect(cfg?.fallbackChain[0]?.modelId).toBe("gpt-6.1-terra");
   });
 
   it("keeps deep editing and headlines on Claude", () => {
