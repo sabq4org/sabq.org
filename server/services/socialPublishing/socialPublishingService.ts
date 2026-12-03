@@ -8,6 +8,7 @@
 //     └── cancel ──▶ canceled
 //   processing ── فشل مؤقت وattempts < MAX ──▶ scheduled (يعاد لاحقاً)
 //   processing ── فشل دائم أو استنفاد ──▶ failed ──(retry)──▶ processing
+//   published ── delete (حذف من المنصة نفسها) ──▶ deleted
 import { and, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../../db";
@@ -582,6 +583,106 @@ export async function returnPostToDraft(postId: string): Promise<SocialPost> {
   return updated;
 }
 
+// ── حذف منشور صدر ─────────────────────────────────────────────────
+
+export const DELETE_REASON_MAX = 300;
+
+/**
+ * يحذف التغريدة من X ثم يعلّم الصف deleted. لا رجعة فيه.
+ * القفل: locked_at على صف published (المسار الوحيد الذي يقفل صفاً منشوراً)،
+ * فطلبان متزامنان لا يحذفان مرتين. فشل المزود يفك القفل ويبقي الصف published.
+ * بلا أعمدة جديدة: canceledByUserId = من حذف، lastError = السبب، updatedAt = وقت
+ * الحذف، وسطر في social_post_attempts بالمرحلة delete_post.
+ */
+export async function deletePublishedPost(
+  postId: string,
+  deletedByUserId: string,
+  reason?: string | null,
+): Promise<SocialPost> {
+  const [claimed] = await db
+    .update(socialPosts)
+    .set({ lockedAt: new Date() })
+    .where(
+      and(
+        eq(socialPosts.id, postId),
+        eq(socialPosts.status, "published"),
+        or(
+          sql`${socialPosts.lockedAt} IS NULL`,
+          sql`${socialPosts.lockedAt} < now() - (${STALE_LOCK_MINUTES} * interval '1 minute')`,
+        ),
+      ),
+    )
+    .returning();
+  if (!claimed) {
+    const current = await getPost(postId);
+    if (!current) throw new SocialPublishValidationError("المنشور غير موجود", 404);
+    if (current.status === "deleted") return current;
+    if (current.status === "published") {
+      throw new SocialPublishValidationError("الحذف جارٍ بالفعل لهذه التغريدة", 409);
+    }
+    throw new SocialPublishValidationError("الحذف متاح للتغريدات المنشورة فقط", 409);
+  }
+
+  const releaseLock = () =>
+    db
+      .update(socialPosts)
+      .set({ lockedAt: null })
+      .where(and(eq(socialPosts.id, postId), eq(socialPosts.status, "published")));
+
+  const started = Date.now();
+  try {
+    if (!claimed.accountId) {
+      throw new SocialProviderError("المنشور بلا حساب — احذفه يدوياً من X", { retryable: false });
+    }
+    const provider = getProvider(claimed.platform);
+    await provider.deletePost(claimed.accountId, {
+      externalPostId: claimed.externalPostId,
+      externalPostUrl: claimed.externalPostUrl,
+      text: composeXPostText(claimed.text, claimed.linkUrl),
+      linkUrl: claimed.linkUrl,
+      publishedAt: claimed.publishedAt,
+    });
+  } catch (err) {
+    const pErr = err instanceof SocialProviderError ? err : null;
+    const message = sanitizeSecretText(err instanceof Error ? err.message : String(err));
+    await recordAttempt({
+      postId,
+      phase: "delete_post",
+      outcome: "error",
+      httpStatus: pErr?.opts.httpStatus,
+      errorCode: pErr?.opts.errorCode,
+      errorMessage: message,
+      retryable: pErr?.opts.retryable ?? false,
+      durationMs: Date.now() - started,
+    });
+    await releaseLock().catch(() => undefined);
+    console.error(`${LOG_PREFIX} فشل حذف ${postId} من المنصة: ${message}`);
+    throw new SocialPublishValidationError(`تعذر الحذف من X: ${message}`, 422);
+  }
+
+  await recordAttempt({
+    postId,
+    phase: "delete_post",
+    outcome: "success",
+    errorMessage: reason ? reason.slice(0, DELETE_REASON_MAX) : undefined,
+    durationMs: Date.now() - started,
+  });
+  const cleanReason = reason?.trim() ? sanitizeSecretText(reason.trim().slice(0, DELETE_REASON_MAX)) : null;
+  const [updated] = await db
+    .update(socialPosts)
+    .set({
+      status: "deleted",
+      canceledByUserId: deletedByUserId,
+      lastError: cleanReason,
+      lockedAt: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(socialPosts.id, postId))
+    .returning();
+  console.log(`${LOG_PREFIX} حُذفت ${postId} من X بواسطة ${deletedByUserId}`);
+  return updated ?? { ...claimed, status: "deleted", lastError: cleanReason, lockedAt: null };
+}
+
 // ── الاستعلام ──────────────────────────────────────────────────────
 
 export async function getPost(postId: string): Promise<SocialPost | null> {
@@ -637,6 +738,8 @@ export async function listPostsForArticle(articleId: string): Promise<SocialPost
 }
 
 export type SocialPostListItem = SocialPost & {
+  /** من ألغى أو رفض أو حذف (canceledByUserId) — في قائمة السجل فقط */
+  canceledByName?: string | null;
   articleTitle: string | null;
   articleImageUrl: string | null;
   createdByName: string | null;
@@ -649,6 +752,7 @@ export type SocialPostListItem = SocialPost & {
 export async function listRecentPosts(limit = 50): Promise<SocialPostListItem[]> {
   const creator = alias(users, "social_post_creator");
   const publisher = alias(users, "social_post_publisher");
+  const canceler = alias(users, "social_post_canceler");
   const rows = await db
     .select({
       post: socialPosts,
@@ -660,12 +764,15 @@ export async function listRecentPosts(limit = 50): Promise<SocialPostListItem[]>
       creatorLast: creator.lastName,
       publisherFirst: publisher.firstName,
       publisherLast: publisher.lastName,
+      cancelerFirst: canceler.firstName,
+      cancelerLast: canceler.lastName,
     })
     .from(socialPosts)
     .leftJoin(articles, eq(socialPosts.articleId, articles.id))
     .leftJoin(publishers, eq(socialPosts.publisherId, publishers.id))
     .leftJoin(creator, eq(socialPosts.createdByUserId, creator.id))
     .leftJoin(publisher, eq(socialPosts.publishedByUserId, publisher.id))
+    .leftJoin(canceler, eq(socialPosts.canceledByUserId, canceler.id))
     .orderBy(desc(socialPosts.createdAt))
     .limit(Math.min(limit, 100));
   const fullName = (first: string | null, last: string | null) =>
@@ -676,6 +783,7 @@ export async function listRecentPosts(limit = 50): Promise<SocialPostListItem[]>
     articleImageUrl: r.articleImageUrl,
     createdByName: fullName(r.creatorFirst, r.creatorLast),
     publishedByName: fullName(r.publisherFirst, r.publisherLast),
+    canceledByName: fullName(r.cancelerFirst, r.cancelerLast),
     isAuthorProposal: Boolean(
       !r.post.publisherId && r.post.articleId && r.articleAuthorId && r.post.createdByUserId === r.articleAuthorId,
     ),

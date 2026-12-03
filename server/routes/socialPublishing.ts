@@ -10,6 +10,8 @@ import {
   cancelPost,
   claimPostForImmediatePublish,
   createDraftPost,
+  DELETE_REASON_MAX,
+  deletePublishedPost,
   disconnectAccount,
   getArticleShareContext,
   getConnectedAccount,
@@ -488,6 +490,31 @@ router.post(
       res.json(post);
     } catch (error) {
       handleError(res, error, "تعذر الإلغاء");
+    }
+  },
+);
+
+const deletePostSchema = z.object({
+  reason: z.string().max(DELETE_REASON_MAX).nullish(),
+});
+
+// حذف تغريدة منشورة من X (لا رجعة فيه). صلاحية النشر الفوري: من يحق له
+// إصدار التغريدة يحق له سحبها. الصف يبقى في السجل بحالة deleted.
+router.post(
+  "/api/social-publishing/posts/:id/delete",
+  requireAuth,
+  requirePermission(PERMISSION_CODES.SOCIAL_PUBLISH_NOW),
+  publishLimiter,
+  async (req, res) => {
+    try {
+      const parsed = deletePostSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: "السبب طويل جداً" });
+      }
+      const post = await deletePublishedPost(req.params.id, requestUserId(req), parsed.data.reason);
+      res.json(post);
+    } catch (error) {
+      handleError(res, error, "تعذر حذف التغريدة");
     }
   },
 );
