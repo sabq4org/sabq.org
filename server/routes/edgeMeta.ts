@@ -251,10 +251,11 @@ async function computeSlugRedirect(path: string, host = ""): Promise<string | nu
       .where(and(eq(articles.status, "published"), or(eq(articles.englishSlug, slug), eq(articles.slug, slug)))!)
       .limit(1);
     if (!ar) return null;
-    if (lang === "en") {
-      const sibling = await resolveEnSiblingSlug(ar.id);
-      if (sibling) return `/en/article/${encodeURIComponent(sibling)}`;
-    }
+    const sibling =
+      lang === "en"
+        ? await resolveEnSiblingSlug(ar.id)
+        : await resolveUrSiblingSlug(ar.id);
+    if (sibling) return `/${lang}/article/${encodeURIComponent(sibling)}`;
     return `/article/${encodeURIComponent(ar.englishSlug || ar.slug)}`;
   }
   const legacyTarget = await resolveLegacyArticlePath(safeDecode(path));

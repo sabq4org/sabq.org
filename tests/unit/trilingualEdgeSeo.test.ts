@@ -6,6 +6,7 @@ import {
   isIndexNowKeyPath,
   seoRequestPath,
 } from "../../functions/_middleware.js";
+import { resolveDocumentLocale } from "../../client/src/contexts/LanguageContext";
 
 describe("trilingual edge SEO & crawler guards", () => {
   it("proxies IndexNow verification key files without touching standard static .txt files", () => {
@@ -56,5 +57,16 @@ describe("trilingual edge SEO & crawler guards", () => {
     expect(
       fs.existsSync(path.join(root, "web-next/app/ur/article/[slug]/page.tsx")),
     ).toBe(true);
+  });
+
+  it("preserves lang=ur and dir=rtl on /ur routes even when LanguageContext state is English", () => {
+    expect(resolveDocumentLocale("/ur", "en")).toEqual({ lang: "ur", dir: "rtl" });
+    expect(resolveDocumentLocale("/ur/article/8ite383", "en")).toEqual({ lang: "ur", dir: "rtl" });
+    expect(resolveDocumentLocale("/ur/article/8ite383", "ar")).toEqual({ lang: "ur", dir: "rtl" });
+    expect(resolveDocumentLocale("/en", "ar")).toEqual({ lang: "en", dir: "ltr" });
+    expect(resolveDocumentLocale("/en/article/sample", "ar")).toEqual({ lang: "en", dir: "ltr" });
+    expect(resolveDocumentLocale("/article/8ite383", "ar")).toEqual({ lang: "ar", dir: "rtl" });
+    expect(resolveDocumentLocale("/urban", "en")).toEqual({ lang: "en", dir: "ltr" });
+    expect(resolveDocumentLocale("/english", "ar")).toEqual({ lang: "ar", dir: "rtl" });
   });
 });

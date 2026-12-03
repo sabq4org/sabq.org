@@ -1,6 +1,20 @@
 import { createContext, useContext, useState, useEffect } from "react";
+import { useLocation } from "wouter";
 
 export type Language = "ar" | "en";
+
+export function resolveDocumentLocale(
+  pathname: string,
+  language: Language,
+): { lang: "ar" | "en" | "ur"; dir: "rtl" | "ltr" } {
+  if (pathname === "/ur" || pathname.startsWith("/ur/")) {
+    return { lang: "ur", dir: "rtl" };
+  }
+  if (pathname === "/en" || pathname.startsWith("/en/")) {
+    return { lang: "en", dir: "ltr" };
+  }
+  return { lang: language, dir: language === "ar" ? "rtl" : "ltr" };
+}
 
 interface LanguageContextType {
   language: Language;
@@ -112,14 +126,16 @@ const translations = {
 };
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
+  const [location] = useLocation();
+
   // Detect language from URL path or localStorage
   const getInitialLanguage = (): Language => {
     const path = window.location.pathname;
-    if (path.startsWith("/en")) return "en";
-    if (path.startsWith("/ar")) return "ar";
-    
-    const stored = localStorage.getItem("preferred-language") as Language;
-    return stored || "ar"; // Default to Arabic
+    if (path === "/en" || path.startsWith("/en/")) return "en";
+    if (path === "/ur" || path.startsWith("/ur/") || path === "/ar" || path.startsWith("/ar/")) return "ar";
+
+    const stored = localStorage.getItem("preferred-language");
+    return stored === "en" ? "en" : "ar"; // Default to Arabic
   };
 
   const [language, setLanguageState] = useState<Language>(getInitialLanguage);
@@ -127,17 +143,18 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
     localStorage.setItem("preferred-language", lang);
-    
-    // Update document direction and lang attribute
-    document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
-    document.documentElement.lang = lang;
+
+    const docLocale = resolveDocumentLocale(window.location.pathname, lang);
+    document.documentElement.dir = docLocale.dir;
+    document.documentElement.lang = docLocale.lang;
   };
 
-  // Update direction on mount and language change
+  // Keep <html lang/dir> synchronized with both route prefix (/en, /ur) and language state
   useEffect(() => {
-    document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
-    document.documentElement.lang = language;
-  }, [language]);
+    const docLocale = resolveDocumentLocale(location, language);
+    document.documentElement.dir = docLocale.dir;
+    document.documentElement.lang = docLocale.lang;
+  }, [language, location]);
 
   const t = (key: string): string => {
     return translations[language][key as keyof typeof translations.ar] || key;

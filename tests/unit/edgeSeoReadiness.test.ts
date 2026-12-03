@@ -217,4 +217,23 @@ describe('public SEO projections', () => {
     expect(roshn.body.semanticHtml).toContain('href="/sports"');
     expect(roshn.body.semanticHtml).toContain('href="/sports/matches"');
   });
+  it('redirects /ur/article/<arabicSlug> to the published Urdu sibling when one exists, else Arabic', async () => {
+    f.rows = [
+      [],
+      [{ id: 'ar-1', englishSlug: 'ar-only-slug', slug: 'ar-only-slug' }],
+      [{ slug: 'ur-slug', englishSlug: 'ur-canonical-slug' }],
+    ];
+    const withSibling = await request('/api/edge/slug-redirect', {}, { path: '/ur/article/ar-only-slug' });
+    expect(withSibling.status).toBe(200);
+    expect(withSibling.body.redirect).toBe('/ur/article/ur-canonical-slug');
+
+    f.rows = [
+      [],
+      [{ id: 'ar-2', englishSlug: 'ar-no-ur-slug', slug: 'ar-no-ur-slug' }],
+      [],
+    ];
+    const withoutSibling = await request('/api/edge/slug-redirect', {}, { path: '/ur/article/ar-no-ur-slug' });
+    expect(withoutSibling.status).toBe(200);
+    expect(withoutSibling.body.redirect).toBe('/article/ar-no-ur-slug');
+  });
 });
