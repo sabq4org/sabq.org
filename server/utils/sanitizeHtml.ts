@@ -78,6 +78,8 @@ export function sanitizeArticleHtml(html: string, editFragment?: (fragment: Docu
     if (!editFragment && !html.includes("data-width")) return sanitize(html, SANITIZE_CONFIG);
 
     const fragment = sanitize(html, { ...SANITIZE_CONFIG, RETURN_DOM_FRAGMENT: true });
+    // dompurify 3.5 types the fragment as nullable; nothing to return then.
+    if (!fragment) return "";
     editFragment?.(fragment);
     restoreImageWidths(fragment);
     const host = fragment.ownerDocument.createElement("div");
