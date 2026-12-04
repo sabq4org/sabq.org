@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Vendored from scrolltide/ai-studio-skill (skills/scrolltide-ai-studio/scripts/scrollshot.mjs),
-// MIT License, Copyright (c) 2026 Scrolltide. Unchanged except these three lines.
+// MIT License, Copyright (c) 2026 Scrolltide. Changed: this header, and the sideways-scroll probe also checks RTL (negative offsets).
 // Full licence text: LICENSE-scrollshot next to this file.
 // scrollshot: photographs a page at scroll checkpoints, on a desktop and a phone, and writes a
 // QA report, so a scroll-driven page is checked where it actually changes, not only at the top.
@@ -156,9 +156,13 @@ async function scrollTo(page, y) {
 
 const PROBE_SIDEWAYS = () => {
   const y = window.scrollY;
+  // RTL pages scroll sideways into negative offsets, so try both directions.
   window.scrollTo(99999, y);
-  const canScrollX = window.scrollX > 0;
+  const right = Math.abs(window.scrollX);
+  window.scrollTo(-99999, y);
+  const left = Math.abs(window.scrollX);
   window.scrollTo(0, y);
+  const canScrollX = right > 0 || left > 0;
   if (!canScrollX) return { sideways: false, culprits: [] };
   const vw = document.documentElement.clientWidth;
   const clips = (el) => {
@@ -172,10 +176,10 @@ const PROBE_SIDEWAYS = () => {
   const culprits = [...document.querySelectorAll('body *')]
     .filter((el) => {
       const r = el.getBoundingClientRect();
-      return r.width > 0 && r.right > vw + 1 && getComputedStyle(el).position !== 'fixed' && !clips(el);
+      return r.width > 0 && (r.right > vw + 1 || r.left < -1) && getComputedStyle(el).position !== 'fixed' && !clips(el);
     })
     .slice(0, 6)
-    .map((el) => `${describe(el)} (right edge ${Math.round(el.getBoundingClientRect().right)}px of ${vw}px)`);
+    .map((el) => { const r = el.getBoundingClientRect(); return `${describe(el)} (left ${Math.round(r.left)}px, right ${Math.round(r.right)}px of ${vw}px)`; });
   return { sideways: true, culprits };
 };
 
