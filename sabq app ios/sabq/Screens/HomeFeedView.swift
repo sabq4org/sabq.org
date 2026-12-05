@@ -211,9 +211,18 @@ struct HomeFeedView: View {
                         latestArticlesSection(.lead)
                             .id(Self.latestSectionID)
                             .task(id: latestListSignature) {
-                                leadArticleIDs = HomeLatestLayout.leadIDs(
+                                // الـtask يعاد تشغيله عند كل رجوع للرئيسية؛ نفس القائمة = نفس
+                                // الأخبار الثلاثة، فلا يتبدل العلوي بعد قراءة خبر والرجوع.
+                                let signature = latestListSignature
+                                if let cached = Self.leadCache, cached.signature == signature {
+                                    leadArticleIDs = cached.ids
+                                    return
+                                }
+                                let ids = HomeLatestLayout.leadIDs(
                                     from: articlesStore.latestArticles(excluding: latestExcludedIDs), count: 3
                                 ) { isReadForLead($0) }
+                                Self.leadCache = (signature, ids)
+                                leadArticleIDs = ids
                             }
                     }
 
@@ -1046,6 +1055,10 @@ struct HomeFeedView: View {
         articlesStore.latestArticles(excluding: latestExcludedIDs).prefix(12).map(\.id)
     }
 
+    /// آخر اختيار للأخبار الثلاثة مع بصمة القائمة التي بُني عليها؛ يبقى بعد إعادة
+    /// إنشاء الشاشة كي لا يعاد الترتيب لمجرد فتح خبر.
+    @MainActor private static var leadCache: (signature: [String], ids: [String])?
+
     private func isReadForLead(_ article: Article) -> Bool {
         OpenedArticlesStore.shared.status(for: article) == .opened
     }
@@ -1068,6 +1081,8 @@ struct HomeFeedView: View {
         let present = Set(articles.map(\.id))
         let leadIDs = leadArticleIDs.flatMap { ids in
             ids.count == min(leadCount, articles.count) && ids.allSatisfy(present.contains) ? ids : nil
+        } ?? Self.leadCache.flatMap { cached in
+            cached.ids.count == min(leadCount, articles.count) && cached.ids.allSatisfy(present.contains) ? cached.ids : nil
         } ?? HomeLatestLayout.leadIDs(from: articles, count: leadCount) { isReadForLead($0) }
         let leadSet = Set(leadIDs)
         let rows: [Article] = switch part {

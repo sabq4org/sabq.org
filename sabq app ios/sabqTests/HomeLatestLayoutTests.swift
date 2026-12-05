@@ -19,6 +19,13 @@ final class HomeLatestLayoutTests: XCTestCase {
         XCTAssertEqual(HomeLatestLayout.leadIDs(from: list, count: 3) { read.contains($0.id) }, ["a", "b", "d"])
     }
 
+    func testLeadNeverPullsStoriesBeyondWindow() throws {
+        let list = try ["a", "b", "c", "d", "e", "f", "g", "h"].map(article)
+        let read: Set<String> = ["a", "b", "c", "d", "e"]
+        // نافذة 6: يصعد «f» فقط، ويُكمل بالمقروء الأحدث بدل «g» و«h» الأقدم.
+        XCTAssertEqual(HomeLatestLayout.leadIDs(from: list, count: 3) { read.contains($0.id) }, ["a", "b", "f"])
+    }
+
     func testDividersOnlyWhenPeriodChanges() {
         let cal = HomeLatestLayout.riyadhCalendar
         let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 16))!

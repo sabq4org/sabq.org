@@ -6,8 +6,11 @@ nonisolated enum HomeLatestLayout {
     /// الأخبار العلوية: أحدث ما لم يُقرأ بترتيب النشر. الخبر المقروء ينزل إلى «بقية
     /// الأخبار» في مكانه الزمني، والمحدَّث بعد القراءة يُعامل كغير مقروء. إن قلّ غير
     /// المقروء عن العدد تُكمل الأخبار المقروءة بترتيبها.
-    static func leadIDs(from articles: [Article], count: Int, isRead: (Article) -> Bool) -> [String] {
-        let unread = articles.filter { !isRead($0) }.prefix(count).map(\.id)
+    /// `window`: لا يُرقّى إلى الأعلى إلا خبر من أحدث `window` أخبار، كي لا يصعد
+    /// خبر قديم بساعات مكان خبر قُرئ للتو (ملاحظة المالك 2026-12-05).
+    static func leadIDs(from articles: [Article], count: Int, window: Int? = nil, isRead: (Article) -> Bool) -> [String] {
+        let pool = articles.prefix(window ?? count * 2)
+        let unread = pool.filter { !isRead($0) }.prefix(count).map(\.id)
         guard unread.count < count else { return unread }
         let chosen = Set(unread)
         let fill = articles.lazy.filter { !chosen.contains($0.id) }.prefix(count - unread.count).map(\.id)
