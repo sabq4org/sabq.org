@@ -1035,12 +1035,9 @@ struct HomeFeedView: View {
         case all, lead, remaining
     }
 
+    /// الهاتف: الكاروسيل ثم 3 أخبار ثم منطقة المباشر ثم «بقية الأخبار».
     private var previewsSplitFeed: Bool {
-        #if DEBUG
         UIDevice.current.userInterfaceIdiom == .phone && !homeSpreadLayout && articlesStore.selectedCategory == nil
-        #else
-        false
-        #endif
     }
 
     private func latestArticlesSection(_ part: LatestSectionPart = .all) -> some View {
