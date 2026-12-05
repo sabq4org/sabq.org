@@ -8,14 +8,20 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { OptimizedImage } from "@/components/OptimizedImage";
 import { DmsLeaderboardAd, DmsMpuAd, useAdTracking } from "@/components/DmsAdSlot";
 import { cleanOpinionAuthorBio, getOpinionAuthorName, type OpinionCardArticle } from "@/components/public/OpinionCard";
+import { apiUrl } from "@/lib/queryClient";
 import { getObjectPosition } from "@/lib/imageUtils";
 import { formatArticleTimestamp } from "@/lib/formatTime";
-import { ChevronLeft, ChevronRight, RefreshCw, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, X } from "lucide-react";
 
-// صفحة الرأي (/opinion): مقالات اليوم بحجم واحد وترتيب متناوب، وكل كاتب في يومه.
-// القواعد في shared/opinionFront.ts، والبيانات من GET /api/opinion-front.
+// صفحة الرأي (/opinion): أحدث المقالات افتراضيًا مع «عرض المزيد» للأقدم،
+// وشريط تقويم علوي يتيح التصفية بأي يوم وتحميل دفعات أيام أقدم.
+// القواعد في shared/opinionFront.ts، والبيانات من GET /api/opinion-front و /api/opinion-front/days.
+
+const FEED_PAGE_SIZE = 12;
+const OLDER_DAYS_BATCH = 14;
 
 type FrontArticle = OpinionCardArticle & { readMinutes?: number; imageFocalPoint?: unknown };
+type FrontDay = { key: string; count: number; isToday: boolean; isFuture: boolean };
 type FrontWriter = {
   id: string;
   name: string;
@@ -26,12 +32,17 @@ type FrontWriter = {
 };
 type FrontPayload = {
   today: string;
-  days: { key: string; count: number; isToday: boolean; isFuture: boolean }[];
+  days: FrontDay[];
   latestDay: string | null;
   articlesByDay: Record<string, FrontArticle[]>;
   hot: FrontArticle[];
   spotlight: { writer: FrontWriter; article: FrontArticle | null } | null;
   roster: { total: number; writers: FrontWriter[] };
+};
+type DaysWindowPayload = {
+  days: FrontDay[];
+  articlesByDay: Record<string, FrontArticle[]>;
+  hasMore: boolean;
 };
 
 const LOCALE = "ar-u-ca-gregory-nu-latn";
@@ -57,10 +68,14 @@ function readLabel(n: number) {
   return `${n} دقيقة قراءة`;
 }
 
-function timeLabel(iso?: string | null) {
+function timeLabel(iso?: string | null, showDate = false) {
   if (!iso) return "";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString(LOCALE, { hour: "numeric", minute: "2-digit" });
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString(LOCALE, { hour: "numeric", minute: "2-digit" });
+  if (!showDate) return time;
+  const date = d.toLocaleDateString(LOCALE, { day: "numeric", month: "long" });
+  return `${date} · ${time}`;
 }
 
 function WriterAvatar({ name, src, size = "h-11 w-11" }: { name: string; src?: string | null; size?: string }) {
@@ -72,7 +87,7 @@ function WriterAvatar({ name, src, size = "h-11 w-11" }: { name: string; src?: s
   );
 }
 
-function OpinionRow({ article, eager }: { article: FrontArticle; eager?: boolean }) {
+function OpinionRow({ article, eager, showDate }: { article: FrontArticle; eager?: boolean; showDate?: boolean }) {
   const name = getOpinionAuthorName(article);
   const role = cleanOpinionAuthorBio(article.author?.bio, name);
   const href = `/opinion/${article.englishSlug || article.slug}`;
@@ -103,7 +118,7 @@ function OpinionRow({ article, eager }: { article: FrontArticle; eager?: boolean
           <div className="text-[13px] leading-5 text-muted-foreground truncate">{role}</div>
         </div>
         <time className="text-[13px] text-muted-foreground shrink-0" dateTime={article.publishedAt || undefined}>
-          {timeLabel(article.publishedAt)}
+          {timeLabel(article.publishedAt, showDate)}
         </time>
       </div>
       {image && (
@@ -177,6 +192,18 @@ export default function OpinionPage() {
   });
 
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [extraDays, setExtraDays] = useState<FrontDay[]>([]);
+  const [extraArticlesByDay, setExtraArticlesByDay] = useState<Record<string, FrontArticle[]>>({});
+  const [hasMoreDays, setHasMoreDays] = useState(true);
+  const [loadingMoreDays, setLoadingMoreDays] = useState(false);
+
+  const [extraPastShown, setExtraPastShown] = useState(0);
+  const [archiveArticles, setArchiveArticles] = useState<FrontArticle[]>([]);
+  const [archiveNextPage, setArchiveNextPage] = useState<number | null>(null);
+  const [hasMoreArchive, setHasMoreArchive] = useState(true);
+  const [loadingMoreFeed, setLoadingMoreFeed] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [searchPage, setSearchPage] = useState(1);
@@ -201,23 +228,67 @@ export default function OpinionPage() {
   const searchTotalPages = searchData?.pagination?.totalPages ?? 1;
 
   const today = front?.today ?? null;
-  const days = Array.isArray(front?.days) ? front!.days : [];
-  const activeDay = selectedDay ?? today;
-  const todayEmpty = Boolean(today && activeDay === today && !(front?.articlesByDay?.[today]?.length));
-  const listDay = todayEmpty && front?.latestDay ? front.latestDay : activeDay;
-  const list = (listDay && front?.articlesByDay?.[listDay]) || [];
+  const frontDays = useMemo(() => (Array.isArray(front?.days) ? front!.days : []), [front?.days]);
+  const days = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: FrontDay[] = [];
+    for (const d of [...frontDays, ...extraDays]) {
+      if (seen.has(d.key)) continue;
+      seen.add(d.key);
+      merged.push(d);
+    }
+    return merged;
+  }, [frontDays, extraDays]);
+
+  const allArticlesByDay = useMemo(
+    () => ({ ...(front?.articlesByDay ?? {}), ...extraArticlesByDay }),
+    [front?.articlesByDay, extraArticlesByDay],
+  );
+
+  const todayArticles = useMemo(
+    () => (today ? allArticlesByDay[today] || [] : []),
+    [today, allArticlesByDay],
+  );
+
+  const allPastArticles = useMemo(() => {
+    const seen = new Set<string>(todayArticles.map((a) => a.id));
+    const list: FrontArticle[] = [];
+    for (const d of days) {
+      if (d.key === today) continue;
+      const dayItems = [...(allArticlesByDay[d.key] || [])].sort((a, b) =>
+        (b.publishedAt || "").localeCompare(a.publishedAt || ""),
+      );
+      for (const a of dayItems) {
+        if (seen.has(a.id)) continue;
+        seen.add(a.id);
+        list.push(a);
+      }
+    }
+    for (const a of archiveArticles) {
+      if (seen.has(a.id)) continue;
+      seen.add(a.id);
+      list.push(a);
+    }
+    return list;
+  }, [todayArticles, days, today, allArticlesByDay, archiveArticles]);
+
+  const initialPastCount = todayArticles.length > 0 ? Math.max(FEED_PAGE_SIZE - todayArticles.length, 6) : FEED_PAGE_SIZE;
+  const pastTargetCount = initialPastCount + extraPastShown;
+  const visiblePastArticles = allPastArticles.slice(0, pastTargetCount);
+  const hasMoreFeed = allPastArticles.length > visiblePastArticles.length || hasMoreArchive;
+
+  const selectedDayArticles = selectedDay ? allArticlesByDay[selectedDay] || [] : [];
   const hot = Array.isArray(front?.hot) ? front!.hot : [];
   const writers = Array.isArray(front?.roster?.writers) ? front!.roster.writers : [];
   const visibleWriters = showAllWriters ? writers : writers.slice(0, 10);
 
-  const heading = useMemo(() => {
-    if (!listDay) return "مقالات اليوم";
-    if (todayEmpty) return `آخر المقالات · ${weekdayName(listDay)} ${dayNumber(listDay)} ${monthName(listDay)}`;
-    if (listDay === today) return "مقالات اليوم";
-    return `مقالات ${weekdayName(listDay)} ${dayNumber(listDay)} ${monthName(listDay)}`;
-  }, [listDay, today, todayEmpty]);
+  const selectedHeading = useMemo(() => {
+    if (!selectedDay) return "أحدث المقالات";
+    if (selectedDay === today) return "مقالات اليوم";
+    return `مقالات ${weekdayName(selectedDay)} ${dayNumber(selectedDay)} ${monthName(selectedDay)}`;
+  }, [selectedDay, today]);
 
-  // الشريط: اليوم في أقصى اليمين والأيام السابقة إلى اليسار (تمرير باللمس أو بالأسهم).
+  // الشريط: «الكل» ثم اليوم في أقصى اليمين والأيام السابقة إلى اليسار (تمرير باللمس أو بالأسهم).
   // في RTL يبدأ scrollLeft من 0 ويصبح سالبًا كلما اتجهنا للأيام الأقدم.
   const stripRef = useRef<HTMLElement | null>(null);
   const [stripEdges, setStripEdges] = useState({ newer: false, older: false });
@@ -232,13 +303,103 @@ export default function OpinionPage() {
     updateStripEdges();
     window.addEventListener("resize", updateStripEdges);
     return () => window.removeEventListener("resize", updateStripEdges);
-  }, [updateStripEdges, days.length, search]);
+  }, [updateStripEdges, days.length, search, hasMoreDays]);
+
+  const loadOlderDays = useCallback(async () => {
+    const oldestKey = days[days.length - 1]?.key;
+    if (!oldestKey || loadingMoreDays || !hasMoreDays) return;
+    setLoadingMoreDays(true);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/opinion-front/days?before=${encodeURIComponent(oldestKey)}&count=${OLDER_DAYS_BATCH}`),
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json()) as DaysWindowPayload;
+      if (Array.isArray(payload.days) && payload.days.length > 0) {
+        setExtraDays((prev) => {
+          const seen = new Set(prev.map((d) => d.key));
+          const added = payload.days.filter((d) => !seen.has(d.key));
+          return [...prev, ...added];
+        });
+      }
+      if (payload.articlesByDay) {
+        setExtraArticlesByDay((prev) => ({ ...prev, ...payload.articlesByDay }));
+      }
+      setHasMoreDays(Boolean(payload.hasMore));
+      window.requestAnimationFrame(() => {
+        const el = stripRef.current;
+        if (!el) return;
+        const step = Math.max(el.clientWidth * 0.75, 220);
+        el.scrollBy({ left: -step, behavior: "smooth" });
+      });
+    } catch {
+      // نبقي الزر متاحًا للمحاولة مجددًا دون تعطيل الصفحة.
+    } finally {
+      setLoadingMoreDays(false);
+    }
+  }, [days, loadingMoreDays, hasMoreDays]);
+
   const scrollStrip = (dir: "newer" | "older") => {
     const el = stripRef.current;
     if (!el) return;
+    if (dir === "older" && !stripEdges.older && hasMoreDays) {
+      void loadOlderDays();
+      return;
+    }
     const step = Math.max(el.clientWidth * 0.8, 200);
     el.scrollBy({ left: dir === "older" ? -step : step, behavior: "smooth" });
   };
+
+  const handleLoadMoreFeed = useCallback(async () => {
+    const nextTarget = pastTargetCount + FEED_PAGE_SIZE;
+    setExtraPastShown((prev) => prev + FEED_PAGE_SIZE);
+    setLoadMoreError(false);
+
+    if (allPastArticles.length >= nextTarget || !hasMoreArchive || loadingMoreFeed) {
+      return;
+    }
+
+    setLoadingMoreFeed(true);
+    try {
+      const existingIds = new Set<string>([
+        ...todayArticles.map((a) => a.id),
+        ...allPastArticles.map((a) => a.id),
+      ]);
+      const collected: FrontArticle[] = [];
+      let page =
+        archiveNextPage ??
+        Math.max(1, Math.floor((todayArticles.length + allPastArticles.length) / FEED_PAGE_SIZE) + 1);
+      let more = true;
+
+      for (let attempt = 0; attempt < 4 && collected.length < FEED_PAGE_SIZE && more; attempt++) {
+        const res = await fetch(apiUrl(`/api/opinion?page=${page}&limit=${FEED_PAGE_SIZE}`));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as {
+          articles?: FrontArticle[];
+          pagination?: { page: number; totalPages: number };
+        };
+        const batch = Array.isArray(json.articles) ? json.articles : [];
+        for (const a of batch) {
+          if (existingIds.has(a.id)) continue;
+          existingIds.add(a.id);
+          collected.push(a);
+        }
+        const totalPages = json.pagination?.totalPages ?? page;
+        more = batch.length > 0 && page < totalPages;
+        page += 1;
+      }
+
+      if (collected.length > 0) {
+        setArchiveArticles((prev) => [...prev, ...collected]);
+      }
+      setArchiveNextPage(page);
+      setHasMoreArchive(more);
+    } catch {
+      setLoadMoreError(true);
+    } finally {
+      setLoadingMoreFeed(false);
+    }
+  }, [pastTargetCount, allPastArticles, hasMoreArchive, loadingMoreFeed, todayArticles, archiveNextPage]);
 
   const spotlight = front?.spotlight ?? null;
   const spotlightFemale = spotlight?.writer.gender === "female";
@@ -309,7 +470,7 @@ export default function OpinionPage() {
             ) : searchResults.length ? (
               <div className="rounded-[22px] bg-card shadow-sm overflow-hidden">
                 {searchResults.map((a) => (
-                  <OpinionRow key={a.id} article={a} />
+                  <OpinionRow key={a.id} article={a} showDate />
                 ))}
               </div>
             ) : (
@@ -351,16 +512,31 @@ export default function OpinionPage() {
                 className="flex gap-2 sm:gap-2.5 overflow-x-auto no-scrollbar scroll-smooth -mx-4 px-4 sm:mx-0 sm:px-0 pb-1"
                 data-testid="opinion-week-strip"
               >
+                <button
+                  type="button"
+                  onClick={() => setSelectedDay(null)}
+                  aria-pressed={selectedDay === null}
+                  className={`flex flex-col items-center justify-center gap-0.5 shrink-0 w-[82px] sm:w-[112px] min-h-[78px] sm:min-h-[86px] rounded-[20px] border transition-colors ${
+                    selectedDay === null
+                      ? "bg-primary border-primary text-primary-foreground shadow-[0_6px_18px_rgba(30,155,230,0.28)]"
+                      : "bg-card border-border text-foreground hover:border-primary/50"
+                  }`}
+                  data-testid="button-opinion-day-all"
+                >
+                  <span className="text-xs sm:text-sm font-semibold">الكل</span>
+                  <span className="text-[17px] sm:text-[19px] font-bold">الأحدث</span>
+                  <span className="text-[11px] sm:text-xs opacity-85">كل الأيام</span>
+                </button>
                 {days.map((d) => {
-                  const on = d.key === activeDay;
+                  const on = d.key === selectedDay;
                   return (
                     <button
                       key={d.key}
                       type="button"
                       disabled={d.isFuture}
-                      onClick={() => setSelectedDay(d.key)}
+                      onClick={() => setSelectedDay((prev) => (prev === d.key ? null : d.key))}
                       aria-pressed={on}
-                      className={`flex flex-col items-center justify-center gap-0.5 shrink-0 w-[76px] sm:w-[112px] min-h-[76px] sm:min-h-[84px] rounded-[20px] border transition-colors ${
+                      className={`flex flex-col items-center justify-center gap-0.5 shrink-0 w-[86px] sm:w-[118px] min-h-[78px] sm:min-h-[86px] rounded-[20px] border transition-colors ${
                         on
                           ? "bg-primary border-primary text-primary-foreground shadow-[0_6px_18px_rgba(30,155,230,0.28)]"
                           : d.isFuture || d.count === 0
@@ -369,14 +545,35 @@ export default function OpinionPage() {
                       }`}
                       data-testid={`button-opinion-day-${d.key}`}
                     >
-                      <span className="text-xs sm:text-sm font-semibold">{weekdayName(d.key)}</span>
-                      <span className="text-[19px] sm:text-[22px] font-bold">{dayNumber(d.key)}</span>
+                      <span className="text-xs sm:text-sm font-semibold">
+                        {d.isToday ? "اليوم" : weekdayName(d.key)}
+                      </span>
+                      <span className="inline-flex items-baseline gap-1">
+                        <span className="text-[19px] sm:text-[22px] font-bold">{dayNumber(d.key)}</span>
+                        <span className="text-[11px] sm:text-xs font-medium opacity-80">{monthName(d.key)}</span>
+                      </span>
                       <span className="text-[11px] sm:text-xs opacity-85">
                         {d.isFuture ? "قريبًا" : countLabel(d.count)}
                       </span>
                     </button>
                   );
                 })}
+                {hasMoreDays && days.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={loadingMoreDays}
+                    onClick={() => void loadOlderDays()}
+                    className="flex flex-col items-center justify-center gap-1 shrink-0 w-[86px] sm:w-[112px] min-h-[78px] sm:min-h-[86px] rounded-[20px] border border-dashed border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 transition-colors disabled:opacity-60"
+                    data-testid="button-opinion-load-older-days"
+                  >
+                    {loadingMoreDays ? (
+                      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                    )}
+                    <span className="text-xs sm:text-[13px] font-semibold">أيام أقدم</span>
+                  </button>
+                )}
               </section>
               {stripEdges.newer && (
                 <button
@@ -389,28 +586,26 @@ export default function OpinionPage() {
                   <ChevronRight className="h-5 w-5" aria-hidden="true" />
                 </button>
               )}
-              {stripEdges.older && (
+              {(stripEdges.older || hasMoreDays) && days.length > 0 && (
                 <button
                   type="button"
+                  disabled={loadingMoreDays}
                   onClick={() => scrollStrip("older")}
                   aria-label="أيام سابقة"
-                  className="hidden sm:flex absolute top-1/2 -translate-y-1/2 -left-4 h-9 w-9 items-center justify-center rounded-full bg-card border border-border shadow-sm text-primary hover:border-primary/50"
+                  className="hidden sm:flex absolute top-1/2 -translate-y-1/2 -left-4 h-9 w-9 items-center justify-center rounded-full bg-card border border-border shadow-sm text-primary hover:border-primary/50 disabled:opacity-60"
                   data-testid="button-opinion-days-older"
                 >
-                  <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                  {loadingMoreDays ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                  )}
                 </button>
               )}
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-7 lg:gap-8 items-start">
-              <section className="flex flex-col gap-3.5 min-w-0" data-testid="opinion-day-list">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-                  <h2 className="m-0 text-[21px] sm:text-2xl font-bold">{heading}</h2>
-                  <span className="flex items-center gap-1.5 text-xs sm:text-[13px] text-muted-foreground">
-                    <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                    {listDay === today ? "الترتيب يتناوب كل ساعة، فيأخذ كل مقال دوره في الأعلى" : "بترتيب وقت النشر"}
-                  </span>
-                </div>
+              <section className="flex flex-col gap-6 min-w-0" data-testid="opinion-day-list">
                 {isLoading ? (
                   <RowsSkeleton />
                 ) : isError ? (
@@ -420,14 +615,99 @@ export default function OpinionPage() {
                       إعادة المحاولة
                     </button>
                   </div>
-                ) : list.length ? (
-                  <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
-                    {list.map((a, i) => (
-                      <OpinionRow key={a.id} article={a} eager={i < 2} />
-                    ))}
+                ) : selectedDay !== null ? (
+                  <div className="flex flex-col gap-3.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <h2 className="m-0 text-[21px] sm:text-2xl font-bold">{selectedHeading}</h2>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDay(null)}
+                          className="text-xs sm:text-[13px] font-semibold text-primary hover:underline"
+                          data-testid="button-opinion-clear-day"
+                        >
+                          عرض كل الأيام
+                        </button>
+                      </div>
+                      <span className="flex items-center gap-1.5 text-xs sm:text-[13px] text-muted-foreground">
+                        <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        {selectedDay === today ? "الترتيب يتناوب كل ساعة، فيأخذ كل مقال دوره في الأعلى" : "بترتيب وقت النشر"}
+                      </span>
+                    </div>
+                    {selectedDayArticles.length ? (
+                      <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
+                        {selectedDayArticles.map((a, i) => (
+                          <OpinionRow key={a.id} article={a} eager={i < 2} />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="rounded-[22px] bg-card shadow-sm p-8 text-center text-muted-foreground">لا توجد مقالات في هذا اليوم.</div>
+                    )}
                   </div>
                 ) : (
-                  <div className="rounded-[22px] bg-card shadow-sm p-8 text-center text-muted-foreground">لا توجد مقالات في هذا اليوم.</div>
+                  <>
+                    {todayArticles.length > 0 && (
+                      <div className="flex flex-col gap-3.5" data-testid="opinion-today-section">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+                          <h2 className="m-0 text-[21px] sm:text-2xl font-bold">مقالات اليوم</h2>
+                          {todayArticles.length >= 2 && (
+                            <span className="flex items-center gap-1.5 text-xs sm:text-[13px] text-muted-foreground">
+                              <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                              الترتيب يتناوب كل ساعة، فيأخذ كل مقال دوره في الأعلى
+                            </span>
+                          )}
+                        </div>
+                        <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
+                          {todayArticles.map((a, i) => (
+                            <OpinionRow key={a.id} article={a} eager={i < 2} />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-3.5" data-testid="opinion-archive-feed">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="m-0 text-[21px] sm:text-2xl font-bold">
+                          {todayArticles.length > 0 ? "مقالات سابقة" : "أحدث المقالات"}
+                        </h2>
+                        <span className="text-xs sm:text-[13px] text-muted-foreground">الأحدث فالأقدم</span>
+                      </div>
+                      {visiblePastArticles.length ? (
+                        <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
+                          {visiblePastArticles.map((a, i) => (
+                            <OpinionRow key={a.id} article={a} eager={todayArticles.length === 0 && i < 2} showDate />
+                          ))}
+                        </div>
+                      ) : todayArticles.length === 0 ? (
+                        <div className="rounded-[22px] bg-card shadow-sm p-8 text-center text-muted-foreground">لا توجد مقالات منشورة بعد.</div>
+                      ) : null}
+
+                      {loadMoreError && (
+                        <p className="m-0 text-center text-sm text-destructive">تعذر تحميل المزيد من المقالات. حاول مجددًا.</p>
+                      )}
+
+                      {hasMoreFeed && (visiblePastArticles.length > 0 || todayArticles.length > 0) && (
+                        <div className="flex justify-center pt-1">
+                          <button
+                            type="button"
+                            disabled={loadingMoreFeed}
+                            onClick={() => void handleLoadMoreFeed()}
+                            className="inline-flex items-center justify-center gap-2 h-11 px-7 rounded-full border border-border bg-card text-foreground font-semibold text-sm hover:border-primary/50 hover:text-primary transition-colors disabled:opacity-60"
+                            data-testid="button-opinion-load-more"
+                          >
+                            {loadingMoreFeed ? (
+                              <>
+                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                                <span>جاري التحميل...</span>
+                              </>
+                            ) : (
+                              <span>عرض المزيد من المقالات</span>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
               </section>
 
