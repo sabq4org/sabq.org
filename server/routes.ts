@@ -113,7 +113,7 @@ import { awardPoints } from "./services/loyalty";
 import { safeErrorPayload } from "./utils/safeError";
 import { chargePublishInTx, deductPublisherCreditSafely } from "./services/publisherCreditService";
 import { applyPublisherMoveInTx, resolvePublisherStamp } from "./services/publisherOnBehalfService";
-import { getPublishingGate, submitPortalArticle, notifyPublisherUser, getPortalArticles, trustedPublisherCanPublish, resolvePublisherForUser } from "./services/publisherPortalService";
+import { getPublishingGate, submitPortalArticle, notifyPublisherUser, getPortalArticles, trustedPublisherCanPublish, resolvePublisherForUser, invalidatePublisherAccountCaches } from "./services/publisherPortalService";
 import { LOYALTY_ACTIONS } from "@shared/loyalty";
 import { partialWithoutDefaults } from "@shared/zodPartial";
 import { notifyArticleStakeholders } from "./services/editorialNotifications";
@@ -185,7 +185,7 @@ import { articleCardSelect, articleAdminSelect, userBylineSelect } from "./selec
 import { eq, and, or, desc, asc, ilike, sql, inArray, gte, lt, lte, aliasedTable, isNull, ne, not, isNotNull, gt, type SQL } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { generateEnglishSlug, transliterateToEnglish, normalizeTopicSlug } from './utils/slugTransliterator';
-import { resolveUniqueArticleSlug } from "./services/articleSlugService";
+import { resolveUniqueArticleSlug, slugForNewArticle } from "./services/articleSlugService";
 import path from "path";
 import { fileURLToPath } from "url";
 import passport from "passport";
@@ -8586,11 +8586,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (agencyPublisher?.isActive) {
         publisherId = agencyPublisher.id;
 
-        // Enforce the agency publishing window before spending a credit
-        const gate = await getPublishingGate(userId);
-        if (!gate.allowed) {
-          return res.status(403).json({ message: gate.message, code: gate.code });
-        }
+        // نافذة النشر + وضع «بموافقة» للوكالة قبل صرف الرصيد
+        const denial = await denyPublish(userId, "published");
+        if (denial) return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
 
         try {
           let clearedBreaking: Awaited<ReturnType<typeof clearOtherBreakingArticles>> = [];
@@ -31177,6 +31175,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         }
         
         const publisher = await storage.updatePublisher(req.params.id, updateData);
+        await invalidatePublisherAccountCaches(publisher.id); // وضع النشر يظهر فورًا لحسابات الوكالة
         
         // Log activity
         await logActivity({
@@ -31455,6 +31454,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         }
 
         const publisher = await storage.updatePublisher(req.params.id, updateData);
+        await invalidatePublisherAccountCaches(publisher.id);
 
         // Log activity
         await logActivity({
@@ -31533,20 +31533,12 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         // server-owned — strip them so a publisher can't forge approval state.
         // publisherId يُختم من الناشر المحلول في الخادم منذ الإنشاء حتى تظهر
         // المادة في طابور المراجعة وقوائم الوكالة مهما كان كاتبها.
-        const articleData = insertArticleSchema.parse({
-          ...req.body,
-          authorId: req.user.id,
-          status: 'draft',
-          publisherId: publisher.id,
-          isPublisherNews: true,
-          publisherStatus: null,
-          publisherReviewedBy: null,
-          publisherReviewedAt: null,
-          publisherReviewNotes: null,
-          publisherApprovedAt: null,
-          publisherApprovedBy: null,
-          publisherCreditDeducted: false,
-        });
+        // insertArticleSchema يحذف حقول الختم (authorId/publisherId…) عمدًا، فتُضاف بعد التحقق.
+        const articleData = {
+          ...insertArticleSchema.parse({ ...req.body, slug: await slugForNewArticle(req.body?.title, "publisher") }),
+          authorId: req.user.id, status: 'draft' as const, publisherId: publisher.id, isPublisherNews: true,
+          publisherStatus: null, publisherCreditDeducted: false,
+        };
 
         const article = await storage.createArticle(articleData);
 

@@ -96,6 +96,7 @@ export default function PublisherArticles() {
     };
   }>({
     queryKey: ["/api/publisher/portal/overview"],
+    refetchOnMount: "always",
   });
   const autoPublish = overview?.publisher?.autoPublish === true;
   const agencyName = overview?.publisher?.agencyName ?? null;

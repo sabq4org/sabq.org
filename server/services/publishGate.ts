@@ -12,7 +12,7 @@
  * testable — see tests/unit/publishGate.test.ts.
  */
 import type { Request, Response } from "express";
-import { getUserPermissionData } from "../rbac";
+import { getEffectiveUserPermissions, getUserPermissionData } from "../rbac";
 import { getPublishingGate } from "./publisherPortalService";
 import { decidePublish, isPublishingStatus, type PublishDenial } from "./publishGateRules";
 import { BANNED_WORD_CODE, BANNED_WORD_FIELDS, type BannedWordContent, type BannedWordMatch } from "@shared/publishBannedWords";
@@ -49,9 +49,10 @@ export async function denyPublish(
     return { httpStatus: 401, message: "يجب تسجيل الدخول للنشر" };
   }
 
-  const [gate, permissionData] = await Promise.all([
+  const [gate, permissionData, effective] = await Promise.all([
     getPublishingGate(userId),
     getUserPermissionData(userId),
+    getEffectiveUserPermissions(userId),
   ]);
 
   return decidePublish({
@@ -59,6 +60,7 @@ export async function denyPublish(
     gate,
     permissions: permissionData.permissions,
     deniedPermissionCodes: permissionData.deniedPermissionCodes,
+    isSuperuser: effective.includes("*"),
   });
 }
 

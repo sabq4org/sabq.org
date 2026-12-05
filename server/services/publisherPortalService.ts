@@ -24,7 +24,7 @@ import { deductPublisherCreditSafely } from "./publisherCreditService";
 import { invalidatePublishedContent } from "./contentInvalidation";
 import { PUBLISHER_GUIDE_DEFAULT_SECTIONS } from "@shared/publisherGuideDefaults";
 import { effectivePublishingEndsAt } from "@shared/publisherWindow";
-import { getUserPermissionData } from "../rbac";
+import { getUserPermissionData, invalidateUserPermissionCache } from "../rbac";
 import { getArticlePlacements, getPublisherBenchmark, withUsualComparison } from "./publisherInsightsService";
 import {
   LIVE_REQUEST_STATUSES,
@@ -771,6 +771,26 @@ export async function getPortalOverview(userId: string) {
 /** إبطال كاش نظرة عامة بعد نشر/حذف حتى لا تبقى الأرقام دقيقة واحدة خاطئة. */
 export function invalidatePortalOverviewCache(publisherId: string): void {
   memoryCache.delete(`publisher:portal:overview:${publisherId}`);
+}
+
+/**
+ * بعد تعديل إعدادات وكالة من الإدارة (مثل «نشر فوري» ↔ «بموافقة»): كاش
+ * النظرة العامة و/api/auth/user لمالكها وحساباتها المرتبطة كان يبقى دقيقة،
+ * فيظل الناشر يرى المحرر الكامل وزر «نشر» بعد إعادته إلى «بموافقة».
+ * محلي لهذه النسخة فقط؛ النسخة الأخرى تلحق خلال دقيقة، والخادم يفحص
+ * auto_publish من القاعدة في كل حفظ/نشر.
+ */
+export async function invalidatePublisherAccountCaches(publisherId: string): Promise<void> {
+  invalidatePortalOverviewCache(publisherId);
+  try {
+    const [owner] = await db.select({ userId: publishers.userId }).from(publishers).where(eq(publishers.id, publisherId)).limit(1);
+    const linked = await db.select({ id: users.id }).from(users).where(eq(users.linkedPublisherId, publisherId));
+    const ids = new Set<string>(linked.map((u) => u.id));
+    if (owner?.userId) ids.add(owner.userId);
+    for (const id of ids) invalidateUserPermissionCache(id);
+  } catch (err) {
+    console.error("[publishers] cache invalidation failed:", err);
+  }
 }
 
 async function buildPortalOverview(publisher: Publisher) {

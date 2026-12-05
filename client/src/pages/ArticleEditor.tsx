@@ -545,13 +545,24 @@ export default function ArticleEditor() {
       user.permissions?.includes("*")
     ),
   );
+  // حساب وكالة في وضع «بموافقة»: لا زر «نشر» مهما حمل الدور — الخادم يرفض
+  // النشر بـPUBLISHER_REVIEW_REQUIRED (publishGateRules.decidePublish).
+  const publisherAccount = (user as { publisherAccount?: { autoPublish?: boolean } | null } | undefined)
+    ?.publisherAccount;
+  const agencyNeedsReview = Boolean(
+    publisherAccount && publisherAccount.autoPublish !== true && !canRollbackRevisions,
+  );
   const canPublish = Boolean(
     !isOpinionAuthor &&
       user &&
-      (hasPermission(user, PERMISSION_CODES.ARTICLES_PUBLISH) ||
-        (user as { publisherAccount?: { autoPublish?: boolean } }).publisherAccount
-          ?.autoPublish === true),
+      !agencyNeedsReview &&
+      (hasPermission(user, PERMISSION_CODES.ARTICLES_PUBLISH) || publisherAccount?.autoPublish === true),
   );
+  // خبر جديد لحساب وكالة بموافقة يُكتب في نموذج البوابة («إرسال للمراجعة»)،
+  // مثل تحويل نموذج البوابة إلى هنا حين يكون النشر فوريًا.
+  useEffect(() => {
+    if (isNewArticle && agencyNeedsReview) navigate("/dashboard/publisher/article/new", { replace: true });
+  }, [isNewArticle, agencyNeedsReview, navigate]);
   // يطابق canTakeOverLock في server/routes/articleEditLocks.ts
   const canTakeOverLock = Boolean(
     user &&

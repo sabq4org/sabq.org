@@ -38,6 +38,7 @@ import {
   type BotDraftVisibilityInput,
 } from "@shared/botDrafts";
 import { resolveUniqueArticleSlug } from "./articleSlugService";
+import { arabicSlugFromTitle } from "@shared/arabicSlug";
 import { logArticleEvent } from "./articleEventsService";
 import { chargePublishInTx, publisherHasUsableCredit, PUBLISHER_NO_CREDITS_MESSAGE } from "./publisherCreditService";
 import { allowedPublisherIds, assertCanChoosePublisher, assertPublisherUsable, changeArticlePublisher, PublisherChangeError } from "./publisherOnBehalfService";
@@ -178,14 +179,7 @@ export function authenticateBotToken(authorizationHeader: string | undefined): B
 
 /** نفس منطق `client/src/lib/slug.ts` في لوحة التحكم — يحافظ على العربية. */
 export function generateArabicSlug(text: string): string {
-  if (!text || typeof text !== "string") return "";
-  return text
-    .toLowerCase()
-    .replace(/[^؀-ۿa-z0-9\s-]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .substring(0, 150);
+  return arabicSlugFromTitle(text);
 }
 
 function escapeHtml(value: string): string {

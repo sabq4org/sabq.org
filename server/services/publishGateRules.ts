@@ -118,6 +118,8 @@ export function decidePublish(input: {
   gate: PublishGateState;
   permissions: string[];
   deniedPermissionCodes?: string[];
+  /** مسؤول النظام (SUPERUSER_ROLE_NAMES) — لا يقيّده وضع «بموافقة» لوكالة مرتبط بها. */
+  isSuperuser?: boolean;
 }): PublishDenial | null {
   const { nextStatus, gate, permissions } = input;
 
@@ -137,6 +139,23 @@ export function decidePublish(input: {
       httpStatus: 403,
       message: gate.message || "لا يمكن النشر من هذا الحساب حاليًا",
       code: gate.code,
+    };
+  }
+
+  // حساب وكالة في وضع «بموافقة» (auto_publish=false): مواده تمر بالمراجعة
+  // مهما حمل دوره من articles.publish (منح قديم لدور publisher في القاعدة،
+  // أو موظف مرتبط بالوكالة عبر linkedPublisherId). إعداد الوكالة هو الحَكَم،
+  // ومراجع سبق يعتمدها من طابور الوكالات (مسار مستقل لا يمر بهذه البوابة).
+  if (
+    gate.publisher &&
+    gate.publisher.autoPublish !== true &&
+    !input.isSuperuser &&
+    !permissions.includes("*")
+  ) {
+    return {
+      httpStatus: 403,
+      message: "حساب الوكالة يعمل بنظام «بمراجعة التحرير»: احفظ المادة وأرسلها للمراجعة، وتُنشر بعد اعتماد سبق.",
+      code: "PUBLISHER_REVIEW_REQUIRED",
     };
   }
 
