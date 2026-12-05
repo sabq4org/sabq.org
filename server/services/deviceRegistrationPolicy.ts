@@ -4,6 +4,8 @@ export const GULF_CUP_BUNDLE_ID = "com.sabq.gulfcup";
 export const SABQ_READER_BUNDLE_ID = "com.sabq.sabqorg";
 /** Bundle identifier for the standalone Sabq Desk staff iOS app. */
 export const SABQ_DESK_BUNDLE_ID = "com.sabq.desk";
+/** «ناشرو سبق»: تطبيق قسم الوكالات لموظفي سبق (2026-12-05). */
+export const SABQ_PUBLISHERS_BUNDLE_ID = "com.sabq.publishers";
 
 /**
  * Explicit allowlist of app bundle identifiers accepted by the authenticated
@@ -22,6 +24,7 @@ export const ALLOWED_MEMBER_PUSH_BUNDLE_IDS = [
   GULF_CUP_BUNDLE_ID,
   SABQ_DESK_BUNDLE_ID,
   "com.sabq.desk.dev",
+  SABQ_PUBLISHERS_BUNDLE_ID,
 ] as const;
 
 export function isAllowedMemberPushBundleId(bundleId: unknown): bundleId is string {

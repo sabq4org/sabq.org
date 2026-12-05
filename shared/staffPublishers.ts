@@ -253,3 +253,145 @@ export function buildStaffQueue(input: {
   return items.sort((a, b) => a.waitingSince.localeCompare(b.waitingSince));
 }
 
+
+// ─── إشعارات «ناشرو سبق» (2026-12-05) ────────────────────────────────────────
+// كل خبر تنشره وكالة (بتعميد سبق أو مباشرة) يصل فورًا مع اسم الوكالة، ومعه ما
+// يدخل الطابور الجديد: خبر ينتظر التعميد، تغريدة، طلب أو تجديد، طلب انضمام.
+// لكل عضو مفاتيح في «حسابي»؛ كلها مفعّلة افتراضيًا.
+
+export const SABQ_PUBLISHERS_BUNDLE_ID = "com.sabq.publishers";
+export const PUBLISHERS_PUSH_TYPE = "publishers.event";
+
+export interface StaffPublishersPushPrefs {
+  /** خبر نُشر لوكالة (أنا عمّدته أو نشرته الوكالة). */
+  published: boolean;
+  /** خبر وكالة ينتظر التعميد. */
+  pending: boolean;
+  /** تغريدة وكالة تنتظر الموافقة. */
+  tweets: boolean;
+  /** طلبات الوكالات، قبول عرض التجديد، وطلبات الانضمام. */
+  requests: boolean;
+}
+
+export const DEFAULT_PUBLISHERS_PUSH_PREFS: StaffPublishersPushPrefs = {
+  published: true,
+  pending: true,
+  tweets: true,
+  requests: true,
+};
+
+export const staffPublishersPushPrefsSchema = z
+  .object({
+    published: z.boolean().optional(),
+    pending: z.boolean().optional(),
+    tweets: z.boolean().optional(),
+    requests: z.boolean().optional(),
+  })
+  .strict();
+
+/** يقرأ قيمة محفوظة مهما كان شكلها؛ أي مفتاح غائب أو غير منطقي = مفعّل. */
+export function normalizePublishersPushPrefs(value: unknown): StaffPublishersPushPrefs {
+  const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const pick = (key: keyof StaffPublishersPushPrefs) =>
+    typeof raw[key] === "boolean" ? (raw[key] as boolean) : DEFAULT_PUBLISHERS_PUSH_PREFS[key];
+  return { published: pick("published"), pending: pick("pending"), tweets: pick("tweets"), requests: pick("requests") };
+}
+
+export interface PublishersPushEvent {
+  /** مفتاح فريد يمنع التكرار، مثل «published:<articleId>». */
+  key: string;
+  pref: keyof StaffPublishersPushPrefs;
+  kind: "published" | StaffPublisherQueueKind;
+  entityId: string;
+  /** للمواد فقط: يفتح التطبيق شاشة الخبر عند لمس الإشعار. */
+  articleId: string | null;
+  title: string;
+  body: string;
+  /** ISO — وقت النشر أو بداية الانتظار. */
+  at: string;
+}
+
+export interface PublishedAgencyArticle {
+  id: string;
+  title: string;
+  agencyName: string;
+  publishedAt: string;
+}
+
+export function buildPublishersPushEvents(input: {
+  published: PublishedAgencyArticle[];
+  queue: StaffPublisherQueueItem[];
+}): PublishersPushEvent[] {
+  const events: PublishersPushEvent[] = input.published.map((a) => ({
+    key: `published:${a.id}`,
+    pref: "published",
+    kind: "published",
+    entityId: a.id,
+    articleId: a.id,
+    title: `نُشر خبر من ${a.agencyName}`,
+    body: a.title,
+    at: a.publishedAt,
+  }));
+  for (const item of input.queue) {
+    // وقت الانتظار جزء من المفتاح: خبر أُعيد ثم أُرسل من جديد يُبلَّغ عنه مرة أخرى.
+    const base = { key: `${item.kind}:${item.entityId}:${item.waitingSince}`, kind: item.kind, entityId: item.entityId, at: item.waitingSince };
+    switch (item.kind) {
+      case "article":
+        events.push({ ...base, pref: "pending", articleId: item.entityId, title: `خبر ينتظر التعميد · ${item.agencyName}`, body: item.title });
+        break;
+      case "tweet":
+        events.push({ ...base, pref: "tweets", articleId: null, title: `تغريدة تنتظر الموافقة · ${item.agencyName}`, body: item.title });
+        break;
+      case "request":
+        events.push({ ...base, pref: "requests", articleId: null, title: `طلب جديد من ${item.agencyName}`, body: item.title });
+        break;
+      case "renewal_accepted":
+        events.push({ ...base, pref: "requests", articleId: null, title: `${item.agencyName} قبلت عرض التجديد`, body: item.title });
+        break;
+      case "application":
+        events.push({ ...base, pref: "requests", articleId: null, title: "طلب انضمام جديد", body: item.agencyName });
+        break;
+    }
+  }
+  return events;
+}
+
+/** حالة منع التكرار: مفتاح كل حدث أُبلغ عنه ووقت تسجيله. */
+export interface PublishersPushState {
+  seen: Record<string, string>;
+}
+
+/** أحداث الانتظار الأقدم من هذا لا تُرسل (جهاز سُجّل للتو لا يغرق بالمتأخر). */
+export const PUBLISHERS_PUSH_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** نحتفظ بالمفتاح أطول من نافذة الأحداث كي لا يعود الحدث نفسه. */
+export const PUBLISHERS_PUSH_SEEN_TTL_MS = 3 * 24 * 60 * 60 * 1000;
+
+/**
+ * يفصل الجديد عن المعروف. الحالة الغائبة (أول تشغيل) تسجّل كل الموجود بلا
+ * إرسال، فلا يصل سيل من الطابور القديم يوم التفعيل.
+ */
+export function diffPublishersPushEvents(
+  events: PublishersPushEvent[],
+  state: PublishersPushState | null,
+  now: Date,
+): { fresh: PublishersPushEvent[]; next: PublishersPushState } {
+  const nowMs = now.getTime();
+  const seen: Record<string, string> = {};
+  for (const [key, at] of Object.entries(state?.seen ?? {})) {
+    const t = Date.parse(at);
+    if (Number.isFinite(t) && nowMs - t < PUBLISHERS_PUSH_SEEN_TTL_MS) seen[key] = at;
+  }
+  const fresh: PublishersPushEvent[] = [];
+  for (const event of events) {
+    if (seen[event.key]) continue;
+    seen[event.key] = now.toISOString();
+    if (!state) continue;
+    const at = Date.parse(event.at);
+    if (Number.isFinite(at) && nowMs - at > PUBLISHERS_PUSH_MAX_AGE_MS) continue;
+    fresh.push(event);
+  }
+  return { fresh, next: { seen } };
+}
+
+/** أكثر من هذا في دقيقة واحدة لعضو واحد = إشعار ملخّص بدل سيل. */
+export const PUBLISHERS_PUSH_BURST_LIMIT = 4;

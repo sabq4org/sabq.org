@@ -365,3 +365,22 @@ public enum PublisherWait {
         return .late
     }
 }
+
+/// Notification switches in «حسابي» (all on by default, server-side).
+public struct StaffPublishersPushPrefs: Codable, Sendable, Equatable {
+    /// A story an agency published (approved by Sabq or published directly).
+    public var published: Bool
+    /// An agency story waiting for approval.
+    public var pending: Bool
+    /// An agency tweet waiting for approval.
+    public var tweets: Bool
+    /// Agency requests, accepted renewals and join applications.
+    public var requests: Bool
+
+    public init(published: Bool = true, pending: Bool = true, tweets: Bool = true, requests: Bool = true) {
+        self.published = published
+        self.pending = pending
+        self.tweets = tweets
+        self.requests = requests
+    }
+}

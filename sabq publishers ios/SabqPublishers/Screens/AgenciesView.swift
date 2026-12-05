@@ -89,13 +89,13 @@ struct AgenciesView: View {
 
     private var chips: some View {
         let list = agencies ?? []
-        return HStack(spacing: 8) {
+        return ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) {
             FilterChip(title: "الكل", count: list.count, selected: filter == .all) { filter = .all }
             FilterChip(title: "تحتاج انتباهًا", count: list.filter { $0.health.needsAttention }.count,
                        selected: filter == .attention) { filter = .attention }
             FilterChip(title: "متوقفة", count: list.filter { !$0.isActive }.count,
                        selected: filter == .stopped) { filter = .stopped }
-        }
+        } }
     }
 
     private func filtered(_ list: [StaffPublisherAgency]) -> [StaffPublisherAgency] {

@@ -1850,6 +1850,15 @@ if (!(globalThis as any).__sabqServer) {
 
         setTimeout(async () => {
           try {
+            const { startPublishersAppPushJob } = await import("./jobs/publishersAppPushJob");
+            startPublishersAppPushJob();
+          } catch (error) {
+            console.error("[Server] Error starting publishers app push job:", error);
+          }
+        }, BACKGROUND_JOB_DELAY + 83000);
+
+        setTimeout(async () => {
+          try {
             const { startPublisherAlertsJob } = await import("./jobs/publisherAlertsJob");
             startPublisherAlertsJob();
           } catch (error) {

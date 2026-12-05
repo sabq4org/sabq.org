@@ -7,6 +7,13 @@ const h = vi.hoisted(() => ({
   returnArticle: vi.fn(),
   resolveRequest: vi.fn(),
   audit: vi.fn(async () => undefined),
+  getPrefs: vi.fn(),
+  savePrefs: vi.fn(),
+}));
+
+vi.mock("../../server/services/publishersAppPushService", () => ({
+  getPublishersPushPrefs: h.getPrefs,
+  savePublishersPushPrefs: h.savePrefs,
 }));
 
 vi.mock("../../server/services/staffPublishersService", () => {
@@ -42,8 +49,11 @@ vi.mock("../../server/services/publisherApplicationEmails", () => ({
 }));
 
 import {
+  buildPublishersPushEvents,
   buildStaffQueue,
   computeStaffPublishersCapabilities,
+  diffPublishersPushEvents,
+  normalizePublishersPushPrefs,
   describeCreditImpact,
   staffPublisherReturnSchema,
 } from "@shared/staffPublishers";
@@ -101,6 +111,73 @@ describe("buildStaffQueue", () => {
   });
 });
 
+describe("publishers push events", () => {
+  const now = new Date("2026-12-05T12:00:00.000Z");
+  const events = () =>
+    buildPublishersPushEvents({
+      published: [{ id: "a9", title: "افتتاح المعرض", agencyName: "مدار", publishedAt: "2026-12-05T11:59:00.000Z" }],
+      queue: buildStaffQueue({
+        sabq: [
+          { id: "article:a1", kind: "article_review", publisherId: "p1", agencyName: "مدار", title: "خبر", detail: null, waitingSince: "2026-12-05T11:00:00.000Z" },
+          { id: "tweet:t1", kind: "agency_tweet", publisherId: "p1", agencyName: "مدار", title: "تغريدة", detail: null, waitingSince: "2026-12-05T11:30:00.000Z" },
+          { id: "request:r1", kind: "request_open", publisherId: "p2", agencyName: "أفق", title: "تصوير", detail: null, waitingSince: "2026-12-01T11:00:00.000Z" },
+        ],
+        applications: [{ id: "ap1", agencyName: "لمسة", contactPerson: "سارة", createdAt: "2026-12-05T11:50:00.000Z" }],
+        creditByPublisher: new Map(),
+      }),
+    });
+
+  it("names the agency and the story, and maps each event to its switch", () => {
+    const list = events();
+    const published = list.find((e) => e.kind === "published")!;
+    expect(published).toMatchObject({ pref: "published", articleId: "a9", title: "نُشر خبر من مدار", body: "افتتاح المعرض" });
+    expect(list.find((e) => e.kind === "article")).toMatchObject({ pref: "pending", articleId: "a1" });
+    expect(list.find((e) => e.kind === "tweet")).toMatchObject({ pref: "tweets", articleId: null });
+    expect(list.find((e) => e.kind === "application")).toMatchObject({ pref: "requests", body: "لمسة" });
+  });
+
+  it("sends nothing on the first run, then only new and recent events, once", () => {
+    const first = diffPublishersPushEvents(events(), null, now);
+    expect(first.fresh).toEqual([]);
+    expect(Object.keys(first.next.seen)).toHaveLength(5);
+
+    const withNew = [
+      ...events(),
+      ...buildPublishersPushEvents({
+        published: [{ id: "b1", title: "خبر ثان", agencyName: "أفق", publishedAt: "2026-12-05T12:00:00.000Z" }],
+        queue: [],
+      }),
+    ];
+    const second = diffPublishersPushEvents(withNew, first.next, now);
+    expect(second.fresh.map((e) => e.key)).toEqual(["published:b1"]);
+    expect(diffPublishersPushEvents(withNew, second.next, now).fresh).toEqual([]);
+
+    // طلب عمره أيام لم يُرَ من قبل: يُسجَّل ولا يُرسل.
+    const stale = diffPublishersPushEvents(events(), { seen: {} }, now);
+    expect(stale.fresh.map((e) => e.kind).sort()).toEqual(["application", "article", "published", "tweet"]);
+  });
+
+  it("notifies again when a returned story is resubmitted", () => {
+    const seen = diffPublishersPushEvents(events(), null, now).next;
+    const resubmitted = buildPublishersPushEvents({
+      published: [],
+      queue: buildStaffQueue({
+        sabq: [{ id: "article:a1", kind: "article_review", publisherId: "p1", agencyName: "مدار", title: "خبر", detail: null, waitingSince: "2026-12-05T11:58:00.000Z" }],
+        applications: [],
+        creditByPublisher: new Map(),
+      }),
+    });
+    expect(diffPublishersPushEvents(resubmitted, seen, now).fresh).toHaveLength(1);
+  });
+
+  it("forgets old keys and defaults every switch to on", () => {
+    const old = { seen: { "published:z": "2026-11-20T00:00:00.000Z" } };
+    expect(diffPublishersPushEvents([], old, now).next.seen).toEqual({});
+    expect(normalizePublishersPushPrefs(null)).toEqual({ published: true, pending: true, tweets: true, requests: true });
+    expect(normalizePublishersPushPrefs({ tweets: false, pending: "no" })).toEqual({ published: true, pending: true, tweets: false, requests: true });
+  });
+});
+
 describe("staff publishers routes", () => {
   let base = "";
   let server: ReturnType<express.Express["listen"]>;
@@ -133,6 +210,24 @@ describe("staff publishers routes", () => {
 
   const post = (path: string, body: unknown = {}) =>
     fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  it("reads and saves the notification switches for the signed-in member only", async () => {
+    h.getPrefs.mockResolvedValue({ published: true, pending: true, tweets: true, requests: true });
+    const read = await fetch(`${base}/publishers/prefs`);
+    expect(read.status).toBe(200);
+    expect(h.getPrefs).toHaveBeenCalledWith("u1");
+
+    h.savePrefs.mockResolvedValue({ published: true, pending: true, tweets: false, requests: true });
+    const put = (body: unknown) =>
+      fetch(`${base}/publishers/prefs`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const saved = await put({ tweets: false });
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).prefs.tweets).toBe(false);
+    expect(h.savePrefs).toHaveBeenCalledWith("u1", { tweets: false });
+
+    expect((await put({ tweets: "off" })).status).toBe(400);
+    expect((await put({ userId: "u2" })).status).toBe(400);
+  });
 
   it("refuses readers without the capability", async () => {
     caps = { view: false, decide: false };

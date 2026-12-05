@@ -93,11 +93,14 @@ struct AgencyAvatar: View {
             if let url = logoURL.flatMap(URL.init(string:)), url.scheme == "https" {
                 AsyncImage(url: url) { phase in
                     if let image = phase.image {
-                        image.resizable().scaledToFit().padding(size * 0.1)
+                        // The logo fills its tile (owner, 2026-12-05).
+                        image.resizable().scaledToFill()
                     } else {
                         initials
                     }
                 }
+                .frame(width: size, height: size)
+                .background(Color.white)
             } else {
                 initials
             }
@@ -243,11 +246,15 @@ struct FilterChip: View {
                 if let count, count > 0 {
                     Text(verbatim: "\(count)")
                         .monospacedDigit()
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 1)
+                        .frame(minWidth: 22)
                         .background(selected ? Color.white.opacity(0.25) : DeskTheme.surface, in: Capsule())
                 }
             }
             .font(DeskFonts.app(size: 14, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
             .foregroundStyle(selected ? Color.white : DeskTheme.textPrimary)
