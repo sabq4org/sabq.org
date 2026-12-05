@@ -1633,7 +1633,6 @@ export async function listPublisherRequests(status: PublisherRequestStatus | "al
       status: publisherRequests.status,
       createdAt: publisherRequests.createdAt,
       handledAt: publisherRequests.handledAt,
-      handledBy: publisherRequests.handledBy,
       adminNote: publisherRequests.adminNote,
       offer: publisherRequests.offer,
       publisherId: publishers.id,

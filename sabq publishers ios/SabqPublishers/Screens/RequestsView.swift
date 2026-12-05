@@ -60,7 +60,10 @@ struct RequestsView: View {
                 .padding(.bottom, DeskLayout.tabBarClearance + 12)
             }
             .background(DeskTheme.background)
-            .refreshable { await load() }
+            .refreshable {
+                await load()
+                await loadHistory()
+            }
             .navigationDestination(for: QueueRoute.self) { route in
                 switch route {
                 case .article(let id): ArticleReviewView(articleID: id)
