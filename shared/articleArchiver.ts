@@ -1,7 +1,7 @@
 // من أرشف المادة: اختيار أحدث سجل أرشفة وصياغة الاسم (منطق نقي، يُختبر بلا قاعدة).
 
 export type ArchiverSummary = {
-  /** الاسم المعروض: اسم المحرر، أو اسم البوت، أو «عضو في الفريق» إن غاب الاسم. */
+  /** الاسم المعروض: اسم المحرر، أو اسم البوت، أو «حساب بلا اسم مسجّل» إن غاب الاسم. */
   name: string;
   kind: "user" | "bot";
   at: string;
@@ -19,7 +19,7 @@ const BOT_LABELS: Record<string, string> = {
   "nashr-sabq": "نشر سبق",
 };
 
-export const UNNAMED_STAFF_LABEL = "عضو في الفريق";
+export const UNNAMED_STAFF_LABEL = "حساب بلا اسم مسجّل";
 
 function botLabel(raw: string | null): string | null {
   const name = raw?.trim();

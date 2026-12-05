@@ -58,9 +58,10 @@ export async function archiversFor(articleIds: string[]): Promise<Record<string,
 
   const actorIds = Array.from(new Set(records.map((r) => r.actorId).filter((id): id is string => !!id)));
   const people = actorIds.length
-    ? await db.select({ id: users.id, firstName: users.firstName, lastName: users.lastName }).from(users).where(inArray(users.id, actorIds))
+    ? await db.select({ id: users.id, firstName: users.firstName, lastName: users.lastName, firstNameEn: users.firstNameEn, lastNameEn: users.lastNameEn }).from(users).where(inArray(users.id, actorIds))
     : [];
-  const names = new Map(people.map((p) => [p.id, [p.firstName, p.lastName].filter(Boolean).join(" ").trim()]));
+  // الاسم العربي، ثم الإنجليزي؛ لا بريد.
+  const names = new Map(people.map((p) => [p.id, [p.firstName, p.lastName].filter(Boolean).join(" ").trim() || [p.firstNameEn, p.lastNameEn].filter(Boolean).join(" ").trim()]));
 
   return pickLatestArchiver(records, names);
 }
