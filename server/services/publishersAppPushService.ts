@@ -5,8 +5,8 @@
 // لا تغيير في المخطط: حالة منع التكرار ومفاتيح الأعضاء صفوف في system_settings.
 // الإيقاف: PUBLISHERS_APP_PUSH=off.
 
-import { and, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
-import { articles, publishers, pushDevices, systemSettings, users } from "@shared/schema";
+import { and, desc, eq, gte, inArray, isNotNull, or } from "drizzle-orm";
+import { articles, publisherCreditLogs, publishers, pushDevices, systemSettings, users } from "@shared/schema";
 import {
   PUBLISHERS_PUSH_BURST_LIMIT,
   PUBLISHERS_PUSH_TYPE,
@@ -15,6 +15,7 @@ import {
   buildStaffQueue,
   diffPublishersPushEvents,
   normalizePublishersPushPrefs,
+  type PublishedAgencyArticle,
   type PublishersPushEvent,
   type PublishersPushState,
   type StaffPublishersPushPrefs,
@@ -100,31 +101,60 @@ async function listRecipients(): Promise<string[]> {
   return allowed;
 }
 
-async function loadEvents(now: Date): Promise<PublishersPushEvent[]> {
-  const since = new Date(now.getTime() - PUBLISHED_WINDOW_MS);
-  const [publishedRows, queue, apps] = await Promise.all([
+/**
+ * أخبار الوكالات المنشورة حديثًا. ليس كل خبر وكالة يحمل `publisher_id`: النشر
+ * من اللوحة أو البوت قد يتركه فارغًا ويُخصم من الوكالة عبر الكاتب (مالكها أو
+ * عضو مرتبط بها، كما في resolveChargeablePublisher). لذلك ثلاثة مصادر:
+ * الختم، وسجل الخصم `credit_used`، وكاتب ينتمي لوكالة.
+ */
+async function loadPublishedAgencyArticles(now: Date, since: Date): Promise<PublishedAgencyArticle[]> {
+  const base = and(eq(articles.status, "published"), gte(articles.publishedAt, since));
+  const [stamped, charged, byAuthor] = await Promise.all([
     db
-      .select({
-        id: articles.id,
-        title: articles.title,
-        publishedAt: articles.publishedAt,
-        agencyName: publishers.agencyName,
-      })
+      .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName })
       .from(articles)
       .innerJoin(publishers, eq(articles.publisherId, publishers.id))
-      .where(and(isNotNull(articles.publisherId), eq(articles.status, "published"), gte(articles.publishedAt, since)))
+      .where(and(base, isNotNull(articles.publisherId)))
       .orderBy(desc(articles.publishedAt))
       .limit(50),
-    getAdminActionQueue(),
-    listPublisherApplications("pending"),
+    db
+      .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName })
+      .from(publisherCreditLogs)
+      .innerJoin(articles, eq(publisherCreditLogs.articleId, articles.id))
+      .innerJoin(publishers, eq(publisherCreditLogs.publisherId, publishers.id))
+      .where(and(eq(publisherCreditLogs.actionType, "credit_used"), gte(publisherCreditLogs.createdAt, since), eq(articles.status, "published")))
+      .limit(50),
+    db
+      .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName })
+      .from(articles)
+      .innerJoin(users, eq(articles.authorId, users.id))
+      .innerJoin(publishers, or(eq(publishers.userId, users.id), eq(publishers.id, users.linkedPublisherId)))
+      .where(base)
+      .orderBy(desc(articles.publishedAt))
+      .limit(50),
   ]);
-  return buildPublishersPushEvents({
-    published: publishedRows.map((r) => ({
+  const byId = new Map<string, PublishedAgencyArticle>();
+  for (const r of [...stamped, ...charged, ...byAuthor]) {
+    if (byId.has(r.id)) continue;
+    byId.set(r.id, {
       id: r.id,
       title: r.title,
       agencyName: r.agencyName,
       publishedAt: (r.publishedAt ?? now).toISOString(),
-    })),
+    });
+  }
+  return [...byId.values()];
+}
+
+async function loadEvents(now: Date): Promise<PublishersPushEvent[]> {
+  const since = new Date(now.getTime() - PUBLISHED_WINDOW_MS);
+  const [published, queue, apps] = await Promise.all([
+    loadPublishedAgencyArticles(now, since),
+    getAdminActionQueue(),
+    listPublisherApplications("pending"),
+  ]);
+  return buildPublishersPushEvents({
+    published,
     // أثر الباقة لا يلزم في نص الإشعار.
     queue: buildStaffQueue({ sabq: queue.sabq, applications: apps.applications, creditByPublisher: new Map() }),
   });

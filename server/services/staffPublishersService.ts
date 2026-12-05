@@ -3,10 +3,10 @@
 // طلبات الانضمام، التجديد) ويضيف ما يحتاجه الجوال فقط: ملف وكالة مختصر،
 // معاينة مادة، وتعميد/إعادة باسم الموظف. لا جداول ولا أعمدة جديدة.
 
-import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
-import { articles, categories, publishers, users } from "@shared/schema";
+import { articles, categories, publisherApplications, publisherRequests, publishers, users } from "@shared/schema";
 import {
   describeCreditImpact,
   type StaffPublisherAgency,
@@ -14,7 +14,10 @@ import {
   type StaffPublisherArticleDetail,
   type StaffPublisherCredit,
   type StaffPublisherDetail,
+  type StaffPublisherHistoryItem,
+  applicationHistoryStatus,
   buildStaffQueue,
+  requestHistoryStatus,
   type StaffPublisherQueueItem,
   type StaffPublisherRequest,
   type StaffPublishersHome,
@@ -355,4 +358,103 @@ export async function listStaffPublisherRequests(): Promise<{
       createdAt: iso(a.createdAt) ?? new Date(0).toISOString(),
     })),
   };
+}
+
+/**
+ * «السجل»: الطلبات المحسومة وطلبات الانضمام المقبولة أو المعتذر عنها، الأحدث
+ * قرارًا أولًا. الترتيب والحد في قاعدة البيانات حسب وقت القرار، فلا يغيب قرار
+ * حديث على طلب قديم.
+ */
+export async function listStaffPublisherHistory(): Promise<{ items: StaffPublisherHistoryItem[] }> {
+  const LIMIT = 150;
+  const requestDecidedAt = sql`coalesce(${publisherRequests.handledAt}, ${publisherRequests.createdAt})`;
+  const applicationDecidedAt = sql`coalesce(${publisherApplications.reviewedAt}, ${publisherApplications.createdAt})`;
+  const [requests, apps] = await Promise.all([
+    db
+      .select({
+        id: publisherRequests.id,
+        type: publisherRequests.type,
+        status: publisherRequests.status,
+        message: publisherRequests.message,
+        adminNote: publisherRequests.adminNote,
+        offer: publisherRequests.offer,
+        createdAt: publisherRequests.createdAt,
+        handledAt: publisherRequests.handledAt,
+        handledBy: publisherRequests.handledBy,
+        agencyName: publishers.agencyName,
+        logoUrl: publishers.logoUrl,
+      })
+      .from(publisherRequests)
+      .innerJoin(publishers, eq(publisherRequests.publisherId, publishers.id))
+      // عكس needsSabqDecisionSql: ما خرج من يد سبق.
+      .where(sql`(${publisherRequests.status} in ('closed', 'rejected') or (${publisherRequests.status} = 'offered' and coalesce(${publisherRequests.offer}->>'response', '') <> 'contact'))`)
+      .orderBy(desc(requestDecidedAt))
+      .limit(LIMIT),
+    db
+      .select({
+        id: publisherApplications.id,
+        agencyName: publisherApplications.agencyName,
+        logoUrl: publisherApplications.logoUrl,
+        status: publisherApplications.status,
+        reviewNotes: publisherApplications.reviewNotes,
+        reviewedBy: publisherApplications.reviewedBy,
+        reviewedAt: publisherApplications.reviewedAt,
+        createdAt: publisherApplications.createdAt,
+      })
+      .from(publisherApplications)
+      .where(inArray(publisherApplications.status, ["approved", "rejected"]))
+      .orderBy(desc(applicationDecidedAt))
+      .limit(LIMIT),
+  ]);
+  const deciderIds = Array.from(
+    new Set([...requests.map((r) => r.handledBy), ...apps.map((a) => a.reviewedBy)].filter((id): id is string => Boolean(id))),
+  );
+  const deciders = deciderIds.length
+    ? await db
+        .select({ id: users.id, first: users.firstName, last: users.lastName })
+        .from(users)
+        .where(inArray(users.id, deciderIds))
+    : [];
+  const deciderName = new Map(deciders.map((u) => [u.id, personName(u.first, u.last, null)] as const));
+  const nameOf = (id: string | null) => (id ? deciderName.get(id) ?? null : null);
+
+  const items: StaffPublisherHistoryItem[] = [];
+  for (const r of requests) {
+    const state = requestHistoryStatus(r.status, (r.offer as { response?: string } | null)?.response);
+    if (!state) continue;
+    items.push({
+      id: r.id,
+      kind: "request",
+      agencyName: r.agencyName,
+      logoUrl: r.logoUrl ?? null,
+      typeLabel: REQUEST_TYPE_LABELS[r.type] ?? "طلب",
+      status: r.status,
+      ...state,
+      message: r.message ?? null,
+      reason: r.adminNote ?? null,
+      createdAt: iso(r.createdAt) ?? new Date(0).toISOString(),
+      decidedAt: iso(r.handledAt),
+      decidedBy: nameOf(r.handledBy),
+    });
+  }
+  for (const a of apps) {
+    const state = applicationHistoryStatus(a.status);
+    if (!state) continue;
+    items.push({
+      id: a.id,
+      kind: "application",
+      agencyName: a.agencyName,
+      logoUrl: a.logoUrl ?? null,
+      typeLabel: "طلب انضمام",
+      status: a.status,
+      ...state,
+      message: null,
+      reason: a.reviewNotes ?? null,
+      createdAt: iso(a.createdAt) ?? new Date(0).toISOString(),
+      decidedAt: iso(a.reviewedAt),
+      decidedBy: nameOf(a.reviewedBy),
+    });
+  }
+  items.sort((x, y) => (y.decidedAt ?? y.createdAt).localeCompare(x.decidedAt ?? x.createdAt));
+  return { items: items.slice(0, LIMIT) };
 }

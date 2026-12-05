@@ -314,6 +314,30 @@ public struct StaffPublisherRequestsPage: Codable, Sendable, Equatable {
     public var applications: [StaffPublisherApplication]
 }
 
+/// «السجل»: a decided agency request or join application, with its reason.
+public struct StaffPublisherHistoryItem: Codable, Sendable, Equatable, Identifiable {
+
+    public var id: String
+    /// "request" or "application" (strings, so a new kind never breaks decoding).
+    public var kind: String
+    public var agencyName: String
+    public var logoUrl: String?
+    public var typeLabel: String
+    public var status: String
+    public var statusLabel: String
+    /// success | danger | info | neutral
+    public var tone: String
+    public var message: String?
+    public var reason: String?
+    public var createdAt: Date
+    public var decidedAt: Date?
+    public var decidedBy: String?
+}
+
+public struct StaffPublisherHistoryPage: Codable, Sendable, Equatable {
+    public var items: [StaffPublisherHistoryItem]
+}
+
 public struct StaffPublisherActionResult: Codable, Sendable, Equatable {
     public var message: String?
 }

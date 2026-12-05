@@ -31,6 +31,7 @@ vi.mock("../../server/services/staffPublishersService", () => {
     getStaffPublishersHome: vi.fn(async () => ({ summary: { waiting: 0 }, queue: [], attention: {} })),
     listStaffPublisherAgencies: vi.fn(async () => []),
     listStaffPublisherRequests: vi.fn(async () => ({ requests: [], applications: [] })),
+    listStaffPublisherHistory: vi.fn(async () => ({ items: [{ id: "r1", kind: "request", status: "rejected" }] })),
   };
 });
 vi.mock("../../server/services/publisherPortalService", () => ({
@@ -49,6 +50,8 @@ vi.mock("../../server/services/publisherApplicationEmails", () => ({
 }));
 
 import {
+  applicationHistoryStatus,
+  requestHistoryStatus,
   buildPublishersPushEvents,
   buildStaffQueue,
   computeStaffPublishersCapabilities,
@@ -108,6 +111,19 @@ describe("buildStaffQueue", () => {
     expect(queue.map((i) => i.id)).toEqual(["application:ap1", "tweet:t1", "article:a1", "renewal_accepted:r1"]);
     expect(queue.find((i) => i.kind === "article")?.impact).toBe("يخصم خبرًا واحدًا · يبقى 31 من 50");
     expect(queue.find((i) => i.kind === "tweet")?.entityId).toBe("t1");
+  });
+});
+
+describe("requests history status", () => {
+  it("keeps what still waits for Sabq out of the history", () => {
+    expect(requestHistoryStatus("open", null)).toBeNull();
+    expect(requestHistoryStatus("accepted", null)).toBeNull();
+    expect(requestHistoryStatus("offered", "contact")).toBeNull();
+    expect(requestHistoryStatus("offered", null)).toMatchObject({ tone: "info" });
+    expect(requestHistoryStatus("rejected", null)).toEqual({ statusLabel: "مرفوض", tone: "danger" });
+    expect(requestHistoryStatus("closed", null)).toMatchObject({ tone: "success" });
+    expect(applicationHistoryStatus("pending")).toBeNull();
+    expect(applicationHistoryStatus("rejected")).toMatchObject({ tone: "danger" });
   });
 });
 
@@ -227,6 +243,14 @@ describe("staff publishers routes", () => {
 
     expect((await put({ tweets: "off" })).status).toBe(400);
     expect((await put({ userId: "u2" })).status).toBe(400);
+  });
+
+  it("serves the requests history to readers", async () => {
+    const res = await fetch(`${base}/publishers/requests/history`);
+    expect(res.status).toBe(200);
+    expect((await res.json()).items[0].status).toBe("rejected");
+    caps = { view: false, decide: false };
+    expect((await fetch(`${base}/publishers/requests/history`)).status).toBe(403);
   });
 
   it("refuses readers without the capability", async () => {

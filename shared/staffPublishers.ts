@@ -145,6 +145,49 @@ export interface StaffPublisherApplication {
   createdAt: string;
 }
 
+/** «السجل» في تبويب الطلبات: ما حُسم أو خرج من يد سبق، مع الحالة والسبب. */
+export interface StaffPublisherHistoryItem {
+  id: string;
+  kind: "request" | "application";
+  agencyName: string;
+  logoUrl: string | null;
+  /** «تجديد الباقة» أو «طلب انضمام»… */
+  typeLabel: string;
+  status: string;
+  statusLabel: string;
+  tone: "success" | "danger" | "neutral" | "info";
+  /** نص طلب الوكالة (للطلبات). */
+  message: string | null;
+  /** سبب الرفض أو ملاحظة سبق. */
+  reason: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+}
+
+/**
+ * حالة طلب وكالة في السجل، أو null إن كان ما زال ينتظر قرار سبق (يبقى في
+ * «طلبات الوكالات»). نفس قاعدة needsSabqDecisionSql في publisherPortalService.
+ */
+export function requestHistoryStatus(
+  status: string,
+  offerResponse: string | null | undefined,
+): Pick<StaffPublisherHistoryItem, "statusLabel" | "tone"> | null {
+  if (status === "open" || status === "accepted") return null;
+  if (status === "offered") {
+    return offerResponse === "contact" ? null : { statusLabel: "أُرسل العرض · بانتظار الوكالة", tone: "info" };
+  }
+  if (status === "closed") return { statusLabel: "أُنجز", tone: "success" };
+  if (status === "rejected") return { statusLabel: "مرفوض", tone: "danger" };
+  return { statusLabel: status, tone: "neutral" };
+}
+
+export function applicationHistoryStatus(status: string): Pick<StaffPublisherHistoryItem, "statusLabel" | "tone"> | null {
+  if (status === "approved") return { statusLabel: "قُبلت", tone: "success" };
+  if (status === "rejected") return { statusLabel: "اعتُذر عنها", tone: "danger" };
+  return null;
+}
+
 export interface StaffPublisherRequestsPage {
   requests: StaffPublisherRequest[];
   applications: StaffPublisherApplication[];
