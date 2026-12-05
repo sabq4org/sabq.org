@@ -22,11 +22,16 @@ public struct StaffAPIClient: Sendable {
         public var baseURL: URL
         public var installationID: String
         public var appVersion: String?
+        /// The app's bundle id, sent with login and push registration so the
+        /// server can tell «مكتب سبق» from «ناشرو سبق».
+        public var bundleID: String
 
-        public init(baseURL: URL = StaffAPIClient.productionBaseURL, installationID: String, appVersion: String? = nil) {
+        public init(baseURL: URL = StaffAPIClient.productionBaseURL, installationID: String, appVersion: String? = nil,
+                    bundleID: String = StaffAPIClient.bundleID) {
             self.baseURL = baseURL
             self.installationID = installationID
             self.appVersion = appVersion
+            self.bundleID = bundleID
         }
     }
 
@@ -456,7 +461,7 @@ public struct StaffAPIClient: Sendable {
                                  appVersion: configuration.appVersion,
                                  locale: Locale.current.language.languageCode?.identifier ?? "ar",
                                  timezone: TimeZone.current.identifier,
-                                 bundleId: Self.bundleID,
+                                 bundleId: configuration.bundleID,
                                  installationId: configuration.installationID)
         let _: Ack = try await send("POST", "/api/v1/members/push-token", body: body)
     }
@@ -496,12 +501,12 @@ public struct StaffAPIClient: Sendable {
         return request
     }
 
-    private func send<Response: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [],
+    func send<Response: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [],
                                            authorized: Bool = true) async throws -> Response {
         try await perform(makeRequest(method, path, query: query, authorized: authorized), authorized: authorized)
     }
 
-    private func send<Response: Decodable, Body: Encodable>(_ method: String, _ path: String, body: Body,
+    func send<Response: Decodable, Body: Encodable>(_ method: String, _ path: String, body: Body,
                                                              authorized: Bool = true,
                                                              timeout: TimeInterval = 30) async throws -> Response {
         let data = try StaffJSON.makeEncoder().encode(body)
@@ -534,20 +539,20 @@ public struct StaffAPIClient: Sendable {
 
     /// Ids come from push payloads and URLs; anything outside the id alphabet
     /// is refused before it reaches a request path.
-    private func pathID(_ id: String) throws -> String {
+    func pathID(_ id: String) throws -> String {
         guard DeskDeepLink.isValidID(id) else { throw StaffAPIError.notFound(message: nil) }
         return id
     }
 
     private var deviceInfo: DeviceInfo {
-        DeviceInfo(platform: "ios", app: Self.bundleID, appVersion: configuration.appVersion,
+        DeviceInfo(platform: "ios", app: configuration.bundleID, appVersion: configuration.appVersion,
                    installationId: configuration.installationID)
     }
 }
 
 // MARK: - Request bodies
 
-private struct EmptyBody: Encodable {}
+struct EmptyBody: Encodable {}
 
 private struct ClearNotificationsBody: Encodable {
     var category: String

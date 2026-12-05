@@ -62,6 +62,7 @@ backup_unused_assets
 !server/lib/passkit/**/*.png
 # Native iOS app asset catalog images must be committed — Xcode Cloud builds from the repo
 !sabq app ios/sabq/Assets.xcassets/**/*.png
+!sabq publishers ios/SabqPublishers/Assets.xcassets/**/*.png
 !gulf-cup app ios/GulfCup/Assets.xcassets/**/*.png
 !sports app ios/**/*.png
 !asian-cup app ios/AsianCup/Assets.xcassets/**/*.png

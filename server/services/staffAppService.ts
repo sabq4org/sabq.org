@@ -22,6 +22,7 @@ import {
   SUPERUSER_ROLE_NAMES,
 } from "@shared/rbac-constants";
 import { composeXPostText, validateXPostText } from "@shared/socialPostText";
+import { computeStaffPublishersCapabilities } from "@shared/staffPublishers";
 import {
   STAFF_APP_BUNDLE_ID,
   computeStaffCanceledBySelf,
@@ -162,6 +163,8 @@ export async function resolveStaffCapabilitiesAndRoles(
     canStudioView,
     canStudioChat,
     canStudioManage,
+    canPublishersManage,
+    canArticlesReview,
   ] = await Promise.all([
     typeof getUserRoleNames === "function"
       ? getUserRoleNames(userId).catch(() => (legacyRole ? [legacyRole] : []))
@@ -181,6 +184,8 @@ export async function resolveStaffCapabilitiesAndRoles(
     userHasPermission(userId, AGENT_STUDIO_PERMISSIONS.view),
     userHasPermission(userId, AGENT_STUDIO_PERMISSIONS.chat),
     userHasPermission(userId, AGENT_STUDIO_PERMISSIONS.manage),
+    userHasPermission(userId, "publishers.manage"),
+    userHasPermission(userId, "articles.review"),
   ]);
 
   const roleList =
@@ -225,6 +230,11 @@ export async function resolveStaffCapabilitiesAndRoles(
         chat: Boolean(canStudioView && canStudioChat),
         manage: Boolean(canStudioView && canStudioManage),
       },
+      canPublishers: computeStaffPublishersCapabilities({
+        roles: [...roleList, legacyRole],
+        publishersManage: Boolean(canPublishersManage),
+        articlesReview: Boolean(canArticlesReview),
+      }),
     },
   };
 }

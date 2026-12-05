@@ -1,0 +1,351 @@
+import Foundation
+
+// «ناشرو سبق» (2026-12-05): Codable mirrors of `/api/v1/staff/publishers/*`
+// (shared/staffPublishers.ts). Optional fields keep an additive server change
+// from breaking decoding.
+
+public enum StaffPublisherQueueKind: String, Codable, Sendable, Equatable {
+    case article, tweet, request
+    case renewalAccepted = "renewal_accepted"
+    case application
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = StaffPublisherQueueKind(rawValue: raw) ?? .unknown
+    }
+
+    /// Short label shown next to the agency name.
+    public var label: String {
+        switch self {
+        case .article: return "خبر"
+        case .tweet: return "تغريدة"
+        case .request: return "طلب"
+        case .renewalAccepted: return "قبول عرض"
+        case .application: return "انضمام"
+        case .unknown: return "عنصر"
+        }
+    }
+}
+
+public struct StaffPublisherQueueItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var kind: StaffPublisherQueueKind
+    public var entityId: String
+    public var publisherId: String?
+    public var agencyName: String
+    public var title: String
+    public var detail: String?
+    public var waitingSince: Date
+    public var impact: String?
+
+    public init(id: String, kind: StaffPublisherQueueKind, entityId: String, publisherId: String? = nil,
+                agencyName: String, title: String, detail: String? = nil, waitingSince: Date, impact: String? = nil) {
+        self.id = id
+        self.kind = kind
+        self.entityId = entityId
+        self.publisherId = publisherId
+        self.agencyName = agencyName
+        self.title = title
+        self.detail = detail
+        self.waitingSince = waitingSince
+        self.impact = impact
+    }
+}
+
+public struct StaffPublishersHome: Codable, Sendable, Equatable {
+    public struct Summary: Codable, Sendable, Equatable {
+        public var waiting: Int
+        public var articles: Int
+        public var tweets: Int
+        public var requests: Int
+        public var applications: Int
+        public var oldestWaitingSince: Date?
+
+        public init(waiting: Int = 0, articles: Int = 0, tweets: Int = 0, requests: Int = 0,
+                    applications: Int = 0, oldestWaitingSince: Date? = nil) {
+            self.waiting = waiting
+            self.articles = articles
+            self.tweets = tweets
+            self.requests = requests
+            self.applications = applications
+            self.oldestWaitingSince = oldestWaitingSince
+        }
+    }
+
+    public struct Attention: Codable, Sendable, Equatable {
+        public var needsAttention: Int
+        public var agencies: Int
+
+        public init(needsAttention: Int = 0, agencies: Int = 0) {
+            self.needsAttention = needsAttention
+            self.agencies = agencies
+        }
+    }
+
+    public var summary: Summary
+    public var queue: [StaffPublisherQueueItem]
+    public var attention: Attention
+
+    public init(summary: Summary = Summary(), queue: [StaffPublisherQueueItem] = [], attention: Attention = Attention()) {
+        self.summary = summary
+        self.queue = queue
+        self.attention = attention
+    }
+}
+
+public struct StaffPublisherCredit: Codable, Sendable, Equatable {
+    public var packageName: String?
+    public var isUnlimited: Bool
+    public var totalCredits: Int
+    public var remainingCredits: Int
+    public var expiryDate: Date?
+
+    public init(packageName: String? = nil, isUnlimited: Bool, totalCredits: Int, remainingCredits: Int, expiryDate: Date? = nil) {
+        self.packageName = packageName
+        self.isUnlimited = isUnlimited
+        self.totalCredits = totalCredits
+        self.remainingCredits = remainingCredits
+        self.expiryDate = expiryDate
+    }
+
+    /// 0…1 share of the package still available (1 for an open package).
+    public var remainingShare: Double {
+        if isUnlimited { return 1 }
+        guard totalCredits > 0 else { return 0 }
+        return min(1, max(0, Double(remainingCredits) / Double(totalCredits)))
+    }
+}
+
+public enum StaffPublisherHealth: String, Codable, Sendable, Equatable {
+    case suspended
+    case windowEnded = "window_ended"
+    case noPackage = "no_package"
+    case packageExpired = "package_expired"
+    case creditsOut = "credits_out"
+    case expiringSoon = "expiring_soon"
+    case healthy
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = StaffPublisherHealth(rawValue: raw) ?? .unknown
+    }
+
+    /// Badge text; nil when the agency needs no attention.
+    public var badge: String? {
+        switch self {
+        case .suspended: return "متوقفة"
+        case .windowEnded: return "انتهت فترة النشر"
+        case .noPackage: return "بلا باقة"
+        case .packageExpired: return "انتهت الباقة"
+        case .creditsOut: return "الرصيد نفد"
+        case .expiringSoon: return "قرب الانتهاء"
+        case .healthy, .unknown: return nil
+        }
+    }
+
+    public var needsAttention: Bool {
+        switch self {
+        case .creditsOut, .packageExpired, .windowEnded, .expiringSoon: return true
+        default: return false
+        }
+    }
+}
+
+public struct StaffPublisherAgency: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var agencyName: String
+    public var logoUrl: String?
+    public var isActive: Bool
+    public var autoPublish: Bool
+    public var health: StaffPublisherHealth
+    public var activeCredit: StaffPublisherCredit?
+    public var lastPackageExpiry: Date?
+    public var publishingEndsAt: Date?
+    public var publishedArticles: Int
+    public var openRequests: Int
+    public var lastActivityAt: Date?
+
+    public init(id: String, agencyName: String, logoUrl: String? = nil, isActive: Bool = true, autoPublish: Bool = false,
+                health: StaffPublisherHealth = .healthy, activeCredit: StaffPublisherCredit? = nil,
+                lastPackageExpiry: Date? = nil, publishingEndsAt: Date? = nil, publishedArticles: Int = 0,
+                openRequests: Int = 0, lastActivityAt: Date? = nil) {
+        self.id = id
+        self.agencyName = agencyName
+        self.logoUrl = logoUrl
+        self.isActive = isActive
+        self.autoPublish = autoPublish
+        self.health = health
+        self.activeCredit = activeCredit
+        self.lastPackageExpiry = lastPackageExpiry
+        self.publishingEndsAt = publishingEndsAt
+        self.publishedArticles = publishedArticles
+        self.openRequests = openRequests
+        self.lastActivityAt = lastActivityAt
+    }
+}
+
+public struct StaffPublisherAgenciesPage: Codable, Sendable, Equatable {
+    public var agencies: [StaffPublisherAgency]
+}
+
+public struct StaffPublisherDetail: Codable, Sendable, Equatable {
+    public struct Agency: Codable, Sendable, Equatable {
+        public var id: String
+        public var agencyName: String
+        public var logoUrl: String?
+        public var isActive: Bool
+        public var health: StaffPublisherHealth
+        public var activeCredit: StaffPublisherCredit?
+        public var publishingEndsAt: Date?
+        public var publishedArticles: Int
+        public var openRequests: Int
+        public var contactPerson: String?
+        public var socialPublishMode: String?
+        public var createdAt: Date?
+    }
+
+    public struct Stats: Codable, Sendable, Equatable {
+        public var publishedThisMonth: Int
+        public var averageViews30d: Int?
+    }
+
+    public struct Campaign: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var articleCount: Int
+    }
+
+    public struct Editor: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+    }
+
+    public struct Article: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var title: String
+        public var status: String
+        public var publisherStatus: String?
+        public var publishedAt: Date?
+        public var views: Int
+    }
+
+    public var agency: Agency
+    public var stats: Stats
+    public var campaigns: [Campaign]
+    public var editors: [Editor]
+    public var recentArticles: [Article]
+}
+
+public struct StaffPublisherArticleDetail: Codable, Sendable, Equatable {
+    public struct AgencyRef: Codable, Sendable, Equatable {
+        public var id: String
+        public var agencyName: String
+        public var logoUrl: String?
+    }
+
+    public var id: String
+    public var title: String
+    public var subtitle: String?
+    public var excerpt: String?
+    public var content: String
+    public var imageUrl: String?
+    public var categoryName: String?
+    public var status: String
+    public var publisherStatus: String?
+    public var publisherReviewNotes: String?
+    public var submittedAt: Date?
+    public var authorName: String?
+    public var agency: AgencyRef?
+    public var impact: String?
+    public var canDecide: Bool
+}
+
+public struct StaffPublisherRequest: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var type: String
+    public var typeLabel: String
+    public var status: String
+    public var message: String?
+    public var createdAt: Date
+    public var publisherId: String
+    public var agencyName: String
+    public var logoUrl: String?
+    public var contactPerson: String?
+    public var defaultStartDate: Date?
+
+    /// Renewal waiting for Sabq's offer (open, or the agency asked to talk).
+    public var canOffer: Bool { type == "renewal" && (status == "open" || status == "offered") }
+    /// The agency accepted the offer: Sabq confirms payment and activates.
+    public var canActivate: Bool { status == "accepted" }
+}
+
+public struct StaffPublisherApplication: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var agencyName: String
+    public var contactPerson: String
+    public var logoUrl: String?
+    public var commercialRegistration: String?
+    public var address: String?
+    public var loginEmailInUse: Bool
+    public var status: String
+    public var createdAt: Date
+}
+
+public struct StaffPublisherRequestsPage: Codable, Sendable, Equatable {
+    public var requests: [StaffPublisherRequest]
+    public var applications: [StaffPublisherApplication]
+}
+
+public struct StaffPublisherActionResult: Codable, Sendable, Equatable {
+    public var message: String?
+}
+
+/// Renewal offer the app sends; mirrors `staffPublisherOfferSchema`.
+public struct StaffPublisherOffer: Encodable, Sendable, Equatable {
+    public enum PackageType: String, Encodable, Sendable { case unlimited, limited }
+
+    public var packageType: PackageType
+    public var totalCredits: Int?
+    public var durationMonths: Int
+    public var startDate: String?
+    public var price: Double?
+    public var validUntil: String
+    public var note: String?
+
+    public init(packageType: PackageType, totalCredits: Int?, durationMonths: Int, startDate: Date?,
+                price: Double?, validUntil: Date, note: String?) {
+        self.packageType = packageType
+        self.totalCredits = packageType == .limited ? totalCredits : nil
+        self.durationMonths = durationMonths
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        self.startDate = startDate.map { formatter.string(from: $0) }
+        self.price = price
+        self.validUntil = formatter.string(from: validUntil)
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.note = (trimmed?.isEmpty ?? true) ? nil : trimmed
+    }
+}
+
+/// «منذ 5h 20m» style wait text, in Latin digits.
+public enum PublisherWait {
+    public static func text(since date: Date, now: Date = Date()) -> String {
+        let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
+        if minutes < 60 { return "\(minutes)m" }
+        let hours = minutes / 60
+        if hours < 48 { return "\(hours)h \(minutes % 60)m" }
+        return "\(hours / 24)d"
+    }
+
+    /// Calm under 12 hours, warning under 24, late after (same bands as the web queue).
+    public enum Level: Sendable, Equatable { case calm, warning, late }
+
+    public static func level(since date: Date, now: Date = Date()) -> Level {
+        let hours = now.timeIntervalSince(date) / 3600
+        if hours < 12 { return .calm }
+        if hours < 24 { return .warning }
+        return .late
+    }
+}

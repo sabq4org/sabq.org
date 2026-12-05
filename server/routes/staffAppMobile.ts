@@ -88,6 +88,7 @@ import { registerStaffDeskCountsRoutes } from "./staffDeskCounts";
 import { registerDeskAgentsRoutes } from "./deskAgents";
 import { registerStaffAgentStudioRoutes } from "./staffAgentStudio";
 import { registerStaffOpinionTitleRoutes } from "./staffOpinionTitle";
+import { registerStaffPublishersRoutes } from "./staffPublishers";
 import {
   AiBalanceInputError,
   auditSnapshot as auditBalanceSnapshot,
@@ -1377,6 +1378,13 @@ registerStaffOpinionTitleRoutes(subRouter, {
 // ── 5ب) تبويب «الأخبار» (/news) — 2026-10-31 ─────────────────────────
 // مسودات المراسلين والبريد وطلبات التعديل؛ المسارات في routes/staffNewsDesk.ts.
 registerStaffNewsRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+
+// ── 5ب2) «ناشرو سبق» (/publishers/*) — المسار في routes/staffPublishers.ts.
+registerStaffPublishersRoutes(subRouter, {
   requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
   sendError,
   audit: auditStaffAppWrite,
