@@ -117,7 +117,9 @@ struct RequestsView: View {
             Button("إلغاء", role: .cancel) {}
         } message: { item in
             switch item {
-            case .activate: Text("تأكد أن الوكالة دفعت قبل التفعيل.")
+            case .activate(let request):
+                Text(([request.offer.map(OfferTerms.summary)].compactMap { $0 } + ["تأكد أن الوكالة دفعت قبل التفعيل."])
+                    .joined(separator: "\n"))
             case .close: Text("يُغلق الطلب دون إجراء.")
             case .approve(let application):
                 Text("ينشأ حساب «\(application.agencyName)» ويصل بريد الدخول بكلمة مرور مؤقتة. النشر التلقائي مطفأ.")
@@ -165,6 +167,9 @@ struct RequestsView: View {
                     .deskText(DeskType.excerpt)
                     .foregroundStyle(DeskTheme.textPrimary)
                     .lineLimit(4)
+            }
+            if let offer = request.offer {
+                OfferTerms(offer: offer)
             }
             if model.canDecide {
                 HStack(spacing: 8) {
@@ -304,8 +309,10 @@ struct RequestsView: View {
         Task {
             defer { busyID = nil }
             do {
-                _ = try await action()
-                model.didChange(success)
+                let result = try await action()
+                // The server's own message wins (e.g. «تعذر إرسال البريد…»).
+                let message = result.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+                model.didChange((message?.isEmpty ?? true) ? success : message)
             } catch {
                 model.fail(error)
             }
@@ -324,6 +331,47 @@ struct RequestsView: View {
         } catch {
             if !model.handle(error) { self.error = PublishersModel.message(for: error) }
         }
+    }
+}
+
+/// The terms of the offer on a request, so Sabq checks them before activating.
+private struct OfferTerms: View {
+    let offer: StaffPublisherRequest.Offer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("العرض المرسل").deskText(DeskType.tag).foregroundStyle(DeskTheme.textSecondary)
+            Text(Self.summary(offer))
+                .deskText(DeskType.metaEmphasis)
+                .foregroundStyle(DeskTheme.textPrimary)
+            if let note = offer.note, !note.isEmpty {
+                Text(note).deskText(DeskType.meta).foregroundStyle(DeskTheme.textSecondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(DeskTheme.softBlue, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    static func summary(_ offer: StaffPublisherRequest.Offer) -> String {
+        var parts: [String] = []
+        parts.append(offer.isUnlimited ? "باقة مفتوحة" : "\(offer.totalCredits ?? 0) خبر")
+        parts.append("\(offer.durationMonths) شهر")
+        if let start = date(offer.startDate) { parts.append("تبدأ \(start)") }
+        if let price = offer.price {
+            let currency = (offer.currency ?? "SAR") == "SAR" ? "ر.س" : (offer.currency ?? "")
+            parts.append("\(price.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US")))) \(currency)")
+        }
+        if let until = date(offer.validUntil) { parts.append("صالح حتى \(until)") }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func date(_ iso: String?) -> String? {
+        guard let iso else { return nil }
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = withFraction.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return nil }
+        return PubDate.day(date)
     }
 }
 

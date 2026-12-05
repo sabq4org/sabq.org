@@ -168,6 +168,13 @@ describe("staff publishers routes", () => {
     expect((await post("/publishers/articles/a%20b/approve")).status).toBe(400);
   });
 
+  it("refuses unknown fields instead of dropping them (REVIEW.md A4)", async () => {
+    const offer = { packageType: "limited", totalCredits: 20, durationMonths: 3, validUntil: "2026-12-20T20:59:00.000Z" };
+    expect((await post("/publishers/requests/r1/offer", { ...offer, start_date: "2027-01-01T00:00:00.000Z" })).status).toBe(400);
+    expect((await post("/publishers/applications/ap1/approve", { autoPublish: false, isActive: true, auto_publish: true })).status).toBe(400);
+    expect((await post("/publishers/articles/a1/return", { notes: "أضف المصدر", extra: 1 })).status).toBe(400);
+  });
+
   it("answers 404 when a request was already handled", async () => {
     h.resolveRequest.mockResolvedValue(false);
     expect((await post("/publishers/requests/r1/close")).status).toBe(404);

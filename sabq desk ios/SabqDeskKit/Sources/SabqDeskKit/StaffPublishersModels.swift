@@ -274,6 +274,22 @@ public struct StaffPublisherRequest: Codable, Sendable, Equatable, Identifiable 
     public var logoUrl: String?
     public var contactPerson: String?
     public var defaultStartDate: Date?
+    /// The offer Sabq sent (renewal `offered` / `accepted`); nil before it.
+    public var offer: Offer?
+
+    /// Terms as stored on the request; dates stay ISO strings.
+    public struct Offer: Codable, Sendable, Equatable {
+        public var packageType: String
+        public var totalCredits: Int?
+        public var durationMonths: Int
+        public var startDate: String?
+        public var price: Double?
+        public var currency: String?
+        public var validUntil: String?
+        public var note: String?
+
+        public var isUnlimited: Bool { packageType == "unlimited" }
+    }
 
     /// Renewal waiting for Sabq's offer (open, or the agency asked to talk).
     public var canOffer: Bool { type == "renewal" && (status == "open" || status == "offered") }

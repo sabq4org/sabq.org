@@ -57,8 +57,14 @@ struct ArticleReviewView: View {
         }
     }
 
-    private func isPending(_ article: StaffPublisherArticleDetail) -> Bool {
+    /// The story still waits for Sabq (server-side state).
+    private func isWaiting(_ article: StaffPublisherArticleDetail) -> Bool {
         article.canDecide && article.status == "draft" && article.publisherStatus == "pending"
+    }
+
+    /// Waiting, and this member may decide (admin roles).
+    private func isPending(_ article: StaffPublisherArticleDetail) -> Bool {
+        model.canDecide && isWaiting(article)
     }
 
     private func content(_ article: StaffPublisherArticleDetail) -> some View {
@@ -80,7 +86,7 @@ struct ArticleReviewView: View {
             }
 
             if let impact = article.impact {
-                impactCard(impact, pending: isPending(article))
+                impactCard(impact, pending: isWaiting(article))
             }
 
             if let notes = article.publisherReviewNotes, !notes.isEmpty {
@@ -124,12 +130,12 @@ struct ArticleReviewView: View {
             }
             .deskCard(radius: DeskRadius.large)
 
-            if !article.canDecide {
-                Label("القرار لمدير النظام. يمكنك القراءة فقط.", systemImage: "lock")
+            if !isWaiting(article) {
+                Label("هذا الخبر لم يعد بانتظار المراجعة.", systemImage: "checkmark.circle")
                     .deskText(DeskType.meta)
                     .foregroundStyle(DeskTheme.textSecondary)
-            } else if !isPending(article) {
-                Label("هذا الخبر لم يعد بانتظار المراجعة.", systemImage: "checkmark.circle")
+            } else if !model.canDecide {
+                Label("القرار لمدير النظام. يمكنك القراءة فقط.", systemImage: "lock")
                     .deskText(DeskType.meta)
                     .foregroundStyle(DeskTheme.textSecondary)
             }

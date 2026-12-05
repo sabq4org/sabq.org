@@ -152,11 +152,11 @@ export interface StaffPublisherRequestsPage {
 
 export const staffPublisherReturnSchema = z.object({
   notes: z.string().trim().min(5, "اكتب ملاحظة من ٥ أحرف على الأقل").max(2000),
-});
+}).strict();
 
 export const staffPublisherRequestRejectSchema = z.object({
   note: z.string().trim().max(500).optional(),
-});
+}).strict();
 
 export const staffPublisherOfferSchema = z.object({
   packageType: z.enum(["unlimited", "limited"]),
@@ -167,11 +167,11 @@ export const staffPublisherOfferSchema = z.object({
   currency: z.string().trim().max(8).optional(),
   validUntil: z.string().datetime(),
   note: z.string().trim().max(1000).nullable().optional(),
-});
+}).strict();
 
 export const staffPublisherApplicationRejectSchema = z.object({
   reason: z.string().trim().min(3, "اكتب سبب الاعتذار").max(1000),
-});
+}).strict();
 
 /** نص أثر التعميد على الباقة كما يراه الموظف قبل الضغط. */
 export function describeCreditImpact(credit: StaffPublisherCredit | null): string | null {

@@ -293,7 +293,8 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
     "/publishers/applications/:id/approve",
     requireStaffAuth, requireView, requireDecide, requireId, actionLimiter,
     async (req: StaffRequest, res: Response) => {
-      const body = parseBody(res, approvePublisherApplicationSchema, req.body);
+      // Unknown keys are refused (REVIEW.md A4), without touching the web schema.
+      const body = parseBody(res, approvePublisherApplicationSchema.strict(), req.body);
       if (!body) return;
       try {
         const result = await approvePublisherApplication(req.params.id, actor(req), body);
