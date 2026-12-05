@@ -482,6 +482,16 @@ Content-Type: application/json
 - `PATCH …/agents/:id/status { status: active | paused }` (`manage`) → `{ messages }`. إنشاء البوتات وتعديلها وحذفها والميزانيات وإيقاف الاستوديو كله تبقى في لوحة التحكم.
 - معرّف غير UUID = `404` قبل الخدمة، وحقل غير معروف = `400` (zod `.strict()`)، وأخطاء الخدمة تصل برسالتها وحالتها (`not_found | forbidden | conflict | validation_error`). الكتابة محدودة بـ20 طلبًا في الدقيقة لكل موظف (`STAFF_AGENT_STUDIO_WRITE_RATE_LIMIT`).
 
+### 18. الناشرون (الوكالات) `/api/v1/staff/publishers/*` — منذ 2026-12-05
+
+لتطبيق iOS المستقل «ناشرو سبق» (`sabq publishers ios/`، حزمة `com.sabq.publishers`)، ويشارك `SabqDeskKit` مع «مكتب سبق». أغلفة Bearer فوق خدمات لوحة الناشرين القائمة، بلا جداول جديدة (`server/routes/staffPublishers.ts` + `server/services/staffPublishersService.ts` + `shared/staffPublishers.ts`).
+
+- **القدرة:** `capabilities.canPublishers = { view, decide }`. القراءة لمن يملك `publishers.manage` أو `articles.review` (كحراسة `requirePublisherManagement` في الويب) أو دور مدير. القرار لدور `admin` أو أحد `SUPERUSER_ROLE_NAMES` (كحراسة `requireRole('admin')` في الويب). غير ذلك `403`.
+- **القراءة:** `GET /publishers/home` (طابور موحّد الأقدم أولًا: أخبار بانتظار التعميد، تغريدات بانتظار الموافقة، طلبات الوكالات وقبول العروض من `getAdminActionQueue`، وطلبات الانضمام؛ مع `impact` لأثر التعميد على الباقة)، `GET /publishers/agencies`، `GET /publishers/agencies/:id` (الملف: الباقة، منشور الشهر، متوسط القراءات 30 يومًا، الحملات، محررو سبق، آخر 15 خبرًا)، `GET /publishers/articles/:id`، `GET /publishers/requests` (الطلبات المفتوحة والانضمام؛ لا يُرسل بريد المتقدّم).
+- **القرار (`decide`، حد 60 طلبًا/5 دقائق لكل عضو، `STAFF_APP_PUBLISHERS_RATE_LIMIT`، وكل كتابة في سجل التدقيق):** `POST /publishers/articles/:id/approve` (`409` إن لم يكن مسودة `publisherStatus=pending` أو لا رصيد؛ يخصم عبر `approvePublisherArticle` بالـ`publisherId` المختوم على الخبر)، `POST …/articles/:id/return` (`notes` 5 أحرف فأكثر)، `POST /publishers/requests/:id/close|reject|offer|activate`، `POST /publishers/applications/:id/approve|reject` (`reason` 3 أحرف فأكثر). القبول ينشئ الحساب بالنشر التلقائي مطفأً ويرسل بريد الدخول كالويب.
+- **التغريدات:** يستعمل التطبيق `/social/:id` و`/publish` و`/reject` الحالية بقدرات `canSocial`.
+- **لم يُبنَ في v1:** الدفع (الحزمة غير مضافة لقائمة `deviceRegistrationPolicy`)، وقفل Face ID.
+
 ## 3) صيغة الأخطاء الموحدة (Error Format)
 
 تعيد جميع مسارات `/api/v1/staff/*` الأخطاء بصيغة JSON موحدة `{ code, message }`:
