@@ -793,7 +793,8 @@ struct HomeFeedView: View {
                     CompactArticleRow(
                         article: article,
                         onBookmark: { bookmarksStore.toggle(article.id, article: article) },
-                        isBookmarked: bookmarksStore.isBookmarked(article.id)
+                        isBookmarked: bookmarksStore.isBookmarked(article.id),
+                        thumbnailFirst: true
                     )
                 }
                 .buttonStyle(.plain)
@@ -907,7 +908,8 @@ struct HomeFeedView: View {
                         article: article,
                         onBookmark: { bookmarksStore.toggle(article.id, article: article) },
                         isBookmarked: bookmarksStore.isBookmarked(article.id),
-                        thumbnailScale: 1.35
+                        thumbnailScale: 1.35,
+                        thumbnailFirst: true
                     )
                 }
                 .buttonStyle(.plain)
@@ -1111,7 +1113,8 @@ struct HomeFeedView: View {
                                 onBookmark: { bookmarksStore.toggle(article.id, article: article) },
                                 isBookmarked: bookmarksStore.isBookmarked(article.id),
                                 isNew: articlesStore.isRecentlyAdded(article.id),
-                                showsCategory: articlesStore.selectedCategory == nil
+                                showsCategory: articlesStore.selectedCategory == nil,
+                                thumbnailFirst: true
                             )
                         }
                         .buttonStyle(.plain)

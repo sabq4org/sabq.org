@@ -1789,6 +1789,9 @@ struct CompactArticleRow: View {
     var showsCategory: Bool = true
     /// تكبير المصغّرة (رئيسية Duo مفتوحًا تكبّر صور البارزة قليلًا).
     var thumbnailScale: CGFloat = 1
+    /// المصغّرة في بداية السطر (يمين الشاشة في RTL) بدل نهايته — تجربة
+    /// الرئيسية (طلب المالك 2026-12-05). بقية الشاشات على الوضع القديم.
+    var thumbnailFirst: Bool = false
 
     // Reader can flip between the legacy thumbnail-on-the-side layout
     // ("classic") and the experimental image-on-top hero layout
@@ -1824,6 +1827,8 @@ struct CompactArticleRow: View {
 
     private var classicLayout: some View {
         HStack(alignment: .top, spacing: NewsRowStyle.thumbnailGap) {
+            if thumbnailFirst { compactThumbnail }
+
             VStack(alignment: .leading, spacing: NewsRowStyle.textStackSpacing) {
                 SabqRTLText(
                     article.title,
@@ -1838,7 +1843,7 @@ struct CompactArticleRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            compactThumbnail
+            if !thumbnailFirst { compactThumbnail }
         }
         .padding(.vertical, SabqLayout.rowPadding)
         .contentShape(Rectangle())
