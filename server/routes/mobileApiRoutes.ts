@@ -22,6 +22,7 @@ import { normalizePhone } from "../services/phoneAuth";
 import { isUniqueViolation } from "../utils/pgError";
 import { parseLimit, paginationOrReject, boundedLimit } from "../utils/pagination";
 import { EMAIL_FORMAT_REGEX } from "../services/phoneRegistrationService";
+import { logArchiveEvents } from "../services/articleArchiverService";
 import {
   assertOpinionAuthorPipelineOpen,
   canSelfAssignSchedule,
@@ -2896,7 +2897,6 @@ router.use((_req, res, next) => {
   res.setHeader("X-Mobile-Routes-Build", MOBILE_ROUTES_BUILD);
   next();
 });
-
 
 import { memoryCache as sharedMemoryCache, withSWR, withCache, CACHE_TTL } from "../memoryCache";
 import { readWithFreshWindow } from "../utils/freshWindowCache";
@@ -8018,6 +8018,7 @@ router.post("/admin/articles/:id/archive", async (req: Request, res: Response) =
       .update(articles)
       .set({ status: "archived", reviewStatus: null, reviewNotes: reason, updatedAt: new Date() })
       .where(eq(articles.id, req.params.id));
+    await logArchiveEvents([req.params.id], admin.userId, reason);
 
     await notifyArticleStakeholders(article, "archived", reason, { excludeUserId: admin.userId });
 

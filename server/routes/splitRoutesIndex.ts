@@ -157,6 +157,7 @@ import infographicStudioRouter from "./infographicStudio";
 import videoResolverRouter from "./videoResolver";
 import mawaeedRouter from "./mawaeed";
 import publishBannedWordsRouter from "./publishBannedWords";
+import articleArchiversRouter from "./articleArchivers";
 import botBannedWordsRouter from "./botBannedWords";
 import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
@@ -356,6 +357,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(videoResolverRouter);
   app.use(mawaeedRouter);
   app.use(publishBannedWordsRouter);
+  // من أرشف المادة (سطر سبب الأرشفة في قائمة الأخبار) — قبل /api/admin/articles/:id.
+  app.use(articleArchiversRouter);
   // Grok Bot يضيف الكلمات المحظورة (Bearer توكن البوت المشترك).
   app.use(botBannedWordsRouter);
   app.use(seoWeeklyRouter);

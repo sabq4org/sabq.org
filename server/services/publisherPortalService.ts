@@ -25,6 +25,7 @@ import { invalidatePublishedContent } from "./contentInvalidation";
 import { PUBLISHER_GUIDE_DEFAULT_SECTIONS } from "@shared/publisherGuideDefaults";
 import { effectivePublishingEndsAt } from "@shared/publisherWindow";
 import { getUserPermissionData, invalidateUserPermissionCache } from "../rbac";
+import { logArchiveEvents } from "./articleArchiverService";
 import { getArticlePlacements, getPublisherBenchmark, withUsualComparison } from "./publisherInsightsService";
 import {
   LIVE_REQUEST_STATUSES,
@@ -505,6 +506,7 @@ export async function deletePortalArticle(
     .returning({ id: articles.id, slug: articles.slug, englishSlug: articles.englishSlug });
 
   if (!updated) return { ok: false, status: 404, message: "تعذر حذف المادة" };
+  await logArchiveEvents([articleId], userId, "حُذفت من بوابة الناشر");
 
   if (article.status === "published") {
     invalidatePublishedContent({
