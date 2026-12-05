@@ -13,6 +13,9 @@ export function riyadhDayKey(date: Date): string {
 /** عدد الأيام في شريط صفحة الرأي: اليوم و13 يومًا قبله. */
 export const OPINION_STRIP_DAYS = 14;
 
+/** الحد الأقصى لعدد الأيام في طلب دفعة أيام أقدم. */
+export const OPINION_MAX_WINDOW_DAYS = 31;
+
 /**
  * شريط أيام صفحة الرأي: اليوم أولًا ثم الأيام السابقة (الأحدث فالأقدم)،
  * فلا يظهر يوم قادم فارغ، ويعود القارئ إلى مقالات الأيام الماضية.
@@ -26,6 +29,50 @@ export function riyadhRecentDays(now: Date, count = OPINION_STRIP_DAYS): { key: 
     isToday: i === 0,
     isFuture: false,
   }));
+}
+
+/**
+ * التحقق من صحة مفتاح يوم «YYYY-MM-DD» (يتأكد أنه تاريخ ميلادي فعلي مثل عدم قبول 2026-02-31).
+ */
+export function isValidDayKey(key: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+  const d = new Date(`${key}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === key;
+}
+
+/**
+ * دفعة أيام أقدم تسبق `beforeKey` مباشرة (غير شامل `beforeKey`)، مرتبة الأحدث فالأقدم.
+ * مثال: `riyadhDaysBefore("2026-11-22", 14)` يعيد `2026-11-21` حتى `2026-11-08`.
+ */
+export function riyadhDaysBefore(
+  beforeKey: string,
+  count = OPINION_STRIP_DAYS,
+  todayKey?: string,
+): { key: string; isFuture: boolean; isToday: boolean }[] {
+  if (!isValidDayKey(beforeKey) || count <= 0) return [];
+  const safeCount = Math.min(Math.floor(count), OPINION_MAX_WINDOW_DAYS);
+  const beforeMs = new Date(`${beforeKey}T00:00:00Z`).getTime();
+  return Array.from({ length: safeCount }, (_, i) => {
+    const key = new Date(beforeMs - (i + 1) * DAY_MS).toISOString().slice(0, 10);
+    return {
+      key,
+      isToday: Boolean(todayKey && key === todayKey),
+      isFuture: Boolean(todayKey && key > todayKey),
+    };
+  });
+}
+
+/**
+ * بداية ونهاية نافذة أيام بتوقيت الرياض (UTC+3) للاستعلام عن مقالاتها من قاعدة البيانات.
+ * `start` شامل (00:00 بتوقيت الرياض لأقدم يوم) و`endExclusive` غير شامل (00:00 بتوقيت الرياض لليوم التالي لأحدث يوم).
+ */
+export function riyadhDayWindowUtcBounds(dayKeys: readonly string[]): { start: Date; endExclusive: Date } | null {
+  if (dayKeys.length === 0) return null;
+  const sorted = [...dayKeys].filter(isValidDayKey).sort();
+  if (sorted.length === 0) return null;
+  const oldestMs = new Date(`${sorted[0]}T00:00:00Z`).getTime() - RIYADH_OFFSET_MS;
+  const newestMs = new Date(`${sorted[sorted.length - 1]}T00:00:00Z`).getTime() - RIYADH_OFFSET_MS + DAY_MS;
+  return { start: new Date(oldestMs), endExclusive: new Date(newestMs) };
 }
 
 /** أيام الأسبوع الحالي بتوقيت الرياض من السبت إلى الجمعة. */

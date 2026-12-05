@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  isValidDayKey,
   nameSortKey,
   pickHotArticles,
   pickSpotlight,
   riyadhDayKey,
+  riyadhDaysBefore,
+  riyadhDayWindowUtcBounds,
   riyadhRecentDays,
   riyadhWeekDays,
   rotateByHour,
@@ -44,6 +47,30 @@ describe("riyadh days", () => {
   it("Saturday starts a new week", () => {
     const days = riyadhWeekDays(new Date("2026-11-28T06:00:00Z"));
     expect(days[0]).toMatchObject({ key: "2026-11-28", isToday: true });
+  });
+
+  it("validates calendar day keys strictly", () => {
+    expect(isValidDayKey("2026-11-22")).toBe(true);
+    expect(isValidDayKey("2026-02-29")).toBe(false);
+    expect(isValidDayKey("2024-02-29")).toBe(true);
+    expect(isValidDayKey("not-a-date")).toBe(false);
+  });
+
+  it("builds older batches before a given day key without overlap", () => {
+    const batch = riyadhDaysBefore("2026-11-22", 14, "2026-12-05");
+    expect(batch).toHaveLength(14);
+    expect(batch[0]).toEqual({ key: "2026-11-21", isToday: false, isFuture: false });
+    expect(batch[13]).toEqual({ key: "2026-11-08", isToday: false, isFuture: false });
+    expect(riyadhDaysBefore("2026-02-31", 14)).toEqual([]);
+  });
+
+  it("computes UTC bounds aligned to Riyadh midnight (UTC+3)", () => {
+    const bounds = riyadhDayWindowUtcBounds(["2026-11-21", "2026-11-08"]);
+    expect(bounds).not.toBeNull();
+    // 2026-11-08 00:00+03:00 = 2026-11-07T21:00:00Z
+    expect(bounds!.start.toISOString()).toBe("2026-11-07T21:00:00.000Z");
+    // 2026-11-22 00:00+03:00 = 2026-11-21T21:00:00Z
+    expect(bounds!.endExclusive.toISOString()).toBe("2026-11-21T21:00:00.000Z");
   });
 });
 
