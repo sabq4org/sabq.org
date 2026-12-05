@@ -3,7 +3,7 @@
 // طلبات الانضمام، التجديد) ويضيف ما يحتاجه الجوال فقط: ملف وكالة مختصر،
 // معاينة مادة، وتعميد/إعادة باسم الموظف. لا جداول ولا أعمدة جديدة.
 
-import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
 import { articles, categories, publisherApplications, publisherRequests, publishers, users } from "@shared/schema";
@@ -18,6 +18,7 @@ import {
   applicationHistoryStatus,
   buildStaffQueue,
   requestHistoryStatus,
+  toStaffRecentArticle,
   type StaffPublisherQueueItem,
   type StaffPublisherRequest,
   type StaffPublishersHome,
@@ -176,10 +177,19 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
         status: articles.status,
         publisherStatus: articles.publisherStatus,
         publishedAt: articles.publishedAt,
+        submittedAt: articles.publisherSubmittedAt,
+        updatedAt: articles.updatedAt,
         views: articles.views,
       })
       .from(articles)
-      .where(eq(articles.publisherId, publisherId))
+      // نفس شرط toStaffRecentArticle في قاعدة البيانات، حتى لا يأكل المستبعد الحد.
+      .where(
+        and(
+          eq(articles.publisherId, publisherId),
+          ne(articles.status, "archived"),
+          sql`not (${articles.status} = 'draft' and ${articles.publisherStatus} is null)`,
+        ),
+      )
       .orderBy(desc(articles.updatedAt))
       .limit(15),
   ]);
@@ -204,14 +214,9 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
       .filter((c) => c.publisherId === publisherId)
       .map((c) => ({ id: c.id, name: c.name, articleCount: c.counts.total })),
     editors: editors.map((e) => ({ id: e.id, name: e.name })),
-    recentArticles: recent.map((a) => ({
-      id: a.id,
-      title: a.title,
-      status: a.status,
-      publisherStatus: a.publisherStatus ?? null,
-      publishedAt: iso(a.publishedAt),
-      views: Number(a.views) || 0,
-    })),
+    recentArticles: recent
+      .map(toStaffRecentArticle)
+      .filter((a): a is NonNullable<typeof a> => a !== null),
   };
 }
 
@@ -310,7 +315,7 @@ export async function approveStaffPublisherArticle(articleId: string, actorId: s
 
 export async function returnStaffPublisherArticle(articleId: string, actorId: string, notes: string) {
   const row = await loadAgencyArticle(articleId);
-  if (row.article.publisherStatus !== "pending") {
+  if (row.article.status !== "draft" || row.article.publisherStatus !== "pending") {
     throw new StaffPublishersError(409, "conflict", "المادة ليست بانتظار التعميد");
   }
   const result = await requestArticleChanges(articleId, actorId, notes);

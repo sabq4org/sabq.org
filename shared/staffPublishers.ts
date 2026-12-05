@@ -82,6 +82,37 @@ export interface StaffPublisherArticleSummary {
   views: number;
 }
 
+/**
+ * سطر «آخر الأخبار» في ملف الوكالة. يعيد null لما لا يُعرض: المحذوف (archived)،
+ * ومسودة الوكالة التي لم تُرسل لسبق بعد. الحذف يبقي publisher_status كما هو،
+ * فكان المحذوف يظهر «بانتظار المراجعة».
+ * publishedAt هو تاريخ السطر: تاريخ النشر للمنشور والمجدول، وتاريخ الإرسال
+ * لغيرهما. القراءات للمنشور فقط (المعاينة على المسودة ليست قراءات).
+ */
+export function toStaffRecentArticle(row: {
+  id: string;
+  title: string;
+  status: string;
+  publisherStatus: string | null;
+  publishedAt: Date | null;
+  submittedAt: Date | null;
+  updatedAt: Date | null;
+  views: number | null;
+}): StaffPublisherArticleSummary | null {
+  if (row.status === "archived") return null;
+  if (row.status === "draft" && !row.publisherStatus) return null;
+  const live = row.status === "published" || row.status === "scheduled";
+  const date = live ? row.publishedAt : (row.submittedAt ?? row.updatedAt);
+  return {
+    id: row.id,
+    title: row.title,
+    status: row.status,
+    publisherStatus: row.publisherStatus ?? null,
+    publishedAt: date ? date.toISOString() : null,
+    views: row.status === "published" ? Number(row.views) || 0 : 0,
+  };
+}
+
 export interface StaffPublisherDetail {
   agency: StaffPublisherAgency & {
     contactPerson: string | null;

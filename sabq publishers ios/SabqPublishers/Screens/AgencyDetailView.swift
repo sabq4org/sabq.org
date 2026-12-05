@@ -157,6 +157,9 @@ struct AgencyDetailView: View {
             if let contact = agency.contactPerson, !contact.isEmpty {
                 row(title: "مسؤول التواصل", trailing: contact, symbol: "person.text.rectangle")
             }
+            if let auto = agency.autoPublish {
+                row(title: "نشر الأخبار", trailing: auto ? "فوري" : "بمراجعة سبق", symbol: "checkmark.seal")
+            }
             if let ends = agency.publishingEndsAt {
                 row(title: "نهاية فترة النشر", trailing: PubDate.day(ends), symbol: "calendar.badge.clock")
             }
@@ -248,6 +251,8 @@ struct AgencyDetailView: View {
 
     private func statusLabel(_ article: StaffPublisherDetail.Article) -> String {
         if article.status == "published" { return "منشور" }
+        if article.status == "scheduled" { return "مجدول" }
+        if article.status == "archived" { return "محذوف" }
         switch article.publisherStatus {
         case "pending": return "بانتظار المراجعة"
         case "needs_changes": return "أُعيد للوكالة"
@@ -259,6 +264,8 @@ struct AgencyDetailView: View {
 
     private func statusTone(_ article: StaffPublisherDetail.Article) -> DeskTone {
         if article.status == "published" { return .success }
+        if article.status == "scheduled" { return .info }
+        if article.status == "archived" { return .neutral }
         switch article.publisherStatus {
         case "pending": return .warning
         case "needs_changes", "rejected": return .danger

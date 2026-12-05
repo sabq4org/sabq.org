@@ -196,6 +196,8 @@ public struct StaffPublisherDetail: Codable, Sendable, Equatable {
         public var agencyName: String
         public var logoUrl: String?
         public var isActive: Bool
+        /// true = «فوري»، false = «بمراجعة سبق». Optional so older payloads decode.
+        public var autoPublish: Bool?
         public var health: StaffPublisherHealth
         public var activeCredit: StaffPublisherCredit?
         public var publishingEndsAt: Date?
