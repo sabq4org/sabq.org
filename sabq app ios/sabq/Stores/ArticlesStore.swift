@@ -101,7 +101,7 @@ final class ArticlesStore {
             nextArticlesPage = 1
             hasMoreFromAPI = true
             loadMoreFailed = false
-            displayedCount = min(pageSize, allFetchedArticles.count)
+            displayedCount = min(NewsService.initialLatestCount, allFetchedArticles.count)
             allArticles = Array(allFetchedArticles.prefix(displayedCount))
             hasMore = displayedCount < allFetchedArticles.count || hasMoreFromAPI
             pendingNewArticles.removeAll()
@@ -217,12 +217,25 @@ final class ArticlesStore {
         pendingNewArticles.removeAll()
     }
 
+    func latestArticles(excluding excludedIDs: Set<String>) -> [Article] {
+        Array(allFetchedArticles.lazy.filter { !excludedIDs.contains($0.id) }.prefix(displayedCount))
+    }
+
+    func hasMoreLatest(excluding excludedIDs: Set<String>) -> Bool {
+        hasMoreFromAPI || hasBufferedLatest(excluding: excludedIDs)
+    }
+
+    private func hasBufferedLatest(excluding excludedIDs: Set<String>) -> Bool {
+        allFetchedArticles.lazy.filter { !excludedIDs.contains($0.id) }
+            .dropFirst(displayedCount).first != nil
+    }
+
     @MainActor
-    func loadMore() async {
+    func loadMore(excluding excludedIDs: Set<String> = []) async {
         guard hasMore, !isLoading else { return }
         isLoading = true
 
-        if displayedCount < allFetchedArticles.count {
+        if hasBufferedLatest(excluding: excludedIDs) {
             let end = min(displayedCount + pageSize, allFetchedArticles.count)
             displayedCount = end
             allArticles = Array(allFetchedArticles.prefix(displayedCount))

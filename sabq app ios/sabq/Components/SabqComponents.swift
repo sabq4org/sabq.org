@@ -1799,6 +1799,14 @@ struct CompactArticleRow: View {
 
     private var isSpacious: Bool { styleRaw == "spacious" }
 
+    private var openedStatus: OpenedArticlesStore.Status {
+        OpenedArticlesStore.shared.status(for: article)
+    }
+
+    private var titleFont: UIFont {
+        openedStatus == .opened ? SabqType.openedRowTitle.uiFont : SabqType.rowTitle.uiFont
+    }
+
     var body: some View {
         if isSpacious {
             spaciousLayout
@@ -1814,7 +1822,7 @@ struct CompactArticleRow: View {
             VStack(alignment: .leading, spacing: NewsRowStyle.textStackSpacing) {
                 SabqRTLText(
                     article.title,
-                    uiFont: SabqType.rowTitle.uiFont,
+                    uiFont: titleFont,
                     color: SabqTheme.textPrimary,
                     lineLimit: dynamicTypeSize.isAccessibilitySize ? 0 : NewsRowStyle.compactTitleLines,
                     lineSpacing: NewsRowStyle.titleLineSpacing,
@@ -1839,7 +1847,7 @@ struct CompactArticleRow: View {
 
             SabqRTLText(
                 article.title,
-                uiFont: SabqType.rowTitle.uiFont,
+                uiFont: titleFont,
                 color: SabqTheme.textPrimary,
                 lineLimit: dynamicTypeSize.isAccessibilitySize ? 0 : 3,
                 lineSpacing: NewsRowStyle.titleLineSpacing,
@@ -1934,7 +1942,8 @@ struct CompactArticleRow: View {
 
     private var metadataRow: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            let showNew = isNew || article.isFreshlyPublished(relativeTo: context.date)
+            let status = openedStatus
+            let showNew = status == .unseen && (isNew || article.isFreshlyPublished(relativeTo: context.date))
             HStack(alignment: .center, spacing: 6) {
                 if showsCategory {
                     if homeRefresh { HomeTextTag(text: article.categoryTitle) } else { categoryPill }
@@ -1942,13 +1951,23 @@ struct CompactArticleRow: View {
                 if article.isInfographic {
                     InfographicPill()
                 }
-                if showNew {
+                if status == .updated {
+                    Text("محدّث")
+                        .font(SabqType.tag.font)
+                        .foregroundStyle(SabqTheme.primary)
+                } else if showNew {
                     if homeRefresh { HomeTextTag(text: "جديد", tint: SabqTheme.success, dot: true) } else { newPill }
                 } else {
                     Text(SabqFormatters.arabicRelative(article.publishDate, now: context.date))
                         .font(SabqType.timestamp.font)
                         .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(SabqTheme.tertiaryInk)
+                    if status == .opened {
+                        Image(systemName: "checkmark")
+                            .font(SabqType.timestamp.font)
+                            .foregroundStyle(SabqTheme.tertiaryInk)
+                            .accessibilityLabel("سبق فتحه")
+                    }
                 }
             }
             .font(SabqType.meta.font)

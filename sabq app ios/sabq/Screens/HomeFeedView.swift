@@ -204,6 +204,11 @@ struct HomeFeedView: View {
 
                     featuredSection
 
+                    if previewsSplitFeed {
+                        latestArticlesSection(.lead)
+                            .id(Self.latestSectionID)
+                    }
+
                     // مدخل الرياضة تحت الهيرو كما في الويب (SportsPortalStrip): أهم مباراة الآن أو اليوم.
                     // الهاتف: من حافة إلى حافة كالويب؛ عمود Duo: بطاقة بهوامش الصفحة
                     // فاصل الأقسام مسافة 24 لا خط: 16 من العمود + 8 هنا.
@@ -223,13 +228,15 @@ struct HomeFeedView: View {
                     .padding(.top, SabqLayout.space8)
 
                     // رحلة معرفية: ولاء + مقاييس قراءة + HealthKit (خطوات/نوم)
-                    if authStore.isLoggedIn {
-                        personalJourneyBlock
+                    if previewsSplitFeed {
+                        latestArticlesSection(.remaining)
+                        if authStore.isLoggedIn { personalJourneyBlock }
+                    } else {
+                        if authStore.isLoggedIn { personalJourneyBlock }
+                        latestArticlesSection()
+                            .padding(.top, SabqLayout.space8)
+                            .id(Self.latestSectionID)
                     }
-
-                    latestArticlesSection
-                        .padding(.top, SabqLayout.space8)
-                        .id(Self.latestSectionID)
 
                     opinionsPreviewSection
 
@@ -836,7 +843,7 @@ struct HomeFeedView: View {
                 VStack(alignment: .leading, spacing: SabqLayout.space24) {
                     spreadFeaturedSection
 
-                    latestArticlesSection
+                    latestArticlesSection()
                         .id(Self.latestSectionID)
                 }
                 .frame(width: mainWidth, alignment: .leading)
@@ -1017,78 +1024,100 @@ struct HomeFeedView: View {
 
     /// «آخر الأخبار» بلا خبر العاجل المعروض فوقها، وبلا مقالات الهيرو/الرأي: بعض
     /// مصادر القائمة لا ترسل نوع المقال فيتسرّب الرأي إليها، فنستبعده بمعرّفه.
-    private var latestTimelineArticles: [Article] {
-        let skip = displayedBreakingArticle?.id
-        let opinionIDs = Set(articlesStore.opinions.map(\.id))
-        let heroIDs = articlesStore.selectedCategory == nil ? Set(heroArticles.map(\.id)) : []
-        return articlesStore.filteredArticles.filter {
-            $0.id != skip && !opinionIDs.contains($0.id) && !heroIDs.contains($0.id)
-        }
+    private var latestExcludedIDs: Set<String> {
+        var ids = Set(articlesStore.opinions.map(\.id))
+        if let breaking = displayedBreakingArticle { ids.insert(breaking.id) }
+        if articlesStore.selectedCategory == nil { ids.formUnion(heroArticles.map(\.id)) }
+        return ids
     }
 
-    private var latestArticlesSection: some View {
-        let articles = latestTimelineArticles
-        return VStack(alignment: .leading, spacing: SabqLayout.space12) {
-            HomeSectionCard(
-                title: articlesStore.selectedCategory?.title ?? "آخر الأخبار",
-                lazy: true
-            ) {
-                if UIDevice.current.userInterfaceIdiom == .phone,
-                   articlesStore.selectedCategory == nil, !articles.isEmpty {
-                    Button {
-                        reelsEdition = ReelsEdition(articles: articles)
-                    } label: {
-                        Label("Reels", systemImage: "play.rectangle.on.rectangle")
-                            .font(SabqType.metaEmphasis.font)
-                            .foregroundStyle(SabqTheme.primary)
-                            .padding(.horizontal, refresh ? 0 : SabqLayout.space12)
-                            .padding(.vertical, SabqLayout.space4)
-                            .background(refresh ? Color.clear : SabqTheme.primary.opacity(0.1), in: Capsule())
-                            .frame(minHeight: SabqLayout.touchTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Reels، تصفّح آخر الأخبار بالصور")
-                    .accessibilityIdentifier("home.newsReels")
-                }
-            } content: {
-                ForEach(Array(articles.enumerated()), id: \.element.id) { index, article in
-                    if index > 0 {
-                        SidebarRowDivider()
-                    }
+    private enum LatestSectionPart {
+        case all, lead, remaining
+    }
 
-                    ArticleLink(article: article) {
-                        CompactArticleRow(
-                            article: article,
-                            onBookmark: { bookmarksStore.toggle(article.id, article: article) },
-                            isBookmarked: bookmarksStore.isBookmarked(article.id),
-                            isNew: articlesStore.isRecentlyAdded(article.id),
-                            showsCategory: articlesStore.selectedCategory == nil
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("home.article.\(article.id)")
-                    .contextMenu {
+    private var previewsSplitFeed: Bool {
+        #if DEBUG
+        UIDevice.current.userInterfaceIdiom == .phone && !homeSpreadLayout && articlesStore.selectedCategory == nil
+        #else
+        false
+        #endif
+    }
+
+    private func latestArticlesSection(_ part: LatestSectionPart = .all) -> some View {
+        let excludedIDs = latestExcludedIDs
+        let articles = articlesStore.selectedCategory == nil
+            ? articlesStore.latestArticles(excluding: excludedIDs)
+            : articlesStore.filteredArticles.filter { !excludedIDs.contains($0.id) }
+        let leadCount = 3
+        let rows: ArraySlice<Article> = switch part {
+        case .all: articles[...]
+        case .lead: articles.prefix(leadCount)
+        case .remaining: articles.dropFirst(leadCount)
+        }
+        return VStack(alignment: .leading, spacing: SabqLayout.space12) {
+            if !rows.isEmpty || part == .all {
+                HomeSectionCard(
+                    title: part == .remaining ? "بقية الأخبار" : articlesStore.selectedCategory?.title ?? "آخر الأخبار",
+                    lazy: part != .lead
+                ) {
+                    if part != .remaining, UIDevice.current.userInterfaceIdiom == .phone,
+                       articlesStore.selectedCategory == nil, !articles.isEmpty {
                         Button {
-                            bookmarksStore.toggle(article.id, article: article)
+                            reelsEdition = ReelsEdition(articles: articles)
                         } label: {
-                            Label(
-                                bookmarksStore.isBookmarked(article.id) ? "إزالة من المحفوظات" : "حفظ المقال",
-                                systemImage: bookmarksStore.isBookmarked(article.id) ? "bookmark.slash" : "bookmark"
+                            Label("Reels", systemImage: "play.rectangle.on.rectangle")
+                                .font(SabqType.metaEmphasis.font)
+                                .foregroundStyle(SabqTheme.primary)
+                                .padding(.horizontal, refresh ? 0 : SabqLayout.space12)
+                                .padding(.vertical, SabqLayout.space4)
+                                .background(refresh ? Color.clear : SabqTheme.primary.opacity(0.1), in: Capsule())
+                                .frame(minHeight: SabqLayout.touchTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Reels، تصفّح آخر الأخبار بالصور")
+                        .accessibilityIdentifier("home.newsReels")
+                    }
+                } content: {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, article in
+                        ArticleLink(article: article) {
+                            CompactArticleRow(
+                                article: article,
+                                onBookmark: { bookmarksStore.toggle(article.id, article: article) },
+                                isBookmarked: bookmarksStore.isBookmarked(article.id),
+                                isNew: articlesStore.isRecentlyAdded(article.id),
+                                showsCategory: articlesStore.selectedCategory == nil
                             )
                         }
-                    }
-                    .onAppear {
-                        // Prefetch images for the next 5 articles
-                        let upcoming = articles.dropFirst(index + 1).prefix(5)
-                        let urls = upcoming.compactMap { $0.imageURL.flatMap(URL.init(string:)) }
-                        if !urls.isEmpty { ImageCache.prefetch(urls: urls, maxPixelSize: LatestTimelineStyle.thumbnailPixels) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.article.\(article.id)")
+                        .contextMenu {
+                            Button {
+                                bookmarksStore.toggle(article.id, article: article)
+                            } label: {
+                                Label(
+                                    bookmarksStore.isBookmarked(article.id) ? "إزالة من المحفوظات" : "حفظ المقال",
+                                    systemImage: bookmarksStore.isBookmarked(article.id) ? "bookmark.slash" : "bookmark"
+                                )
+                            }
+                        }
+                        .padding(.top, index == 0 ? 0 : 1)
+                        .overlay(alignment: .top) {
+                            if index > 0 { SidebarRowDivider() }
+                        }
+                        .onAppear {
+                            // Prefetch images for the next 5 articles
+                            let upcoming = rows.dropFirst(index + 1).prefix(5)
+                            let urls = upcoming.compactMap { $0.imageURL.flatMap(URL.init(string:)) }
+                            if !urls.isEmpty { ImageCache.prefetch(urls: urls, maxPixelSize: LatestTimelineStyle.thumbnailPixels) }
+                        }
                     }
                 }
+                .accessibilityIdentifier("home.latest.\(part)")
             }
 
             // «تحميل المزيد» خارج سطح القائمة الأبيض.
-            if articlesStore.hasMore && articlesStore.selectedCategory == nil {
+            if part != .lead && articlesStore.selectedCategory == nil && articlesStore.hasMoreLatest(excluding: excludedIDs) {
                 VStack(spacing: 6) {
                     // فشل شبكي أثناء "تحميل المزيد": رسالة صريحة بدل
                     // إخفاء الزر بصمت كأن القائمة انتهت (تدقيق err-1).
@@ -1099,7 +1128,7 @@ struct HomeFeedView: View {
                             .padding(.top, 4)
                     }
                     Button {
-                        Task { await articlesStore.loadMore() }
+                        Task { await articlesStore.loadMore(excluding: excludedIDs) }
                     } label: {
                         HStack(spacing: 8) {
                             if articlesStore.isLoading {
