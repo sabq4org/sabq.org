@@ -80,8 +80,19 @@ router.put(
           });
         }
       }
-      const schedule = await upsertWriterSchedule(writerId, parsed.data, requestUserId(req));
-      res.json({ schedule });
+      const adminId = requestUserId(req);
+      const { moved, ...schedule } = await upsertWriterSchedule(writerId, parsed.data, adminId);
+      if (moved.length > 0) {
+        void logActivity({
+          userId: adminId,
+          action: "opinion_writer_schedule_admin_changed",
+          entityType: "opinion_writer_schedule",
+          entityId: writerId,
+          newValue: schedule,
+          metadata: { movedArticles: moved },
+        }).catch(() => undefined);
+      }
+      res.json({ schedule, moved });
     } catch (error) {
       console.error("[opinion-writers] upsert schedule failed:", error);
       res.status(500).json({ message: "تعذر حفظ يوم النشر" });

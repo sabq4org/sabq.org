@@ -32,7 +32,14 @@ suite("writer weekly slot — actual PostgreSQL, temp tables", () => {
       id text PRIMARY KEY, article_type text, author_id text, status text, review_status text,
       published_at timestamp, scheduled_at timestamp, updated_at timestamp
     )`);
-    await client.query(`INSERT INTO opinion_writer_schedules(id, writer_id, weekday, publish_time) VALUES ('s1','writer',5,'14:30')`);
+    await client.query(`CREATE TEMP TABLE opinion_slot_changes (
+      id text PRIMARY KEY, round_id text NOT NULL, writer_id text NOT NULL, from_weekday int NOT NULL,
+      from_time varchar(5) NOT NULL, to_weekday int NOT NULL, to_time varchar(5) NOT NULL,
+      terms_accepted_at timestamp NOT NULL, created_at timestamp NOT NULL DEFAULT now()
+    )`);
+    // The slot was set long before NOW, so it does not reset the weekly gap.
+    await client.query(`INSERT INTO opinion_writer_schedules(id, writer_id, weekday, publish_time, created_at, updated_at)
+      VALUES ('s1','writer',5,'14:30','2026-01-01','2026-01-01')`);
     state.db = drizzle(client);
   });
   afterAll(async () => {

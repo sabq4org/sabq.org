@@ -1,7 +1,7 @@
 // خدمة إدارة كتّاب الرأي: قائمة الكتّاب بإحصائياتهم، اليوم الأسبوعي المخصص،
 // وحساب موعد النشر القادم بتوقيت الرياض.
 // Per ADR-001 all Drizzle access lives here; the route module is HTTP-only.
-import { and, asc, desc, eq, exists, gte, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, gte, inArray, notInArray, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   articles,
@@ -172,22 +172,32 @@ export function computeNextSlot(
 }
 
 /**
- * لحظة آخر تغيير لموعد الكاتب الأسبوعي عبر «فرصة تغيير الموعد». المقالات التي
- * نُشرت أو شُغلت قبلها لا تُحسب في الفاصل الأسبوعي، فينزل أول مقال على الموعد
- * الجديد مباشرة ولو كان آخر مقال على الموعد القديم قبل أقل من أسبوع (2026-11-26).
+ * لحظة آخر تغيير لموعد الكاتب الأسبوعي، عبر «فرصة تغيير الموعد» أو بتعديل الإدارة
+ * (`opinion_writer_schedules.updated_at` لا يتحرك إلا بتغيير اليوم أو الوقت، انظر
+ * upsertWriterSchedule). المقالات التي نُشرت أو شُغلت قبلها لا تُحسب في الفاصل
+ * الأسبوعي، فينزل أول مقال على الموعد الجديد مباشرة ولو كان آخر مقال على الموعد
+ * القديم قبل أقل من أسبوع (2026-11-26، وتعديل الإدارة 2026-12-05).
  */
 export async function getWriterGapResetAt(writerIds: string[]): Promise<Map<string, Date>> {
   const ids = [...new Set(writerIds.filter(Boolean))];
   if (ids.length === 0) return new Map();
-  const rows = await db
-    .select({ writerId: opinionSlotChanges.writerId, at: sql<string | null>`max(${opinionSlotChanges.createdAt})` })
-    .from(opinionSlotChanges)
-    .where(inArray(opinionSlotChanges.writerId, ids))
-    .groupBy(opinionSlotChanges.writerId);
+  const [changeRows, scheduleRows] = await Promise.all([
+    db
+      .select({ writerId: opinionSlotChanges.writerId, at: sql<string | null>`max(${opinionSlotChanges.createdAt})` })
+      .from(opinionSlotChanges)
+      .where(inArray(opinionSlotChanges.writerId, ids))
+      .groupBy(opinionSlotChanges.writerId),
+    db
+      .select({ writerId: opinionWriterSchedules.writerId, at: opinionWriterSchedules.updatedAt })
+      .from(opinionWriterSchedules)
+      .where(inArray(opinionWriterSchedules.writerId, ids)),
+  ]);
   const out = new Map<string, Date>();
-  for (const row of rows) {
+  for (const row of [...changeRows, ...scheduleRows]) {
     const at = parseDbTimestamp(row.at);
-    if (at) out.set(row.writerId, at);
+    if (!at) continue;
+    const prev = out.get(row.writerId);
+    if (!prev || at.getTime() > prev.getTime()) out.set(row.writerId, at);
   }
   return out;
 }
@@ -417,40 +427,120 @@ export async function getWriterMediaLicenseFileKey(writerId: string): Promise<st
   return row?.mediaLicenseFileKey ?? null;
 }
 
+/** لا يُنقل مقال يحين نشره خلال ساعة، ولا يُنقل إلى موعد قبل ساعة من الآن. */
+export const MOVE_MIN_LEAD_MS = 60 * 60 * 1000;
+
+export type MovedArticle = { id: string; fromAt: string; toAt: string };
+
+type DbOrTx = Pick<typeof db, "select" | "update">;
+
+/**
+ * ينقل مقالات الكاتب المجدولة (التي يبقى على نشرها أكثر من ساعة) إلى موعده
+ * الأسبوعي الجديد: أقرب موعد يحترم الفاصل بعد آخر مقال لن ينتقل، ثم الذي يليه
+ * أسبوعًا بأسبوع. يستعمله تغيير الكاتب في «الفرصة» وتعديل الإدارة للموعد.
+ */
+export async function moveWriterScheduledArticles(
+  tx: DbOrTx,
+  writerId: string,
+  weekday: number,
+  publishTime: string,
+  now = new Date(),
+): Promise<MovedArticle[]> {
+  const leadNow = new Date(now.getTime() + MOVE_MIN_LEAD_MS);
+  const upcoming = await tx
+    .select({ id: articles.id, scheduledAt: articles.scheduledAt })
+    .from(articles)
+    .where(and(
+      eq(articles.authorId, writerId),
+      eq(articles.articleType, "opinion"),
+      eq(articles.status, "scheduled"),
+      gt(articles.scheduledAt, leadNow),
+    ))
+    .orderBy(asc(articles.scheduledAt));
+  const moved: MovedArticle[] = [];
+  if (upcoming.length === 0) return moved;
+  // ما نُشر على الموعد القديم لا يؤخّر الموعد الجديد (getWriterGapResetAt)؛
+  // يُحسب فقط مقال مجدول لن ينتقل لأنه يبقى عليه أقل من ساعة.
+  const [last] = await tx
+    .select({
+      at: sql<string | null>`max(case
+        when ${articles.status} = 'scheduled' and ${articles.scheduledAt} <= ${leadNow.toISOString()}::timestamp then ${articles.scheduledAt}
+      end)`,
+    })
+    .from(articles)
+    .where(and(eq(articles.authorId, writerId), eq(articles.articleType, "opinion")));
+  let floor: Date | null = last?.at ? new Date(last.at) : null;
+  for (const a of upcoming) {
+    // نافذة البحث تتقدم مع كل مقال حتى لا تنفد بعد خمسة أسابيع.
+    const searchFrom = floor && floor.getTime() > leadNow.getTime() ? floor : leadNow;
+    const toAt = computeNextSlot(weekday, publishTime, floor, searchFrom);
+    if (!toAt || !a.scheduledAt) break;
+    if (toAt.getTime() !== a.scheduledAt.getTime()) {
+      await tx.update(articles).set({ scheduledAt: toAt, updatedAt: now }).where(eq(articles.id, a.id));
+      moved.push({ id: a.id, fromAt: a.scheduledAt.toISOString(), toAt: toAt.toISOString() });
+    }
+    floor = toAt;
+  }
+  return moved;
+}
+
+/**
+ * حفظ موعد الكاتب الأسبوعي (اختيار الكاتب يومه أول مرة، أو تعديل الإدارة).
+ * `updated_at` يتحرك فقط حين يتغير اليوم أو الوقت، فهو لحظة إعادة ضبط الفاصل
+ * (getWriterGapResetAt). وحين يتغير الموعد والجدول نشط تنتقل مقالات الكاتب
+ * المجدولة إليه، كما في تغيير الكاتب عبر «الفرصة».
+ */
 export async function upsertWriterSchedule(
   writerId: string,
   data: UpsertOpinionWriterSchedule,
   updatedBy: string,
-): Promise<WriterScheduleInfo> {
-  const [row] = await db
-    .insert(opinionWriterSchedules)
-    .values({
-      writerId,
-      weekday: data.weekday,
-      publishTime: data.publishTime ?? "06:00",
-      active: data.active ?? true,
-      notes: data.notes ?? null,
-      updatedBy,
-    })
-    .onConflictDoUpdate({
-      target: opinionWriterSchedules.writerId,
-      set: {
+  now = new Date(),
+): Promise<WriterScheduleInfo & { moved: MovedArticle[] }> {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(opinionWriterSchedules)
+      .where(eq(opinionWriterSchedules.writerId, writerId))
+      .limit(1);
+    const nextTime = data.publishTime ?? existing?.publishTime ?? "06:00";
+    const slotChanged =
+      !existing || existing.weekday !== data.weekday || existing.publishTime !== nextTime;
+    const [row] = await tx
+      .insert(opinionWriterSchedules)
+      .values({
+        writerId,
         weekday: data.weekday,
-        // تحديد يوم = تفعيل ضمني ما لم يُطلب الإيقاف صراحة
+        publishTime: data.publishTime ?? "06:00",
         active: data.active ?? true,
-        ...(data.publishTime !== undefined ? { publishTime: data.publishTime } : {}),
-        ...(data.notes !== undefined ? { notes: data.notes } : {}),
+        notes: data.notes ?? null,
         updatedBy,
-        updatedAt: new Date(),
-      },
-    })
-    .returning();
-  return {
-    weekday: row.weekday,
-    publishTime: row.publishTime,
-    active: row.active,
-    notes: row.notes,
-  };
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: opinionWriterSchedules.writerId,
+        set: {
+          weekday: data.weekday,
+          // تحديد يوم = تفعيل ضمني ما لم يُطلب الإيقاف صراحة
+          active: data.active ?? true,
+          ...(data.publishTime !== undefined ? { publishTime: data.publishTime } : {}),
+          ...(data.notes !== undefined ? { notes: data.notes } : {}),
+          updatedBy,
+          ...(slotChanged ? { updatedAt: now } : {}),
+        },
+      })
+      .returning();
+    const moved =
+      existing && slotChanged && row.active
+        ? await moveWriterScheduledArticles(tx, writerId, row.weekday, row.publishTime, now)
+        : [];
+    return {
+      weekday: row.weekday,
+      publishTime: row.publishTime,
+      active: row.active,
+      notes: row.notes,
+      moved,
+    };
+  });
 }
 
 /** عدد الكتّاب النشطين على كل يوم — لإظهار الازدحام قبل اختيار الكاتب يومه */
@@ -504,7 +594,7 @@ export async function selfAssignWriterSchedule(
       message: `يوم النشر ممتلئ (${OPINION_WRITERS_PER_DAY_CAP}/${OPINION_WRITERS_PER_DAY_CAP}) — اختر يوماً آخر`,
     };
   }
-  const schedule = await upsertWriterSchedule(writerId, { weekday }, writerId);
+  const { moved: _moved, ...schedule } = await upsertWriterSchedule(writerId, { weekday }, writerId);
   return { ok: true, schedule };
 }
 

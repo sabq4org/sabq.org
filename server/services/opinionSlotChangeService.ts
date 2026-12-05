@@ -3,10 +3,9 @@
  * الإدارة تفتح جولة وتغلقها، والكاتب يغيّر يومه ووقته مرة واحدة في الجولة.
  * القفل الاستشاري يجعل فحص امتلاء اليوم والكتابة خطوة واحدة بين الكتّاب.
  */
-import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
-  articles,
   opinionSlotChangeRounds,
   opinionSlotChanges,
   opinionWriterSchedules,
@@ -14,12 +13,9 @@ import {
 } from "@shared/schema";
 import { OPINION_WRITERS_PER_DAY_CAP } from "@shared/opinionWriterConstants";
 import { isRoundOpen, slotChangeTargetError } from "@shared/opinionSlotChange";
-import { computeNextSlot, getWriterDayLoads } from "./opinionWritersService";
+import { getWriterDayLoads, moveWriterScheduledArticles, type MovedArticle } from "./opinionWritersService";
 
-/** لا يُنقل مقال يحين نشره خلال ساعة، ولا يُنقل إلى موعد قبل ساعة من الآن. */
-const MOVE_MIN_LEAD_MS = 60 * 60 * 1000;
-
-export type MovedArticle = { id: string; fromAt: string; toAt: string };
+export type { MovedArticle };
 
 const SLOT_CHANGE_LOCK_KEY = 0x0a5c4a17;
 
@@ -186,47 +182,8 @@ export async function applyWriterSlotChange(
       .set({ weekday: input.weekday, publishTime: input.time, updatedBy: writerId, updatedAt: now })
       .where(eq(opinionWriterSchedules.writerId, writerId));
 
-    // النشر القادم على الموعد الجديد: كل مقال مجدول للكاتب (لم يبقَ عليه أقل من ساعة)
-    // ينتقل إلى أقرب موعد جديد يحترم الفاصل الأسبوعي بعد آخر نشر، ثم الذي يليه أسبوعًا بأسبوع.
-    const leadNow = new Date(now.getTime() + MOVE_MIN_LEAD_MS);
-    const upcoming = await tx
-      .select({ id: articles.id, scheduledAt: articles.scheduledAt })
-      .from(articles)
-      .where(and(
-        eq(articles.authorId, writerId),
-        eq(articles.articleType, "opinion"),
-        eq(articles.status, "scheduled"),
-        gt(articles.scheduledAt, leadNow),
-      ))
-      .orderBy(asc(articles.scheduledAt));
-    const moved: MovedArticle[] = [];
-    if (upcoming.length > 0) {
-      // ما نُشر على الموعد القديم لا يؤخّر الموعد الجديد (getWriterGapResetAt)؛
-      // يُحسب فقط مقال مجدول لن ينتقل لأنه يبقى عليه أقل من ساعة.
-      const [last] = await tx
-        .select({
-          at: sql<string | null>`max(case
-            when ${articles.status} = 'scheduled' and ${articles.scheduledAt} <= ${leadNow.toISOString()}::timestamp then ${articles.scheduledAt}
-          end)`,
-        })
-        .from(articles)
-        .where(and(
-          eq(articles.authorId, writerId),
-          eq(articles.articleType, "opinion"),
-        ));
-      let floor: Date | null = last?.at ? new Date(last.at) : null;
-      for (const a of upcoming) {
-        // نافذة البحث تتقدم مع كل مقال حتى لا تنفد بعد خمسة أسابيع.
-        const searchFrom = floor && floor.getTime() > leadNow.getTime() ? floor : leadNow;
-        const toAt = computeNextSlot(input.weekday, input.time, floor, searchFrom);
-        if (!toAt || !a.scheduledAt) break;
-        if (toAt.getTime() !== a.scheduledAt.getTime()) {
-          await tx.update(articles).set({ scheduledAt: toAt, updatedAt: now }).where(eq(articles.id, a.id));
-          moved.push({ id: a.id, fromAt: a.scheduledAt.toISOString(), toAt: toAt.toISOString() });
-        }
-        floor = toAt;
-      }
-    }
+    // النشر القادم على الموعد الجديد: كل مقال مجدول للكاتب (لم يبقَ عليه أقل من ساعة) ينتقل إليه.
+    const moved = await moveWriterScheduledArticles(tx, writerId, input.weekday, input.time, now);
 
     return {
       ok: true,
