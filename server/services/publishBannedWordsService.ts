@@ -10,6 +10,8 @@ import * as Sentry from "@sentry/node";
 import { articles, publishBannedWordBlocks, publishBannedWords, users } from "@shared/schema";
 import {
   BANNED_WORD_CODE,
+  BANNED_WORD_HOLD_PERMISSION,
+  bannedWordHoldMessage,
   bannedWordMessage,
   cleanBannedWordInput,
   findBannedWords,
@@ -23,6 +25,7 @@ import { db } from "../db";
 import { memoryCache } from "../memoryCache";
 import { getEffectiveUserPermissions } from "../rbac";
 import { isPublishingStatus } from "./publishGateRules";
+import { openPublishHold, resolvePublishHolds, type HoldLanguage } from "./publishHoldService";
 
 // لكل نسخة خادم ذاكرتها؛ تعديل القائمة يصل النسخة الأخرى خلال هذه المدة.
 const ACTIVE_WORDS_CACHE_ID = "publish-banned-words:active";
@@ -41,6 +44,11 @@ export type BannedWordDenial = {
   message: string;
   code: typeof BANNED_WORD_CODE;
   bannedWords: BannedWordMatch[];
+  /** يقبل الحجز (ليس تعديلًا لمادة منشورة): يُحفظ مسودة بانتظار رئيس التحرير. */
+  holdable: boolean;
+  /** فُتح الحجز فعلًا في هذا الطلب (المكتب، البوت، النشر السريع). */
+  held: boolean;
+  holdMessage: string;
 };
 
 export type BannedWordSurface = "dashboard" | "desk" | "bot" | "email" | "whatsapp";
@@ -60,11 +68,11 @@ function invalidateActiveWords(): void {
   memoryCache.delete(ACTIVE_WORDS_CACHE_ID);
 }
 
-/** المسؤول ومدير النظام ("*") يُستثنيان: القرار قرارهما. */
+/** المسؤول ومدير النظام ("*") ومن مُنح «اعتماد الأخبار المحجوزة» يُستثنون: القرار قرارهم. */
 async function isExempt(userId: string | null | undefined): Promise<boolean> {
   if (!userId) return false;
   const permissions = await getEffectiveUserPermissions(userId);
-  return permissions.includes("*");
+  return permissions.includes("*") || permissions.includes(BANNED_WORD_HOLD_PERMISSION);
 }
 
 async function recordBlocks(input: {
@@ -117,6 +125,12 @@ export async function denyBannedWords(input: {
   articleId?: string | null;
   actorLabel?: string | null;
   surface: BannedWordSurface;
+  /**
+   * يفتح الحجز هنا حين يكون الخبر محفوظًا أصلًا (articleId) ويبقى مسودة بعد
+   * الرفض: «مكتب سبق» و«نشر سبق» والنشر السريع. مسارا اللوحة يحجزان بعد الحفظ
+   * (holdBannedOnSave في publishGate.ts) فلا يمرّران هذا.
+   */
+  hold?: { language?: HoldLanguage; scheduledAt?: unknown } | null;
 }): Promise<BannedWordDenial | null> {
   if (!isPublishingStatus(input.nextStatus)) return null;
   try {
@@ -127,23 +141,51 @@ export async function denyBannedWords(input: {
     const matches = alreadyLive
       ? newlyIntroducedBannedWords(words, input.previous!, input.content)
       : findBannedWords(words, input.content);
-    if (matches.length === 0) return null;
-    if (await isExempt(input.userId)) return null;
+    if (matches.length === 0) {
+      // حذف المحرر الكلمة ونشر: لا حاجة لقرار رئيس التحرير بعد الآن.
+      if (input.articleId) void resolvePublishHolds(input.articleId, "cleared", input.userId);
+      return null;
+    }
+    if (await isExempt(input.userId)) {
+      if (input.articleId) void resolvePublishHolds(input.articleId, "published", input.userId);
+      return null;
+    }
+
+    const actorLabel = input.actorLabel ?? (await bannedWordActorLabel(input.userId));
+    const holdable = !alreadyLive;
+    const held = Boolean(holdable && input.hold && input.articleId);
+    if (held) {
+      await openPublishHold({
+        articleId: input.articleId!,
+        language: input.hold?.language,
+        title: input.content.title,
+        matches,
+        requestedStatus: input.nextStatus === "scheduled" ? "scheduled" : "published",
+        scheduledAt: input.hold?.scheduledAt,
+        actorId: input.userId ?? null,
+        actorLabel,
+        surface: input.surface,
+      });
+    }
 
     await recordBlocks({
       matches,
       articleId: input.articleId,
       articleTitle: input.content.title,
       actorId: input.userId,
-      actorLabel: input.actorLabel ?? (await bannedWordActorLabel(input.userId)),
+      actorLabel,
       action: alreadyLive ? "edit" : input.nextStatus === "scheduled" ? "schedule" : "publish",
       surface: input.surface,
     });
+    const holdMessage = bannedWordHoldMessage(matches);
     return {
       httpStatus: 422,
-      message: bannedWordMessage(matches),
+      message: held ? holdMessage : bannedWordMessage(matches),
       code: BANNED_WORD_CODE,
       bannedWords: matches,
+      holdable,
+      held,
+      holdMessage,
     };
   } catch (error) {
     console.error("[publish-banned-words] تعذر الفحص — يمر النشر", error);
@@ -175,6 +217,8 @@ export async function listBannedWords() {
       note: row.note,
       isActive: row.isActive,
       blockedCount: row.blockedCount,
+      source: row.source,
+      sourceLabel: row.sourceLabel,
       createdAt: row.createdAt.toISOString(),
     })),
     recentBlocks: blocks.map((row) => ({
@@ -238,7 +282,13 @@ export async function previewBannedWordImpact(rawWord: unknown) {
   };
 }
 
-export async function addBannedWord(input: { word: unknown; note?: unknown; actorId: string | null }) {
+export async function addBannedWord(input: {
+  word: unknown;
+  note?: unknown;
+  actorId: string | null;
+  source?: "dashboard" | "bot";
+  sourceLabel?: string | null;
+}) {
   const word = cleanBannedWordInput(input.word);
   if (!word) throw new PublishBannedWordsError(400, "اكتب كلمة أو عبارة من حرفين على الأقل");
   const note = typeof input.note === "string" && input.note.trim() ? input.note.trim().slice(0, 300) : null;
@@ -251,10 +301,53 @@ export async function addBannedWord(input: { word: unknown; note?: unknown; acto
   if (existing) throw new PublishBannedWordsError(409, `«${word}» موجودة في القائمة`);
   const [row] = await db
     .insert(publishBannedWords)
-    .values({ word, normalizedWord, note, addedBy: input.actorId })
+    .values({
+      word,
+      normalizedWord,
+      note,
+      addedBy: input.actorId,
+      source: input.source ?? "dashboard",
+      sourceLabel: input.sourceLabel ?? null,
+    })
     .returning({ id: publishBannedWords.id });
   invalidateActiveWords();
   return row;
+}
+
+/**
+ * إضافة البوت (Grok Bot): كلمة أو قائمة، تعمل فورًا. المكرر يُعاد في `existing`
+ * ولا يُعد خطأ. لا حذف ولا إيقاف من البوت: ذاك من اللوحة فقط.
+ */
+export async function addBannedWordsFromBot(input: { words: string[]; note?: unknown; botName: string }) {
+  const added: Array<{ id: string; word: string }> = [];
+  const existing: string[] = [];
+  for (const word of input.words) {
+    try {
+      const row = await addBannedWord({
+        word,
+        note: input.note,
+        actorId: null,
+        source: "bot",
+        sourceLabel: input.botName,
+      });
+      added.push({ id: row.id, word });
+    } catch (error) {
+      if (error instanceof PublishBannedWordsError && error.status === 409) existing.push(word);
+      else if (error && typeof error === "object" && (error as { code?: string }).code === "23505") existing.push(word);
+      else throw error;
+    }
+  }
+  return { added, existing };
+}
+
+/** ما يراه البوت: الكلمات المفعّلة فقط. */
+export async function listActiveBannedWordsForBot() {
+  const rows = await db
+    .select({ word: publishBannedWords.word, source: publishBannedWords.source, createdAt: publishBannedWords.createdAt })
+    .from(publishBannedWords)
+    .where(eq(publishBannedWords.isActive, true))
+    .orderBy(desc(publishBannedWords.createdAt));
+  return rows.map((row) => ({ word: row.word, source: row.source, createdAt: row.createdAt.toISOString() }));
 }
 
 export async function setBannedWordActive(id: string, isActive: boolean) {

@@ -114,6 +114,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { BannedWordNotice, type BannedWordBlock } from "@/components/editor/BannedWordNotice";
+import { bannedWordHoldMessage, type BannedWordMatch, type PublishHoldSummary } from "@shared/publishBannedWords";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { SeoPreview } from "@/components/SeoPreview";
 import { useToast } from "@/hooks/use-toast";
@@ -1651,6 +1652,23 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   };
 
   const [bannedWordBlock, setBannedWordBlock] = useState<BannedWordBlock | null>(null);
+  // خبر محجوز لرئيس التحرير (كلمة محظورة): الإشعار يبقى عند فتح المسودة لاحقًا.
+  const { data: publishHoldMap } = useQuery<Record<string, PublishHoldSummary> | null>({
+    queryKey: [`/api/admin/publish-holds/status?ids=${id ?? ""}`],
+    enabled: !isNewArticle && Boolean(id),
+    staleTime: 30_000,
+  });
+  const openPublishHold = id ? publishHoldMap?.[id] : undefined;
+  useEffect(() => {
+    if (!openPublishHold) return;
+    setBannedWordBlock((current) => current ?? {
+      message: bannedWordHoldMessage(openPublishHold.words.map((word) => ({ id: word, word, fields: [] }))),
+      bannedWords: openPublishHold.words.map((word) => ({ id: word, word, fields: [] })),
+      held: true,
+      returned: openPublishHold.status === "returned",
+      returnNote: openPublishHold.returnNote,
+    });
+  }, [openPublishHold]);
   const saveArticleMutation = useMutation({
     mutationFn: async ({
       publishNow,
@@ -1895,7 +1913,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       }
     },
     onSuccess: async (data, variables) => {
-      setBannedWordBlock(null);
+      // حُفظ مسودة بانتظار رئيس التحرير بدل النشر (كلمة محظورة).
+      const publishHold = data?.publishHold as { message?: string; bannedWords?: BannedWordMatch[] } | undefined;
+      setBannedWordBlock(publishHold && Array.isArray(publishHold.bannedWords)
+        ? { message: publishHold.message ?? "", bannedWords: publishHold.bannedWords, held: true }
+        : null);
       // Get the article ID (from response for new articles, or from params for existing)
       const savedArticleId = data?.id || id;
 
@@ -1907,7 +1929,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
       // تذكير فقاعي بعد النشر: الصورة البارزة بلا نص بديل → اعرض زر التوليد الذكي
       // (غير مُعطِّل للنشر — الخبر منشور فعلًا، وهذا تحسين لاحق بضغطة واحدة)
-      if (variables?.publishNow && imageUrl) {
+      if (variables?.publishNow && imageUrl && !publishHold) {
         const heroAsset = (Array.isArray(mediaAssets) ? mediaAssets : []).find((a: any) => a?.displayOrder === 0);
         if (!heroAsset?.altText) {
           toast({
@@ -1988,6 +2010,13 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           ? (isUpdate ? "تم تحديث الخبر بنجاح" : "تم نشر المقال بنجاح")
           : "تم حفظ المقال كمسودة";
       
+      if (publishHold) {
+        queryClient.invalidateQueries({ queryKey: [`/api/admin/publish-holds/status?ids=${savedArticleId}`] });
+        toast({ title: "حُفظ مسودة بانتظار رئيس التحرير", description: "ورد في الخبر اسم لا يُنشر إلا بموافقته." });
+        // يبقى المحرر مفتوحًا على الخبر ليرى الرسالة ويعدّل إن شاء.
+        if (isNewArticle && savedArticleId) navigate(`/dashboard/articles/${savedArticleId}/edit`, { replace: true });
+        return;
+      }
       if (!variables.skipToast) {
         toast({
           title: successTitle,

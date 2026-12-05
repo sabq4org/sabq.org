@@ -11,11 +11,13 @@
  * decision itself lives in ./publishGateRules so it stays db-free and unit
  * testable — see tests/unit/publishGate.test.ts.
  */
+import type { Request, Response } from "express";
 import { getUserPermissionData } from "../rbac";
 import { getPublishingGate } from "./publisherPortalService";
 import { decidePublish, isPublishingStatus, type PublishDenial } from "./publishGateRules";
-import { BANNED_WORD_FIELDS, type BannedWordContent, type BannedWordMatch } from "@shared/publishBannedWords";
-import { denyBannedWords } from "./publishBannedWordsService";
+import { BANNED_WORD_CODE, BANNED_WORD_FIELDS, type BannedWordContent, type BannedWordMatch } from "@shared/publishBannedWords";
+import { denyBannedWords, type BannedWordDenial } from "./publishBannedWordsService";
+import { openPublishHold } from "./publishHoldService";
 
 export { denyBannedWords };
 export {
@@ -71,7 +73,7 @@ export async function denyPublishOnSave(
   userId: string | undefined | null,
   update: BannedWordContent & { status?: unknown },
   existing?: (BannedWordContent & { id?: string; status?: unknown }) | null,
-): Promise<(PublishDenial & { bannedWords?: BannedWordMatch[] }) | null> {
+): Promise<(PublishDenial & Partial<Omit<BannedWordDenial, "httpStatus" | "message" | "code">>) | null> {
   const nextStatus = update.status ?? existing?.status;
   if (!existing || (update.status && update.status !== existing.status)) {
     const denial = await denyPublish(userId, existing ? update.status : nextStatus);
@@ -90,4 +92,53 @@ export async function denyPublishOnSave(
     articleId: existing?.id ?? null,
     surface: "dashboard",
   });
+}
+
+/**
+ * حجز لرئيس التحرير بدل الرفض، في مساري حفظ الخبر العربي من اللوحة
+ * (`/api/admin/articles`): يحوّل الحفظ إلى مسودة ويُكمل المسار، ثم يفتح الحجز
+ * بمعرّف الخبر المحفوظ ويضيف `publishHold` إلى الرد. يعيد false حين لا يُحجز
+ * (رفض صلاحية، أو تعديل مادة منشورة، أو مسار غير عربي): يرد المسار بالرفض
+ * كالمعتاد، ورسالته رسالة المنع لا الحجز.
+ */
+export function holdBannedOnSave(
+  req: Request,
+  res: Response,
+  denial: { message: string; code?: string; holdable?: boolean; holdMessage?: string; bannedWords?: BannedWordMatch[] },
+  data: Record<string, unknown>,
+  existing?: { id?: string; status?: unknown; title?: unknown; scheduledAt?: unknown } | null,
+): boolean {
+  const path = req.originalUrl || req.url || "";
+  if (
+    denial.code !== BANNED_WORD_CODE ||
+    !denial.holdable ||
+    !Array.isArray(denial.bannedWords) ||
+    denial.bannedWords.length === 0 ||
+    !path.startsWith("/api/admin/articles")
+  ) {
+    return false;
+  }
+  const matches = denial.bannedWords;
+  const requestedStatus = data.status === "scheduled" ? "scheduled" : "published";
+  const scheduledAt = data.scheduledAt ?? existing?.scheduledAt ?? null;
+  const title = data.title ?? existing?.title;
+  data.status = "draft";
+  delete data.publishedAt;
+  // مسار الناشر الموثوق يعيد الحالة «منشور» بعد البوابة فيُحجز مرة ثانية: الرد مُغلَّف أصلًا.
+  if (res.locals.publishHoldWrapped) return true;
+  res.locals.publishHoldWrapped = true;
+  const holdMessage = denial.holdMessage || denial.message;
+  const userId = (req.user as { id?: string } | undefined)?.id ?? null;
+  const send = res.json.bind(res);
+  res.json = ((body: unknown) => {
+    res.json = send;
+    if (res.statusCode >= 300 || !body || typeof body !== "object" || Array.isArray(body)) return send(body);
+    const record = body as { id?: unknown; article?: { id?: unknown } };
+    const articleId = [record.id, record.article?.id, existing?.id].find((value): value is string => typeof value === "string" && value.length > 0);
+    if (articleId) {
+      void openPublishHold({ articleId, language: "ar", title, matches, requestedStatus, scheduledAt, actorId: userId, surface: "dashboard" });
+    }
+    return send({ ...(body as Record<string, unknown>), publishHold: { held: true, message: holdMessage, bannedWords: matches } });
+  }) as Response["json"];
+  return true;
 }

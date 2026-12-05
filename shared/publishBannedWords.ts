@@ -7,6 +7,9 @@
  */
 
 export const BANNED_WORD_CODE = "BANNED_WORD";
+/** من يملكها يعتمد نشر الأخبار المحجوزة، ولا يُحجز ما ينشره (مع حسابات «*»). */
+export const BANNED_WORD_HOLD_PERMISSION = "articles.approve_held";
+export const BANNED_WORD_BOT_MAX_WORDS = 50;
 export const BANNED_WORD_MIN_LENGTH = 2;
 export const BANNED_WORD_MAX_LENGTH = 80;
 
@@ -153,6 +156,48 @@ export function bannedWordMessage(matches: BannedWordMatch[]): string {
       ? ` وردت في: ${bannedWordLocations(matches[0])}.`
       : "";
   return `${intro}${where} احذفها ثم انشر، أو راجع إدارة التحرير.`;
+}
+
+/**
+ * رسالة الحجز: الخبر حُفظ مسودة ولا يُنشر إلا بموافقة رئيس التحرير (من يملك
+ * BANNED_WORD_HOLD_PERMISSION). تظهر في اللوحة و«مكتب سبق» و«نشر سبق».
+ */
+export function bannedWordHoldMessage(matches: BannedWordMatch[]): string {
+  if (matches.length === 0) return "";
+  const names = matches.map((match) => `«${match.word}»`).join(" و");
+  const subject = matches.length === 1 ? "هذا الاسم" : "هذه الأسماء";
+  return `حُفظ الخبر مسودة ولم يُنشر. ورد فيه ${names}، وما يرد فيه ${subject} لا يُنشر إلا بموافقة رئيس التحرير. أُبلغ رئيس التحرير، وسيصلك قراره.`;
+}
+
+export type PublishHoldStatus = "pending" | "returned" | "published" | "cleared";
+
+/** حالة الحجز كما تقرؤها شاشة المحرر وقائمة المسودات. */
+export type PublishHoldSummary = {
+  id: string;
+  status: PublishHoldStatus;
+  words: string[];
+  returnNote: string | null;
+  decidedAt: string | null;
+};
+
+/** ما يرسله البوت: كلمة واحدة أو قائمة. يعيد الصالح منها بلا تكرار، والمرفوض بسببه. */
+export function cleanBannedWordList(raw: unknown): { words: string[]; rejected: string[] } {
+  const items = Array.isArray(raw) ? raw : [raw];
+  const words: string[] = [];
+  const rejected: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items.slice(0, BANNED_WORD_BOT_MAX_WORDS)) {
+    const word = cleanBannedWordInput(item);
+    if (!word) {
+      if (typeof item === "string" && item.trim()) rejected.push(item.trim().slice(0, BANNED_WORD_MAX_LENGTH));
+      continue;
+    }
+    const key = normalizeBannedText(word);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    words.push(word);
+  }
+  return { words, rejected };
 }
 
 /** تنظيف ما يكتبه المدير قبل الحفظ؛ يعيد null إن كان غير صالح. */

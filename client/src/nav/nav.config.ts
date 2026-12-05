@@ -415,7 +415,7 @@ export const navConfig: NavItem[] = [
         path: "/dashboard/publish-banned-words",
         icon: Ban,
         roles: ["admin", "system_admin"],
-        permissions: ["publish_banned_words.manage"],
+        permissions: ["publish_banned_words.manage", "articles.approve_held"],
       },
       {
         id: "smart_editor_usage",

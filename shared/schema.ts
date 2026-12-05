@@ -16239,6 +16239,9 @@ export const publishBannedWords = pgTable("publish_banned_words", {
   isActive: boolean("is_active").default(true).notNull(),
   blockedCount: integer("blocked_count").default(0).notNull(),
   addedBy: varchar("added_by"),
+  // من أضافها: dashboard (اللوحة) | bot (Grok Bot وأمثاله)، واسم البوت للعرض.
+  source: text("source").default("dashboard").notNull(),
+  sourceLabel: text("source_label"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -16259,7 +16262,33 @@ export const publishBannedWordBlocks = pgTable("publish_banned_word_blocks", {
   index("publish_banned_word_blocks_created_idx").on(table.createdAt),
 ]);
 
+// خبر محجوز لرئيس التحرير: طُلب نشره وفيه كلمة محظورة فحُفظ مسودة. صف واحد
+// «pending» لكل خبر (فهرس فريد جزئي)، ثم published | returned | cleared.
+export const publishBannedWordHolds = pgTable("publish_banned_word_holds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  articleId: varchar("article_id").notNull(),
+  language: text("language").default("ar").notNull(),
+  articleTitle: text("article_title"),
+  words: jsonb("words").$type<string[]>().default([]).notNull(),
+  requestedStatus: text("requested_status").notNull(), // published | scheduled
+  requestedScheduledAt: timestamp("requested_scheduled_at"),
+  actorId: varchar("actor_id"),
+  actorLabel: text("actor_label"),
+  surface: text("surface").notNull(), // dashboard | desk | bot
+  status: text("status").default("pending").notNull(), // pending | returned | published | cleared
+  decidedBy: varchar("decided_by"),
+  decidedAt: timestamp("decided_at"),
+  returnNote: text("return_note"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("publish_banned_word_holds_article_idx").on(table.articleId),
+  index("publish_banned_word_holds_status_idx").on(table.status, table.createdAt),
+  uniqueIndex("publish_banned_word_holds_pending_uq").on(table.articleId).where(sql`status = 'pending'`),
+]);
+
 export type PublishBannedWordRow = typeof publishBannedWords.$inferSelect;
+export type PublishBannedWordHoldRow = typeof publishBannedWordHolds.$inferSelect;
 export type PublishBannedWordBlockRow = typeof publishBannedWordBlocks.$inferSelect;
 
 // English articles have a separate primary key space; keep their audit foreign keys independent.

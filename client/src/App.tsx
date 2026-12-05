@@ -1451,7 +1451,7 @@ function Router() {
         {/* كلمات محظورة من النشر — للمسؤول ومدير النظام ("*") فقط */}
         <Route path="/dashboard/publish-banned-words">
           {() => (
-            <ProtectedRoute requireStaff={true} requireAnyPermission={["publish_banned_words.manage"]}>
+            <ProtectedRoute requireStaff={true} requireAnyPermission={["publish_banned_words.manage", "articles.approve_held"]}>
               <Suspense fallback={<PageLoader />}>
                 <PublishBannedWords />
               </Suspense>

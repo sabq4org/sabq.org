@@ -1,8 +1,18 @@
 import { useEffect } from "react";
-import { Ban, X } from "lucide-react";
+import { Ban, Clock, X } from "lucide-react";
 import { locateBannedWord, type BannedWordMatch } from "@shared/publishBannedWords";
 
-export type BannedWordBlock = { message: string; bannedWords: BannedWordMatch[] };
+/**
+ * held: حُفظ مسودة بانتظار رئيس التحرير (لون الانتظار، لا الخطأ).
+ * returned: أعاده رئيس التحرير، مع السبب إن كتبه.
+ */
+export type BannedWordBlock = {
+  message: string;
+  bannedWords: BannedWordMatch[];
+  held?: boolean;
+  returned?: boolean;
+  returnNote?: string | null;
+};
 
 const HIGHLIGHT_NAME = "sabq-banned-word";
 
@@ -81,23 +91,37 @@ export function BannedWordNotice({
     }
   };
 
+  const tone = block.held
+    ? { border: "border-[#F2D29B]", iconBg: "bg-[#FDF1DC]", text: "text-[#8A4F00]", mark: "background-color:#FDF1DC;color:#8A4F00;text-decoration:underline;text-decoration-color:#D18A1A;" }
+    : { border: "border-[#F3C4C7]", iconBg: "bg-[#FDECEC]", text: "text-[#BF3038]", mark: "background-color:#FDECEC;color:#BF3038;text-decoration:underline;text-decoration-color:#BF3038;" };
+  const title = block.held
+    ? (block.returned ? "أعاده رئيس التحرير إليك" : "حُفظ الخبر مسودة ولم يُنشر")
+    : "لا يمكن نشر هذا الخبر";
+  const body = block.held
+    ? block.message.replace(/^حُفظ الخبر مسودة ولم يُنشر\.\s*/, "")
+    : block.message.replace(/^لا يمكن نشر هذا الخبر:\s*/, "");
+  const footnote = block.held
+    ? (block.returned
+      ? (block.returnNote ? `السبب: ${block.returnNote}` : "عدّل الخبر ثم أعد طلب النشر.")
+      : "إذا حذفت الكلمة تقدر تنشر مباشرة.")
+    : "مسودتك محفوظة على جهازك كما هي، ويمكنك حفظها كمسودة.";
+  const Icon = block.held ? Clock : Ban;
+
   return (
     <div
       role="alert"
       dir="rtl"
-      className="sticky top-2 z-30 mx-auto mb-4 flex max-w-5xl flex-wrap items-start gap-4 rounded-[22px] border-[1.5px] border-[#F3C4C7] bg-white p-4 shadow-[0_2px_10px_rgba(27,43,58,0.06)] sm:p-5"
-      data-testid="banned-word-notice"
+      className={`sticky top-2 z-30 mx-auto mb-4 flex max-w-5xl flex-wrap items-start gap-4 rounded-[22px] border-[1.5px] ${tone.border} bg-white p-4 shadow-[0_2px_10px_rgba(27,43,58,0.06)] sm:p-5`}
+      data-testid={block.held ? "banned-word-hold-notice" : "banned-word-notice"}
     >
-      <style>{`::highlight(${HIGHLIGHT_NAME}){background-color:#FDECEC;color:#BF3038;text-decoration:underline;text-decoration-color:#BF3038;}`}</style>
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-[#FDECEC]">
-        <Ban className="h-5 w-5 text-[#BF3038]" aria-hidden="true" />
+      <style>{`::highlight(${HIGHLIGHT_NAME}){${tone.mark}}`}</style>
+      <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] ${tone.iconBg}`}>
+        <Icon className={`h-5 w-5 ${tone.text}`} aria-hidden="true" />
       </div>
       <div className="min-w-[220px] flex-1 space-y-1.5">
-        <p className="text-[17px] font-bold text-[#BF3038]">لا يمكن نشر هذا الخبر</p>
-        <p className="text-[14.5px] leading-7 text-[#1B2B3A]">
-          {block.message.replace(/^لا يمكن نشر هذا الخبر:\s*/, "")}
-        </p>
-        <p className="text-[13.5px] text-[#55667A]">مسودتك محفوظة على جهازك كما هي، ويمكنك حفظها كمسودة.</p>
+        <p className={`text-[17px] font-bold ${tone.text}`}>{title}</p>
+        {block.returned ? null : <p className="text-[14.5px] leading-7 text-[#1B2B3A]">{body}</p>}
+        <p className="text-[13.5px] text-[#55667A]">{footnote}</p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <button

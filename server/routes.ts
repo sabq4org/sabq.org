@@ -29,7 +29,7 @@ import { isAllowedMediaUrl } from "./utils/mediaUrl";
 import { isSafeRedirectUrl } from "./utils/safeRedirect";
 import { getRealIp as getTrustedRealIp } from "./utils/trustedProxyIp";
 import { toPublicUser } from "./utils/publicUser";
-import { denyPublish, denyPublishOnSave, denyBannedWords } from "./services/publishGate";
+import { denyPublish, denyPublishOnSave, denyBannedWords, holdBannedOnSave } from "./services/publishGate";
 import {
   editorDisplayName,
   prepareDashboardArticleSave,
@@ -7488,7 +7488,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       {
         const denial = await denyPublishOnSave(req.user.id, parsed.data);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
+          if (!holdBannedOnSave(req, res, denial, parsed.data)) return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
@@ -7514,7 +7514,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         articleData.status = "published";
         articleData.reviewStatus = null;
         if (!articleData.publishedAt) articleData.publishedAt = new Date();
-        { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: articleData, surface: "dashboard" }); if (banned) return res.status(banned.httpStatus).json(banned); }
+        { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: articleData, surface: "dashboard" }); if (banned && !holdBannedOnSave(req, res, banned, articleData)) return res.status(banned.httpStatus).json(banned); }
       } else if (!isTrustedPub) {
         const isContributor = await userHasAnyRole(req.user.id, ["opinion_author", "reporter"]);
         const hasEditAny = await userHasPermission(req.user.id, PERMISSION_CODES.ARTICLES_EDIT_ANY);
@@ -7981,7 +7981,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       {
         const denial = await denyPublishOnSave(req.user.id, parsed.data, existingArticle);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
+          if (!holdBannedOnSave(req, res, denial, parsed.data, existingArticle)) return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
@@ -8058,7 +8058,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           if (!updateData.publishedAt && !existingArticle.publishedAt) {
             updateData.publishedAt = new Date();
           }
-          { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: { ...existingArticle, ...updateData }, previous: existingArticle, articleId, surface: "dashboard" }); if (banned) return res.status(banned.httpStatus).json(banned); }
+          { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: { ...existingArticle, ...updateData }, previous: existingArticle, articleId, surface: "dashboard" }); if (banned && !holdBannedOnSave(req, res, banned, updateData, existingArticle)) return res.status(banned.httpStatus).json(banned); }
         } else if (existingArticle.reviewStatus !== "pending_review") {
           const pipeGate = await assertOpinionAuthorPipelineOpen(existingArticle.authorId, existingArticle.articleType, articleId);
           if (!pipeGate.ok) return res.status(pipeGate.status).json({ message: pipeGate.message, code: pipeGate.code });
@@ -8555,7 +8555,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (article.status !== "draft" && article.status !== "scheduled") {
         return res.status(409).json({ message: "المقال ليس مسودة ولا مجدولًا، فلا يُنشر من هنا", code: "ARTICLE_NOT_PUBLISHABLE" });
       }
-      { const banned = await denyBannedWords({ userId, nextStatus: "published", content: article, articleId, surface: "dashboard" }); if (banned) return res.status(banned.httpStatus).json(banned); }
+      { const banned = await denyBannedWords({ userId, nextStatus: "published", content: article, articleId, surface: "dashboard", hold: { language: "ar" } }); if (banned) return res.status(banned.httpStatus).json(banned); }
       // الشرط نفسه داخل UPDATE يحسم السباق (ضغطتان معًا)، ومعه قفل التحرير.
       const publishableNow = and(
         eq(articles.id, articleId),

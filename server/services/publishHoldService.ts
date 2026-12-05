@@ -1,0 +1,312 @@
+/**
+ * أخبار محجوزة لرئيس التحرير: طُلب نشرها وفيها كلمة محظورة، فحُفظت مسودة
+ * وتنتظر قرار من يملك BANNED_WORD_HOLD_PERMISSION (أو حساب «*»).
+ *
+ * - صف «pending» واحد لكل خبر (فهرس فريد جزئي). طلب نشر جديد يحدّث الصف نفسه
+ *   ولا يكرر التنبيه.
+ * - النشر نفسه يمر بالمسار المعتاد (النشر السريع أو المحرر): حين ينشر المعتمِد،
+ *   أو ينشر المحرر بعد حذف الكلمة، يُغلق الحجز (resolvePublishHolds).
+ * - «أعده للمحرر» يغلقه بحالة returned ويصل المحرر تنبيه بالسبب.
+ *
+ * كل ما هنا يفشل بصمت مع تسجيل: الحجز معلومة للتحرير، ولا يوقف حفظًا.
+ */
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import * as Sentry from "@sentry/node";
+import { publishBannedWordHolds } from "@shared/schema";
+import {
+  BANNED_WORD_HOLD_PERMISSION,
+  type BannedWordMatch,
+  type PublishHoldStatus,
+  type PublishHoldSummary,
+} from "@shared/publishBannedWords";
+import { db } from "../db";
+import { getEffectiveUserPermissions } from "../rbac";
+
+export type HoldLanguage = "ar" | "en" | "ur";
+export type HoldSurface = import("./publishBannedWordsService").BannedWordSurface;
+
+export class PublishHoldError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = "PublishHoldError";
+  }
+}
+
+const HOLD_PAGE_PATH = "/dashboard/publish-banned-words";
+const RECENT_DECISIONS = 10;
+
+/** يعتمد الأخبار المحجوزة: حساب «*» أو من مُنح الصلاحية. */
+export async function canApprovePublishHolds(userId: string | null | undefined): Promise<boolean> {
+  if (!userId) return false;
+  const permissions = await getEffectiveUserPermissions(userId);
+  return permissions.includes("*") || permissions.includes(BANNED_WORD_HOLD_PERMISSION);
+}
+
+function toDate(value: unknown): Date | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && (error as { code?: string }).code === "23505");
+}
+
+/**
+ * يفتح حجزًا للخبر أو يحدّث المفتوح. يعيد true إن كان الحجز جديدًا (وأُرسل التنبيه).
+ */
+export async function openPublishHold(input: {
+  articleId: string;
+  language?: HoldLanguage;
+  title?: unknown;
+  matches: BannedWordMatch[];
+  requestedStatus: "published" | "scheduled";
+  scheduledAt?: unknown;
+  actorId?: string | null;
+  actorLabel?: string | null;
+  surface: HoldSurface;
+}): Promise<boolean> {
+  try {
+    const values = {
+      articleTitle: typeof input.title === "string" ? input.title.slice(0, 300) : null,
+      words: input.matches.map((match) => match.word),
+      requestedStatus: input.requestedStatus,
+      requestedScheduledAt: input.requestedStatus === "scheduled" ? toDate(input.scheduledAt) : null,
+      actorId: input.actorId ?? null,
+      actorLabel: input.actorLabel ?? null,
+      surface: input.surface,
+      updatedAt: new Date(),
+    };
+    const pendingForArticle = and(
+      eq(publishBannedWordHolds.articleId, input.articleId),
+      eq(publishBannedWordHolds.status, "pending"),
+    );
+    const [existing] = await db
+      .select({ id: publishBannedWordHolds.id })
+      .from(publishBannedWordHolds)
+      .where(pendingForArticle)
+      .limit(1);
+    if (existing) {
+      await db.update(publishBannedWordHolds).set(values).where(eq(publishBannedWordHolds.id, existing.id));
+      return false;
+    }
+    try {
+      await db.insert(publishBannedWordHolds).values({
+        ...values,
+        articleId: input.articleId,
+        language: input.language ?? "ar",
+      });
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      // طلبان معًا: الآخر فتح الحجز، فنحدّثه فقط.
+      await db.update(publishBannedWordHolds).set(values).where(pendingForArticle);
+      return false;
+    }
+    void notifyApproversOfHold({
+      articleId: input.articleId,
+      title: values.articleTitle ?? "",
+      words: values.words,
+      actorId: input.actorId ?? null,
+    });
+    return true;
+  } catch (error) {
+    console.error("[publish-holds] تعذر فتح الحجز", error);
+    Sentry.captureException(error, { tags: { subsystem: "publish-holds" } });
+    return false;
+  }
+}
+
+/** نُشر الخبر (بيد المعتمِد) أو زالت الكلمة: يُغلق الحجز المفتوح. */
+export async function resolvePublishHolds(
+  articleId: string,
+  outcome: "published" | "cleared",
+  deciderId: string | null | undefined,
+): Promise<void> {
+  try {
+    await db
+      .update(publishBannedWordHolds)
+      .set({ status: outcome, decidedBy: deciderId ?? null, decidedAt: new Date(), updatedAt: new Date() })
+      // «أُعيد» يُغلق أيضًا: لا تبقى شارة «أعاده رئيس التحرير» بعد أن نُشر أو حُذفت الكلمة.
+      .where(and(eq(publishBannedWordHolds.articleId, articleId), inArray(publishBannedWordHolds.status, ["pending", "returned"])));
+  } catch (error) {
+    console.error("[publish-holds] تعذر إغلاق الحجز", error);
+  }
+}
+
+function serializeHold(row: typeof publishBannedWordHolds.$inferSelect) {
+  return {
+    id: row.id,
+    articleId: row.articleId,
+    language: row.language,
+    articleTitle: row.articleTitle,
+    words: Array.isArray(row.words) ? row.words : [],
+    requestedStatus: row.requestedStatus,
+    requestedScheduledAt: row.requestedScheduledAt ? row.requestedScheduledAt.toISOString() : null,
+    actorLabel: row.actorLabel,
+    surface: row.surface,
+    status: row.status as PublishHoldStatus,
+    decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
+    returnNote: row.returnNote,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export type PublishHoldView = ReturnType<typeof serializeHold>;
+
+/** قسم «بانتظار قرارك»: كل المفتوح، وآخر القرارات للسياق. */
+export async function listPublishHolds(): Promise<{ pending: PublishHoldView[]; recent: PublishHoldView[] }> {
+  const [pending, recent] = await Promise.all([
+    db
+      .select()
+      .from(publishBannedWordHolds)
+      .where(eq(publishBannedWordHolds.status, "pending"))
+      .orderBy(desc(publishBannedWordHolds.createdAt))
+      .limit(100),
+    db
+      .select()
+      .from(publishBannedWordHolds)
+      .where(ne(publishBannedWordHolds.status, "pending"))
+      .orderBy(desc(publishBannedWordHolds.updatedAt))
+      .limit(RECENT_DECISIONS),
+  ]);
+  return { pending: pending.map(serializeHold), recent: recent.map(serializeHold) };
+}
+
+/** «أعده للمحرر»: يبقى مسودة، ويصل من طلب النشر تنبيه بالسبب. */
+export async function returnPublishHold(id: string, deciderId: string, note: unknown): Promise<PublishHoldView> {
+  const returnNote = typeof note === "string" && note.trim() ? note.trim().slice(0, 500) : null;
+  const [row] = await db
+    .update(publishBannedWordHolds)
+    .set({ status: "returned", decidedBy: deciderId, decidedAt: new Date(), returnNote, updatedAt: new Date() })
+    .where(and(eq(publishBannedWordHolds.id, id), eq(publishBannedWordHolds.status, "pending")))
+    .returning();
+  if (!row) throw new PublishHoldError(404, "الخبر لم يعد بانتظار القرار");
+  if (row.actorId && row.actorId !== deciderId) {
+    void notifyAuthorOfReturn({
+      userId: row.actorId,
+      articleId: row.articleId,
+      title: row.articleTitle ?? "",
+      note: returnNote,
+    });
+  }
+  return serializeHold(row);
+}
+
+/**
+ * آخر حجز مفتوح أو مُعاد لكل خبر، لقائمة المسودات وشاشة المحرر. ما نُشر أو
+ * زالت كلمته لا يظهر.
+ */
+export async function publishHoldStatuses(articleIds: string[]): Promise<Record<string, PublishHoldSummary>> {
+  const ids = Array.from(new Set(articleIds.filter((id) => typeof id === "string" && id.length > 0))).slice(0, 200);
+  if (ids.length === 0) return {};
+  const rows = await db
+    .select()
+    .from(publishBannedWordHolds)
+    .where(and(
+      inArray(publishBannedWordHolds.articleId, ids),
+      inArray(publishBannedWordHolds.status, ["pending", "returned"]),
+    ))
+    .orderBy(desc(publishBannedWordHolds.updatedAt));
+  const result: Record<string, PublishHoldSummary> = {};
+  for (const row of rows) {
+    if (result[row.articleId]) continue;
+    result[row.articleId] = {
+      id: row.id,
+      status: row.status as PublishHoldStatus,
+      words: Array.isArray(row.words) ? row.words : [],
+      returnNote: row.returnNote,
+      decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
+    };
+  }
+  return result;
+}
+
+// ── التنبيهات ────────────────────────────────────────────────────────
+
+/**
+ * المعتمِدون: من مُنح الصلاحية صراحة. إن لم يُمنحها أحد بعد، فحسابات «*» حتى
+ * لا يضيع الخبر.
+ */
+async function approverIds(excludeUserId: string | null): Promise<string[]> {
+  const { listStaffPermissionRecipientUserIds } = await import("./staffAppPushService");
+  const holders = await listStaffPermissionRecipientUserIds(BANNED_WORD_HOLD_PERMISSION, excludeUserId);
+  const explicit: string[] = [];
+  for (const id of holders) {
+    const permissions = await getEffectiveUserPermissions(id);
+    if (!permissions.includes("*")) explicit.push(id);
+  }
+  return explicit.length > 0 ? explicit : holders;
+}
+
+async function notifyApproversOfHold(input: {
+  articleId: string;
+  title: string;
+  words: string[];
+  actorId: string | null;
+}): Promise<void> {
+  try {
+    const recipients = await approverIds(input.actorId);
+    if (recipients.length === 0) return;
+    const [{ storage }, push, { STAFF_APP_BUNDLE_ID }] = await Promise.all([
+      import("../storage"),
+      import("./staffAppPushService"),
+      import("@shared/staffApp"),
+    ]);
+    const { sendPushToUserApp } = await import("./userAppPushService");
+    const prefs = await push.loadStaffDeskPrefs(recipients);
+    const names = input.words.map((word) => `«${word}»`).join(" و");
+    const title = "خبر بانتظار موافقتك";
+    const body = `${input.title.slice(0, 140)}. ورد فيه ${names}.`;
+    await Promise.all(recipients.map(async (userId) => {
+      try {
+        await storage.createNotification({
+          userId,
+          type: "publish_hold",
+          title,
+          body,
+          deeplink: HOLD_PAGE_PATH,
+          metadata: { articleId: input.articleId },
+        });
+      } catch (error) {
+        console.error("[publish-holds] inbox notify failed", error);
+      }
+      const message = push.applyStaffDeskPrefs(prefs.get(userId), "newsDrafts", {
+        title,
+        body,
+        type: "desk.publish_hold",
+        deeplink: `sabqdesk://news/${input.articleId}`,
+        data: { articleId: input.articleId },
+        collapseId: `desk-publish-hold-${input.articleId}`,
+      });
+      if (!message) return;
+      try {
+        await sendPushToUserApp(userId, STAFF_APP_BUNDLE_ID, message);
+      } catch (error) {
+        console.error("[publish-holds] desk push failed", error);
+      }
+    }));
+  } catch (error) {
+    console.error("[publish-holds] تعذر تنبيه المعتمدين", error);
+  }
+}
+
+async function notifyAuthorOfReturn(input: {
+  userId: string;
+  articleId: string;
+  title: string;
+  note: string | null;
+}): Promise<void> {
+  try {
+    const { storage } = await import("../storage");
+    await storage.createNotification({
+      userId: input.userId,
+      type: "publish_hold_returned",
+      title: "أعاد رئيس التحرير الخبر إليك",
+      body: input.note ? `${input.title.slice(0, 140)}. السبب: ${input.note}` : input.title.slice(0, 200),
+      deeplink: `/dashboard/articles/${input.articleId}/edit`,
+      metadata: { articleId: input.articleId },
+    });
+  } catch (error) {
+    console.error("[publish-holds] تعذر تنبيه المحرر", error);
+  }
+}
