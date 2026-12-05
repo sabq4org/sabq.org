@@ -999,11 +999,11 @@ struct HomeFeedView: View {
     // MARK: - Opinions Preview
 
     // «آراء تستحق القراءة» — قائمة يقودها الكاتب على بطاقة سماوية بهوية سبق:
-    // خمسة صفوف متساوية بلا مقال بارز، في كل صف صورة الكاتب واسمه الكامل
-    // والعنوان (قرار المالك 2026-10-09، بدل شبكة العمودين التي كانت تقصّ الأسماء).
+    // ثمانية صفوف متساوية بلا مقال بارز، في كل صف صورة الكاتب والعنوان ثم اسمه
+    // (قرار المالك 2026-10-09؛ العدد 8 والعنوان قبل الاسم 2026-12-05).
     @ViewBuilder
     private var opinionsPreviewSection: some View {
-        let opinions = Array(articlesStore.opinions.prefix(5))
+        let opinions = Array(articlesStore.opinions.prefix(8))
         if !opinions.isEmpty {
             HomeSectionCard(title: "آراء تستحق القراءة") {
                 ReaderLink(value: OpinionsRoute()) {
