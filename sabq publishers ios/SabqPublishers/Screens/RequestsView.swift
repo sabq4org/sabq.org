@@ -130,11 +130,11 @@ struct RequestsView: View {
     // MARK: - Segments
 
     private var segments: some View {
-        HStack(spacing: 8) {
+        ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) {
             FilterChip(title: "طلبات الوكالات", count: page?.requests.count, selected: segment == .requests) { segment = .requests }
             FilterChip(title: "انضمام", count: page?.applications.count, selected: segment == .joins) { segment = .joins }
             FilterChip(title: "تغريدات", count: tweets.count, selected: segment == .tweets) { segment = .tweets }
-        }
+        } }
     }
 
     @ViewBuilder

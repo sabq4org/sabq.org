@@ -116,6 +116,7 @@ describe("generic device registration identity policy", () => {
     expect(ALLOWED_MEMBER_PUSH_BUNDLE_IDS).toContain("com.sabq.desk");
     expect(isAllowedMemberPushBundleId("com.sabq.desk")).toBe(true);
     expect(isAllowedMemberPushBundleId("com.sabq.sabqorg")).toBe(true);
+    expect(isAllowedMemberPushBundleId("com.sabq.publishers")).toBe(true);
     expect(isAllowedMemberPushBundleId("com.unknown.malicious")).toBe(false);
   });
 });

@@ -75,23 +75,56 @@ enum PubTab: Hashable, CaseIterable {
 
 /// Four tabs behind a floating pill bar (the desk's look).
 private struct MainTabs: View {
+    @Environment(PublishersModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     @State private var tab: PubTab = .today
     @State private var requestsBadge = 0
 
     var body: some View {
         ZStack(alignment: .bottom) {
+            // The system tab bar is hidden on every tab (not only on the
+            // TabView), or iOS 26 still draws its glass bar under ours.
             TabView(selection: $tab) {
-                TodayView(openTab: { tab = $0 }).tag(PubTab.today)
-                AgenciesView().tag(PubTab.agencies)
-                RequestsView(onCount: { requestsBadge = $0 }).tag(PubTab.requests)
-                AccountView().tag(PubTab.account)
+                TodayView(openTab: { tab = $0 }).tag(PubTab.today).toolbar(.hidden, for: .tabBar)
+                AgenciesView().tag(PubTab.agencies).toolbar(.hidden, for: .tabBar)
+                RequestsView(onCount: { requestsBadge = $0 }).tag(PubTab.requests).toolbar(.hidden, for: .tabBar)
+                AccountView().tag(PubTab.account).toolbar(.hidden, for: .tabBar)
             }
             .toolbar(.hidden, for: .tabBar)
             FloatingTabBar(selection: $tab, badges: [.requests: requestsBadge])
         }
         .modifier(ToastOverlay())
         .ignoresSafeArea(.keyboard)
+        // A tapped notification: its story over the tabs, or the tab holding the item.
+        .sheet(item: Binding(
+            get: { model.pendingArticleID.map(PushArticle.init) },
+            set: { model.pendingArticleID = $0?.id }
+        )) { article in
+            NavigationStack {
+                ArticleReviewView(articleID: article.id)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("إغلاق") { model.pendingArticleID = nil }
+                        }
+                    }
+            }
+            .environment(model)
+        }
+        .onChange(of: model.pendingTab) { _, requested in
+            guard let requested else { return }
+            tab = requested
+            model.pendingTab = nil
+        }
+        .task { if let requested = model.pendingTab { tab = requested; model.pendingTab = nil } }
+        // Notifications turned on in Settings while away: register again on return.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.resumePush() } }
+        }
     }
+}
+
+private struct PushArticle: Identifiable {
+    let id: String
 }
 
 private struct FloatingTabBar: View {

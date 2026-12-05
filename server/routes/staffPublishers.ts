@@ -14,6 +14,7 @@ import {
   staffPublisherOfferSchema,
   staffPublisherRequestRejectSchema,
   staffPublisherReturnSchema,
+  staffPublishersPushPrefsSchema,
 } from "@shared/staffPublishers";
 import { approvePublisherApplicationSchema } from "@shared/publisherApplications";
 import type { StaffAuthContext } from "../services/staffAppService";
@@ -27,6 +28,7 @@ import {
   listStaffPublisherRequests,
   returnStaffPublisherArticle,
 } from "../services/staffPublishersService";
+import { getPublishersPushPrefs, savePublishersPushPrefs } from "../services/publishersAppPushService";
 import { notifyPublisherMembers, resolvePublisherRequest } from "../services/publisherPortalService";
 import { activateRenewal, sendRenewalOffer } from "../services/publisherRenewalService";
 import {
@@ -129,6 +131,26 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
     });
 
   const actor = (req: StaffRequest) => req.staffAuth!.user.id;
+
+  // ── مفاتيح الإشعارات («حسابي») ────────────────────────────────────
+
+  router.get("/publishers/prefs", requireStaffAuth, requireView, async (req: StaffRequest, res: Response) => {
+    try {
+      res.json({ prefs: await getPublishersPushPrefs(actor(req)) });
+    } catch (error) {
+      handle(res, error, "تعذر تحميل إعدادات الإشعارات");
+    }
+  });
+
+  router.put("/publishers/prefs", requireStaffAuth, requireView, actionLimiter, async (req: StaffRequest, res: Response) => {
+    const body = parseBody(res, staffPublishersPushPrefsSchema, req.body);
+    if (!body) return;
+    try {
+      res.json({ prefs: await savePublishersPushPrefs(actor(req), body) });
+    } catch (error) {
+      handle(res, error, "تعذر حفظ إعدادات الإشعارات");
+    }
+  });
 
   // ── القراءة ───────────────────────────────────────────────────────
 

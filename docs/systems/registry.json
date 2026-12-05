@@ -555,6 +555,8 @@
         "shared/staffPublishers.ts",
         "server/routes/staffPublishers.ts",
         "server/services/staffPublishersService.ts",
+        "server/services/publishersAppPushService.ts",
+        "server/jobs/publishersAppPushJob.ts",
         "tests/unit/staffPublishers.test.ts",
         "sabq publishers ios/**",
         ".github/workflows/sabq-publishers-ios-build.yml",

@@ -76,7 +76,21 @@ extension StaffAPIClient {
         return try await send("POST", "/api/v1/staff/publishers/applications/\(try pathID(id))/reject",
                               body: PublisherReasonBody(reason: text))
     }
+
+    /// مفاتيح إشعارات «ناشرو سبق» للعضو نفسه.
+    public func publishersPushPrefs() async throws -> StaffPublishersPushPrefs {
+        let page: PublishersPushPrefsPage = try await send("GET", "/api/v1/staff/publishers/prefs")
+        return page.prefs
+    }
+
+    /// يحفظ المفاتيح كلها ويعيد ما حفظه الخادم.
+    public func savePublishersPushPrefs(_ prefs: StaffPublishersPushPrefs) async throws -> StaffPublishersPushPrefs {
+        let page: PublishersPushPrefsPage = try await send("PUT", "/api/v1/staff/publishers/prefs", body: prefs)
+        return page.prefs
+    }
 }
+
+private struct PublishersPushPrefsPage: Decodable { var prefs: StaffPublishersPushPrefs }
 
 private struct PublisherNotesBody: Encodable { var notes: String }
 private struct PublisherNoteBody: Encodable { var note: String? }

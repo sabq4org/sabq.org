@@ -1,6 +1,8 @@
 import Foundation
 import Observation
 import SabqDeskKit
+import UIKit
+import UserNotifications
 
 /// Session state of the app: who is signed in and what they may do.
 @Observable
@@ -16,6 +18,8 @@ final class PublishersModel {
     }
 
     static let bundleID = "com.sabq.publishers"
+    /// One model for the app and its delegate (APNs token, notification taps).
+    static let shared = PublishersModel()
 
     private(set) var phase: Phase = .launching
     /// Bumped after any decision so every tab reloads its data.
@@ -25,7 +29,17 @@ final class PublishersModel {
     /// The toast reports a failure (red icon) rather than a confirmation.
     private(set) var toastIsError = false
 
+    /// A story a notification asked to open (shown as a sheet over the tabs).
+    var pendingArticleID: String?
+    /// A tab a notification asked to show (tweets → today, requests → requests).
+    var pendingTab: PubTab?
+    /// The member's notification switches («حسابي»); nil until loaded.
+    var pushPrefs: StaffPublishersPushPrefs?
+    /// A save is in flight: the switches stay locked so two saves never race.
+    private(set) var isSavingPushPrefs = false
+
     let client: StaffAPIClient
+    private var push = PushRegistrationState()
 
     init(client: StaffAPIClient? = nil) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -59,6 +73,9 @@ final class PublishersModel {
         do {
             let me = try await client.me()
             phase = me.capabilities.canPublishers.view ? .ready(me) : .noAccess(me)
+            guard me.capabilities.canPublishers.view else { return }
+            await requestPushAuthorization()
+            await registerPushTokenIfNeeded()
         } catch {
             if !handle(error) {
                 phase = .failed(message: Self.message(for: error))
@@ -67,8 +84,15 @@ final class PublishersModel {
     }
 
     func signOut() async {
+        if let token = push.registeredToken {
+            try? await client.unregisterPushToken(token)
+        }
+        push.resetBinding()
         await client.logout()
         toast = nil
+        pushPrefs = nil
+        pendingArticleID = nil
+        pendingTab = nil
         phase = .signedOut
     }
 
@@ -78,6 +102,7 @@ final class PublishersModel {
         guard let error = error as? StaffAPIError else { return false }
         switch error {
         case .unauthorized:
+            push.resetBinding()
             phase = .signedOut
             return true
         case .twoFactorRequired:
@@ -102,6 +127,83 @@ final class PublishersModel {
         guard !handle(error) else { return }
         toastIsError = true
         toast = Self.message(for: error)
+    }
+
+    // MARK: - Push
+
+    private func requestPushAuthorization() async {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .notDetermined:
+            let granted = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+            if granted { UIApplication.shared.registerForRemoteNotifications() }
+        case .authorized, .provisional, .ephemeral:
+            UIApplication.shared.registerForRemoteNotifications()
+        default:
+            break
+        }
+    }
+
+    func didReceivePushToken(_ token: String) {
+        push.receive(deviceToken: token)
+        Task { await registerPushTokenIfNeeded() }
+    }
+
+    private func registerPushTokenIfNeeded() async {
+        guard let me, me.capabilities.canPublishers.view,
+              let token = push.tokenToRegister(for: me.id) else { return }
+        do {
+            let device = UIDevice.current
+            try await client.registerPushToken(token, deviceName: device.model, osVersion: device.systemVersion)
+            push.markRegistered(token: token, userID: me.id)
+        } catch {
+            handle(error)
+        }
+    }
+
+    /// A tapped notification: open the story, or the tab that holds the item.
+    func open(pushPayload userInfo: [AnyHashable: Any]) {
+        if let id = userInfo["articleId"] as? String, !id.isEmpty {
+            pendingArticleID = id
+            return
+        }
+        switch userInfo["kind"] as? String {
+        case "request", "renewal_accepted", "application": pendingTab = .requests
+        default: pendingTab = .today
+        }
+        dataVersion += 1
+    }
+
+    func loadPushPrefs() async {
+        do {
+            pushPrefs = try await client.publishersPushPrefs()
+        } catch {
+            if !handle(error), pushPrefs == nil { pushPrefs = StaffPublishersPushPrefs() }
+        }
+    }
+
+    /// Saves one switch; on failure the switch goes back and a red toast explains.
+    /// One save at a time: the switches are disabled until it returns.
+    func savePushPrefs(_ prefs: StaffPublishersPushPrefs) async {
+        guard !isSavingPushPrefs else { return }
+        isSavingPushPrefs = true
+        defer { isSavingPushPrefs = false }
+        let previous = pushPrefs
+        pushPrefs = prefs
+        do {
+            pushPrefs = try await client.savePublishersPushPrefs(prefs)
+        } catch {
+            pushPrefs = previous
+            fail(error)
+        }
+    }
+
+    /// Back in the foreground (e.g. after enabling notifications in Settings):
+    /// register with APNs again so the token reaches the server.
+    func resumePush() async {
+        guard me?.capabilities.canPublishers.view == true else { return }
+        await requestPushAuthorization()
     }
 
     static func message(for error: Error) -> String {
