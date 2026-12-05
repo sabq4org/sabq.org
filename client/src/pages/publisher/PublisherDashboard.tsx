@@ -345,7 +345,7 @@ export default function PublisherDashboard() {
               </p>
             </div>
           ) : (
-            <Link href="/dashboard/publisher/article/new">{newArticleButton}</Link>
+            <Link href="/dashboard/articles/new">{newArticleButton}</Link>
           )}
         </div>
 

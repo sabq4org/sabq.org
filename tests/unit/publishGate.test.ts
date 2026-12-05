@@ -147,6 +147,43 @@ describe("decidePublish", () => {
     expect(denial?.code).toBe("INACTIVE");
   });
 
+  // بلاغ 2026-12-05: وكالة «بموافقة» نشر حسابها خبرًا مباشرة من المحرر الكامل.
+  it.each(["published", "scheduled"])(
+    "blocks an approval-mode agency account from %s even when its role carries articles.publish",
+    (nextStatus) => {
+      const denial = decidePublish({
+        nextStatus,
+        gate: publisherGate({ autoPublish: false }),
+        permissions: ["articles.publish", "articles.create"],
+      });
+      expect(denial?.httpStatus).toBe(403);
+      expect(denial?.code).toBe("PUBLISHER_REVIEW_REQUIRED");
+    },
+  );
+
+  it("still lets an approval-mode agency account save a draft", () => {
+    expect(
+      decidePublish({ nextStatus: "draft", gate: publisherGate({ autoPublish: false }), permissions: ["articles.publish"] }),
+    ).toBeNull();
+  });
+
+  it("lets a system admin linked to an approval-mode agency publish", () => {
+    expect(
+      decidePublish({
+        nextStatus: "published",
+        gate: publisherGate({ autoPublish: false }),
+        permissions: ["articles.publish"],
+        isSuperuser: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("does not touch Sabq staff with no agency link", () => {
+    expect(
+      decidePublish({ nextStatus: "published", gate: NO_PUBLISHER, permissions: ["articles.publish"] }),
+    ).toBeNull();
+  });
+
   it("lets an auto_publish publisher through without articles.publish", () => {
     expect(
       decidePublish({

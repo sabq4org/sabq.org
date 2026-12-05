@@ -545,12 +545,19 @@ export default function ArticleEditor() {
       user.permissions?.includes("*")
     ),
   );
+  // حساب وكالة في وضع «بموافقة»: المحرر نفسه، وبدل «نشر» زر «إرسال للمراجعة»
+  // يحفظ مسودة ثم يرسلها لطابور الوكالات (/api/publisher/portal/articles/:id/submit).
+  // الخادم يرفض النشر بـPUBLISHER_REVIEW_REQUIRED (publishGateRules.decidePublish).
+  const publisherAccount = (user as { publisherAccount?: { autoPublish?: boolean } | null } | undefined)
+    ?.publisherAccount;
+  const agencyNeedsReview = Boolean(
+    publisherAccount && publisherAccount.autoPublish !== true && !canRollbackRevisions,
+  );
   const canPublish = Boolean(
     !isOpinionAuthor &&
       user &&
-      (hasPermission(user, PERMISSION_CODES.ARTICLES_PUBLISH) ||
-        (user as { publisherAccount?: { autoPublish?: boolean } }).publisherAccount
-          ?.autoPublish === true),
+      !agencyNeedsReview &&
+      (hasPermission(user, PERMISSION_CODES.ARTICLES_PUBLISH) || publisherAccount?.autoPublish === true),
   );
   // يطابق canTakeOverLock في server/routes/articleEditLocks.ts
   const canTakeOverLock = Boolean(
@@ -2201,7 +2208,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   const handleSave = async (
     publishNow = false,
     options?: { skipNavigate?: boolean; skipToast?: boolean; submitForReview?: boolean },
-  ): Promise<{ ok: true; articleId: string } | { ok: false }> => {
+  ): Promise<{ ok: true; articleId: string; agencyMessage?: string } | { ok: false }> => {
     console.log('[handleSave] Called with publishNow:', publishNow, 'albumImages:', albumImages?.length, 'isSaving:', isSaving, 'isLockedByOther:', isLockedByOther);
 
     if (isSaving) {
@@ -2264,15 +2271,26 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     let savedArticleIdForReview: string | null = null;
     try {
       console.log('[handleSave] Calling saveArticleMutation.mutateAsync');
+      const agencySubmit = Boolean(options?.submitForReview && agencyNeedsReview);
       const saved = await saveArticleMutation.mutateAsync({
         publishNow,
         skipNavigate: options?.skipNavigate,
         skipToast: options?.skipToast,
-        submitForReview: options?.submitForReview,
+        // وكالة «بموافقة»: حفظ مسودة عادي، ثم الإرسال لطابور الوكالات أدناه.
+        submitForReview: agencySubmit ? undefined : options?.submitForReview,
       });
       const articleId = saved?.id || id;
       if (!articleId) return { ok: false };
       savedArticleIdForReview = articleId;
+      if (agencySubmit) {
+        const result = await apiRequest<{ message: string; published: boolean }>(
+          `/api/publisher/portal/articles/${articleId}/submit`,
+          { method: "POST", headers: { "Content-Type": "application/json" } },
+        );
+        queryClient.invalidateQueries({ queryKey: ["/api/publisher/portal/articles"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/publisher/portal/overview"] });
+        return { ok: true, articleId, agencyMessage: result?.message };
+      }
       if (options?.submitForReview && savedArticleIdForReview) {
         // Some deployed server versions save the new row successfully but
         // ignore submitForReview on the create request. Never show a success
@@ -2355,6 +2373,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     });
     if (!saveResult.ok) {
       justSubmittedOpinionRef.current = false;
+      return;
+    }
+
+    if (agencyNeedsReview) {
+      toast({
+        title: "أُرسل الخبر للمراجعة",
+        description: saveResult.agencyMessage || "وصل الخبر إلى فريق سبق، ويُنشر بعد اعتماده",
+      });
+      setTimeout(() => navigate("/dashboard/publisher/articles"), 600);
       return;
     }
 

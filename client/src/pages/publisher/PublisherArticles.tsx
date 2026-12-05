@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
@@ -55,6 +56,7 @@ interface Article {
   publishedAt: string | null;
   categoryName: string | null;
   authorName: string | null;
+  authorId?: string | null;
   vsUsual?: VsUsual | null;
   placements?: ArticlePlacements | null;
   /** للخبر تغريدة منشورة أو مجدولة: يختفي زر «نشر اجتماعي». */
@@ -96,8 +98,10 @@ export default function PublisherArticles() {
     };
   }>({
     queryKey: ["/api/publisher/portal/overview"],
+    refetchOnMount: "always",
   });
   const autoPublish = overview?.publisher?.autoPublish === true;
+  const { user } = useAuth();
   const agencyName = overview?.publisher?.agencyName ?? null;
   const stats = overview?.stats ?? null;
   const { data: socialSettings } = useQuery<{ mode: "off" | "approval" | "direct" }>({
@@ -202,7 +206,7 @@ export default function PublisherArticles() {
           title={agencyName ? `أخبار ${agencyName} في سبق` : "أخباري"}
           description="كل ما أرسلتموه، وأين وصل، وكيف قُرئ."
           actions={
-            <Link href={autoPublish ? "/dashboard/articles/new" : "/dashboard/publisher/article/new"}>
+            <Link href="/dashboard/articles/new">
               <Button className="rounded-xl shadow-sm" data-testid="button-create-article">
                 <Plus className="ml-2 h-4 w-4" />
                 خبر جديد
@@ -295,7 +299,11 @@ export default function PublisherArticles() {
                     state === "needs_changes" ||
                     state === "pending" ||
                     (state === "published" && autoPublish);
-                  const editHref = canMainEdit
+                  // مواد الحساب نفسه تُحرر في المحرر الكامل (وفيه «إرسال للمراجعة»
+                  // للوكالة «بموافقة»)؛ مادة زميل في الوكالة تبقى في محرر البوابة
+                  // لأن المحرر الكامل لا يسمح بتعديل مادة كاتب آخر.
+                  const ownArticle = Boolean(user?.id && article.authorId === user.id);
+                  const editHref = canMainEdit || (canPortalEdit && ownArticle)
                     ? `/dashboard/articles/${article.id}/edit`
                     : `/dashboard/publisher/article/${article.id}/edit`;
                   const viewHref = article.englishSlug ? `/article/${article.englishSlug}` : `/article/${article.id}`;
