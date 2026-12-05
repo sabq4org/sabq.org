@@ -1807,6 +1807,11 @@ struct CompactArticleRow: View {
         openedStatus == .opened ? SabqType.openedRowTitle.uiFont : SabqType.rowTitle.uiFont
     }
 
+    /// الخبر المقروء يخفت لونه أيضًا: فرق الوزن وحده لا يكاد يُرى.
+    private var titleColor: Color {
+        openedStatus == .opened ? SabqTheme.textSecondary : SabqTheme.textPrimary
+    }
+
     var body: some View {
         if isSpacious {
             spaciousLayout
@@ -1823,7 +1828,7 @@ struct CompactArticleRow: View {
                 SabqRTLText(
                     article.title,
                     uiFont: titleFont,
-                    color: SabqTheme.textPrimary,
+                    color: titleColor,
                     lineLimit: dynamicTypeSize.isAccessibilitySize ? 0 : NewsRowStyle.compactTitleLines,
                     lineSpacing: NewsRowStyle.titleLineSpacing,
                     textStyle: SabqType.rowTitle.uiTextStyle
@@ -1848,7 +1853,7 @@ struct CompactArticleRow: View {
             SabqRTLText(
                 article.title,
                 uiFont: titleFont,
-                color: SabqTheme.textPrimary,
+                color: titleColor,
                 lineLimit: dynamicTypeSize.isAccessibilitySize ? 0 : 3,
                 lineSpacing: NewsRowStyle.titleLineSpacing,
                 textStyle: SabqType.rowTitle.uiTextStyle
