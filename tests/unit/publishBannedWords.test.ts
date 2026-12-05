@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  bannedWordHoldMessage,
   bannedWordMessage,
   cleanBannedWordInput,
+  cleanBannedWordList,
+  BANNED_WORD_BOT_MAX_WORDS,
   findBannedWords,
   locateBannedWord,
   newlyIntroducedBannedWords,
@@ -75,5 +78,26 @@ describe("الكلمات المحظورة من النشر", () => {
     const ranges = locateBannedWord(text, "نحو الرؤية");
     expect(ranges.map(([from, to]) => text.slice(from, to))).toEqual(["نحو الرؤيـة", "نَحْوَ الرؤية"]);
     expect(locateBannedWord("نحو رؤية 2030", "نحو الرؤية")).toEqual([]);
+  });
+});
+
+describe("حجز الخبر لرئيس التحرير وكلمات البوت", () => {
+  it("رسالة الحجز تقول إنه حُفظ مسودة وتذكر الكلمة ورئيس التحرير", () => {
+    const message = bannedWordHoldMessage([{ id: "w1", word: "نحو الرؤية", fields: [{ field: "title", count: 1 }] }]);
+    expect(message.startsWith("حُفظ الخبر مسودة ولم يُنشر.")).toBe(true);
+    expect(message).toContain("«نحو الرؤية»");
+    expect(message).toContain("رئيس التحرير");
+  });
+
+  it("قائمة البوت: تنظف وتحذف المكرر بعد التطبيع وترجع المرفوض", () => {
+    const result = cleanBannedWordList(["نحو الرؤية", "نَحْوَ الرؤيـة", "  ", "ا", "«شركة الأفق»", 5]);
+    expect(result.words).toEqual(["نحو الرؤية", "شركة الأفق"]);
+    expect(result.rejected).toEqual(["ا"]);
+  });
+
+  it("قائمة البوت: تقبل كلمة واحدة نصًا، ولا تتجاوز الحد", () => {
+    expect(cleanBannedWordList("شركة الأفق").words).toEqual(["شركة الأفق"]);
+    const many = Array.from({ length: BANNED_WORD_BOT_MAX_WORDS + 10 }, (_, i) => `كلمة رقم ${i}`);
+    expect(cleanBannedWordList(many).words).toHaveLength(BANNED_WORD_BOT_MAX_WORDS);
   });
 });

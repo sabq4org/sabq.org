@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Loader2, Search, Trash2 } from "lucide-react";
+import { Link } from "wouter";
+import { Clock, Loader2, Search, Trash2 } from "lucide-react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -24,6 +25,8 @@ type WordRow = {
   note: string | null;
   isActive: boolean;
   blockedCount: number;
+  source?: string | null;
+  sourceLabel?: string | null;
   createdAt: string;
 };
 type BlockRow = {
@@ -36,10 +39,28 @@ type BlockRow = {
   surface: string;
   createdAt: string;
 };
-type ListResponse = { words: WordRow[]; recentBlocks: BlockRow[]; blockedThisMonth: number };
+type ListResponse = { words: WordRow[]; recentBlocks: BlockRow[]; blockedThisMonth: number; canManage?: boolean };
+type HoldRow = {
+  id: string;
+  articleId: string;
+  language: string;
+  articleTitle: string | null;
+  words: string[];
+  requestedStatus: string;
+  requestedScheduledAt: string | null;
+  actorLabel: string | null;
+  surface: string;
+  status: string;
+  decidedAt: string | null;
+  returnNote: string | null;
+  createdAt: string;
+};
+type HoldsResponse = { pending: HoldRow[]; recent: HoldRow[] };
 type Preview = { word: string; days: number; count: number; samples: Array<{ id: string; title: string }> };
 
 const LIST_QUERY = ["/api/admin/publish-banned-words"];
+const HOLDS_QUERY = ["/api/admin/publish-holds"];
+const DECISION_LABELS: Record<string, string> = { published: "نُشر", returned: "أُعيد للمحرر", cleared: "حُذفت الكلمة" };
 const ACTION_LABELS: Record<string, string> = { publish: "محاولة نشر", schedule: "محاولة جدولة", edit: "تعديل منشور" };
 const SURFACE_LABELS: Record<string, string> = { dashboard: "لوحة التحكم", desk: "مكتب سبق", bot: "نشر سبق", email: "البريد الذكي", whatsapp: "واتساب" };
 
@@ -77,6 +98,8 @@ export default function PublishBannedWords() {
   const [note, setNote] = useState("");
   const [debouncedWord, setDebouncedWord] = useState("");
   const [deleting, setDeleting] = useState<WordRow | null>(null);
+  const [returning, setReturning] = useState<HoldRow | null>(null);
+  const [returnNote, setReturnNote] = useState("");
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedWord(word.trim()), 450);
@@ -87,6 +110,11 @@ export default function PublishBannedWords() {
   const words = Array.isArray(dataRaw?.words) ? dataRaw.words : [];
   const recentBlocks = Array.isArray(dataRaw?.recentBlocks) ? dataRaw.recentBlocks : [];
   const activeCount = words.filter((row) => row.isActive).length;
+  const canManage = dataRaw?.canManage !== false;
+
+  const { data: holdsRaw } = useQuery<HoldsResponse>({ queryKey: HOLDS_QUERY, refetchInterval: 60_000 });
+  const pendingHolds = Array.isArray(holdsRaw?.pending) ? holdsRaw.pending : [];
+  const recentDecisions = Array.isArray(holdsRaw?.recent) ? holdsRaw.recent : [];
 
   const previewEnabled = debouncedWord.length >= BANNED_WORD_MIN_LENGTH;
   const { data: preview, isFetching: previewLoading } = useQuery<Preview>({
@@ -102,7 +130,7 @@ export default function PublishBannedWords() {
   const addMutation = useMutation({
     mutationFn: () => apiRequest("/api/admin/publish-banned-words", { method: "POST", body: JSON.stringify({ word, note }) }),
     onSuccess: () => {
-      toast({ title: "أضيفت للقائمة", description: `«${word.trim()}» تمنع النشر والجدولة من الآن.` });
+      toast({ title: "أضيفت للقائمة", description: `ما يرد فيه «${word.trim()}» يُحجز لرئيس التحرير من الآن.` });
       setWord("");
       setNote("");
       refresh();
@@ -126,6 +154,29 @@ export default function PublishBannedWords() {
     onError: fail,
   });
 
+  const refreshHolds = () => queryClient.invalidateQueries({ queryKey: HOLDS_QUERY });
+
+  const publishHoldMutation = useMutation({
+    mutationFn: (hold: HoldRow) => apiRequest(`/api/admin/articles/${hold.articleId}/publish`, { method: "POST" }),
+    onSuccess: () => {
+      toast({ title: "نُشر الخبر" });
+      refreshHolds();
+    },
+    onError: fail,
+  });
+
+  const returnHoldMutation = useMutation({
+    mutationFn: (hold: HoldRow) =>
+      apiRequest(`/api/admin/publish-holds/${hold.id}/return`, { method: "POST", body: JSON.stringify({ note: returnNote }) }),
+    onSuccess: () => {
+      toast({ title: "أُعيد الخبر للمحرر", description: "وصله تنبيه بقرارك." });
+      setReturning(null);
+      setReturnNote("");
+      refreshHolds();
+    },
+    onError: fail,
+  });
+
   const canAdd = word.trim().length >= BANNED_WORD_MIN_LENGTH && !addMutation.isPending;
 
   return (
@@ -137,7 +188,7 @@ export default function PublishBannedWords() {
               <p className="text-[13px] text-[#55667A]">التحرير · ضوابط النشر</p>
               <h1 className="text-[26px] font-bold sm:text-[28px]">كلمات محظورة من النشر</h1>
               <p className="text-sm text-[#55667A]">
-                أي خبر يرد فيه أحد هذه الأسماء أو العبارات لا يستطيع المراسل أو الناشر نشره أو جدولته.
+                أي خبر يرد فيه أحد هذه الأسماء أو العبارات يُحفظ مسودة، ولا يُنشر إلا بموافقة رئيس التحرير.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -150,6 +201,94 @@ export default function PublishBannedWords() {
             </div>
           </header>
 
+          <section className="space-y-2" data-testid="publish-holds-section">
+            <h2 className="px-1.5 text-[13px] font-normal text-[#55667A]">
+              بانتظار قرارك{pendingHolds.length > 0 ? ` · ${pendingHolds.length}` : ""}
+            </h2>
+            <div className={`${GROUP} px-4 py-1 sm:px-5`}>
+              {pendingHolds.length === 0 ? (
+                <p className="py-6 text-center text-sm text-[#55667A]" data-testid="publish-holds-empty">
+                  لا أخبار محجوزة الآن.
+                </p>
+              ) : (
+                pendingHolds.map((hold, index) => {
+                  const canQuickPublish = hold.language === "ar" && hold.requestedStatus === "published";
+                  return (
+                    <div
+                      key={hold.id}
+                      className={`flex flex-wrap items-center gap-3 py-3.5 ${index < pendingHolds.length - 1 ? "border-b border-[#EEF2F6]" : ""}`}
+                      data-testid={`publish-hold-row-${hold.id}`}
+                    >
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#FDF1DC]">
+                        <Clock className="h-[18px] w-[18px] text-[#8A4F00]" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-[200px] flex-1 space-y-1">
+                        <p className="text-[15px] font-semibold leading-6">{hold.articleTitle || "بلا عنوان"}</p>
+                        <p className="text-[13px] text-[#55667A]">
+                          {actorRole(hold.actorLabel)} · {SURFACE_LABELS[hold.surface] ?? hold.surface} ·{" "}
+                          <span dir="ltr">{day(hold.createdAt)} {timeFormat.format(new Date(hold.createdAt))}</span>
+                          {hold.requestedScheduledAt ? (
+                            <>
+                              {" "}· طلب جدولته <span dir="ltr">{day(hold.requestedScheduledAt)} {timeFormat.format(new Date(hold.requestedScheduledAt))}</span>
+                            </>
+                          ) : null}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {hold.words.map((held) => (
+                            <span key={held} className="rounded-full bg-[#FDF1DC] px-2.5 py-0.5 text-[12.5px] font-semibold text-[#8A4F00]">
+                              {held}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/dashboard/articles/${hold.articleId}/edit`}
+                          className="flex h-11 items-center rounded-full bg-[#E6F4FD] px-4 text-sm font-semibold text-[#0B6FA8]"
+                          data-testid={`publish-hold-open-${hold.id}`}
+                        >
+                          {canQuickPublish ? "استعراض" : "افتح في المحرر"}
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReturnNote("");
+                            setReturning(hold);
+                          }}
+                          className="h-11 rounded-full border border-[#DCE4EC] bg-white px-4 text-sm font-semibold text-[#1B2B3A]"
+                          data-testid={`publish-hold-return-${hold.id}`}
+                        >
+                          أعده للمحرر
+                        </button>
+                        {canQuickPublish ? (
+                          <button
+                            type="button"
+                            disabled={publishHoldMutation.isPending}
+                            onClick={() => publishHoldMutation.mutate(hold)}
+                            className="h-11 rounded-full bg-[#1E9BE6] px-5 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(30,155,230,0.3)] disabled:opacity-60"
+                            data-testid={`publish-hold-publish-${hold.id}`}
+                          >
+                            انشر
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            {recentDecisions.length > 0 && (
+              <p className="px-1.5 text-[12.5px] leading-6 text-[#617183]">
+                آخر القرارات:{" "}
+                {recentDecisions
+                  .slice(0, 5)
+                  .map((row) => `${row.articleTitle || "بلا عنوان"} (${DECISION_LABELS[row.status] ?? row.status})`)
+                  .join(" · ")}
+              </p>
+            )}
+          </section>
+
+          {canManage && (
           <form
             className={`${GROUP} flex flex-col gap-3.5 p-4 sm:p-5`}
             onSubmit={(event) => {
@@ -219,9 +358,10 @@ export default function PublishBannedWords() {
 
             <p className="text-[12.5px] leading-6 text-[#617183]">
               يُفحص العنوان والعنوان الفرعي والمقتطف والنص والوسوم. لا فرق بين الهمزات والتشكيل والتطويل، والمطابقة
-              للعبارة كاملة لا لجزء من كلمة. حساب المسؤول ومدير النظام مستثنى من المنع.
+              للعبارة كاملة لا لجزء من كلمة. رئيس التحرير ومن يملك «اعتماد الأخبار المحجوزة» ينشرون مباشرة.
             </p>
           </form>
+          )}
 
           <section className="space-y-2">
             <h2 className="px-1.5 text-[13px] font-normal text-[#55667A]">القائمة</h2>
@@ -239,7 +379,7 @@ export default function PublishBannedWords() {
                 </div>
               ) : words.length === 0 ? (
                 <p className="py-10 text-center text-sm text-[#55667A]" data-testid="banned-words-empty">
-                  القائمة فارغة. أضف أول كلمة من الحقل أعلاه، وسيبدأ المنع فورًا.
+                  القائمة فارغة. أضف أول كلمة من الحقل أعلاه، وسيبدأ الحجز فورًا.
                 </p>
               ) : (
                 words.map((row, index) => (
@@ -249,9 +389,17 @@ export default function PublishBannedWords() {
                     data-testid={`banned-word-row-${row.id}`}
                   >
                     <div className="min-w-[160px] flex-1 space-y-0.5">
-                      <p className={`text-base font-semibold ${row.isActive ? "" : "text-[#617183]"}`}>{row.word}</p>
+                      <p className={`flex flex-wrap items-center gap-2 text-base font-semibold ${row.isActive ? "" : "text-[#617183]"}`}>
+                        {row.word}
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${row.source === "bot" ? "bg-[#E6F4FD] text-[#0B6FA8]" : "bg-[#F4F7FB] text-[#55667A]"}`}
+                          data-testid={`banned-word-source-${row.id}`}
+                        >
+                          {row.source === "bot" ? (row.sourceLabel || "بوت") : "الإدارة"}
+                        </span>
+                      </p>
                       <p className="text-[13px] text-[#55667A]">
-                        {row.isActive ? "" : "موقوفة مؤقتًا، لا تمنع النشر · "}
+                        {row.isActive ? "" : "موقوفة مؤقتًا، لا تحجز النشر · "}
                         {row.note ? `${row.note} · ` : ""}أضيفت <span dir="ltr">{day(row.createdAt)}</span>
                       </p>
                     </div>
@@ -260,6 +408,8 @@ export default function PublishBannedWords() {
                     >
                       {attempts(row.blockedCount)}
                     </span>
+                    {canManage && (
+                    <>
                     <button
                       type="button"
                       aria-pressed={row.isActive}
@@ -282,6 +432,8 @@ export default function PublishBannedWords() {
                     >
                       <Trash2 className="h-[18px] w-[18px]" aria-hidden="true" />
                     </button>
+                    </>
+                    )}
                   </div>
                 ))
               )}
@@ -313,12 +465,44 @@ export default function PublishBannedWords() {
         </div>
       </div>
 
+      <AlertDialog open={Boolean(returning)} onOpenChange={(open) => !open && setReturning(null)}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>إعادة «{returning?.articleTitle || "الخبر"}» للمحرر؟</AlertDialogTitle>
+            <AlertDialogDescription>يبقى الخبر مسودة، ويصل المحرر تنبيه بقرارك والسبب إن كتبته.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <label htmlFor="hold-return-note" className="sr-only">السبب</label>
+          <textarea
+            id="hold-return-note"
+            value={returnNote}
+            onChange={(event) => setReturnNote(event.target.value)}
+            maxLength={500}
+            rows={3}
+            placeholder="السبب (اختياري)"
+            className="w-full rounded-2xl border border-[#DCE4EC] bg-white px-4 py-3 text-sm outline-none focus:border-[#1E9BE6]"
+            data-testid="input-hold-return-note"
+          />
+          <AlertDialogFooter>
+            <AlertDialogCancel>تراجع</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={returnHoldMutation.isPending}
+              onClick={(event) => {
+                event.preventDefault();
+                if (returning) returnHoldMutation.mutate(returning);
+              }}
+            >
+              أعده للمحرر
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={Boolean(deleting)} onOpenChange={(open) => !open && setDeleting(null)}>
         <AlertDialogContent dir="rtl">
           <AlertDialogHeader>
             <AlertDialogTitle>حذف «{deleting?.word}» من القائمة؟</AlertDialogTitle>
             <AlertDialogDescription>
-              بعد الحذف يعود نشر الأخبار التي ترد فيها مسموحًا للجميع. إن أردت إيقافها مؤقتًا فاستخدم مفتاح التفعيل.
+              بعد الحذف تُنشر الأخبار التي ترد فيها مباشرة دون انتظار رئيس التحرير. إن أردت إيقافها مؤقتًا فاستخدم مفتاح التفعيل.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

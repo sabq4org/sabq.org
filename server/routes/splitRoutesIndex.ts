@@ -157,6 +157,7 @@ import infographicStudioRouter from "./infographicStudio";
 import videoResolverRouter from "./videoResolver";
 import mawaeedRouter from "./mawaeed";
 import publishBannedWordsRouter from "./publishBannedWords";
+import botBannedWordsRouter from "./botBannedWords";
 import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
 import servicePagesRouter from "./servicePages";
@@ -355,6 +356,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(videoResolverRouter);
   app.use(mawaeedRouter);
   app.use(publishBannedWordsRouter);
+  // Grok Bot يضيف الكلمات المحظورة (Bearer توكن البوت المشترك).
+  app.use(botBannedWordsRouter);
   app.use(seoWeeklyRouter);
   app.use(infathRouter);
   app.use(servicePagesRouter);

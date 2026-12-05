@@ -52,6 +52,7 @@ import { isAwaitingContributorRevision, isResubmittedAfterRevision } from "@/lib
 import { fmtSocialDateTime } from "@/components/social/socialFormat";
 import { cn } from "@/lib/utils";
 import { DraftLockBadge, DraftLockButton, DraftLockFilterChip, useDraftLockSummary } from "@/components/articles/DraftLockControls";
+import { PublishHoldBadge, usePublishHoldMap } from "@/components/articles/PublishHoldBadge";
 import { TitleCheckBadge, useTitleCheckFlags } from "@/components/articles/TitleCheckBadge";
 import { draftLockBlocksUser } from "@shared/draftLock";
 import { EditRequestLabel, EditRequestsFilter, RequestEditButton, RequestEditDialog, ReviewEditRequestDialog, useArticleEditRequests } from "@/components/articles/ArticleEditRequests";
@@ -1324,6 +1325,7 @@ export default function ArticlesManagement() {
     () => (canViewArticles && Array.isArray(articlesData?.articles) ? articlesData.articles : []),
     [canViewArticles, articlesData?.articles],
   );
+  const publishHolds = usePublishHoldMap(rawArticles);
 
   const sourceCounts = useMemo(() => {
     const counts = {
@@ -2428,6 +2430,7 @@ export default function ArticlesManagement() {
                               />
                               {renderEditRequestRow(article)}
                               <DraftLockBadge article={article} userId={user?.id} testId={`draft-lock-badge-desktop-${article.id}`} />
+                              <PublishHoldBadge hold={publishHolds[article.id]} testId={`publish-hold-badge-desktop-${article.id}`} />
                               {article.status === "published" && <TitleCheckBadge articleId={article.id} flags={titleCheckFlags} testId={`badge-title-check-desktop-${article.id}`} />}
                               {article.status === "draft" && (
                                 <EditorialDraftReviewCue
@@ -2532,6 +2535,7 @@ export default function ArticlesManagement() {
                       />
                       {renderEditRequestRow(article)}
                       <DraftLockBadge article={article} userId={user?.id} testId={`draft-lock-badge-mobile-${article.id}`} />
+                      <PublishHoldBadge hold={publishHolds[article.id]} testId={`publish-hold-badge-mobile-${article.id}`} />
                       {article.status === "published" && <TitleCheckBadge articleId={article.id} flags={titleCheckFlags} testId={`badge-title-check-mobile-${article.id}`} />}
 
                       {article.status === "archived" && (article as any).reviewNotes && (

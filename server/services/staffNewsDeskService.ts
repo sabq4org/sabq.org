@@ -326,14 +326,23 @@ function releaseRow(article: Article): BotDraftReleaseRow {
   return article as unknown as BotDraftReleaseRow;
 }
 
-/** الكلمات المحظورة من النشر: الرسالة نفسها التي تظهر في اللوحة. */
-async function assertNoBannedWords(article: Article, actorId: string, nextStatus: "published" | "scheduled"): Promise<void> {
+/**
+ * الكلمات المحظورة من النشر: يبقى الخبر مسودة ويُحجز لرئيس التحرير، والرسالة
+ * نفسها التي تظهر في اللوحة.
+ */
+async function assertNoBannedWords(
+  article: Article,
+  actorId: string,
+  nextStatus: "published" | "scheduled",
+  scheduledAt?: Date | null,
+): Promise<void> {
   const banned = await denyBannedWords({
     userId: actorId,
     nextStatus,
     content: article,
     articleId: article.id,
     surface: "desk",
+    hold: { language: "ar", scheduledAt: scheduledAt ?? null },
   });
   if (banned) throw new StaffNewsDeskError(403, "forbidden", banned.message);
 }
@@ -430,7 +439,7 @@ export async function scheduleNewsFromDesk(input: {
   if (error) throw new StaffNewsDeskError(400, "validation_error", error);
   const existing = await loadNewsArticle(input.articleId);
   assertDecidable(existing);
-  await assertNoBannedWords(existing, input.actorId, "scheduled");
+  await assertNoBannedWords(existing, input.actorId, "scheduled", when);
   if (existing.publisherId && !(await publisherHasUsableCredit(existing.publisherId))) {
     throw new StaffNewsDeskError(403, "forbidden", PUBLISHER_NO_CREDITS_MESSAGE);
   }

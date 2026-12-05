@@ -2035,9 +2035,10 @@ async function assertBotDraftBylineMayPublish(bot: BotIdentity, row: ArticleRow)
     articleId: row.id,
     actorLabel: bot.personal ? "نشر سبق" : `bot:${bot.name}`,
     surface: "bot",
+    hold: { language: "ar" },
   });
   if (banned) {
-    throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", bannedWords: banned.bannedWords });
+    throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", held: banned.held, bannedWords: banned.bannedWords });
   }
   if (isPersonalBotNewspaperNews(bot, row)) return;
   const [{ assertMediaLicenseAllowsSubmission }, { resolveContentBylineUserId }] = await Promise.all([

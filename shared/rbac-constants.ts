@@ -78,6 +78,8 @@ export const PERMISSION_CODES = {
   ARTICLES_EDIT_OWN: "articles.edit_own",
   ARTICLES_EDIT_ANY: "articles.edit_any",
   ARTICLES_PUBLISH: "articles.publish",
+  // اعتماد الأخبار المحجوزة بسبب كلمة محظورة (رئيس التحرير). تُمنح لحساب بعينه.
+  ARTICLES_APPROVE_HELD: "articles.approve_held",
   ARTICLES_UNPUBLISH: "articles.unpublish",
   ARTICLES_DELETE: "articles.delete",
   ARTICLES_ARCHIVE: "articles.archive",
@@ -443,6 +445,7 @@ export const PERMISSION_LABELS_AR: Record<string, string> = {
   [PERMISSION_CODES.ARTICLES_EDIT_OWN]: "تعديل المقالات الخاصة",
   [PERMISSION_CODES.ARTICLES_EDIT_ANY]: "تعديل أي مقال",
   [PERMISSION_CODES.ARTICLES_PUBLISH]: "نشر المقالات",
+  [PERMISSION_CODES.ARTICLES_APPROVE_HELD]: "اعتماد الأخبار المحجوزة",
   [PERMISSION_CODES.ARTICLES_UNPUBLISH]: "إلغاء نشر المقالات",
   [PERMISSION_CODES.ARTICLES_DELETE]: "حذف المقالات",
   [PERMISSION_CODES.ARTICLES_ARCHIVE]: "أرشفة المقالات",
@@ -752,6 +755,12 @@ export const ARTICLE_EDITOR_PERMISSIONS = [
     label: "إخفاء من الواجهة الرئيسية",
     labelEn: "Hide from Homepage",
     description: "إخفاء المقال من الصفحة الرئيسية مع إبقائه متاحاً عبر الرابط المباشر"
+  },
+  {
+    code: PERMISSION_CODES.ARTICLES_APPROVE_HELD,
+    label: "اعتماد الأخبار المحجوزة",
+    labelEn: "Approve Held News",
+    description: "ينشر الأخبار التي وردت فيها كلمة محظورة، ويصله تنبيه بكل خبر محجوز (رئيس التحرير)"
   },
   {
     code: PERMISSION_CODES.SOCIAL_PUBLISH_NOW,
