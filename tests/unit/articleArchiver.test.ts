@@ -23,7 +23,7 @@ describe("pickLatestArchiver", () => {
     expect(result.b).toEqual({ name: "نشر سبق", kind: "bot", at: "2026-12-05T09:00:00.000Z" });
   });
 
-  it("لا يحجب سجل بلا منفّذ سجلًا مسمّى، ولا يعرض البريد عند غياب الاسم", () => {
+  it("لا يعرض البريد عند غياب الاسم", () => {
     const result = pickLatestArchiver([
       { articleId: "c", actorId: "u3", botName: null, at: "2026-12-05T09:00:00Z" },
       { articleId: "c", actorId: null, botName: null, at: "2026-12-05T09:00:01Z" },
@@ -33,5 +33,23 @@ describe("pickLatestArchiver", () => {
 
   it("المادة بلا أي سجل أرشفة مسمّى لا تظهر", () => {
     expect(pickLatestArchiver([{ articleId: "d", actorId: null, botName: null, at: "2026-12-05T09:00:00Z" }], names)).toEqual({});
+  });
+});
+
+describe("pickLatestArchiver — أرشفة أحدث بلا منفّذ معروف", () => {
+  it("لا ينسب الأرشفة الحالية إلى من أرشف في مرة سابقة", () => {
+    const result = pickLatestArchiver([
+      { articleId: "e", actorId: "u1", botName: null, at: "2026-12-01T10:00:00Z" },
+      { articleId: "e", actorId: null, botName: null, at: "2026-12-05T10:00:00Z" },
+    ], names);
+    expect(result.e).toBeUndefined();
+  });
+
+  it("يأخذ المنفّذ المسمّى من سجلات العملية نفسها (خلال دقيقة)", () => {
+    const result = pickLatestArchiver([
+      { articleId: "f", actorId: "u1", botName: null, at: "2026-12-05T10:00:00Z" },
+      { articleId: "f", actorId: null, botName: null, at: "2026-12-05T10:00:02Z" },
+    ], names);
+    expect(result.f).toMatchObject({ name: "أحمد سرور", kind: "user" });
   });
 });

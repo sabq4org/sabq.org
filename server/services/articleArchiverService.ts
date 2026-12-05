@@ -10,14 +10,27 @@ import { pickLatestArchiver, type ArchiveRecord, type ArchiverSummary } from "@s
 
 const MAX_IDS = 200;
 
-export async function archiversFor(articleIds: string[]): Promise<Record<string, ArchiverSummary>> {
+/** null = يرى كل المواد؛ وإلا مواده (كاتبًا أو مراسلًا) ومواد ناشره المرتبط فقط. */
+export type ArchiverViewerScope = { userId: string; linkedPublisherId: string | null } | null;
+
+export async function archiversFor(articleIds: string[], scope: ArchiverViewerScope): Promise<Record<string, ArchiverSummary>> {
   const requested = Array.from(new Set(articleIds.filter((id) => typeof id === "string" && id.length > 0))).slice(0, MAX_IDS);
   if (requested.length === 0) return {};
 
   const archivedRows = await db
     .select({ id: articles.id })
     .from(articles)
-    .where(and(inArray(articles.id, requested), eq(articles.status, "archived")));
+    .where(and(
+      inArray(articles.id, requested),
+      eq(articles.status, "archived"),
+      scope
+        ? or(
+          eq(articles.authorId, scope.userId),
+          eq(articles.reporterId, scope.userId),
+          ...(scope.linkedPublisherId ? [eq(articles.publisherId, scope.linkedPublisherId)] : []),
+        )
+        : undefined,
+    ));
   const ids = archivedRows.map((row) => row.id);
   if (ids.length === 0) return {};
   const idArray = sql`ARRAY[${sql.join(ids.map((id) => sql`${id}`), sql`, `)}]::text[]`;
