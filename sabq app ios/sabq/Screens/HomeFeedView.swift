@@ -28,6 +28,9 @@ struct HomeFeedView: View {
     }
 
     @State private var reelsEdition: ReelsEdition?
+    /// الأخبار العلوية تُختار عند تغيّر القائمة فقط، لا عند فتح خبر: الخبر المقروء يبقى
+    /// مكانه حتى التحديث التالي بدل أن يختفي من تحت إصبع القارئ عند رجوعه.
+    @State private var leadArticleIDs: [String]?
     private static let scrollTopID = "home-feed-top"
     /// مرساة قسم "آخر الأخبار" — شريط "أخبار جديدة" يقفز إليها كي يرى
     /// المستخدم الأخبار الطازجة فوراً بدل القفز لأعلى الصفحة (الهيدر).
@@ -207,6 +210,11 @@ struct HomeFeedView: View {
                     if previewsSplitFeed {
                         latestArticlesSection(.lead)
                             .id(Self.latestSectionID)
+                            .task(id: latestListSignature) {
+                                leadArticleIDs = HomeLatestLayout.leadIDs(
+                                    from: articlesStore.latestArticles(excluding: latestExcludedIDs), count: 3
+                                ) { isReadForLead($0) }
+                            }
                     }
 
                     // مدخل الرياضة تحت الهيرو كما في الويب (SportsPortalStrip): أهم مباراة الآن أو اليوم.
@@ -1031,6 +1039,15 @@ struct HomeFeedView: View {
         return ids
     }
 
+    /// بصمة القائمة: تتغير مع وصول أخبار أو تحديث، لا مع فتح خبر.
+    private var latestListSignature: [String] {
+        articlesStore.latestArticles(excluding: latestExcludedIDs).prefix(12).map(\.id)
+    }
+
+    private func isReadForLead(_ article: Article) -> Bool {
+        OpenedArticlesStore.shared.status(for: article) == .opened
+    }
+
     private enum LatestSectionPart {
         case all, lead, remaining
     }
@@ -1046,11 +1063,19 @@ struct HomeFeedView: View {
             ? articlesStore.latestArticles(excluding: excludedIDs)
             : articlesStore.filteredArticles.filter { !excludedIDs.contains($0.id) }
         let leadCount = 3
-        let rows: ArraySlice<Article> = switch part {
-        case .all: articles[...]
-        case .lead: articles.prefix(leadCount)
-        case .remaining: articles.dropFirst(leadCount)
+        let present = Set(articles.map(\.id))
+        let leadIDs = leadArticleIDs.flatMap { ids in
+            ids.count == min(leadCount, articles.count) && ids.allSatisfy(present.contains) ? ids : nil
+        } ?? HomeLatestLayout.leadIDs(from: articles, count: leadCount) { isReadForLead($0) }
+        let leadSet = Set(leadIDs)
+        let rows: [Article] = switch part {
+        case .all: articles
+        case .lead: articles.filter { leadSet.contains($0.id) }
+        case .remaining: articles.filter { !leadSet.contains($0.id) }
         }
+        let dividerLabels: [String?] = part == .remaining
+            ? HomeLatestLayout.dividerLabels(for: rows.map(\.publishDate), now: Date())
+            : rows.map { _ in nil }
         return VStack(alignment: .leading, spacing: SabqLayout.space12) {
             if !rows.isEmpty || part == .all {
                 HomeSectionCard(
@@ -1077,6 +1102,9 @@ struct HomeFeedView: View {
                     }
                 } content: {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, article in
+                        if let label = dividerLabels[index] {
+                            LatestPeriodDivider(label: label, isFirst: index == 0)
+                        }
                         ArticleLink(article: article) {
                             CompactArticleRow(
                                 article: article,
@@ -1100,7 +1128,7 @@ struct HomeFeedView: View {
                         }
                         .padding(.top, index == 0 ? 0 : 1)
                         .overlay(alignment: .top) {
-                            if index > 0 { SidebarRowDivider() }
+                            if index > 0 && dividerLabels[index] == nil { SidebarRowDivider() }
                         }
                         .onAppear {
                             // Prefetch images for the next 5 articles
@@ -1550,5 +1578,24 @@ nonisolated enum HomeHeaderCompact {
         if y > 72 { return true }
         if y <= 16 { return false }
         return current
+    }
+}
+
+/// فاصل الفترة داخل «بقية الأخبار»: سطر رفيع بعنوان الفترة بدل خط الفصل بين صفين.
+private struct LatestPeriodDivider: View {
+    let label: String
+    let isFirst: Bool
+
+    var body: some View {
+        HStack(spacing: SabqLayout.space8) {
+            Text(label)
+                .font(SabqType.metaEmphasis.font)
+                .foregroundStyle(SabqTheme.textSecondary)
+                .fixedSize()
+            Rectangle().fill(SabqTheme.separator).frame(height: 1)
+        }
+        .padding(.top, isFirst ? SabqLayout.space16 : SabqLayout.space12)
+        .padding(.bottom, SabqLayout.space4)
+        .accessibilityAddTraits(.isHeader)
     }
 }
