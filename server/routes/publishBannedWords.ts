@@ -23,6 +23,7 @@ import {
   publishHoldStatuses,
   returnPublishHold,
 } from "../services/publishHoldService";
+import { BANNED_WORD_HOLD_PERMISSION } from "@shared/publishBannedWords";
 
 const router = Router();
 const BASE = "/api/admin/publish-banned-words";
@@ -91,7 +92,11 @@ router.get(`${HOLDS}/status`, requireAuth, requireAnyPermission("articles.view",
   try {
     res.set("Cache-Control", "private, no-store");
     const raw = typeof req.query.ids === "string" ? req.query.ids : "";
-    res.json(await publishHoldStatuses(raw.split(",").map((id) => id.trim()).filter(Boolean)));
+    const userId = actorId(req);
+    if (!userId) return res.status(401).json({ message: "Unauthorized" });
+    const perms = await getEffectiveUserPermissions(userId);
+    const seesAll = perms.includes("*") || perms.includes("articles.edit_any") || perms.includes(BANNED_WORD_HOLD_PERMISSION);
+    res.json(await publishHoldStatuses(raw.split(",").map((id) => id.trim()).filter(Boolean), { userId, seesAll }));
   } catch (error) {
     sendError(res, error);
   }

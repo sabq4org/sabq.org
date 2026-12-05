@@ -10,9 +10,9 @@
  *
  * كل ما هنا يفشل بصمت مع تسجيل: الحجز معلومة للتحرير، ولا يوقف حفظًا.
  */
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
 import * as Sentry from "@sentry/node";
-import { publishBannedWordHolds } from "@shared/schema";
+import { articles, publishBannedWordHolds } from "@shared/schema";
 import {
   BANNED_WORD_HOLD_PERMISSION,
   type BannedWordMatch,
@@ -153,6 +153,28 @@ function serializeHold(row: typeof publishBannedWordHolds.$inferSelect) {
 
 export type PublishHoldView = ReturnType<typeof serializeHold>;
 
+/**
+ * حجز مفتوح لخبر عربي لم يعد مسودة: نشره أو جدوله من يملك الاعتماد. يُغلق هنا
+ * بعد أن نجح النشر فعلًا، لا عند الفحص (قد يفشل النشر بعده لقسم أو قفل أو رصيد).
+ */
+async function settleDecidedHolds<T extends { id: string; articleId: string; language: string; status: string }>(rows: T[]): Promise<T[]> {
+  const candidates = rows.filter((row) => row.status === "pending" && row.language === "ar");
+  if (candidates.length === 0) return rows;
+  const live = await db
+    .select({ id: articles.id })
+    .from(articles)
+    .where(and(inArray(articles.id, candidates.map((row) => row.articleId)), inArray(articles.status, ["published", "scheduled"])));
+  if (live.length === 0) return rows;
+  const liveIds = new Set(live.map((row) => row.id));
+  const settled = candidates.filter((row) => liveIds.has(row.articleId)).map((row) => row.id);
+  await db
+    .update(publishBannedWordHolds)
+    .set({ status: "published", decidedAt: new Date(), updatedAt: new Date() })
+    .where(and(inArray(publishBannedWordHolds.id, settled), eq(publishBannedWordHolds.status, "pending")));
+  const settledIds = new Set(settled);
+  return rows.filter((row) => !settledIds.has(row.id));
+}
+
 /** قسم «بانتظار قرارك»: كل المفتوح، وآخر القرارات للسياق. */
 export async function listPublishHolds(): Promise<{ pending: PublishHoldView[]; recent: PublishHoldView[] }> {
   const [pending, recent] = await Promise.all([
@@ -169,7 +191,7 @@ export async function listPublishHolds(): Promise<{ pending: PublishHoldView[]; 
       .orderBy(desc(publishBannedWordHolds.updatedAt))
       .limit(RECENT_DECISIONS),
   ]);
-  return { pending: pending.map(serializeHold), recent: recent.map(serializeHold) };
+  return { pending: (await settleDecidedHolds(pending)).map(serializeHold), recent: recent.map(serializeHold) };
 }
 
 /** «أعده للمحرر»: يبقى مسودة، ويصل من طلب النشر تنبيه بالسبب. */
@@ -196,10 +218,22 @@ export async function returnPublishHold(id: string, deciderId: string, note: unk
  * آخر حجز مفتوح أو مُعاد لكل خبر، لقائمة المسودات وشاشة المحرر. ما نُشر أو
  * زالت كلمته لا يظهر.
  */
-export async function publishHoldStatuses(articleIds: string[]): Promise<Record<string, PublishHoldSummary>> {
-  const ids = Array.from(new Set(articleIds.filter((id) => typeof id === "string" && id.length > 0))).slice(0, 200);
+export async function publishHoldStatuses(
+  articleIds: string[],
+  viewer: { userId: string; seesAll: boolean },
+): Promise<Record<string, PublishHoldSummary>> {
+  let ids = Array.from(new Set(articleIds.filter((id) => typeof id === "string" && id.length > 0))).slice(0, 200);
   if (ids.length === 0) return {};
-  const rows = await db
+  if (!viewer.seesAll) {
+    // المحرر يرى حالة أخباره فقط (الكلمات وسبب الإعادة لا تخص غيره).
+    const own = await db
+      .select({ id: articles.id })
+      .from(articles)
+      .where(and(inArray(articles.id, ids), or(eq(articles.authorId, viewer.userId), eq(articles.reporterId, viewer.userId))));
+    ids = own.map((row) => row.id);
+    if (ids.length === 0) return {};
+  }
+  const found = await db
     .select()
     .from(publishBannedWordHolds)
     .where(and(
@@ -207,6 +241,7 @@ export async function publishHoldStatuses(articleIds: string[]): Promise<Record<
       inArray(publishBannedWordHolds.status, ["pending", "returned"]),
     ))
     .orderBy(desc(publishBannedWordHolds.updatedAt));
+  const rows = await settleDecidedHolds(found);
   const result: Record<string, PublishHoldSummary> = {};
   for (const row of rows) {
     if (result[row.articleId]) continue;

@@ -117,6 +117,12 @@ async function recordBlocks(input: {
  * - تعديل مادة منشورة/مجدولة أصلًا (`previous` وحالتها نشر) → تُمنع فقط
  *   الكلمة التي أُدخلت بهذا الحفظ.
  */
+async function isArabicDraft(articleId: string, language: HoldLanguage | undefined): Promise<boolean> {
+  if (language && language !== "ar") return false;
+  const [row] = await db.select({ status: articles.status }).from(articles).where(eq(articles.id, articleId)).limit(1);
+  return row?.status === "draft";
+}
+
 export async function denyBannedWords(input: {
   userId: string | null | undefined;
   nextStatus: unknown;
@@ -146,14 +152,13 @@ export async function denyBannedWords(input: {
       if (input.articleId) void resolvePublishHolds(input.articleId, "cleared", input.userId);
       return null;
     }
-    if (await isExempt(input.userId)) {
-      if (input.articleId) void resolvePublishHolds(input.articleId, "published", input.userId);
-      return null;
-    }
+    // المعتمِد ينشر مباشرة؛ حجزه يُغلق بعد نجاح النشر (settleDecidedHolds).
+    if (await isExempt(input.userId)) return null;
 
     const actorLabel = input.actorLabel ?? (await bannedWordActorLabel(input.userId));
     const holdable = !alreadyLive;
-    const held = Boolean(holdable && input.hold && input.articleId);
+    // يُحجز ما هو مسودة فعلًا؛ المجدول قبل إضافة الكلمة يبقى رفضًا كما كان.
+    const held = Boolean(holdable && input.hold && input.articleId && (await isArabicDraft(input.articleId, input.hold?.language)));
     if (held) {
       await openPublishHold({
         articleId: input.articleId!,
