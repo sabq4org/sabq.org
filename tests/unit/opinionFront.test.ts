@@ -4,6 +4,7 @@ import {
   pickHotArticles,
   pickSpotlight,
   riyadhDayKey,
+  riyadhRecentDays,
   riyadhWeekDays,
   rotateByHour,
   sortRosterByName,
@@ -24,6 +25,20 @@ describe("riyadh days", () => {
     ]);
     expect(days[3].isToday).toBe(true);
     expect(days.filter((d) => d.isFuture)).toHaveLength(3);
+  });
+
+  it("strip is today first then 13 past days, none in the future", () => {
+    // السبت 5 ديسمبر 07:58 بتوقيت الرياض: البلاغ الأصلي (أسبوع كله قادم).
+    const days = riyadhRecentDays(new Date("2026-12-05T04:58:00Z"));
+    expect(days).toHaveLength(14);
+    expect(days[0]).toMatchObject({ key: "2026-12-05", isToday: true, isFuture: false });
+    expect(days[1].key).toBe("2026-12-04");
+    expect(days[13].key).toBe("2026-11-22");
+    expect(days.some((d) => d.isFuture)).toBe(false);
+  });
+
+  it("strip uses Riyadh day after UTC midnight shift", () => {
+    expect(riyadhRecentDays(new Date("2026-12-04T22:30:00Z"), 2).map((d) => d.key)).toEqual(["2026-12-05", "2026-12-04"]);
   });
 
   it("Saturday starts a new week", () => {
