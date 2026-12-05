@@ -44,7 +44,7 @@ import {
   X,
   AlertCircle,
 } from "lucide-react";
-import { formatDateShort, formatNumber, formatTime } from "@/lib/format";
+import { formatDate, formatNumber, formatTime } from "@/lib/format";
 import { apiRequest } from "@/lib/queryClient";
 import { PublisherPageHeader, PublisherStatusStrip } from "@/components/publisher/PublisherPageHeader";
 import { cn } from "@/lib/utils";
@@ -60,6 +60,7 @@ interface Article {
   title: string;
   status: string;
   englishSlug: string | null;
+  imageUrl?: string | null;
   publisherStatus: string | null;
   publisherReviewNotes: string | null;
   publisherSubmittedAt: string | null;
@@ -84,9 +85,22 @@ function deriveState(article: Article): "published" | "pending" | "needs_changes
   return "draft";
 }
 
-function formatDateTime(value: string | null) {
+function resolveArticleTimestamp(article: Article, state: ReturnType<typeof deriveState>) {
+  if (state === "published") {
+    return { label: "نُشر", value: article.publishedAt || article.createdAt };
+  }
+  if (state === "pending") {
+    return { label: "أُرسل", value: article.publisherSubmittedAt || article.createdAt };
+  }
+  return { label: "أُنشئ", value: article.createdAt };
+}
+
+function formatTimestamp(value: string | null) {
   if (!value) return null;
-  return `${formatDateShort(value)} ${formatTime(value, { format24: true })}`;
+  const date = formatDate(value);
+  const time = formatTime(value);
+  if (date === "—") return null;
+  return time && time !== "—" ? `${date} · ${time}` : date;
 }
 
 export default function PublisherArticles() {
@@ -103,6 +117,7 @@ export default function PublisherArticles() {
   const { data: overview } = useQuery<{
     publisher: { autoPublish: boolean; agencyName?: string | null };
     stats?: {
+      totalArticles?: number;
       publishedArticles: number;
       publishedThisMonth: number;
       draftArticles: number;
@@ -226,7 +241,7 @@ export default function PublisherArticles() {
   const articles = Array.isArray(data?.articles) ? data!.articles : [];
 
   const filters: Array<{ value: string; label: string; count?: number }> = [
-    { value: "all", label: "الكل" },
+    { value: "all", label: "الكل", count: stats?.totalArticles },
     { value: "published", label: "منشور", count: stats?.publishedArticles },
     { value: "draft", label: "مسودة / عند المحرر", count: stats ? stats.draftArticles : undefined },
     { value: "archived", label: "مرفوض" },
@@ -389,7 +404,8 @@ export default function PublisherArticles() {
                       ? `/dashboard/articles/${article.id}/edit`
                       : `/dashboard/publisher/article/${article.id}/edit`;
                     const viewHref = article.englishSlug ? `/article/${article.englishSlug}` : `/article/${article.id}`;
-                    const publishedAt = formatDateTime(article.publishedAt || article.createdAt);
+                    const timestamp = resolveArticleTimestamp(article, state);
+                    const formattedTimestamp = formatTimestamp(timestamp.value);
                     const socialHoursLeft =
                       state === "published" && socialEnabled && !article.socialPostLive
                         ? socialHoursRemaining(article.publishedAt)
@@ -403,69 +419,85 @@ export default function PublisherArticles() {
                         data-testid={`row-article-${article.id}`}
                       >
                         <TableCell className="block p-0 md:table-cell md:px-4 md:py-3.5 md:align-middle">
-                          <div className="min-w-0">
-                            {state === "published" ? (
-                              <button
-                                type="button"
-                                className="text-start font-semibold leading-relaxed text-foreground transition-colors hover:text-primary hover:underline"
-                                title="عرض تقرير أداء الخبر"
-                                onClick={() => navigate(`/dashboard/publisher/articles/${article.id}/report`)}
-                                data-testid={`link-report-${article.id}`}
-                              >
-                                {article.title}
-                              </button>
-                            ) : (
-                              <p className="font-semibold leading-relaxed text-foreground">{article.title}</p>
-                            )}
-                            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-                              {article.categoryName ? (
-                                <span className="rounded-md bg-primary/10 px-2 py-0.5 font-medium text-primary">
-                                  {article.categoryName}
-                                </span>
-                              ) : null}
-                              {publishedAt ? (
-                                <span className="inline-flex items-center gap-1 tabular-nums">
-                                  <Clock className="h-3 w-3 opacity-70" aria-hidden />
-                                  <bdi dir="ltr">{publishedAt}</bdi>
-                                </span>
-                              ) : null}
-                              {article.authorName ? (
-                                <span className="inline-flex items-center gap-1">
-                                  <User className="h-3 w-3 opacity-70" aria-hidden />
-                                  {article.authorName}
-                                </span>
-                              ) : null}
-                              {state === "published" ? <PlacementChips value={article.placements} /> : null}
+                          <div className="flex items-start gap-3">
+                            <div className="relative mt-0.5 hidden h-12 w-16 shrink-0 overflow-hidden rounded-lg border border-border/60 bg-muted/40 sm:flex sm:items-center sm:justify-center">
+                              {article.imageUrl ? (
+                                <img
+                                  src={article.imageUrl}
+                                  alt=""
+                                  loading="lazy"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <FileText className="h-4 w-4 text-muted-foreground/45" aria-hidden />
+                              )}
                             </div>
-                            {(state === "needs_changes" || state === "rejected") && article.publisherReviewNotes && (
-                              <div
-                                className={cn(
-                                  "mt-2 flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs",
-                                  state === "rejected"
-                                    ? "border-red-200/70 bg-red-50 text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200"
-                                    : "border-orange-200/70 bg-orange-50 text-orange-800 dark:border-orange-900/50 dark:bg-orange-950/40 dark:text-orange-200",
-                                )}
-                              >
-                                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                                <p className="line-clamp-2">{article.publisherReviewNotes}</p>
+                            <div className="min-w-0 flex-1">
+                              {state === "published" ? (
+                                <button
+                                  type="button"
+                                  className="text-start font-semibold leading-relaxed text-foreground transition-colors hover:text-primary hover:underline"
+                                  title="عرض تقرير أداء الخبر"
+                                  onClick={() => navigate(`/dashboard/publisher/articles/${article.id}/report`)}
+                                  data-testid={`link-report-${article.id}`}
+                                >
+                                  {article.title}
+                                </button>
+                              ) : (
+                                <p className="font-semibold leading-relaxed text-foreground">{article.title}</p>
+                              )}
+                              <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+                                {article.categoryName ? (
+                                  <span className="rounded-md bg-primary/10 px-2 py-0.5 font-medium text-primary">
+                                    {article.categoryName}
+                                  </span>
+                                ) : null}
+                                {formattedTimestamp ? (
+                                  <span className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums">
+                                    <Clock className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
+                                    <span>
+                                      {timestamp.label} {formattedTimestamp}
+                                    </span>
+                                  </span>
+                                ) : null}
+                                {article.authorName ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <User className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
+                                    {article.authorName}
+                                  </span>
+                                ) : null}
+                                {state === "published" ? <PlacementChips value={article.placements} /> : null}
                               </div>
-                            )}
+                              {(state === "needs_changes" || state === "rejected") && article.publisherReviewNotes && (
+                                <div
+                                  className={cn(
+                                    "mt-2 flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs",
+                                    state === "rejected"
+                                      ? "border-red-200/70 bg-red-50 text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200"
+                                      : "border-orange-200/70 bg-orange-50 text-orange-800 dark:border-orange-900/50 dark:bg-orange-950/40 dark:text-orange-200",
+                                  )}
+                                >
+                                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                                  <p className="line-clamp-2">{article.publisherReviewNotes}</p>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </TableCell>
 
                         <TableCell className="block p-0 md:table-cell md:w-[195px] md:px-4 md:py-3.5 md:align-middle">
                           <div className="flex items-center justify-between gap-3 md:block">
-                            <span className="text-xs font-medium text-muted-foreground md:hidden">القراءات والأداء</span>
-                            <div className="min-w-0 flex-1 md:flex-none">
-                              {state === "published" ? (
+                            <span className="shrink-0 text-xs font-medium text-muted-foreground md:hidden">القراءات والأداء</span>
+                            {state === "published" ? (
+                              <div className="min-w-0 max-w-[180px] flex-1 md:max-w-none md:flex-none">
                                 <UsualBar views={article.views} value={article.vsUsual} />
-                              ) : (
-                                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground/75">
-                                  <span aria-hidden>—</span>
-                                  <span>{state === "rejected" ? "لم يُنشر" : "بعد النشر"}</span>
-                                </span>
-                              )}
-                            </div>
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground/75">
+                                <span aria-hidden>—</span>
+                                <span>{state === "rejected" ? "لم يُنشر" : "بعد النشر"}</span>
+                              </span>
+                            )}
                           </div>
                         </TableCell>
 
