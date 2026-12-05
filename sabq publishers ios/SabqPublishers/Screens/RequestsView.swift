@@ -8,11 +8,13 @@ struct RequestsView: View {
     @Environment(PublishersModel.self) private var model
     let onCount: (Int) -> Void
 
-    private enum Segment: Hashable { case joins, requests, tweets }
+    private enum Segment: Hashable { case joins, requests, tweets, history }
 
     @State private var segment: Segment = .requests
     @State private var page: StaffPublisherRequestsPage?
     @State private var tweets: [StaffPublisherQueueItem] = []
+    @State private var history: [StaffPublisherHistoryItem]?
+    @State private var historyError: String?
     @State private var error: String?
     @State private var busyID: String?
     @State private var offerFor: StaffPublisherRequest?
@@ -45,6 +47,7 @@ struct RequestsView: View {
                         case .joins: joins(page.applications)
                         case .requests: requests(page.requests)
                         case .tweets: tweetList
+                        case .history: historyList
                         }
                     } else if let error {
                         PubEmptyState(title: "تعذر التحميل", message: error) { Task { await load() } }
@@ -66,7 +69,10 @@ struct RequestsView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
         }
-        .task(id: model.dataVersion) { await load() }
+        .task(id: model.dataVersion) {
+            await load()
+            await loadHistory()
+        }
         .sheet(item: $offerFor) { request in
             OfferSheet(request: request) { offer in
                 do {
@@ -134,6 +140,7 @@ struct RequestsView: View {
             FilterChip(title: "طلبات الوكالات", count: page?.requests.count, selected: segment == .requests) { segment = .requests }
             FilterChip(title: "انضمام", count: page?.applications.count, selected: segment == .joins) { segment = .joins }
             FilterChip(title: "تغريدات", count: tweets.count, selected: segment == .tweets) { segment = .tweets }
+            FilterChip(title: "السجل", count: nil, selected: segment == .history) { segment = .history }
         } }
     }
 
@@ -286,6 +293,89 @@ struct RequestsView: View {
                     .buttonStyle(.plain)
                 }
             }
+        }
+    }
+
+    // MARK: - History
+
+    @ViewBuilder
+    private var historyList: some View {
+        if let history {
+            if history.isEmpty {
+                PubEmptyState(title: "لا شيء في السجل", message: "الطلبات بعد قبولها أو رفضها تبقى هنا مع حالتها وسببها.")
+            } else {
+                LazyVStack(spacing: DeskLayout.cardGap) {
+                    ForEach(history) { item in historyCard(item) }
+                }
+            }
+        } else if let historyError {
+            PubEmptyState(title: "تعذر تحميل السجل", message: historyError) { Task { await loadHistory() } }
+        } else {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+        }
+    }
+
+    private func historyCard(_ item: StaffPublisherHistoryItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                AgencyAvatar(name: item.agencyName, logoURL: item.logoUrl, size: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.agencyName).deskText(DeskType.metaEmphasis).foregroundStyle(DeskTheme.textPrimary)
+                    HStack(spacing: 6) {
+                        PubTag(text: item.typeLabel, tone: .info)
+                        PubTag(text: item.statusLabel, tone: historyTone(item.tone))
+                    }
+                }
+                Spacer()
+            }
+            if let message = item.message, !message.isEmpty {
+                Text(message)
+                    .deskText(DeskType.excerpt)
+                    .foregroundStyle(DeskTheme.textPrimary)
+                    .lineLimit(4)
+            }
+            if let reason = item.reason, !reason.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.status == "rejected" ? "السبب" : "ملاحظة سبق")
+                        .deskText(DeskType.meta)
+                        .foregroundStyle(DeskTheme.textSecondary)
+                    Text(reason)
+                        .deskText(DeskType.excerpt)
+                        .foregroundStyle(DeskTheme.textPrimary)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DeskTheme.background, in: RoundedRectangle(cornerRadius: DeskRadius.medium, style: .continuous))
+            }
+            Text(historyDates(item))
+                .deskText(DeskType.timestamp)
+                .foregroundStyle(DeskTheme.textTertiary)
+        }
+        .deskCard()
+    }
+
+    private func historyTone(_ tone: String) -> DeskTone {
+        switch tone {
+        case "success": return .success
+        case "danger": return .danger
+        case "info": return .info
+        default: return .neutral
+        }
+    }
+
+    private func historyDates(_ item: StaffPublisherHistoryItem) -> String {
+        var parts = ["وصل \(PubDate.day(item.createdAt))"]
+        if let decided = item.decidedAt { parts.append("حُسم \(PubDate.day(decided))") }
+        if let who = item.decidedBy, !who.isEmpty { parts.append(who) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func loadHistory() async {
+        do {
+            history = try await model.client.publisherRequestsHistory()
+            historyError = nil
+        } catch {
+            if !model.handle(error) { historyError = PublishersModel.message(for: error) }
         }
     }
 

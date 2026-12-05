@@ -25,6 +25,7 @@ import {
   getStaffPublisherDetail,
   getStaffPublishersHome,
   listStaffPublisherAgencies,
+  listStaffPublisherHistory,
   listStaffPublisherRequests,
   returnStaffPublisherArticle,
 } from "../services/staffPublishersService";
@@ -183,6 +184,14 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
       res.json(await getStaffPublisherArticle(req.params.id));
     } catch (error) {
       handle(res, error, "تعذر تحميل المادة");
+    }
+  });
+
+  router.get("/publishers/requests/history", requireStaffAuth, requireView, async (_req: StaffRequest, res: Response) => {
+    try {
+      res.json(await listStaffPublisherHistory());
+    } catch (error) {
+      handle(res, error, "تعذر تحميل سجل الطلبات");
     }
   });
 

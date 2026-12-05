@@ -25,6 +25,12 @@ extension StaffAPIClient {
         try await send("GET", "/api/v1/staff/publishers/requests")
     }
 
+    /// «السجل»: decided requests and join applications, newest decision first.
+    public func publisherRequestsHistory() async throws -> [StaffPublisherHistoryItem] {
+        let page: StaffPublisherHistoryPage = try await send("GET", "/api/v1/staff/publishers/requests/history")
+        return page.items
+    }
+
     /// تعميد مادة الوكالة ونشرها (يخصم من باقتها).
     @discardableResult
     public func approvePublisherArticle(id: String) async throws -> StaffPublisherActionResult {

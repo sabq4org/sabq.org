@@ -3,7 +3,7 @@
 // طلبات الانضمام، التجديد) ويضيف ما يحتاجه الجوال فقط: ملف وكالة مختصر،
 // معاينة مادة، وتعميد/إعادة باسم الموظف. لا جداول ولا أعمدة جديدة.
 
-import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
 import { articles, categories, publishers, users } from "@shared/schema";
@@ -14,7 +14,10 @@ import {
   type StaffPublisherArticleDetail,
   type StaffPublisherCredit,
   type StaffPublisherDetail,
+  type StaffPublisherHistoryItem,
+  applicationHistoryStatus,
   buildStaffQueue,
+  requestHistoryStatus,
   type StaffPublisherQueueItem,
   type StaffPublisherRequest,
   type StaffPublishersHome,
@@ -355,4 +358,61 @@ export async function listStaffPublisherRequests(): Promise<{
       createdAt: iso(a.createdAt) ?? new Date(0).toISOString(),
     })),
   };
+}
+
+/** «السجل»: الطلبات المحسومة وطلبات الانضمام المقبولة أو المعتذر عنها، الأحدث أولًا. */
+export async function listStaffPublisherHistory(): Promise<{ items: StaffPublisherHistoryItem[] }> {
+  const [requests, apps] = await Promise.all([listPublisherRequests("all"), listPublisherApplications("all")]);
+  const handlerIds = Array.from(
+    new Set(requests.map((r) => r.handledBy).filter((id): id is string => Boolean(id))),
+  );
+  const handlers = handlerIds.length
+    ? await db
+        .select({ id: users.id, first: users.firstName, last: users.lastName })
+        .from(users)
+        .where(inArray(users.id, handlerIds))
+    : [];
+  const handlerName = new Map(handlers.map((u) => [u.id, personName(u.first, u.last, null)] as const));
+
+  const items: StaffPublisherHistoryItem[] = [];
+  for (const r of requests) {
+    const offer = (r.offer as { response?: string } | null) ?? null;
+    const state = requestHistoryStatus(r.status, offer?.response);
+    if (!state) continue;
+    const handledBy = r.handledBy ?? null;
+    items.push({
+      id: r.id,
+      kind: "request",
+      agencyName: r.agencyName,
+      logoUrl: r.logoUrl ?? null,
+      typeLabel: REQUEST_TYPE_LABELS[r.type] ?? "طلب",
+      status: r.status,
+      ...state,
+      message: r.message ?? null,
+      reason: r.adminNote ?? null,
+      createdAt: iso(r.createdAt) ?? new Date(0).toISOString(),
+      decidedAt: iso(r.handledAt),
+      decidedBy: handledBy ? handlerName.get(handledBy) ?? null : null,
+    });
+  }
+  for (const a of apps.applications) {
+    const state = applicationHistoryStatus(a.status);
+    if (!state) continue;
+    items.push({
+      id: a.id,
+      kind: "application",
+      agencyName: a.agencyName,
+      logoUrl: a.logoUrl ?? null,
+      typeLabel: "طلب انضمام",
+      status: a.status,
+      ...state,
+      message: null,
+      reason: a.reviewNotes ?? null,
+      createdAt: iso(a.createdAt) ?? new Date(0).toISOString(),
+      decidedAt: iso(a.reviewedAt),
+      decidedBy: a.reviewerName ?? null,
+    });
+  }
+  items.sort((x, y) => (y.decidedAt ?? y.createdAt).localeCompare(x.decidedAt ?? x.createdAt));
+  return { items: items.slice(0, 150) };
 }
