@@ -91,9 +91,28 @@ private struct MuqtarabHomeRow: View {
 
     private var byline: String { topic.writer?.name ?? topic.angle?.name ?? "مُقترب" }
 
+    private var thumbnail: some View {
+        Group {
+            if let imageURL {
+                CachedAsyncImage(url: imageURL, contentMode: .fill, maxPixelSize: LatestTimelineStyle.thumbnailPixels) {
+                    SabqImagePlaceholder()
+                }
+            } else {
+                SabqImagePlaceholder()
+                    .environment(\.sabqImageLoadFailed, true)
+            }
+        }
+        .frame(width: NewsRowStyle.thumbnailWidth, height: NewsRowStyle.thumbnailHeight)
+        .clipShape(RoundedRectangle(cornerRadius: NewsRowStyle.thumbnailRadius, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
     var body: some View {
         // نفس صف الخبر المضغوط: العنوان ثم سطر البيانات، والمصغّرة على طرف السطر.
         HStack(alignment: .top, spacing: NewsRowStyle.thumbnailGap) {
+            // المصغّرة في بداية السطر (يمين الشاشة) — تجربة المالك 2026-12-05.
+            thumbnail
+
             VStack(alignment: .leading, spacing: NewsRowStyle.textStackSpacing) {
                 SabqRTLText(
                     topic.title,
@@ -139,19 +158,6 @@ private struct MuqtarabHomeRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Group {
-                if let imageURL {
-                    CachedAsyncImage(url: imageURL, contentMode: .fill, maxPixelSize: LatestTimelineStyle.thumbnailPixels) {
-                        SabqImagePlaceholder()
-                    }
-                } else {
-                    SabqImagePlaceholder()
-                        .environment(\.sabqImageLoadFailed, true)
-                }
-            }
-            .frame(width: NewsRowStyle.thumbnailWidth, height: NewsRowStyle.thumbnailHeight)
-            .clipShape(RoundedRectangle(cornerRadius: NewsRowStyle.thumbnailRadius, style: .continuous))
-            .accessibilityHidden(true)
         }
         .padding(.vertical, SabqLayout.rowPadding)
         .contentShape(Rectangle())

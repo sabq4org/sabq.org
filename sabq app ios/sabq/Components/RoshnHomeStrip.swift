@@ -77,6 +77,27 @@ final class RoshnHomeStore {
     }
 
     /// أقرب انطلاقة قادمة — من يوم الجولة أو المباراة القادمة أو انطلاقة الموسم.
+    var offSeasonChampion: RsChampion? {
+        guard let h = hero, h.outlook.phase == "off-season" else { return nil }
+        return h.outlook.champion ?? h.lastSeason?.champion
+    }
+
+    /// مباراة البطاقة: الحية أولًا ثم القادمة فعلًا ثم افتتاحية الموسم.
+    var cardFixture: RsFixture? {
+        guard let h = hero else { return nil }
+        if let live = h.live.first(where: { $0.status.live }) ?? h.nextMatch.flatMap({ $0.status.live ? $0 : nil }) {
+            return live
+        }
+        return upcomingFixture ?? h.outlook.openers.first(where: { !$0.started })
+    }
+
+    /// البطاقة ظاهرة في الرئيسية. شريط المدخل الرياضي يتجاوز مباريات الدوري حينها
+    /// كي لا تظهر المباراة نفسها مرتين في «اليوم».
+    var showsHomeCard: Bool {
+        guard let h = hero, !h.blockHidden else { return false }
+        return offSeasonChampion != nil || cardFixture != nil || activeMatchday != nil || h.inSeason
+    }
+
     var nextKickoffTimestamp: Int? {
         guard let h = hero else { return nil }
         if let ts = activeMatchday?.nextKickoffTs { return ts }
@@ -100,25 +121,9 @@ struct RoshnHomeStrip: View {
     @Environment(\.homeSpreadLayout) private var narrow
     private let store = RoshnHomeStore.shared
 
-    private var offSeasonChampion: RsChampion? {
-        guard let h = store.hero, h.outlook.phase == "off-season" else { return nil }
-        return h.outlook.champion ?? h.lastSeason?.champion
-    }
-
-    /// مباراة البطاقة: الحية أولًا ثم القادمة فعلًا ثم افتتاحية الموسم.
-    private var cardFixture: RsFixture? {
-        guard let h = store.hero else { return nil }
-        if let live = h.live.first(where: { $0.status.live }) ?? h.nextMatch.flatMap({ $0.status.live ? $0 : nil }) {
-            return live
-        }
-        return store.upcomingFixture ?? h.outlook.openers.first(where: { !$0.started })
-    }
-
-    private var hidden: Bool {
-        guard let h = store.hero else { return true }
-        if h.blockHidden { return true }
-        return offSeasonChampion == nil && cardFixture == nil && store.activeMatchday == nil && !h.inSeason
-    }
+    private var offSeasonChampion: RsChampion? { store.offSeasonChampion }
+    private var cardFixture: RsFixture? { store.cardFixture }
+    private var hidden: Bool { !store.showsHomeCard }
 
     var body: some View {
         // حامل Color.clear يمنع SwiftUI من إلغاء .task قبل وصول البيانات.

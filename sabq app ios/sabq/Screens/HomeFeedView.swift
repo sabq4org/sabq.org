@@ -28,6 +28,9 @@ struct HomeFeedView: View {
     }
 
     @State private var reelsEdition: ReelsEdition?
+    /// الأخبار العلوية تُختار عند تغيّر القائمة فقط، لا عند فتح خبر: الخبر المقروء يبقى
+    /// مكانه حتى التحديث التالي بدل أن يختفي من تحت إصبع القارئ عند رجوعه.
+    @State private var leadArticleIDs: [String]?
     private static let scrollTopID = "home-feed-top"
     /// مرساة قسم "آخر الأخبار" — شريط "أخبار جديدة" يقفز إليها كي يرى
     /// المستخدم الأخبار الطازجة فوراً بدل القفز لأعلى الصفحة (الهيدر).
@@ -204,6 +207,25 @@ struct HomeFeedView: View {
 
                     featuredSection
 
+                    if previewsSplitFeed {
+                        latestArticlesSection(.lead)
+                            .id(Self.latestSectionID)
+                            .task(id: latestListSignature) {
+                                // الـtask يعاد تشغيله عند كل رجوع للرئيسية؛ نفس القائمة = نفس
+                                // الأخبار الثلاثة، فلا يتبدل العلوي بعد قراءة خبر والرجوع.
+                                let signature = latestListSignature
+                                if let cached = Self.leadCache, cached.signature == signature {
+                                    leadArticleIDs = cached.ids
+                                    return
+                                }
+                                let ids = HomeLatestLayout.leadIDs(
+                                    from: articlesStore.latestArticles(excluding: latestExcludedIDs), count: 3
+                                ) { isReadForLead($0) }
+                                Self.leadCache = (signature, ids)
+                                leadArticleIDs = ids
+                            }
+                    }
+
                     // مدخل الرياضة تحت الهيرو كما في الويب (SportsPortalStrip): أهم مباراة الآن أو اليوم.
                     // الهاتف: من حافة إلى حافة كالويب؛ عمود Duo: بطاقة بهوامش الصفحة
                     // فاصل الأقسام مسافة 24 لا خط: 16 من العمود + 8 هنا.
@@ -223,13 +245,15 @@ struct HomeFeedView: View {
                     .padding(.top, SabqLayout.space8)
 
                     // رحلة معرفية: ولاء + مقاييس قراءة + HealthKit (خطوات/نوم)
-                    if authStore.isLoggedIn {
-                        personalJourneyBlock
+                    if previewsSplitFeed {
+                        latestArticlesSection(.remaining)
+                        if authStore.isLoggedIn { personalJourneyBlock }
+                    } else {
+                        if authStore.isLoggedIn { personalJourneyBlock }
+                        latestArticlesSection()
+                            .padding(.top, SabqLayout.space8)
+                            .id(Self.latestSectionID)
                     }
-
-                    latestArticlesSection
-                        .padding(.top, SabqLayout.space8)
-                        .id(Self.latestSectionID)
 
                     opinionsPreviewSection
 
@@ -778,7 +802,8 @@ struct HomeFeedView: View {
                     CompactArticleRow(
                         article: article,
                         onBookmark: { bookmarksStore.toggle(article.id, article: article) },
-                        isBookmarked: bookmarksStore.isBookmarked(article.id)
+                        isBookmarked: bookmarksStore.isBookmarked(article.id),
+                        thumbnailFirst: true
                     )
                 }
                 .buttonStyle(.plain)
@@ -836,7 +861,7 @@ struct HomeFeedView: View {
                 VStack(alignment: .leading, spacing: SabqLayout.space24) {
                     spreadFeaturedSection
 
-                    latestArticlesSection
+                    latestArticlesSection()
                         .id(Self.latestSectionID)
                 }
                 .frame(width: mainWidth, alignment: .leading)
@@ -892,7 +917,8 @@ struct HomeFeedView: View {
                         article: article,
                         onBookmark: { bookmarksStore.toggle(article.id, article: article) },
                         isBookmarked: bookmarksStore.isBookmarked(article.id),
-                        thumbnailScale: 1.35
+                        thumbnailScale: 1.35,
+                        thumbnailFirst: true
                     )
                 }
                 .buttonStyle(.plain)
@@ -984,11 +1010,11 @@ struct HomeFeedView: View {
     // MARK: - Opinions Preview
 
     // «آراء تستحق القراءة» — قائمة يقودها الكاتب على بطاقة سماوية بهوية سبق:
-    // خمسة صفوف متساوية بلا مقال بارز، في كل صف صورة الكاتب واسمه الكامل
-    // والعنوان (قرار المالك 2026-10-09، بدل شبكة العمودين التي كانت تقصّ الأسماء).
+    // ثمانية صفوف متساوية بلا مقال بارز، في كل صف صورة الكاتب والعنوان ثم اسمه
+    // (قرار المالك 2026-10-09؛ العدد 8 والعنوان قبل الاسم 2026-12-05).
     @ViewBuilder
     private var opinionsPreviewSection: some View {
-        let opinions = Array(articlesStore.opinions.prefix(5))
+        let opinions = Array(articlesStore.opinions.prefix(8))
         if !opinions.isEmpty {
             HomeSectionCard(title: "آراء تستحق القراءة") {
                 ReaderLink(value: OpinionsRoute()) {
@@ -1017,78 +1043,124 @@ struct HomeFeedView: View {
 
     /// «آخر الأخبار» بلا خبر العاجل المعروض فوقها، وبلا مقالات الهيرو/الرأي: بعض
     /// مصادر القائمة لا ترسل نوع المقال فيتسرّب الرأي إليها، فنستبعده بمعرّفه.
-    private var latestTimelineArticles: [Article] {
-        let skip = displayedBreakingArticle?.id
-        let opinionIDs = Set(articlesStore.opinions.map(\.id))
-        let heroIDs = articlesStore.selectedCategory == nil ? Set(heroArticles.map(\.id)) : []
-        return articlesStore.filteredArticles.filter {
-            $0.id != skip && !opinionIDs.contains($0.id) && !heroIDs.contains($0.id)
-        }
+    private var latestExcludedIDs: Set<String> {
+        var ids = Set(articlesStore.opinions.map(\.id))
+        if let breaking = displayedBreakingArticle { ids.insert(breaking.id) }
+        if articlesStore.selectedCategory == nil { ids.formUnion(heroArticles.map(\.id)) }
+        return ids
     }
 
-    private var latestArticlesSection: some View {
-        let articles = latestTimelineArticles
-        return VStack(alignment: .leading, spacing: SabqLayout.space12) {
-            HomeSectionCard(
-                title: articlesStore.selectedCategory?.title ?? "آخر الأخبار",
-                lazy: true
-            ) {
-                if UIDevice.current.userInterfaceIdiom == .phone,
-                   articlesStore.selectedCategory == nil, !articles.isEmpty {
-                    Button {
-                        reelsEdition = ReelsEdition(articles: articles)
-                    } label: {
-                        Label("Reels", systemImage: "play.rectangle.on.rectangle")
-                            .font(SabqType.metaEmphasis.font)
-                            .foregroundStyle(SabqTheme.primary)
-                            .padding(.horizontal, refresh ? 0 : SabqLayout.space12)
-                            .padding(.vertical, SabqLayout.space4)
-                            .background(refresh ? Color.clear : SabqTheme.primary.opacity(0.1), in: Capsule())
-                            .frame(minHeight: SabqLayout.touchTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Reels، تصفّح آخر الأخبار بالصور")
-                    .accessibilityIdentifier("home.newsReels")
-                }
-            } content: {
-                ForEach(Array(articles.enumerated()), id: \.element.id) { index, article in
-                    if index > 0 {
-                        SidebarRowDivider()
-                    }
+    /// بصمة القائمة: تتغير مع وصول أخبار أو تحديث، لا مع فتح خبر.
+    private var latestListSignature: [String] {
+        articlesStore.latestArticles(excluding: latestExcludedIDs).prefix(12).map(\.id)
+    }
 
-                    ArticleLink(article: article) {
-                        CompactArticleRow(
-                            article: article,
-                            onBookmark: { bookmarksStore.toggle(article.id, article: article) },
-                            isBookmarked: bookmarksStore.isBookmarked(article.id),
-                            isNew: articlesStore.isRecentlyAdded(article.id),
-                            showsCategory: articlesStore.selectedCategory == nil
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("home.article.\(article.id)")
-                    .contextMenu {
+    /// آخر اختيار للأخبار الثلاثة مع بصمة القائمة التي بُني عليها؛ يبقى بعد إعادة
+    /// إنشاء الشاشة كي لا يعاد الترتيب لمجرد فتح خبر.
+    @MainActor private static var leadCache: (signature: [String], ids: [String])?
+
+    private func isReadForLead(_ article: Article) -> Bool {
+        OpenedArticlesStore.shared.status(for: article) == .opened
+    }
+
+    private enum LatestSectionPart {
+        case all, lead, remaining
+    }
+
+    /// الهاتف: الكاروسيل ثم 3 أخبار ثم منطقة المباشر ثم «بقية الأخبار».
+    private var previewsSplitFeed: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && !homeSpreadLayout && articlesStore.selectedCategory == nil
+    }
+
+    private func latestArticlesSection(_ part: LatestSectionPart = .all) -> some View {
+        let excludedIDs = latestExcludedIDs
+        let articles = articlesStore.selectedCategory == nil
+            ? articlesStore.latestArticles(excluding: excludedIDs)
+            : articlesStore.filteredArticles.filter { !excludedIDs.contains($0.id) }
+        let leadCount = 3
+        let present = Set(articles.map(\.id))
+        let leadIDs = leadArticleIDs.flatMap { ids in
+            ids.count == min(leadCount, articles.count) && ids.allSatisfy(present.contains) ? ids : nil
+        } ?? Self.leadCache.flatMap { cached in
+            cached.ids.count == min(leadCount, articles.count) && cached.ids.allSatisfy(present.contains) ? cached.ids : nil
+        } ?? HomeLatestLayout.leadIDs(from: articles, count: leadCount) { isReadForLead($0) }
+        let leadSet = Set(leadIDs)
+        let rows: [Article] = switch part {
+        case .all: articles
+        case .lead: articles.filter { leadSet.contains($0.id) }
+        case .remaining: articles.filter { !leadSet.contains($0.id) }
+        }
+        let dividerLabels: [String?] = part == .remaining
+            ? HomeLatestLayout.dividerLabels(for: rows.map(\.publishDate), now: Date())
+            : rows.map { _ in nil }
+        return VStack(alignment: .leading, spacing: SabqLayout.space12) {
+            if !rows.isEmpty || part == .all {
+                HomeSectionCard(
+                    title: part == .remaining ? "بقية الأخبار" : articlesStore.selectedCategory?.title ?? "آخر الأخبار",
+                    lazy: part != .lead
+                ) {
+                    if part != .remaining, UIDevice.current.userInterfaceIdiom == .phone,
+                       articlesStore.selectedCategory == nil, !articles.isEmpty {
                         Button {
-                            bookmarksStore.toggle(article.id, article: article)
+                            reelsEdition = ReelsEdition(articles: articles)
                         } label: {
-                            Label(
-                                bookmarksStore.isBookmarked(article.id) ? "إزالة من المحفوظات" : "حفظ المقال",
-                                systemImage: bookmarksStore.isBookmarked(article.id) ? "bookmark.slash" : "bookmark"
+                            Label("Reels", systemImage: "play.rectangle.on.rectangle")
+                                .font(SabqType.metaEmphasis.font)
+                                .foregroundStyle(SabqTheme.primary)
+                                .padding(.horizontal, refresh ? 0 : SabqLayout.space12)
+                                .padding(.vertical, SabqLayout.space4)
+                                .background(refresh ? Color.clear : SabqTheme.primary.opacity(0.1), in: Capsule())
+                                .frame(minHeight: SabqLayout.touchTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Reels، تصفّح آخر الأخبار بالصور")
+                        .accessibilityIdentifier("home.newsReels")
+                    }
+                } content: {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, article in
+                        if let label = dividerLabels[index] {
+                            LatestPeriodDivider(label: label, isFirst: index == 0)
+                        }
+                        ArticleLink(article: article) {
+                            CompactArticleRow(
+                                article: article,
+                                onBookmark: { bookmarksStore.toggle(article.id, article: article) },
+                                isBookmarked: bookmarksStore.isBookmarked(article.id),
+                                isNew: articlesStore.isRecentlyAdded(article.id),
+                                showsCategory: articlesStore.selectedCategory == nil,
+                                thumbnailFirst: true
                             )
                         }
-                    }
-                    .onAppear {
-                        // Prefetch images for the next 5 articles
-                        let upcoming = articles.dropFirst(index + 1).prefix(5)
-                        let urls = upcoming.compactMap { $0.imageURL.flatMap(URL.init(string:)) }
-                        if !urls.isEmpty { ImageCache.prefetch(urls: urls, maxPixelSize: LatestTimelineStyle.thumbnailPixels) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.article.\(article.id)")
+                        .contextMenu {
+                            Button {
+                                bookmarksStore.toggle(article.id, article: article)
+                            } label: {
+                                Label(
+                                    bookmarksStore.isBookmarked(article.id) ? "إزالة من المحفوظات" : "حفظ المقال",
+                                    systemImage: bookmarksStore.isBookmarked(article.id) ? "bookmark.slash" : "bookmark"
+                                )
+                            }
+                        }
+                        .padding(.top, index == 0 ? 0 : 1)
+                        .overlay(alignment: .top) {
+                            if index > 0 && dividerLabels[index] == nil { SidebarRowDivider() }
+                        }
+                        .onAppear {
+                            // Prefetch images for the next 5 articles
+                            let upcoming = rows.dropFirst(index + 1).prefix(5)
+                            let urls = upcoming.compactMap { $0.imageURL.flatMap(URL.init(string:)) }
+                            if !urls.isEmpty { ImageCache.prefetch(urls: urls, maxPixelSize: LatestTimelineStyle.thumbnailPixels) }
+                        }
                     }
                 }
+                .accessibilityIdentifier("home.latest.\(part)")
             }
 
             // «تحميل المزيد» خارج سطح القائمة الأبيض.
-            if articlesStore.hasMore && articlesStore.selectedCategory == nil {
+            if part != .lead && articlesStore.selectedCategory == nil && articlesStore.hasMoreLatest(excluding: excludedIDs) {
                 VStack(spacing: 6) {
                     // فشل شبكي أثناء "تحميل المزيد": رسالة صريحة بدل
                     // إخفاء الزر بصمت كأن القائمة انتهت (تدقيق err-1).
@@ -1099,7 +1171,7 @@ struct HomeFeedView: View {
                             .padding(.top, 4)
                     }
                     Button {
-                        Task { await articlesStore.loadMore() }
+                        Task { await articlesStore.loadMore(excluding: excludedIDs) }
                     } label: {
                         HStack(spacing: 8) {
                             if articlesStore.isLoading {
@@ -1524,5 +1596,24 @@ nonisolated enum HomeHeaderCompact {
         if y > 72 { return true }
         if y <= 16 { return false }
         return current
+    }
+}
+
+/// فاصل الفترة داخل «بقية الأخبار»: سطر رفيع بعنوان الفترة بدل خط الفصل بين صفين.
+private struct LatestPeriodDivider: View {
+    let label: String
+    let isFirst: Bool
+
+    var body: some View {
+        HStack(spacing: SabqLayout.space8) {
+            Text(label)
+                .font(SabqType.metaEmphasis.font)
+                .foregroundStyle(SabqTheme.textSecondary)
+                .fixedSize()
+            Rectangle().fill(SabqTheme.separator).frame(height: 1)
+        }
+        .padding(.top, isFirst ? SabqLayout.space16 : SabqLayout.space12)
+        .padding(.bottom, SabqLayout.space4)
+        .accessibilityAddTraits(.isHeader)
     }
 }

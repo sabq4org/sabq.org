@@ -1,6 +1,10 @@
 import Foundation
 
 enum NewsService {
+    static let initialLatestCount = 25
+    // Allow room for the hero and breaking stories also present in the feed.
+    private static let homepageNewsLimit = initialLatestCount + 5
+
     // MARK: - API Calls
 
     private static func nonOpinionArticles(from apiArticles: [APIArticle]) -> [Article] {
@@ -31,13 +35,13 @@ enum NewsService {
 
             if ignoreCache {
                 async let homeTask = APIClient.shared.fetchHomepage(ignoreCache: true)
-                async let paginatedTask = APIClient.shared.fetchPaginatedNews(page: 1, ignoreCache: true)
+                async let paginatedTask = APIClient.shared.fetchPaginatedNews(page: 1, limit: homepageNewsLimit, ignoreCache: true)
                 response = try await homeTask
                 let paginated = try? await paginatedTask
                 paginatedArticles = nonOpinionArticles(from: paginated?.items ?? [])
             } else {
                 async let homeTask = APIClient.shared.fetchHomepage()
-                async let paginatedTask = APIClient.shared.fetchPaginatedNews(page: 1)
+                async let paginatedTask = APIClient.shared.fetchPaginatedNews(page: 1, limit: homepageNewsLimit)
                 response = try await homeTask
                 let paginated = try? await paginatedTask
                 paginatedArticles = nonOpinionArticles(from: paginated?.items ?? [])
@@ -58,7 +62,7 @@ enum NewsService {
             let allSources = paginatedArticles + forYou + editorPicks + hero
             for art in allSources.sorted(by: { $0.publishDate > $1.publishDate }) {
                 guard latestIDs.insert(art.id).inserted else { continue }
-                if art.publishDate > cutoff || latest.count < 5 {
+                if art.publishDate > cutoff || latest.count < homepageNewsLimit {
                     latest.append(art)
                 }
             }
@@ -70,7 +74,7 @@ enum NewsService {
             return (featured, latest, recentBreaking, stories, trendingTopics)
         } catch {
             do {
-                let articles = try await APIClient.shared.fetchArticles(page: 1, perPage: 30)
+                let articles = try await APIClient.shared.fetchArticles(page: 1, perPage: homepageNewsLimit)
                 let all = nonOpinionArticles(from: articles.items)
                     .sorted { $0.publishDate > $1.publishDate }
                 let featured = all.filter(\.isFeatured)

@@ -1789,6 +1789,9 @@ struct CompactArticleRow: View {
     var showsCategory: Bool = true
     /// تكبير المصغّرة (رئيسية Duo مفتوحًا تكبّر صور البارزة قليلًا).
     var thumbnailScale: CGFloat = 1
+    /// المصغّرة في بداية السطر (يمين الشاشة في RTL) بدل نهايته — تجربة
+    /// الرئيسية (طلب المالك 2026-12-05). بقية الشاشات على الوضع القديم.
+    var thumbnailFirst: Bool = false
 
     // Reader can flip between the legacy thumbnail-on-the-side layout
     // ("classic") and the experimental image-on-top hero layout
@@ -1798,6 +1801,19 @@ struct CompactArticleRow: View {
     @AppStorage("homeCardStyle") private var styleRaw: String = "classic"
 
     private var isSpacious: Bool { styleRaw == "spacious" }
+
+    private var openedStatus: OpenedArticlesStore.Status {
+        OpenedArticlesStore.shared.status(for: article)
+    }
+
+    private var titleFont: UIFont {
+        openedStatus == .opened ? SabqType.openedRowTitle.uiFont : SabqType.rowTitle.uiFont
+    }
+
+    /// الخبر المقروء يخفت لونه أيضًا: فرق الوزن وحده لا يكاد يُرى.
+    private var titleColor: Color {
+        openedStatus == .opened ? SabqTheme.textSecondary : SabqTheme.textPrimary
+    }
 
     var body: some View {
         if isSpacious {
@@ -1811,11 +1827,13 @@ struct CompactArticleRow: View {
 
     private var classicLayout: some View {
         HStack(alignment: .top, spacing: NewsRowStyle.thumbnailGap) {
+            if thumbnailFirst { compactThumbnail }
+
             VStack(alignment: .leading, spacing: NewsRowStyle.textStackSpacing) {
                 SabqRTLText(
                     article.title,
-                    uiFont: SabqType.rowTitle.uiFont,
-                    color: SabqTheme.textPrimary,
+                    uiFont: titleFont,
+                    color: titleColor,
                     lineLimit: dynamicTypeSize.isAccessibilitySize ? 0 : NewsRowStyle.compactTitleLines,
                     lineSpacing: NewsRowStyle.titleLineSpacing,
                     textStyle: SabqType.rowTitle.uiTextStyle
@@ -1825,7 +1843,7 @@ struct CompactArticleRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            compactThumbnail
+            if !thumbnailFirst { compactThumbnail }
         }
         .padding(.vertical, SabqLayout.rowPadding)
         .contentShape(Rectangle())
@@ -1839,8 +1857,8 @@ struct CompactArticleRow: View {
 
             SabqRTLText(
                 article.title,
-                uiFont: SabqType.rowTitle.uiFont,
-                color: SabqTheme.textPrimary,
+                uiFont: titleFont,
+                color: titleColor,
                 lineLimit: dynamicTypeSize.isAccessibilitySize ? 0 : 3,
                 lineSpacing: NewsRowStyle.titleLineSpacing,
                 textStyle: SabqType.rowTitle.uiTextStyle
@@ -1934,7 +1952,8 @@ struct CompactArticleRow: View {
 
     private var metadataRow: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            let showNew = isNew || article.isFreshlyPublished(relativeTo: context.date)
+            let status = openedStatus
+            let showNew = status == .unseen && (isNew || article.isFreshlyPublished(relativeTo: context.date))
             HStack(alignment: .center, spacing: 6) {
                 if showsCategory {
                     if homeRefresh { HomeTextTag(text: article.categoryTitle) } else { categoryPill }
@@ -1942,13 +1961,23 @@ struct CompactArticleRow: View {
                 if article.isInfographic {
                     InfographicPill()
                 }
-                if showNew {
+                if status == .updated {
+                    Text("محدّث")
+                        .font(SabqType.tag.font)
+                        .foregroundStyle(SabqTheme.primary)
+                } else if showNew {
                     if homeRefresh { HomeTextTag(text: "جديد", tint: SabqTheme.success, dot: true) } else { newPill }
                 } else {
                     Text(SabqFormatters.arabicRelative(article.publishDate, now: context.date))
                         .font(SabqType.timestamp.font)
                         .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(SabqTheme.tertiaryInk)
+                    if status == .opened {
+                        Image(systemName: "checkmark")
+                            .font(SabqType.timestamp.font)
+                            .foregroundStyle(SabqTheme.tertiaryInk)
+                            .accessibilityLabel("سبق فتحه")
+                    }
                 }
             }
             .font(SabqType.meta.font)
