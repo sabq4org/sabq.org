@@ -235,6 +235,36 @@ struct SettingsView: View {
     private var profileHeaderBlock: some View {
         VStack(alignment: .leading, spacing: SabqLayout.space16) {
             if authStore.isLoggedIn, let user = authStore.currentUser {
+                loggedInHeader(user: user)
+            } else {
+                guestIdentity
+                .onTapGesture { showLogin = true }
+
+                Button { showLogin = true } label: {
+                    HStack(spacing: SabqLayout.space8) {
+                        Image(systemName: "arrow.forward.circle.fill")
+                            .font(SabqType.button.font)
+                        Text("تسجيل الدخول")
+                            .sabqText(SabqType.button)
+                    }
+                    .foregroundStyle(SabqTheme.onAction)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: SabqLayout.controlHeight)
+                    .background(SabqTheme.actionFill, in: RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("يفتح شاشة تسجيل الدخول")
+            }
+        }
+        .padding(SabqLayout.space16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sabqBlockSurface()
+    }
+
+    /// محتوى رأس الحساب للمستخدم المسجّل، بنوع مُمحى: شجرة الأنواع المتداخلة
+    /// هنا كانت تستنفد مكدس الخيط في نسخ Debug فيقفل التطبيق عند فتح «حسابي».
+    private func loggedInHeader(user: APIUser) -> AnyView {
+        AnyView(VStack(alignment: .leading, spacing: SabqLayout.space16) {
                 Group {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: SabqLayout.space12) {
@@ -368,29 +398,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.plain)
                 }
-            } else {
-                guestIdentity
-                .onTapGesture { showLogin = true }
-
-                Button { showLogin = true } label: {
-                    HStack(spacing: SabqLayout.space8) {
-                        Image(systemName: "arrow.forward.circle.fill")
-                            .font(SabqType.button.font)
-                        Text("تسجيل الدخول")
-                            .sabqText(SabqType.button)
-                    }
-                    .foregroundStyle(SabqTheme.onAction)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: SabqLayout.controlHeight)
-                    .background(SabqTheme.actionFill, in: RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("يفتح شاشة تسجيل الدخول")
-            }
-        }
-        .padding(SabqLayout.space16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .sabqBlockSurface()
+        })
     }
 
     /// Primary (filled) or secondary (outlined) button label used by the
