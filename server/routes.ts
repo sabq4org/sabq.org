@@ -157,6 +157,7 @@ import { cloudflareImagesService } from './services/cloudflareImagesService';
 import { isNewsImagePurpose, newsImageStorageService } from './services/newsImageStorageService';
 import { getArticleEventsWithActor, logArticleEvent } from './services/articleEventsService';
 import { recordArticleSave } from './services/articleHistoryService';
+import { logArchiveEvents } from './services/articleArchiverService';
 import { extractGeoLocations } from "./services/geoExtractionService";
 import { analyzeSentiment, detectLanguage } from './sentiment-analyzer';
 import { classifyArticle } from './ai-classifier';
@@ -9466,6 +9467,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           updatedAt: new Date(),
         })
         .where(inArray(articles.id, articleIds));
+      await logArchiveEvents(articleIds, userId, reviewNotes); // من أرشف: يظهر في قائمة الأخبار
 
       // Invalidate caches when articles are bulk archived
       memoryCache.invalidatePattern('^homepage');

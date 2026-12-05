@@ -53,6 +53,7 @@ import { fmtSocialDateTime } from "@/components/social/socialFormat";
 import { cn } from "@/lib/utils";
 import { DraftLockBadge, DraftLockButton, DraftLockFilterChip, useDraftLockSummary } from "@/components/articles/DraftLockControls";
 import { PublishHoldBadge, usePublishHoldMap } from "@/components/articles/PublishHoldBadge";
+import { ArchiveReasonLine, useArchiverMap } from "@/components/articles/ArchiveReasonLine";
 import { TitleCheckBadge, useTitleCheckFlags } from "@/components/articles/TitleCheckBadge";
 import { draftLockBlocksUser } from "@shared/draftLock";
 import { EditRequestLabel, EditRequestsFilter, RequestEditButton, RequestEditDialog, ReviewEditRequestDialog, useArticleEditRequests } from "@/components/articles/ArticleEditRequests";
@@ -1326,6 +1327,7 @@ export default function ArticlesManagement() {
     [canViewArticles, articlesData?.articles],
   );
   const publishHolds = usePublishHoldMap(rawArticles);
+  const archivers = useArchiverMap(rawArticles);
 
   const sourceCounts = useMemo(() => {
     const counts = {
@@ -2439,17 +2441,13 @@ export default function ArticlesManagement() {
                                   testId={`meta-review-desktop-${article.id}`}
                                 />
                               )}
-                              {article.status === "archived" && (article as any).reviewNotes && (
-                                <div
+                              {article.status === "archived" && (
+                                <ArchiveReasonLine
+                                  reason={(article as any).reviewNotes}
+                                  archiver={archivers[article.id]}
                                   className="flex items-start gap-1 text-sm text-red-600 dark:text-red-400"
-                                  data-testid={`archive-reason-desktop-${article.id}`}
-                                >
-                                  <Archive className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                                  <span>
-                                    <span className="font-semibold">سبب الأرشفة:</span>{" "}
-                                    {(article as any).reviewNotes}
-                                  </span>
-                                </div>
+                                  testId={`archive-reason-desktop-${article.id}`}
+                                />
                               )}
                             </div>
                           </td>
@@ -2538,17 +2536,13 @@ export default function ArticlesManagement() {
                       <PublishHoldBadge hold={publishHolds[article.id]} testId={`publish-hold-badge-mobile-${article.id}`} />
                       {article.status === "published" && <TitleCheckBadge articleId={article.id} flags={titleCheckFlags} testId={`badge-title-check-mobile-${article.id}`} />}
 
-                      {article.status === "archived" && (article as any).reviewNotes && (
-                        <div
+                      {article.status === "archived" && (
+                        <ArchiveReasonLine
+                          reason={(article as any).reviewNotes}
+                          archiver={archivers[article.id]}
                           className="text-xs text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/20 rounded-md p-2 flex items-start gap-1 mt-1"
-                          data-testid={`archive-reason-${article.id}`}
-                        >
-                          <Archive className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
-                          <span>
-                            <span className="font-semibold">سبب الأرشفة:</span>{" "}
-                            {(article as any).reviewNotes}
-                          </span>
-                        </div>
+                          testId={`archive-reason-${article.id}`}
+                        />
                       )}
                     </div>
                     {(article.thumbnailUrl || article.imageUrl) ? (
