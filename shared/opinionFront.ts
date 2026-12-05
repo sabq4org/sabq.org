@@ -10,6 +10,24 @@ export function riyadhDayKey(date: Date): string {
   return new Date(date.getTime() + RIYADH_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+/** عدد الأيام في شريط صفحة الرأي: اليوم و13 يومًا قبله. */
+export const OPINION_STRIP_DAYS = 14;
+
+/**
+ * شريط أيام صفحة الرأي: اليوم أولًا ثم الأيام السابقة (الأحدث فالأقدم)،
+ * فلا يظهر يوم قادم فارغ، ويعود القارئ إلى مقالات الأيام الماضية.
+ * الترتيب نفسه يضع اليوم في أقصى اليمين في RTL (الويب وiOS).
+ */
+export function riyadhRecentDays(now: Date, count = OPINION_STRIP_DAYS): { key: string; isFuture: boolean; isToday: boolean }[] {
+  const shifted = new Date(now.getTime() + RIYADH_OFFSET_MS);
+  const todayMs = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate());
+  return Array.from({ length: count }, (_, i) => ({
+    key: new Date(todayMs - i * DAY_MS).toISOString().slice(0, 10),
+    isToday: i === 0,
+    isFuture: false,
+  }));
+}
+
 /** أيام الأسبوع الحالي بتوقيت الرياض من السبت إلى الجمعة. */
 export function riyadhWeekDays(now: Date): { key: string; isFuture: boolean; isToday: boolean }[] {
   const shifted = new Date(now.getTime() + RIYADH_OFFSET_MS);

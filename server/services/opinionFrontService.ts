@@ -11,7 +11,7 @@ import {
   pickHotArticles,
   pickSpotlight,
   riyadhDayKey,
-  riyadhWeekDays,
+  riyadhRecentDays,
   rotateByHour,
   sortRosterByName,
 } from "@shared/opinionFront";
@@ -141,14 +141,14 @@ function publicArticle(a: OpinionFrontArticle & { views?: number; authorId?: str
 
 export async function getOpinionFront(now = new Date()): Promise<OpinionFrontPayload> {
   const hourKey = Math.floor(now.getTime() / (60 * 60 * 1000));
-  const cacheKey = `opinion:front:v1:${hourKey}`;
+  const cacheKey = `opinion:front:v2:${hourKey}`;
   const cached = memoryCache.get<OpinionFrontPayload>(cacheKey);
   if (cached) return cached;
 
   // 60 يومًا: قائمة الكتّاب، و30 منها لمقياس الظهور، وأسبوعان لمقالات الصفحة.
   const recent = await loadRecentArticles(new Date(now.getTime() - 60 * DAY_MS));
   const todayKey = riyadhDayKey(now);
-  const week = riyadhWeekDays(now);
+  const week = riyadhRecentDays(now);
   const pageSince = now.getTime() - 14 * DAY_MS;
 
   const byDay: Record<string, typeof recent> = {};
@@ -160,7 +160,7 @@ export async function getOpinionFront(now = new Date()): Promise<OpinionFrontPay
   const latestDay = Object.keys(byDay).sort().pop() || null;
 
   const articlesByDay: Record<string, OpinionFrontArticle[]> = {};
-  const wanted = new Set(week.filter((d) => !d.isFuture).map((d) => d.key));
+  const wanted = new Set(week.map((d) => d.key));
   if (latestDay) wanted.add(latestDay);
   for (const key of wanted) {
     // الأقدم أولًا ثم إزاحة كل ساعة لليوم الحالي؛ الأيام الماضية بترتيب النشر.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Header } from "@/components/Header";
@@ -10,7 +10,7 @@ import { DmsLeaderboardAd, DmsMpuAd, useAdTracking } from "@/components/DmsAdSlo
 import { cleanOpinionAuthorBio, getOpinionAuthorName, type OpinionCardArticle } from "@/components/public/OpinionCard";
 import { getObjectPosition } from "@/lib/imageUtils";
 import { formatArticleTimestamp } from "@/lib/formatTime";
-import { RefreshCw, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw, Search, X } from "lucide-react";
 
 // صفحة الرأي (/opinion): مقالات اليوم بحجم واحد وترتيب متناوب، وكل كاتب في يومه.
 // القواعد في shared/opinionFront.ts، والبيانات من GET /api/opinion-front.
@@ -217,6 +217,29 @@ export default function OpinionPage() {
     return `مقالات ${weekdayName(listDay)} ${dayNumber(listDay)} ${monthName(listDay)}`;
   }, [listDay, today, todayEmpty]);
 
+  // الشريط: اليوم في أقصى اليمين والأيام السابقة إلى اليسار (تمرير باللمس أو بالأسهم).
+  // في RTL يبدأ scrollLeft من 0 ويصبح سالبًا كلما اتجهنا للأيام الأقدم.
+  const stripRef = useRef<HTMLElement | null>(null);
+  const [stripEdges, setStripEdges] = useState({ newer: false, older: false });
+  const updateStripEdges = useCallback(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const offset = Math.abs(el.scrollLeft);
+    const max = el.scrollWidth - el.clientWidth;
+    setStripEdges({ newer: offset > 2, older: max - offset > 2 });
+  }, []);
+  useEffect(() => {
+    updateStripEdges();
+    window.addEventListener("resize", updateStripEdges);
+    return () => window.removeEventListener("resize", updateStripEdges);
+  }, [updateStripEdges, days.length, search]);
+  const scrollStrip = (dir: "newer" | "older") => {
+    const el = stripRef.current;
+    if (!el) return;
+    const step = Math.max(el.clientWidth * 0.8, 200);
+    el.scrollBy({ left: dir === "older" ? -step : step, behavior: "smooth" });
+  };
+
   const spotlight = front?.spotlight ?? null;
   const spotlightFemale = spotlight?.writer.gender === "female";
 
@@ -320,38 +343,64 @@ export default function OpinionPage() {
           </section>
         ) : (
           <>
-            <section
-              aria-label="أيام الأسبوع"
-              className="flex gap-2 sm:gap-2.5 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1"
-              data-testid="opinion-week-strip"
-            >
-              {days.map((d) => {
-                const on = d.key === activeDay;
-                return (
-                  <button
-                    key={d.key}
-                    type="button"
-                    disabled={d.isFuture}
-                    onClick={() => setSelectedDay(d.key)}
-                    aria-pressed={on}
-                    className={`flex flex-col items-center justify-center gap-0.5 shrink-0 w-[72px] sm:w-auto sm:flex-1 min-h-[76px] sm:min-h-[84px] rounded-[20px] border transition-colors ${
-                      on
-                        ? "bg-primary border-primary text-primary-foreground shadow-[0_6px_18px_rgba(30,155,230,0.28)]"
-                        : d.isFuture
-                          ? "bg-muted/40 border-border/50 text-muted-foreground/70 cursor-default"
-                          : "bg-card border-border text-foreground hover:border-primary/50"
-                    }`}
-                    data-testid={`button-opinion-day-${d.key}`}
-                  >
-                    <span className="text-xs sm:text-sm font-semibold">{weekdayName(d.key)}</span>
-                    <span className="text-[19px] sm:text-[22px] font-bold">{dayNumber(d.key)}</span>
-                    <span className="text-[11px] sm:text-xs opacity-85">
-                      {d.isFuture ? "قريبًا" : countLabel(d.count)}
-                    </span>
-                  </button>
-                );
-              })}
-            </section>
+            <div className="relative" data-testid="opinion-week-strip-wrap">
+              <section
+                ref={stripRef}
+                onScroll={updateStripEdges}
+                aria-label="أيام المقالات، الأحدث أولًا"
+                className="flex gap-2 sm:gap-2.5 overflow-x-auto no-scrollbar scroll-smooth -mx-4 px-4 sm:mx-0 sm:px-0 pb-1"
+                data-testid="opinion-week-strip"
+              >
+                {days.map((d) => {
+                  const on = d.key === activeDay;
+                  return (
+                    <button
+                      key={d.key}
+                      type="button"
+                      disabled={d.isFuture}
+                      onClick={() => setSelectedDay(d.key)}
+                      aria-pressed={on}
+                      className={`flex flex-col items-center justify-center gap-0.5 shrink-0 w-[76px] sm:w-[112px] min-h-[76px] sm:min-h-[84px] rounded-[20px] border transition-colors ${
+                        on
+                          ? "bg-primary border-primary text-primary-foreground shadow-[0_6px_18px_rgba(30,155,230,0.28)]"
+                          : d.isFuture || d.count === 0
+                            ? "bg-muted/40 border-border/50 text-muted-foreground/70"
+                            : "bg-card border-border text-foreground hover:border-primary/50"
+                      }`}
+                      data-testid={`button-opinion-day-${d.key}`}
+                    >
+                      <span className="text-xs sm:text-sm font-semibold">{weekdayName(d.key)}</span>
+                      <span className="text-[19px] sm:text-[22px] font-bold">{dayNumber(d.key)}</span>
+                      <span className="text-[11px] sm:text-xs opacity-85">
+                        {d.isFuture ? "قريبًا" : countLabel(d.count)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </section>
+              {stripEdges.newer && (
+                <button
+                  type="button"
+                  onClick={() => scrollStrip("newer")}
+                  aria-label="أيام أحدث"
+                  className="hidden sm:flex absolute top-1/2 -translate-y-1/2 -right-4 h-9 w-9 items-center justify-center rounded-full bg-card border border-border shadow-sm text-primary hover:border-primary/50"
+                  data-testid="button-opinion-days-newer"
+                >
+                  <ChevronRight className="h-5 w-5" aria-hidden="true" />
+                </button>
+              )}
+              {stripEdges.older && (
+                <button
+                  type="button"
+                  onClick={() => scrollStrip("older")}
+                  aria-label="أيام سابقة"
+                  className="hidden sm:flex absolute top-1/2 -translate-y-1/2 -left-4 h-9 w-9 items-center justify-center rounded-full bg-card border border-border shadow-sm text-primary hover:border-primary/50"
+                  data-testid="button-opinion-days-older"
+                >
+                  <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-7 lg:gap-8 items-start">
               <section className="flex flex-col gap-3.5 min-w-0" data-testid="opinion-day-list">
