@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
-import { useAuth } from "@/hooks/useAuth";
 import { usePublisherAccess } from "@/hooks/usePublisherAccess";
 import { PublisherLayout } from "@/components/publisher/PublisherLayout";
 import { useForm } from "react-hook-form";
@@ -103,20 +102,13 @@ export default function PublisherArticleEditor() {
     refetchOnMount: "always",
   });
   const autoPublish = overview?.publisher?.autoPublish === true;
-  const { user } = useAuth();
-  // التحويل للمحرر الكامل يشترط اتفاق المصدرين؛ ArticleEditor يعيد حساب الوكالة
-  // «بموافقة» إلى هنا من /api/auth/user، فاختلافهما لا يصنع حلقة تحويل.
-  const authAutoPublish =
-    (user as { publisherAccount?: { autoPublish?: boolean } | null } | null | undefined)?.publisherAccount
-      ?.autoPublish === true;
-
-  // الناشر الموثوق يكتب من المحرر الأساسي الكامل (وسائط، جدولة، توليد ذكي)
-  // وينشر منه مباشرة — هذا النموذج المبسط مخصص لمسار المراجعة فقط
+  // كل الوكالات تكتب الخبر الجديد من المحرر الأساسي الكامل (قرار المالك
+  // 2026-12-05): الموثوقة تنشر منه، و«بموافقة» ترى «إرسال للمراجعة» بدل «نشر».
   useEffect(() => {
-    if (!isEditMode && autoPublish && authAutoPublish) {
+    if (!isEditMode && !campaignId) {
       setLocation("/dashboard/articles/new", { replace: true });
     }
-  }, [autoPublish, authAutoPublish, isEditMode, setLocation]);
+  }, [isEditMode, campaignId, setLocation]);
 
   // Fetch categories
   const { data: categoriesRaw } = useQuery<Category[]>({
