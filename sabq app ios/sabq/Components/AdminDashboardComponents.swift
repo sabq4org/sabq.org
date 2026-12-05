@@ -133,175 +133,176 @@ struct AdminNewsRow: View {
     var onPermanentDelete: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            HStack(alignment: .center, spacing: SabqLayout.space8) {
-                AdminStatusBadge(status: item.status)
-                Spacer(minLength: 0)
-                HStack(spacing: SabqLayout.space4) {
-                    Text(rowTimestampLabel)
-                    Text(SabqFormatters.riyadhDateTime.string(from: rowTimestampDate))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 6) {
+                typeChip
+                if item.awaitingRevision {
+                    flag("بانتظار تعديل الكاتب")
                 }
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.textTertiary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                Spacer(minLength: 8)
+                Text(timeLine)
+                    .font(V2.font(12))
+                    .monospacedDigit()
+                    .foregroundStyle(V2.inkMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
+            .padding(.bottom, 8)
 
-            Text(item.title)
-                .font(SabqType.rowTitle.font.weight(.semibold))
-                .lineSpacing(SabqType.rowTitle.lineSpacing)
-                .foregroundStyle(SabqTheme.textPrimary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
+            NavigationLink(value: AdminArticleEditorRoute(item: item)) {
+                Text(item.title)
+                    .font(V2.font(16, .semibold))
+                    .lineSpacing(4)
+                    .foregroundStyle(V2.ink)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("يفتح تعديل الخبر")
 
-            if item.awaitingRevision {
-                revisionCue
+            if let notes = item.reviewNotes, item.awaitingRevision, !notes.isEmpty {
+                Text(notes)
+                    .font(V2.font(12.5))
+                    .foregroundStyle(V2.inkSecondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.top, 6)
             }
 
             if let schedule = item.schedulePresentation() {
-                scheduleCue(schedule)
+                scheduleLine(schedule)
+                    .padding(.top, 6)
             }
 
-            if !item.excerpt.isEmpty {
-                Text(item.excerpt)
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textSecondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-
-            HStack(spacing: SabqLayout.space16) {
-                metaLabel(icon: "person", text: item.author)
-                metaLabel(icon: "eye", text: SabqFormatters.compactViewCount(item.views))
-            }
-
-            HStack(spacing: SabqLayout.space8) {
-                NavigationLink(value: AdminArticleEditorRoute(item: item)) {
-                    actionLabel(title: "تعديل", systemImage: "square.and.pencil", tint: SabqTheme.primary)
-                }
-                .buttonStyle(.plain)
-
+            HStack(spacing: 8) {
                 if item.status != .published && item.status != .archived {
                     Button(action: onPublish) {
-                        if isPublishing {
-                            HStack(spacing: SabqLayout.space8) {
-                                ProgressView().controlSize(.small)
-                                Text("جارٍ النشر").sabqText(SabqType.metaEmphasis)
+                        HStack(spacing: 5) {
+                            if isPublishing {
+                                ProgressView().controlSize(.small).tint(.white)
+                            } else {
+                                Image(systemName: "paperplane")
+                                    .font(V2.font(13, .semibold))
+                                    .accessibilityHidden(true)
                             }
-                            .foregroundStyle(SabqTheme.success)
-                            .padding(.horizontal, SabqLayout.space12)
-                            .frame(minHeight: SabqLayout.touchTarget)
-                            .background(
-                                RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous)
-                                    .fill(SabqTheme.success.opacity(0.12))
-                            )
-                        } else {
-                            actionLabel(title: "نشر الآن", systemImage: "paperplane", tint: SabqTheme.success)
+                            Text(isPublishing ? "جارٍ النشر" : "نشر الآن")
+                                .font(V2.font(14, .semibold))
                         }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 38)
+                        .background(Capsule(style: .continuous).fill(V2.blue))
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(isPublishing)
+                }
+
+                if item.status == .archived {
+                    Button(action: onPermanentDelete) {
+                        outlinePill(title: "حذف نهائي", systemImage: "trash")
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button(action: onArchive) {
+                        outlinePill(title: "أرشفة", systemImage: "archivebox")
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 Spacer(minLength: 0)
 
                 overflowMenu
             }
-            .padding(.top, SabqLayout.space4)
+            .padding(.top, 12)
         }
-        .padding(.vertical, SabqLayout.rowPadding)
+        .padding(.top, 14)
+        .padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// "Awaiting author revision" note — mirrors the web's
-    /// EditorialDraftReviewCue, showing the editor's note inline.
-    private var revisionCue: some View {
-        HStack(alignment: .top, spacing: SabqLayout.space8) {
-            Image(systemName: "exclamationmark.bubble")
-                .font(SabqType.metaEmphasis.font)
-                .foregroundStyle(SabqTheme.warning)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                Text("بانتظار تعديل الكاتب")
-                    .sabqText(SabqType.metaEmphasis)
-                    .foregroundStyle(SabqTheme.warning)
-                if let notes = item.reviewNotes, !notes.isEmpty {
-                    Text(notes)
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                        .multilineTextAlignment(.leading)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(SabqLayout.space12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                .fill(SabqTheme.warning.opacity(0.10))
-        )
+    private var typeChip: some View {
+        Text(item.isOpinion ? "مقال رأي" : "خبر")
+            .font(V2.font(11.5, .semibold))
+            .foregroundStyle(item.isOpinion ? V2.inkSecondary : V2.blueInk)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(item.isOpinion ? V2.subtle : V2.tint))
     }
 
-    /// Shows the actual saved schedule separately from the writer's suggested
-    /// weekly slot. Only saved dates can be overdue.
-    private func scheduleCue(_ schedule: AdminSchedulePresentation) -> some View {
-        let tint: Color = schedule.isOverdue ? SabqTheme.danger : SabqTheme.primary
-        return HStack(alignment: .top, spacing: SabqLayout.space8) {
+    private func flag(_ text: String) -> some View {
+        Text(text)
+            .font(V2.font(11.5, .semibold))
+            .foregroundStyle(V2.urgent)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(V2.urgentFill))
+    }
+
+    /// «حُفظت منذ 12 د» أو «نُشر …»، مسبوقة باسم الكاتب إن وُجد.
+    private var timeLine: String {
+        let when = "\(rowTimestampLabel) \(EditorialText.relative(rowTimestampDate))"
+        return item.author.isEmpty ? when : "\(item.author) · \(when)"
+    }
+
+    /// موعد الجدولة الفعلي منفصلًا عن موعد الكاتب المقترح؛ المتأخر وحده بالأحمر.
+    private func scheduleLine(_ schedule: AdminSchedulePresentation) -> some View {
+        let tint: Color = schedule.isOverdue ? V2.urgent : V2.blueInk
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
             Image(systemName: schedule.isOverdue ? "exclamationmark.triangle" : "clock")
-                .font(SabqType.metaEmphasis.font)
-                .foregroundStyle(tint)
+                .font(V2.font(12, .semibold))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                Text(schedule.title)
-                    .sabqText(SabqType.metaEmphasis)
-                    .foregroundStyle(tint)
-                Text(schedule.fullLabel ?? schedule.detail)
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textSecondary)
-            }
-            .multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
+            Text(schedule.title).font(V2.font(12.5, .semibold))
+            Text(schedule.fullLabel ?? schedule.detail)
+                .font(V2.font(12.5))
+                .foregroundStyle(V2.inkSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
-        .padding(SabqLayout.space12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                .fill(schedule.isOverdue ? SabqTheme.danger.opacity(0.10) : SabqTheme.skyTint)
-        )
+        .foregroundStyle(tint)
+    }
+
+    private func outlinePill(title: String, systemImage: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+                .font(V2.font(13, .medium))
+                .accessibilityHidden(true)
+            Text(title).font(V2.font(14, .medium))
+        }
+        .foregroundStyle(V2.inkSecondary)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 38)
+        .background(Capsule(style: .continuous).fill(V2.canvas))
+        .overlay(Capsule(style: .continuous).stroke(V2.hairline, lineWidth: 1))
+        .contentShape(Capsule())
     }
 
     /// Overflow (•••) menu with the editorial-workflow actions.
     private var overflowMenu: some View {
         Menu {
-            if item.status == .archived {
-                Button(role: .destructive, action: onPermanentDelete) {
-                    Label("حذف نهائي", systemImage: "trash")
-                }
-            } else {
+            if item.status != .archived {
                 Button(action: onRequestRevision) {
                     Label("طلب تعديل", systemImage: "exclamationmark.bubble")
                 }
                 Button(role: .destructive, action: onArchive) {
                     Label("أرشفة (عدم النشر)", systemImage: "archivebox")
                 }
+            } else {
+                Button(role: .destructive, action: onPermanentDelete) {
+                    Label("حذف نهائي", systemImage: "trash")
+                }
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(SabqType.rowTitle.font.weight(.semibold))
-                .foregroundStyle(SabqTheme.textSecondary)
+                .font(V2.font(16, .semibold))
+                .foregroundStyle(V2.inkMuted)
                 .frame(width: SabqLayout.touchTarget, height: SabqLayout.touchTarget)
                 .contentShape(Rectangle())
         }
-    }
-
-    private func metaLabel(icon: String, text: String) -> some View {
-        HStack(spacing: SabqLayout.space4) {
-            Image(systemName: icon)
-                .font(SabqType.tag.font)
-                .accessibilityHidden(true)
-            Text(text).sabqText(SabqType.meta)
-        }
-        .foregroundStyle(SabqTheme.textSecondary)
+        .accessibilityLabel("إجراءات أخرى")
     }
 
     private var rowTimestampLabel: String {
@@ -312,21 +313,6 @@ struct AdminNewsRow: View {
         item.status == .published ? (item.publishedAt ?? item.updatedAt) : item.updatedAt
     }
 
-    private func actionLabel(title: String, systemImage: String, tint: Color) -> some View {
-        HStack(spacing: SabqLayout.space8) {
-            Image(systemName: systemImage)
-                .font(SabqType.metaEmphasis.font)
-                .accessibilityHidden(true)
-            Text(title).sabqText(SabqType.metaEmphasis)
-        }
-        .foregroundStyle(tint)
-        .padding(.horizontal, SabqLayout.space16)
-        .frame(minHeight: SabqLayout.touchTarget)
-        .background(
-            RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous)
-                .fill(tint == SabqTheme.primary ? SabqTheme.skyTint : tint.opacity(0.12))
-        )
-    }
 }
 
 // MARK: Skeleton
