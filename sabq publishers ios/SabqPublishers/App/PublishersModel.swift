@@ -35,6 +35,8 @@ final class PublishersModel {
     var pendingTab: PubTab?
     /// The member's notification switches («حسابي»); nil until loaded.
     var pushPrefs: StaffPublishersPushPrefs?
+    /// A save is in flight: the switches stay locked so two saves never race.
+    private(set) var isSavingPushPrefs = false
 
     let client: StaffAPIClient
     private var push = PushRegistrationState()
@@ -182,7 +184,11 @@ final class PublishersModel {
     }
 
     /// Saves one switch; on failure the switch goes back and a red toast explains.
+    /// One save at a time: the switches are disabled until it returns.
     func savePushPrefs(_ prefs: StaffPublishersPushPrefs) async {
+        guard !isSavingPushPrefs else { return }
+        isSavingPushPrefs = true
+        defer { isSavingPushPrefs = false }
         let previous = pushPrefs
         pushPrefs = prefs
         do {
@@ -191,6 +197,13 @@ final class PublishersModel {
             pushPrefs = previous
             fail(error)
         }
+    }
+
+    /// Back in the foreground (e.g. after enabling notifications in Settings):
+    /// register with APNs again so the token reaches the server.
+    func resumePush() async {
+        guard me?.capabilities.canPublishers.view == true else { return }
+        await requestPushAuthorization()
     }
 
     static func message(for error: Error) -> String {

@@ -108,7 +108,7 @@ struct AccountView: View {
                 pushToggle("الطلبات والانضمام", detail: "طلبات الوكالات والتجديد والانضمام", \.requests)
             }
             .background(DeskCardBackground(radius: DeskRadius.large))
-            .disabled(model.pushPrefs == nil)
+            .disabled(model.pushPrefs == nil || model.isSavingPushPrefs)
             .opacity(systemAllowsAlerts ? 1 : 0.55)
         }
     }

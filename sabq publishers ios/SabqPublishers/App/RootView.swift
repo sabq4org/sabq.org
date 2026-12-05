@@ -76,6 +76,7 @@ enum PubTab: Hashable, CaseIterable {
 /// Four tabs behind a floating pill bar (the desk's look).
 private struct MainTabs: View {
     @Environment(PublishersModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     @State private var tab: PubTab = .today
     @State private var requestsBadge = 0
 
@@ -115,6 +116,10 @@ private struct MainTabs: View {
             model.pendingTab = nil
         }
         .task { if let requested = model.pendingTab { tab = requested; model.pendingTab = nil } }
+        // Notifications turned on in Settings while away: register again on return.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.resumePush() } }
+        }
     }
 }
 
