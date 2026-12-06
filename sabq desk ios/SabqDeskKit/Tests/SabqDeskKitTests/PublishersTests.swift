@@ -50,6 +50,31 @@ final class PublishersTests: XCTestCase {
         XCTAssertEqual(home.queue.map(\.kind), [.application, .article, .unknown])
         XCTAssertEqual(home.queue[1].impact, "يخصم خبرًا واحدًا · يبقى 31 من 50")
         XCTAssertEqual(home.attention.needsAttention, 2)
+        // A server before «حُسم اليوم» sends neither field.
+        XCTAssertNil(home.decided)
+        XCTAssertNil(home.summary.publishedToday)
+    }
+
+    func testHomeDecodesDecidedToday() throws {
+        let json = """
+        { "summary": { "waiting": 0, "articles": 0, "tweets": 0, "requests": 0, "applications": 0,
+                       "oldestWaitingSince": null, "publishedToday": 1 },
+          "queue": [],
+          "decided": [
+            { "id": "article:a1", "kind": "article", "entityId": "a1", "publisherId": "p1", "agencyName": "الأفق",
+              "title": "خبر", "outcome": "published", "statusLabel": "نشرته الوكالة", "tone": "success",
+              "at": "2026-12-06T18:42:00.000Z", "scheduledFor": null },
+            { "id": "poll:x", "kind": "poll", "entityId": "x", "agencyName": "مدار",
+              "title": "نوع جديد", "outcome": "something_new", "statusLabel": "؟", "tone": "violet",
+              "at": "2026-12-06T18:00:00.000Z" }
+          ],
+          "attention": { "needsAttention": 0, "agencies": 5 } }
+        """
+        let home = try StaffJSON.makeDecoder().decode(StaffPublishersHome.self, from: Data(json.utf8))
+        XCTAssertEqual(home.summary.publishedToday, 1)
+        XCTAssertEqual(home.decided?.map(\.id), ["article:a1", "poll:x"])
+        XCTAssertEqual(home.decided?.first?.statusLabel, "نشرته الوكالة")
+        XCTAssertNil(home.decided?.last?.publisherId)
     }
 
     func testAgenciesDecodeWithCreditShare() async throws {

@@ -3,10 +3,19 @@
 // طلبات الانضمام، التجديد) ويضيف ما يحتاجه الجوال فقط: ملف وكالة مختصر،
 // معاينة مادة، وتعميد/إعادة باسم الموظف. لا جداول ولا أعمدة جديدة.
 
-import { and, desc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
-import { articles, categories, publisherApplications, publisherRequests, publishers, users } from "@shared/schema";
+import {
+  articles,
+  categories,
+  publisherApplications,
+  publisherCreditLogs,
+  publisherRequests,
+  publishers,
+  socialPosts,
+  users,
+} from "@shared/schema";
 import {
   describeCreditImpact,
   type StaffPublisherAgency,
@@ -16,7 +25,13 @@ import {
   type StaffPublisherDetail,
   type StaffPublisherHistoryItem,
   applicationHistoryStatus,
+  buildDecidedToday,
   buildStaffQueue,
+  countPublishedToday,
+  riyadhDayStart,
+  type DecidedArticleRow,
+  type DecidedTweetRow,
+  type StaffPublisherDecidedItem,
   requestHistoryStatus,
   toStaffRecentArticle,
   type StaffPublisherQueueItem,
@@ -118,11 +133,12 @@ export async function listStaffPublisherAgencies(): Promise<StaffPublisherAgency
 
 const NEEDS_ATTENTION = new Set(["credits_out", "package_expired", "window_ended", "expiring_soon"]);
 
-export async function getStaffPublishersHome(): Promise<StaffPublishersHome> {
-  const [queue, apps, rich] = await Promise.all([
+export async function getStaffPublishersHome(now: Date = new Date()): Promise<StaffPublishersHome> {
+  const [queue, apps, rich, decided] = await Promise.all([
     getAdminActionQueue(),
     listPublisherApplications("pending"),
     loadAllRich(),
+    listDecidedToday(now),
   ]);
   const creditByPublisher = new Map(rich.map((r) => [r.id, toCredit(r)] as const));
   const items = buildStaffQueue({ sabq: queue.sabq, applications: apps.applications, creditByPublisher });
@@ -135,13 +151,111 @@ export async function getStaffPublishersHome(): Promise<StaffPublishersHome> {
       requests: count("request") + count("renewal_accepted"),
       applications: count("application"),
       oldestWaitingSince: items[0]?.waitingSince ?? null,
+      publishedToday: countPublishedToday(decided),
     },
     queue: items,
+    decided,
     attention: {
       needsAttention: rich.filter((r) => r.isActive && NEEDS_ATTENTION.has(r.health)).length,
       agencies: rich.length,
     },
   };
+}
+
+/**
+ * مواد الوكالة: المختومة باسمها، أو غير المختومة التي خُصمت من رصيدها أو كتبها
+ * مالكها أو عضو مرتبط بها (نفس قاعدة إشعارات «ناشرو سبق» وresolveChargeablePublisher).
+ */
+export function agencyArticleCondition(publisherId: string): SQL {
+  return or(
+    eq(articles.publisherId, publisherId),
+    and(
+      isNull(articles.publisherId),
+      or(
+        sql`${articles.id} in (select ${publisherCreditLogs.articleId} from ${publisherCreditLogs} where ${publisherCreditLogs.publisherId} = ${publisherId} and ${publisherCreditLogs.actionType} = 'credit_used')`,
+        sql`${articles.authorId} in (select ${publishers.userId} from ${publishers} where ${publishers.id} = ${publisherId} union select ${users.id} from ${users} where ${users.linkedPublisherId} = ${publisherId})`,
+      ),
+    ),
+  ) as SQL;
+}
+
+const DECIDED_LIMIT = 200;
+
+/** «حُسم اليوم»: أخبار الوكالات وتغريداتها التي نُشرت أو جُدولت أو أُعيدت منذ منتصف ليل الرياض. */
+export async function listDecidedToday(now: Date = new Date()): Promise<StaffPublisherDecidedItem[]> {
+  const since = riyadhDayStart(now);
+  const articleFields = {
+    id: articles.id,
+    title: articles.title,
+    status: articles.status,
+    publisherStatus: articles.publisherStatus,
+    publisherId: articles.publisherId,
+    publishedAt: articles.publishedAt,
+    scheduledAt: articles.scheduledAt,
+    publisherReviewedBy: articles.publisherReviewedBy,
+    publisherReviewedAt: articles.publisherReviewedAt,
+    updatedAt: articles.updatedAt,
+    agencyName: publishers.agencyName,
+    agencyId: publishers.id,
+  };
+  const touched = and(
+    inArray(articles.status, ["published", "scheduled", "draft"]),
+    or(
+      gte(articles.publishedAt, since),
+      gte(articles.publisherReviewedAt, since),
+      gte(articles.updatedAt, since),
+    ),
+  );
+  const [stamped, charged, byAuthor, tweets] = await Promise.all([
+    db
+      .select(articleFields)
+      .from(articles)
+      .innerJoin(publishers, eq(articles.publisherId, publishers.id))
+      .where(touched)
+      .orderBy(desc(articles.updatedAt))
+      .limit(DECIDED_LIMIT),
+    db
+      .select(articleFields)
+      .from(publisherCreditLogs)
+      .innerJoin(articles, eq(publisherCreditLogs.articleId, articles.id))
+      .innerJoin(publishers, eq(publisherCreditLogs.publisherId, publishers.id))
+      .where(and(eq(publisherCreditLogs.actionType, "credit_used"), gte(publisherCreditLogs.createdAt, since), isNull(articles.publisherId)))
+      .limit(DECIDED_LIMIT),
+    db
+      .select(articleFields)
+      .from(articles)
+      .innerJoin(users, eq(articles.authorId, users.id))
+      .innerJoin(publishers, or(eq(publishers.userId, users.id), eq(publishers.id, users.linkedPublisherId)))
+      .where(and(touched, isNull(articles.publisherId), inArray(articles.status, ["published", "scheduled"])))
+      .orderBy(desc(articles.updatedAt))
+      .limit(DECIDED_LIMIT),
+    db
+      .select({
+        id: socialPosts.id,
+        text: socialPosts.text,
+        articleTitle: articles.title,
+        status: socialPosts.status,
+        publisherId: socialPosts.publisherId,
+        agencyName: publishers.agencyName,
+        publishedAt: socialPosts.publishedAt,
+        scheduledAt: socialPosts.scheduledAt,
+        updatedAt: socialPosts.updatedAt,
+        createdByUserId: socialPosts.createdByUserId,
+        canceledByUserId: socialPosts.canceledByUserId,
+      })
+      .from(socialPosts)
+      .innerJoin(publishers, eq(socialPosts.publisherId, publishers.id))
+      .leftJoin(articles, eq(socialPosts.articleId, articles.id))
+      .where(and(ne(socialPosts.status, "draft"), or(gte(socialPosts.publishedAt, since), gte(socialPosts.updatedAt, since))))
+      .orderBy(desc(socialPosts.updatedAt))
+      .limit(DECIDED_LIMIT),
+  ]);
+  // المختوم أولًا: إن اختار المحرر وكالة بعينها فاسمها هو الصحيح.
+  const articleRows: DecidedArticleRow[] = [...stamped, ...charged, ...byAuthor].map((r) => ({
+    ...r,
+    publisherId: r.publisherId ?? r.agencyId,
+  }));
+  return buildDecidedToday({ articles: articleRows, tweets: tweets as DecidedTweetRow[], since });
 }
 
 function personName(first: string | null | undefined, last: string | null | undefined, fallback: string | null) {
@@ -163,11 +277,11 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
     db
       .select({ n: sql<number>`count(*)` })
       .from(articles)
-      .where(and(eq(articles.publisherId, publisherId), eq(articles.status, "published"), gte(articles.publishedAt, monthStart))),
+      .where(and(agencyArticleCondition(publisherId), eq(articles.status, "published"), gte(articles.publishedAt, monthStart))),
     db
       .select({ avg: sql<number | null>`avg(${articles.views})` })
       .from(articles)
-      .where(and(eq(articles.publisherId, publisherId), eq(articles.status, "published"), gte(articles.publishedAt, since30))),
+      .where(and(agencyArticleCondition(publisherId), eq(articles.status, "published"), gte(articles.publishedAt, since30))),
     listActiveCampaignsAdmin(),
     listPublisherEditors(publisherId).catch(() => []),
     db
@@ -185,7 +299,7 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
       // نفس شرط toStaffRecentArticle في قاعدة البيانات، حتى لا يأكل المستبعد الحد.
       .where(
         and(
-          eq(articles.publisherId, publisherId),
+          agencyArticleCondition(publisherId),
           ne(articles.status, "archived"),
           sql`not (${articles.status} = 'draft' and ${articles.publisherStatus} is null)`,
         ),
@@ -228,20 +342,45 @@ async function loadAgencyArticle(articleId: string) {
       authorFirst: users.firstName,
       authorLast: users.lastName,
       authorEmail: users.email,
+      authorLinkedPublisherId: users.linkedPublisherId,
     })
     .from(articles)
     .leftJoin(categories, eq(articles.categoryId, categories.id))
     .leftJoin(users, eq(articles.authorId, users.id))
-    .where(and(eq(articles.id, articleId), isNotNull(articles.publisherId)))
+    .where(eq(articles.id, articleId))
     .limit(1);
   if (!row) throw new StaffPublishersError(404, "not_found", "المادة غير موجودة أو ليست لوكالة");
-  return row;
+  const publisherId = row.article.publisherId ?? (await resolveUnstampedAgency(row.article.id, row.article.authorId, row.authorLinkedPublisherId));
+  if (!publisherId) throw new StaffPublishersError(404, "not_found", "المادة غير موجودة أو ليست لوكالة");
+  return { ...row, publisherId };
+}
+
+/**
+ * وكالة خبر لا يحمل publisher_id: من سجل الخصم أولًا، ثم كاتبه (مالك الوكالة أو
+ * عضو مرتبط بها). هكذا يفتح إشعار «نشرت الوكالة خبرًا» الخبر بدل «غير موجود».
+ */
+async function resolveUnstampedAgency(
+  articleId: string,
+  authorId: string | null,
+  linkedPublisherId: string | null,
+): Promise<string | null> {
+  const [charged] = await db
+    .select({ publisherId: publisherCreditLogs.publisherId })
+    .from(publisherCreditLogs)
+    .where(and(eq(publisherCreditLogs.articleId, articleId), eq(publisherCreditLogs.actionType, "credit_used")))
+    .orderBy(desc(publisherCreditLogs.createdAt))
+    .limit(1);
+  if (charged) return charged.publisherId;
+  if (linkedPublisherId) return linkedPublisherId;
+  if (!authorId) return null;
+  const [owned] = await db.select({ id: publishers.id }).from(publishers).where(eq(publishers.userId, authorId)).limit(1);
+  return owned?.id ?? null;
 }
 
 export async function getStaffPublisherArticle(articleId: string): Promise<StaffPublisherArticleDetail> {
   const row = await loadAgencyArticle(articleId);
   const a = row.article;
-  const publisherId = a.publisherId as string;
+  const publisherId = row.publisherId;
   const [[publisher], rich] = await Promise.all([
     db
       .select({ id: publishers.id, agencyName: publishers.agencyName, logoUrl: publishers.logoUrl })
@@ -281,7 +420,7 @@ export async function approveStaffPublisherArticle(articleId: string, actorId: s
   }
   let published;
   try {
-    published = await storage.approvePublisherArticle(article.id, article.publisherId as string, actorId);
+    published = await storage.approvePublisherArticle(article.id, row.publisherId, actorId);
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (message.includes("رصيد") || message.includes("credit")) {

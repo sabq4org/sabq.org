@@ -418,6 +418,15 @@ enum PubDate {
         formatter.dateFormat = "d MMMM yyyy"
         return formatter.string(from: date)
     }
+
+    /// Riyadh clock time in Latin digits, e.g. «9:42 PM».
+    static func time(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = RiyadhTime.timeZone
+        formatter.dateFormat = "h:mm a"
+        return formatter.string(from: date)
+    }
 }
 
 /// Bottom confirmation toast driven by `PublishersModel.toast`.

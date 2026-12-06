@@ -61,15 +61,18 @@ public struct StaffPublishersHome: Codable, Sendable, Equatable {
         public var requests: Int
         public var applications: Int
         public var oldestWaitingSince: Date?
+        /// News and tweets published today (Riyadh). Missing on servers before 2026-12-06.
+        public var publishedToday: Int?
 
         public init(waiting: Int = 0, articles: Int = 0, tweets: Int = 0, requests: Int = 0,
-                    applications: Int = 0, oldestWaitingSince: Date? = nil) {
+                    applications: Int = 0, oldestWaitingSince: Date? = nil, publishedToday: Int? = nil) {
             self.waiting = waiting
             self.articles = articles
             self.tweets = tweets
             self.requests = requests
             self.applications = applications
             self.oldestWaitingSince = oldestWaitingSince
+            self.publishedToday = publishedToday
         }
     }
 
@@ -85,12 +88,49 @@ public struct StaffPublishersHome: Codable, Sendable, Equatable {
 
     public var summary: Summary
     public var queue: [StaffPublisherQueueItem]
+    /// «حُسم اليوم», newest first. Missing on servers before 2026-12-06.
+    public var decided: [StaffPublisherDecidedItem]?
     public var attention: Attention
 
-    public init(summary: Summary = Summary(), queue: [StaffPublisherQueueItem] = [], attention: Attention = Attention()) {
+    public init(summary: Summary = Summary(), queue: [StaffPublisherQueueItem] = [],
+                decided: [StaffPublisherDecidedItem]? = nil, attention: Attention = Attention()) {
         self.summary = summary
         self.queue = queue
+        self.decided = decided
         self.attention = attention
+    }
+}
+
+/// A news story or tweet an agency published, or Sabq decided, today.
+public struct StaffPublisherDecidedItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    /// "article" or "tweet" (strings, so a new kind never breaks decoding).
+    public var kind: String
+    public var entityId: String
+    public var publisherId: String?
+    public var agencyName: String
+    public var title: String
+    /// published | approved | scheduled | returned | rejected | canceled | failed
+    public var outcome: String
+    public var statusLabel: String
+    /// success | info | danger | neutral
+    public var tone: String
+    public var at: Date
+    public var scheduledFor: Date?
+
+    public init(id: String, kind: String, entityId: String, publisherId: String? = nil, agencyName: String,
+                title: String, outcome: String, statusLabel: String, tone: String, at: Date, scheduledFor: Date? = nil) {
+        self.id = id
+        self.kind = kind
+        self.entityId = entityId
+        self.publisherId = publisherId
+        self.agencyName = agencyName
+        self.title = title
+        self.outcome = outcome
+        self.statusLabel = statusLabel
+        self.tone = tone
+        self.at = at
+        self.scheduledFor = scheduledFor
     }
 }
 
