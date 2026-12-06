@@ -363,18 +363,20 @@ private enum DecidedPalette {
     static let green = Color(red: 0x2B / 255, green: 0xB6 / 255, blue: 0x73 / 255)
     static let blue = Color(red: 0x1E / 255, green: 0x9B / 255, blue: 0xE6 / 255)
     static let red = Color(red: 0xE0 / 255, green: 0x56 / 255, blue: 0x5E / 255)
+    static let amber = Color(red: 0xD9 / 255, green: 0x9A / 255, blue: 0x1E / 255)
     static let grey = Color(red: 0xB8 / 255, green: 0xC4 / 255, blue: 0xD0 / 255)
     static let tweetTint = Color(red: 0xF1 / 255, green: 0xFA / 255, blue: 0xF7 / 255)
 }
 
 private enum DecidedBucket: CaseIterable {
-    case published, scheduled, returned, other
+    case published, scheduled, returned, failed, other
 
     init(_ outcome: String) {
         switch outcome {
         case "published", "approved": self = .published
         case "scheduled": self = .scheduled
-        case "returned", "rejected", "failed": self = .returned
+        case "returned", "rejected": self = .returned
+        case "failed": self = .failed
         default: self = .other
         }
     }
@@ -384,6 +386,7 @@ private enum DecidedBucket: CaseIterable {
         case .published: return DecidedPalette.green
         case .scheduled: return DecidedPalette.blue
         case .returned: return DecidedPalette.red
+        case .failed: return DecidedPalette.amber
         case .other: return DecidedPalette.grey
         }
     }
@@ -393,6 +396,7 @@ private enum DecidedBucket: CaseIterable {
         case .published: return "نُشر"
         case .scheduled: return "مجدول"
         case .returned: return "أُعيد أو رُفض"
+        case .failed: return "تعثّر النشر"
         case .other: return "سُحب"
         }
     }
@@ -702,7 +706,7 @@ private struct DecidedTimelineCard: View {
     private var statusText: String {
         switch item.outcome {
         case "published": return "نُشر"
-        case "approved": return "بموافقتك"
+        case "approved": return "بموافقة سبق"
         default: return item.statusLabel
         }
     }
