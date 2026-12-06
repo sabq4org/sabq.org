@@ -365,6 +365,7 @@ const BreakingTickerManager = lazy(() => retryImport(() => import("@/pages/dashb
 const WorldDaysManagement = lazy(() => retryImport(() => import("@/pages/dashboard/WorldDaysManagement")));
 const MawaeedManagement = lazy(() => retryImport(() => import("@/pages/dashboard/MawaeedManagement")));
 const PromiseTracker = lazy(() => retryImport(() => import("@/pages/dashboard/PromiseTracker")));
+const McpBotsPermissions = lazy(() => retryImport(() => import("@/pages/dashboard/McpBotsPermissions")));
 const InfathManagement = lazy(() => retryImport(() => import("@/pages/dashboard/InfathManagement")));
 const SmartRadar = lazy(() => retryImport(() => import("@/pages/dashboard/SmartRadar")));
 const NewsRadar = lazy(() => retryImport(() => import("@/pages/dashboard/NewsRadar")));
@@ -980,6 +981,7 @@ function Router() {
         {/* World Days Management */}
         <Route path="/dashboard/world-days">{() => <LazyRoute component={WorldDaysManagement} />}</Route>
         <Route path="/dashboard/promises">{() => <LazyRoute component={PromiseTracker} />}</Route>
+        <Route path="/dashboard/mcp-bots">{() => <LazyRoute component={McpBotsPermissions} />}</Route>
 
         <Route path="/dashboard/mawaeed">
           {() => (

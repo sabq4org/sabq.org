@@ -4,6 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import { getEffectiveUserPermissions, getRoleAssignmentAuthority, getUserRoleNames } from "../rbac";
 import { canAssignRole } from "@shared/rbac-constants";
+import { MCP_MANAGED_BOT_ID_PREFIX, isMcpManagedBotUserId } from "@shared/mcpBotsAdmin";
 import {
   articles,
   enArticles,
@@ -185,8 +186,20 @@ async function principalFromTokenRow(row: Awaited<ReturnType<typeof findActiveTo
   };
 }
 
-/** Authenticate one raw botpub_* value. Never pass a shared/global bot token here. */
+export { MCP_MANAGED_BOT_ID_PREFIX, isMcpManagedBotUserId };
+
+/** Authenticate one raw botpub_* value. Never pass a shared/global bot token here. Refuses MCP-managed bot accounts. */
 export async function authenticatePublisherToken(rawToken: string): Promise<BotPublisherPrincipal | null> {
+  const principal = await authenticateAnyPublisherToken(rawToken);
+  return principal && !isMcpManagedBotUserId(principal.userId) ? principal : null;
+}
+
+/** For POST /api/mcp only: also accepts MCP-managed bot accounts (their policy is enforced there). */
+export async function authenticateMcpBotToken(rawToken: string): Promise<BotPublisherPrincipal | null> {
+  return authenticateAnyPublisherToken(rawToken);
+}
+
+async function authenticateAnyPublisherToken(rawToken: string): Promise<BotPublisherPrincipal | null> {
   if (typeof rawToken !== "string" || !isBotPublisherToken(rawToken)) return null;
   const tokenHash = hashBotPublisherToken(rawToken);
   const [row] = await db
@@ -219,7 +232,8 @@ export async function authenticatePublisherToken(rawToken: string): Promise<BotP
 /** Re-check an already recorded token id for scheduled/background work. */
 export async function authenticatePublisherTokenId(tokenId: string): Promise<BotPublisherPrincipal | null> {
   if (!tokenId) return null;
-  return principalFromTokenRow(await findActiveToken(tokenId));
+  const principal = await principalFromTokenRow(await findActiveToken(tokenId));
+  return principal && !isMcpManagedBotUserId(principal.userId) ? principal : null;
 }
 
 /** Alias used by worker integrations that speak in terms of resolving identity. */
@@ -428,3 +442,45 @@ export function hasBotPublisherCapability(
 }
 
 export { hashBotPublisherToken };
+
+type TokenWriter = Pick<typeof db, "insert" | "update">;
+
+/**
+ * توكن لحساب بوت يديره الموصل (صفحة «صلاحيات البوتات»). لا يمر بفحص سلطة إسناد الأدوار
+ * لأن من يملك mcp_bots.manage يدير بوتات الموصل تحديدًا؛ المتصل مسؤول عن التحقق من أن
+ * الحساب مسجّل في سياسة الموصل وليس حساب إدارة عليا. يبطل كل توكنات الحساب النشطة أولًا.
+ */
+export async function issueManagedBotToken(
+  writer: TokenWriter,
+  input: { userId: string; issuedByUserId: string; label: string; expiresInDays?: number },
+): Promise<{ tokenId: string; token: string; tokenPrefix: string; expiresAt: Date }> {
+  await writer
+    .update(botPublisherTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(botPublisherTokens.userId, input.userId), isNull(botPublisherTokens.revokedAt)));
+  const rawToken = generateBotPublisherToken();
+  const expiresAt = expiryDate(input.expiresInDays ?? 365);
+  const [row] = await writer
+    .insert(botPublisherTokens)
+    .values({
+      userId: input.userId,
+      tokenHash: hashBotPublisherToken(rawToken),
+      tokenPrefix: rawToken.slice(0, 16),
+      label: input.label.trim().slice(0, 80) || null,
+      expiresAt,
+      issuedBy: input.issuedByUserId,
+    })
+    .returning({ id: botPublisherTokens.id, expiresAt: botPublisherTokens.expiresAt });
+  if (!row) throw new Error("تعذر إنشاء توكن البوت");
+  return { tokenId: row.id, token: rawToken, tokenPrefix: rawToken.slice(0, 16), expiresAt: row.expiresAt };
+}
+
+/** يبطل كل توكنات الحساب النشطة (إيقاف فوري لبوت). يعيد عددها. */
+export async function revokeAllTokensForUser(userId: string): Promise<number> {
+  const rows = await db
+    .update(botPublisherTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(botPublisherTokens.userId, userId), isNull(botPublisherTokens.revokedAt)))
+    .returning({ id: botPublisherTokens.id });
+  return rows.length;
+}

@@ -120,6 +120,13 @@ export const PERMISSION_TRACKS: PermissionTrack[] = [
       { code: "articles.content_type_selector", label: "اختيار نوع المحتوى" },
     ],
   },
+  {
+    key: "bots",
+    label: "البوتات والموصل",
+    steps: [
+      { code: "mcp_bots.manage", label: "إدارة البوتات وصلاحياتها", hint: "إنشاء بوتات الموصل ومنحها أي دور غير إداري وإيقافها" },
+    ],
+  },
 ];
 
 export const TRACK_PERMISSION_CODES: readonly string[] = PERMISSION_TRACKS.flatMap((t) => t.steps.map((s) => s.code));

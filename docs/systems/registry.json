@@ -1898,7 +1898,11 @@
         "shared/mcpDashboard.ts",
         "server/services/mcp/**",
         "server/routes/mcp.ts",
-        "tests/unit/mcpDashboard.test.ts"
+        "server/routes/mcpBotsAdmin.ts",
+        "shared/mcpBotsAdmin.ts",
+        "client/src/pages/dashboard/McpBotsPermissions.tsx",
+        "tests/unit/mcpDashboard.test.ts",
+        "tests/unit/mcpBotsAdmin.test.ts"
       ],
       "lastReviewed": "2026-12-06"
     }

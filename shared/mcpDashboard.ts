@@ -39,6 +39,22 @@ export interface McpBotPolicy {
    * الضابط عندها دور حساب البوت في اللوحة (RBAC). الدخول والتوكنات وكلمات المرور خارج الكتالوج دائمًا.
    */
   full: boolean;
+  /**
+   * منح على مستوى المجال (من صفحة «صلاحيات البوتات»): «read» يفتح عمليات القراءة في المجال،
+   * و«write» يفتح القراءة والكتابة. العمليات الحساسة لا تُفتح بالمجال أبدًا، بل بمعرّف صريح في sensitive.
+   * يشمل أي عملية تُضاف للمجال لاحقًا تلقائيًا. البيانات الشخصية تبقى محجوبة عبره.
+   */
+  domains: Record<string, "read" | "write">;
+  /** عمليات مستثناة صراحة (تغلب على المجال والحزم، لا على «full»). */
+  deny: string[];
+  /** إيقاف البوت دون حذف سياسته. */
+  disabled: boolean;
+  /** «read» = قراءة فقط: يرفض أي كتابة حتى لو مُنحت بالخطأ. */
+  level: "read" | "custom" | "full";
+  /** شخصية البوت في الصفحة (مفتاح من MCP_BOT_MASCOTS). */
+  mascot: string | null;
+  /** أُنشئ حسابه من صفحة «صلاحيات البوتات». */
+  managed: boolean;
 }
 
 export interface McpPolicy {
@@ -61,6 +77,8 @@ const DENIED_PATH_PATTERNS: RegExp[] = [
   /^\/api\/internal\//,
   /^\/api\/v1\//,
   /^\/api\/mcp\b/,
+  // البوت لا يدير البوتات: صفحة «صلاحيات البوتات» خارج الكتالوج دائمًا.
+  /^\/api\/admin\/mcp-bots\b/,
   /^\/api\/test\//,
   /^\/api\/(desk|oauth|apple|google)\//,
   /\/(stream|events|sse)$/i,
@@ -181,17 +199,25 @@ function presetCovers(presetName: string, op: McpOperation): boolean {
 }
 
 export type McpDecision =
-  | { allowed: true; via: "explicit" | "preset" | "full" }
-  | { allowed: false; reason: "sensitive" | "not_granted" | "not_registered" };
+  | { allowed: true; via: "explicit" | "preset" | "full" | "domain" }
+  | { allowed: false; reason: "sensitive" | "not_granted" | "not_registered" | "bot_disabled" | "read_only" };
 
 export function decideMcpOperation(bot: McpBotPolicy | null | undefined, op: McpOperation): McpDecision {
   if (!bot) return { allowed: false, reason: "not_registered" };
+  if (bot.disabled) return { allowed: false, reason: "bot_disabled" };
   if (bot.full) return { allowed: true, via: "full" };
+  if (bot.level === "read" && op.tier !== "read") return { allowed: false, reason: "read_only" };
+  if (bot.deny.includes(op.id)) return { allowed: false, reason: "not_granted" };
   // المنح الحساس الصريح يكفي وحده، حتى لعملية كتابة متعددة الأغراض (مثل PATCH مقال لتغيير حالته).
   if (op.tier !== "read" && bot.sensitive.includes(op.id)) return { allowed: true, via: "explicit" };
   if (op.tier === "sensitive") return bot.sensitive.includes(op.id) ? { allowed: true, via: "explicit" } : { allowed: false, reason: "sensitive" };
-  if (op.tier === "write") return bot.write.includes(op.id) ? { allowed: true, via: "explicit" } : { allowed: false, reason: "not_granted" };
+  const domainGrant = bot.domains[op.domain];
+  if (op.tier === "write") {
+    if (bot.write.includes(op.id)) return { allowed: true, via: "explicit" };
+    return domainGrant === "write" ? { allowed: true, via: "domain" } : { allowed: false, reason: "not_granted" };
+  }
   if (bot.read.includes(op.id)) return { allowed: true, via: "explicit" };
+  if (domainGrant === "read" || domainGrant === "write") return { allowed: true, via: "domain" };
   const byPreset = bot.read.some((entry) => entry.startsWith("preset:") && presetCovers(entry.slice("preset:".length), op));
   return byPreset ? { allowed: true, via: "preset" } : { allowed: false, reason: "not_granted" };
 }
@@ -201,12 +227,13 @@ export function decideMcpOperation(bot: McpBotPolicy | null | undefined, op: Mcp
  * في مسار المسودات بطلب المالك. الموصل المطفأ لا يمنح شيئًا.
  */
 export function mcpBotChoosesAnyPublisher(policy: McpPolicy, userId: string): boolean {
-  return policy.enabled && policy.bots[userId]?.full === true;
+  const bot = policy.bots[userId];
+  return policy.enabled && bot?.full === true && !bot.disabled;
 }
 
 /** هل يُسمح للبوت بحقول حساسة (حالة/نشر/أدوار…) في جسم هذه العملية؟ */
 export function mcpAllowsSensitiveFields(bot: McpBotPolicy | null | undefined, op: McpOperation): boolean {
-  return Boolean(bot && (bot.full || bot.sensitive.includes(op.id)));
+  return Boolean(bot && !bot.disabled && (bot.full || bot.sensitive.includes(op.id)));
 }
 
 /**
@@ -246,6 +273,15 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.length <= 300).slice(0, 2000) : [];
 }
 
+function domainGrants(value: unknown): Record<string, "read" | "write"> {
+  const out: Record<string, "read" | "write"> = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const [domain, grant] of Object.entries(value as Record<string, unknown>).slice(0, 500)) {
+    if (/^[a-z0-9][a-z0-9_-]{0,60}$/.test(domain) && (grant === "read" || grant === "write")) out[domain] = grant;
+  }
+  return out;
+}
+
 /** يقرأ قيمة system_settings بأمان: أي شكل غير متوقع = موصل مطفأ بلا بوتات. */
 export function parseMcpPolicy(value: unknown): McpPolicy {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { enabled: false, bots: {} };
@@ -254,13 +290,23 @@ export function parseMcpPolicy(value: unknown): McpPolicy {
   if (raw.bots && typeof raw.bots === "object" && !Array.isArray(raw.bots)) {
     for (const [userId, entry] of Object.entries(raw.bots as Record<string, unknown>)) {
       if (!entry || typeof entry !== "object" || !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) continue;
-      const e = entry as { name?: unknown; read?: unknown; write?: unknown; sensitive?: unknown; full?: unknown };
+      const e = entry as {
+        name?: unknown; read?: unknown; write?: unknown; sensitive?: unknown; full?: unknown;
+        domains?: unknown; deny?: unknown; disabled?: unknown; level?: unknown; mascot?: unknown; managed?: unknown;
+      };
+      const full = e.full === true;
       bots[userId] = {
         name: typeof e.name === "string" ? e.name.slice(0, 80) : userId,
         read: stringList(e.read),
         write: stringList(e.write),
         sensitive: stringList(e.sensitive),
-        full: e.full === true,
+        full,
+        domains: domainGrants(e.domains),
+        deny: stringList(e.deny),
+        disabled: e.disabled === true,
+        level: full ? "full" : e.level === "read" ? "read" : "custom",
+        mascot: typeof e.mascot === "string" && /^[a-z]{2,20}$/.test(e.mascot) ? e.mascot : null,
+        managed: e.managed === true,
       };
     }
   }

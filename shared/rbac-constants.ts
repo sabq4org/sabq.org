@@ -175,6 +175,8 @@ export const PERMISSION_CODES = {
   // System
   SYSTEM_VIEW_AUDIT: "system.view_audit",
   SYSTEM_MANAGE_SETTINGS: "system.manage_settings",
+  // بوتات الموصل (صفحة «صلاحيات البوتات») — docs/systems/mcp-connector
+  MCP_BOTS_MANAGE: "mcp_bots.manage",
   
   // Dashboard - لوحة التحكم (صلاحيات فرعية)
   DASHBOARD_VIEW: "dashboard.view",
@@ -530,6 +532,7 @@ export const PERMISSION_LABELS_AR: Record<string, string> = {
   
   [PERMISSION_CODES.SYSTEM_VIEW_AUDIT]: "عرض سجلات النشاط",
   [PERMISSION_CODES.SYSTEM_MANAGE_SETTINGS]: "إدارة إعدادات النظام",
+  [PERMISSION_CODES.MCP_BOTS_MANAGE]: "إدارة البوتات وصلاحياتها",
   
   // Dashboard - لوحة التحكم
   [PERMISSION_CODES.DASHBOARD_VIEW]: "عرض لوحة التحكم",
