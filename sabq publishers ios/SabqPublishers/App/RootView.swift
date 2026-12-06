@@ -98,13 +98,13 @@ private struct MainTabs: View {
         // A tapped notification: its story over the tabs, or the tab holding the item.
         .sheet(item: Binding(
             get: { model.pendingArticleID.map(PushArticle.init) },
-            set: { model.pendingArticleID = $0?.id }
+            set: { if $0 == nil { model.closePushArticle() } else { model.pendingArticleID = $0?.id } }
         )) { article in
             NavigationStack {
                 ArticleReviewView(articleID: article.id)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("إغلاق") { model.pendingArticleID = nil }
+                            Button("اليوم") { model.closePushArticle() }
                         }
                     }
             }

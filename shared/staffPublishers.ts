@@ -67,10 +67,170 @@ export interface StaffPublishersHome {
     requests: number;
     applications: number;
     oldestWaitingSince: string | null;
+    /** أخبار وتغريدات الوكالات المنشورة اليوم (بتوقيت الرياض). */
+    publishedToday: number;
   };
   /** الأقدم أولًا. */
   queue: StaffPublisherQueueItem[];
+  /** «حُسم اليوم»: ما نُشر أو جُدول أو أُعيد اليوم، الأحدث أولًا. */
+  decided: StaffPublisherDecidedItem[];
   attention: { needsAttention: number; agencies: number };
+}
+
+export interface StaffPublisherDecidedItem {
+  /** kind:entityId */
+  id: string;
+  kind: "article" | "tweet";
+  entityId: string;
+  publisherId: string | null;
+  agencyName: string;
+  title: string;
+  /** published | approved | scheduled | returned | rejected | canceled | failed */
+  outcome: StaffPublisherDecidedOutcome;
+  statusLabel: string;
+  tone: "success" | "info" | "danger" | "neutral";
+  /** ISO — وقت الحسم (النشر أو الجدولة أو الإعادة). */
+  at: string;
+  /** ISO — موعد النشر المجدول. */
+  scheduledFor: string | null;
+}
+
+export type StaffPublisherDecidedOutcome =
+  | "published"
+  | "approved"
+  | "scheduled"
+  | "returned"
+  | "rejected"
+  | "canceled"
+  | "failed";
+
+const RIYADH_OFFSET_MS = 3 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** بداية اليوم بتوقيت الرياض (UTC+3 ثابت، بلا توقيت صيفي). */
+export function riyadhDayStart(now: Date): Date {
+  const local = now.getTime() + RIYADH_OFFSET_MS;
+  return new Date(Math.floor(local / DAY_MS) * DAY_MS - RIYADH_OFFSET_MS);
+}
+
+/** ساعة الرياض بأرقام لاتينية، مثل «10:30 PM». */
+export function riyadhClock(date: Date): string {
+  const local = new Date(date.getTime() + RIYADH_OFFSET_MS);
+  const h24 = local.getUTCHours();
+  const h = h24 % 12 === 0 ? 12 : h24 % 12;
+  const m = String(local.getUTCMinutes()).padStart(2, "0");
+  return `${h}:${m} ${h24 < 12 ? "AM" : "PM"}`;
+}
+
+export interface DecidedArticleRow {
+  id: string;
+  title: string;
+  status: string;
+  publisherStatus: string | null;
+  publisherId: string | null;
+  agencyName: string;
+  publishedAt: Date | null;
+  publisherApprovedAt: Date | null;
+  publisherApprovedBy: string | null;
+  publisherReviewedAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface DecidedTweetRow {
+  id: string;
+  text: string;
+  articleTitle: string | null;
+  status: string;
+  publisherId: string | null;
+  agencyName: string;
+  publishedAt: Date | null;
+  scheduledAt: Date | null;
+  updatedAt: Date | null;
+  createdByUserId: string | null;
+  canceledByUserId: string | null;
+}
+
+const inDay = (d: Date | null, since: Date): d is Date => d !== null && d.getTime() >= since.getTime();
+
+/**
+ * يحوّل صفوف اليوم إلى «حُسم اليوم». ما ينتظر قرار سبق لا يظهر هنا (مكانه
+ * الطابور)، ولا ما لم يُحسم اليوم. الأحدث أولًا، ومادة واحدة لكل معرّف.
+ */
+export function buildDecidedToday(input: {
+  articles: DecidedArticleRow[];
+  tweets: DecidedTweetRow[];
+  since: Date;
+}): StaffPublisherDecidedItem[] {
+  const { since } = input;
+  const out = new Map<string, StaffPublisherDecidedItem>();
+
+  for (const a of input.articles) {
+    let item: Omit<StaffPublisherDecidedItem, "id" | "kind" | "entityId" | "publisherId" | "agencyName" | "title"> | null =
+      null;
+    if (a.status === "published" && inDay(a.publishedAt, since)) {
+      const approved = a.publisherApprovedBy !== null && inDay(a.publisherApprovedAt, since);
+      item = approved
+        ? { outcome: "approved", statusLabel: "نُشر بموافقة سبق", tone: "success", at: a.publishedAt.toISOString(), scheduledFor: null }
+        : { outcome: "published", statusLabel: "نشرته الوكالة", tone: "success", at: a.publishedAt.toISOString(), scheduledFor: null };
+    } else if (a.status === "scheduled" && a.publishedAt) {
+      const decidedAt = a.publisherApprovedAt ?? a.updatedAt;
+      if (inDay(decidedAt, since)) {
+        item = {
+          outcome: "scheduled",
+          statusLabel: `مجدول ${riyadhClock(a.publishedAt)}`,
+          tone: "info",
+          at: decidedAt.toISOString(),
+          scheduledFor: a.publishedAt.toISOString(),
+        };
+      }
+    } else if (a.status === "draft" && inDay(a.publisherReviewedAt, since)) {
+      if (a.publisherStatus === "needs_changes") {
+        item = { outcome: "returned", statusLabel: "أُعيد للتعديل", tone: "danger", at: a.publisherReviewedAt.toISOString(), scheduledFor: null };
+      } else if (a.publisherStatus === "rejected") {
+        item = { outcome: "rejected", statusLabel: "رُفض", tone: "danger", at: a.publisherReviewedAt.toISOString(), scheduledFor: null };
+      }
+    }
+    if (!item) continue;
+    const id = `article:${a.id}`;
+    if (out.has(id)) continue;
+    out.set(id, { id, kind: "article", entityId: a.id, publisherId: a.publisherId, agencyName: a.agencyName, title: a.title, ...item });
+  }
+
+  for (const t of input.tweets) {
+    const title = (t.articleTitle || t.text || "").trim().slice(0, 160);
+    let item: Omit<StaffPublisherDecidedItem, "id" | "kind" | "entityId" | "publisherId" | "agencyName" | "title"> | null =
+      null;
+    if (t.status === "published" && inDay(t.publishedAt, since)) {
+      item = { outcome: "published", statusLabel: "تغريدة نُشرت", tone: "success", at: t.publishedAt.toISOString(), scheduledFor: null };
+    } else if ((t.status === "scheduled" || t.status === "processing") && inDay(t.updatedAt, since)) {
+      item = {
+        outcome: "scheduled",
+        statusLabel: t.scheduledAt ? `تغريدة مجدولة ${riyadhClock(t.scheduledAt)}` : "تغريدة قيد النشر",
+        tone: "info",
+        at: t.updatedAt.toISOString(),
+        scheduledFor: t.scheduledAt ? t.scheduledAt.toISOString() : null,
+      };
+    } else if (t.status === "canceled" && inDay(t.updatedAt, since)) {
+      // الرفض من سبق يلغي التغريدة؛ وسحب الوكالة لها إلغاء أيضًا.
+      const withdrawn = t.canceledByUserId !== null && t.canceledByUserId === t.createdByUserId;
+      item = withdrawn
+        ? { outcome: "canceled", statusLabel: "سحبتها الوكالة", tone: "neutral", at: t.updatedAt.toISOString(), scheduledFor: null }
+        : { outcome: "rejected", statusLabel: "تغريدة رُفضت", tone: "danger", at: t.updatedAt.toISOString(), scheduledFor: null };
+    } else if (t.status === "failed" && inDay(t.updatedAt, since)) {
+      item = { outcome: "failed", statusLabel: "تعثّر نشر التغريدة", tone: "danger", at: t.updatedAt.toISOString(), scheduledFor: null };
+    }
+    if (!item) continue;
+    const id = `tweet:${t.id}`;
+    if (out.has(id)) continue;
+    out.set(id, { id, kind: "tweet", entityId: t.id, publisherId: t.publisherId, agencyName: t.agencyName, title, ...item });
+  }
+
+  return [...out.values()].sort((x, y) => y.at.localeCompare(x.at));
+}
+
+/** عدد «نُشر اليوم»: الأخبار والتغريدات المنشورة فعلًا. */
+export function countPublishedToday(items: StaffPublisherDecidedItem[]): number {
+  return items.filter((i) => i.outcome === "published" || i.outcome === "approved").length;
 }
 
 export interface StaffPublisherArticleSummary {

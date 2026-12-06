@@ -2,7 +2,8 @@ import SabqDeskDesign
 import SabqDeskKit
 import SwiftUI
 
-/// «اليوم»: everything waiting for Sabq, oldest first, in one queue.
+/// «اليوم»: everything waiting for Sabq, oldest first, then «حُسم اليوم» —
+/// what agencies published or Sabq decided today (owner, 2026-12-06).
 struct TodayView: View {
     @Environment(PublishersModel.self) private var model
     let openTab: (PubTab) -> Void
@@ -14,9 +15,11 @@ struct TodayView: View {
     @State private var filter: Filter = .all
     @State private var confirming: StaffPublisherQueueItem?
     @State private var busyID: String?
+    @State private var highlightedID: String?
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: DeskLayout.space16) {
                     PubHeader(title: "اليوم", subtitle: greeting)
@@ -24,6 +27,7 @@ struct TodayView: View {
                         hero(home)
                         filters(home)
                         queue(home)
+                        decided(home)
                     } else if let error {
                         PubEmptyState(title: "تعذر التحميل", message: error) { Task { await load() } }
                     } else {
@@ -36,6 +40,9 @@ struct TodayView: View {
             }
             .background(DeskTheme.background)
             .refreshable { await load() }
+            .onChange(of: home) { _, _ in reveal(proxy) }
+            .onChange(of: model.focusDecidedID) { _, _ in reveal(proxy) }
+            }
             .navigationDestination(for: QueueRoute.self) { route in
                 switch route {
                 case .article(let id): ArticleReviewView(articleID: id)
@@ -90,6 +97,9 @@ struct TodayView: View {
                 stat("أخبار", home.summary.articles)
                 stat("تغريدات", home.summary.tweets)
                 stat("طلبات", home.summary.requests + home.summary.applications)
+                if let published = home.summary.publishedToday {
+                    stat("نُشر اليوم", published)
+                }
             }
             if home.attention.needsAttention > 0 {
                 Button {
@@ -156,9 +166,38 @@ struct TodayView: View {
         }
     }
 
+    private func decidedItems(_ home: StaffPublishersHome) -> [StaffPublisherDecidedItem] {
+        let all = home.decided ?? []
+        switch filter {
+        case .all: return all
+        case .articles: return all.filter { $0.kind == "article" }
+        case .tweets: return all.filter { $0.kind == "tweet" }
+        case .requests: return []
+        }
+    }
+
+    private func sectionTitle(_ title: String, _ note: String) -> some View {
+        HStack {
+            Text(title)
+                .deskText(DeskType.rowTitle)
+                .fontWeight(.bold)
+                .foregroundStyle(DeskTheme.textPrimary)
+            Spacer()
+            Text(verbatim: note)
+                .deskText(DeskType.meta)
+                .monospacedDigit()
+                .foregroundStyle(DeskTheme.textSecondary)
+        }
+        .padding(.horizontal, 2)
+        .padding(.top, DeskLayout.space4)
+    }
+
     @ViewBuilder
     private func queue(_ home: StaffPublishersHome) -> some View {
         let list = items(home)
+        if home.decided != nil {
+            sectionTitle("ينتظرك", "الأقدم أولًا")
+        }
         if list.isEmpty {
             PubEmptyState(title: "الطابور فارغ", message: "لا توجد أخبار أو طلبات تنتظر الآن.")
         } else {
@@ -171,6 +210,37 @@ struct TodayView: View {
                               openRequests: { openTab(.requests) })
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func decided(_ home: StaffPublishersHome) -> some View {
+        let list = decidedItems(home)
+        if !list.isEmpty {
+            sectionTitle("حُسم اليوم", "\(list.count)")
+            LazyVStack(spacing: DeskLayout.cardGap) {
+                ForEach(list) { item in
+                    NavigationLink(value: item.kind == "tweet" ? QueueRoute.tweet(item.entityId) : QueueRoute.article(item.entityId)) {
+                        DecidedCard(item: item, highlighted: highlightedID == item.id)
+                    }
+                    .buttonStyle(.plain)
+                    .id(item.id)
+                }
+            }
+        }
+    }
+
+    /// After a notification's story closes: scroll to it and outline it briefly.
+    private func reveal(_ proxy: ScrollViewProxy) {
+        guard let target = model.focusDecidedID, let home else { return }
+        guard home.decided?.contains(where: { $0.id == target }) == true else { return }
+        model.focusDecidedID = nil
+        filter = .all
+        withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(target, anchor: .center) }
+        highlightedID = target
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            withAnimation(.easeOut(duration: 0.4)) { highlightedID = nil }
         }
     }
 
@@ -276,6 +346,61 @@ private struct QueueCard: View {
                 EmptyView()
             }
             Spacer()
+        }
+    }
+}
+
+/// A calm «حُسم اليوم» row: agency, kind, time, status — no decision buttons.
+private struct DecidedCard: View {
+    let item: StaffPublisherDecidedItem
+    let highlighted: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                AgencyAvatar(name: item.agencyName, logoURL: nil, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.agencyName)
+                        .deskText(DeskType.metaEmphasis)
+                        .foregroundStyle(DeskTheme.textPrimary)
+                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Label(isTweet ? "تغريدة" : "خبر", systemImage: isTweet ? "bubble.left" : "doc.text")
+                            .foregroundStyle(isTweet ? DeskTone.teal.ink : DeskTone.info.ink)
+                        Text(verbatim: "·").foregroundStyle(DeskTheme.textSecondary)
+                        Text(verbatim: PubDate.time(item.at))
+                            .monospacedDigit()
+                            .environment(\.layoutDirection, .leftToRight)
+                            .foregroundStyle(DeskTheme.textSecondary)
+                    }
+                    .deskText(DeskType.tag)
+                }
+                Spacer()
+                PubTag(text: item.statusLabel, tone: tone)
+            }
+            Text(item.title)
+                .deskText(DeskType.rowTitle)
+                .foregroundStyle(DeskTheme.textPrimary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .deskCard(padding: 14)
+        .overlay(
+            RoundedRectangle(cornerRadius: DeskRadius.medium, style: .continuous)
+                .stroke(DeskTheme.buttonBlue, lineWidth: highlighted ? 2 : 0)
+        )
+        .accessibilityElement(children: .combine)
+    }
+
+    private var isTweet: Bool { item.kind == "tweet" }
+
+    private var tone: DeskTone {
+        switch item.tone {
+        case "success": return .success
+        case "danger": return .danger
+        case "info": return .info
+        default: return .neutral
         }
     }
 }

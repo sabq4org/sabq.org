@@ -33,6 +33,9 @@ final class PublishersModel {
     var pendingArticleID: String?
     /// A tab a notification asked to show (tweets → today, requests → requests).
     var pendingTab: PubTab?
+    /// After a notification's story closes, «اليوم» scrolls to it in «حُسم اليوم»
+    /// and outlines it for a moment (decided item id, e.g. "article:<id>").
+    var focusDecidedID: String?
     /// The member's notification switches («حسابي»); nil until loaded.
     var pushPrefs: StaffPublishersPushPrefs?
     /// A save is in flight: the switches stay locked so two saves never race.
@@ -93,6 +96,7 @@ final class PublishersModel {
         pushPrefs = nil
         pendingArticleID = nil
         pendingTab = nil
+        focusDecidedID = nil
         phase = .signedOut
     }
 
@@ -172,6 +176,15 @@ final class PublishersModel {
         case "request", "renewal_accepted", "application": pendingTab = .requests
         default: pendingTab = .today
         }
+        dataVersion += 1
+    }
+
+    /// Closes a notification's story and shows where it lives: «اليوم» › «حُسم اليوم».
+    func closePushArticle() {
+        guard let id = pendingArticleID else { return }
+        pendingArticleID = nil
+        focusDecidedID = "article:\(id)"
+        pendingTab = .today
         dataVersion += 1
     }
 
