@@ -108,6 +108,8 @@ const SENSITIVE_WORDS =
 const ALWAYS_SENSITIVE_PATHS = [
   /^\/api\/internal\/bot-desk\/social\/tweets\/?$/,
   /^\/api\/internal\/bot-drafts\/opinion\/published\/:id\/?$/,
+  // الترجمة تنشر مادة إنجليزية فورًا، والإنعاش يعيد رفع خبر منشور.
+  /^\/api\/internal\/bot-drafts\/(en\/)?:id\/(translate-to-english|resurface)\/?$/,
 ];
 
 /**
@@ -124,6 +126,18 @@ export const MCP_PUBLISHED_EDIT_OPERATIONS: Readonly<Record<string, "ar" | "en" 
   "PATCH /api/en/articles/:id": "en",
   "PATCH /api/internal/bot-drafts/en/:id": "en",
   "PATCH /api/ur/dashboard/articles/:id": "ur",
+  // توليد الغلاف يحفظ الصورة على المادة.
+  "POST /api/internal/bot-drafts/:id/cover/generate": "ar",
+  "POST /api/internal/bot-drafts/en/:id/cover/generate": "en",
+  // طلب التعديل يعيد المنشور أو المجدول إلى مسودة.
+  "POST /api/internal/bot-drafts/:id/request-revision": "ar",
+  "POST /api/internal/bot-drafts/en/:id/request-revision": "en",
+};
+
+/** حالات إضافية (فوق published) تجعل العملية حساسة. طلب التعديل يُلغي جدولة المجدول أيضًا. */
+export const MCP_PUBLISHED_EDIT_EXTRA_STATUSES: Readonly<Record<string, readonly string[]>> = {
+  "POST /api/internal/bot-drafts/:id/request-revision": ["scheduled"],
+  "POST /api/internal/bot-drafts/en/:id/request-revision": ["scheduled"],
 };
 
 export function isMcpHttpMethod(value: string): value is McpHttpMethod {

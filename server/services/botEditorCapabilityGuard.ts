@@ -32,14 +32,16 @@ export function assertEditorCapability(capability: NashrEditorCapability): void 
 export const MCP_EDITOR_CAPABILITY_PERMISSIONS: Partial<Record<NashrEditorCapability, readonly string[]>> = {
   "article.read": ["articles.view"],
   "article.revision": ["articles.edit_any"],
-  "article.translate": ["articles.edit_any"],
+  // الترجمة تنشر المادة الإنجليزية مباشرة، فتتطلب صلاحية النشر أيضًا.
+  "article.translate": ["articles.edit_any", "articles.publish"],
   "article.unpublish": ["articles.unpublish"],
   "media.search": ["media.view"],
   "media.delete": ["media.delete"],
   "image.generate": ["articles.generate_images"],
   "image.generate_gpt": ["articles.generate_images"],
   "image.edit": ["articles.generate_images"],
-  "image.cover": ["articles.generate_images"],
+  // توليد الغلاف يحفظ الصورة على المادة، فهو تحرير أيضًا.
+  "image.cover": ["articles.generate_images", "articles.edit_any"],
   "ai.titles": ["articles.ai_generate"],
   "ai.proofread": ["articles.ai_generate"],
   "ai.compare_headlines": ["articles.ai_generate"],

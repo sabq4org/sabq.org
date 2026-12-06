@@ -16,6 +16,7 @@ import {
   negotiateMcpProtocolVersion,
   truncateForMcp,
   MCP_PUBLISHED_EDIT_OPERATIONS,
+  MCP_PUBLISHED_EDIT_EXTRA_STATUSES,
   type McpBotPolicy,
   type McpOperation,
   type McpPolicy,
@@ -241,9 +242,9 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
       } catch {
         return text("تعذّر التحقق من حالة المادة الآن. أعد المحاولة بعد قليل.", true);
       }
-      if (status === "published") {
+      if (status === "published" || (status && MCP_PUBLISHED_EDIT_EXTRA_STATUSES[op.id]?.includes(status))) {
         await deps.audit({ tool: name, operationId: op.id, outcome: "denied", reason: "published_edit" });
-        return text("هذه المادة منشورة، وتعديل المنشور عملية حساسة تحتاج منحًا صريحًا في سياسة الموصل (صفحة «صلاحيات البوتات»). المسودات تُعدَّل بلا هذا المنح.", true);
+        return text("هذه المادة منشورة أو مجدولة، وتعديلها عملية حساسة تحتاج منحًا صريحًا في سياسة الموصل (صفحة «صلاحيات البوتات»). المسودات تُعدَّل بلا هذا المنح.", true);
       }
     }
     idempotencyKey = typeof args.idempotencyKey === "string" ? args.idempotencyKey.trim() : "";

@@ -67,6 +67,8 @@ describe("المسارات الحصرية لحساب بوت عبر الموصل"
     const push = await run("article.push", reqOf({ bridge: true }));
     expect(push.out.status).toBe(403);
     for (const required of Object.values(MCP_EDITOR_CAPABILITY_PERMISSIONS)) expect(required!.length).toBeGreaterThan(0);
+    expect(MCP_EDITOR_CAPABILITY_PERMISSIONS["article.translate"]).toContain("articles.publish");
+    expect(MCP_EDITOR_CAPABILITY_PERMISSIONS["image.cover"]).toContain("articles.edit_any");
   });
 
   it("جسر بهوية لا تطابق صاحب الرمز يُرفض", async () => {
