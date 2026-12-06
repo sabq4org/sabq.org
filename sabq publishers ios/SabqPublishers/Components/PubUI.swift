@@ -43,17 +43,26 @@ struct CreditRing: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(PubColor.ringTrack, lineWidth: size * 0.11)
-            Circle()
-                .trim(from: 0, to: share)
-                .stroke(tint, style: StrokeStyle(lineWidth: size * 0.11, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Text(verbatim: label)
-                .font(DeskFonts.app(size: size * 0.28, weight: .bold))
-                .foregroundStyle(DeskTheme.textPrimary)
-                .minimumScaleFactor(0.6)
-                .lineLimit(1)
-                .padding(size * 0.14)
+            if credit?.isUnlimited == true {
+                // Open package: a calm teal disc with ∞, no ring to read.
+                Circle().fill(DeskTheme.teal.opacity(0.12))
+                Text(verbatim: "∞")
+                    .font(DeskFonts.app(size: size * 0.48, weight: .bold))
+                    .foregroundStyle(DeskTheme.teal)
+            } else {
+                Circle().stroke(PubColor.ringTrack, lineWidth: size * 0.11)
+                Circle()
+                    .trim(from: 0, to: share)
+                    .stroke(tint, style: StrokeStyle(lineWidth: size * 0.11, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text(verbatim: label)
+                    .font(DeskFonts.app(size: size * 0.32, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(credit != nil && share <= 0.1 ? DeskTheme.danger : DeskTheme.textPrimary)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                    .padding(size * 0.14)
+            }
         }
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)

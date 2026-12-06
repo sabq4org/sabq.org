@@ -126,7 +126,7 @@ private struct AgencyRow: View {
     var body: some View {
         HStack(spacing: 12) {
             AgencyAvatar(name: agency.agencyName, logoURL: agency.logoUrl, size: 46)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(agency.agencyName)
                     .deskText(DeskType.rowTitle)
                     .foregroundStyle(DeskTheme.textPrimary)
@@ -135,20 +135,21 @@ private struct AgencyRow: View {
                     if let badge = agency.health.badge {
                         PubTag(text: badge, tone: agency.health.tone)
                     }
-                    Text(line)
+                    Text(metaLine)
                         .deskText(DeskType.meta)
                         .foregroundStyle(DeskTheme.textSecondary)
                         .lineLimit(1)
                 }
+                if let second = secondLine {
+                    Text(second)
+                        .deskText(DeskType.meta)
+                        .foregroundStyle(DeskTheme.textTertiary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
-            HStack(spacing: 8) {
-                AgencyCreditBadge(credit: agency.activeCredit)
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(DeskTheme.textTertiary)
-                    .accessibilityHidden(true)
-            }
+            // One number in the ring: what is left (∞ for an open package).
+            CreditRing(credit: agency.activeCredit, size: 46)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -156,64 +157,40 @@ private struct AgencyRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var line: String {
-        var parts: [String] = ["\(agency.publishedArticles) خبر"]
-        if agency.openRequests > 0 { parts.append("\(agency.openRequests) طلب") }
-        if let expiry = agency.activeCredit?.expiryDate { parts.append("حتى \(PubDate.day(expiry))") }
-        return parts.joined(separator: " · ")
-    }
-}
-
-/// Calm package indicator for agency rows: a quiet «مفتوحة» capsule for open
-/// packages, and a compact remaining bar for capped packages (so finite quotas stand out).
-private struct AgencyCreditBadge: View {
-    let credit: StaffPublisherCredit?
-
-    var body: some View {
-        if let credit {
-            if credit.isUnlimited {
-                Text("مفتوحة")
-                    .font(DeskFonts.app(size: 12, weight: .semibold))
-                    .foregroundStyle(DeskTheme.textSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(DeskTheme.chipGrey, in: Capsule())
-                    .accessibilityLabel("باقة مفتوحة")
+    /// «15 من 17 متبقية · نشرت خبرين»; the credit part turns red when almost out.
+    private var metaLine: AttributedString {
+        var credit: AttributedString
+        if let c = agency.activeCredit {
+            if c.isUnlimited {
+                credit = AttributedString("باقة مفتوحة")
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 3) {
-                        Text(verbatim: "\(credit.remainingCredits)")
-                            .font(DeskFonts.app(size: 12, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(tint)
-                        Text("من \(credit.totalCredits)")
-                            .font(DeskFonts.app(size: 11, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(tint.opacity(0.8))
-                    }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(tint.opacity(0.16))
-                            Capsule()
-                                .fill(tint)
-                                .frame(width: geo.size.width * credit.remainingShare)
-                        }
-                    }
-                    .frame(width: 56, height: 4)
+                credit = AttributedString("\(c.remainingCredits) من \(c.totalCredits) متبقية")
+                if c.remainingShare <= 0.1 {
+                    credit.foregroundColor = DeskTheme.danger
+                    credit.inlinePresentationIntent = .stronglyEmphasized
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("يبقى \(credit.remainingCredits) من \(credit.totalCredits)")
             }
+        } else {
+            credit = AttributedString("بلا باقة")
+        }
+        return credit + AttributedString(" · \(publishedText)")
+    }
+
+    private var publishedText: String {
+        let n = agency.publishedArticles
+        switch n {
+        case 0: return "لم تنشر بعد"
+        case 1: return "نشرت خبرًا واحدًا"
+        case 2: return "نشرت خبرين"
+        case 3...10: return "نشرت \(n) أخبار"
+        default: return "نشرت \(n) خبرًا"
         }
     }
 
-    private var tint: Color {
-        guard let credit else { return DeskTheme.disabledInk }
-        if credit.remainingShare <= 0.1 { return DeskTheme.danger }
-        if credit.remainingShare <= 0.25 { return DeskTheme.warning }
-        return DeskTheme.buttonBlue
+    private var secondLine: String? {
+        var parts: [String] = []
+        if let expiry = agency.activeCredit?.expiryDate { parts.append("حتى \(PubDate.day(expiry))") }
+        if agency.openRequests > 0 { parts.append("\(agency.openRequests) طلب مفتوح") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
