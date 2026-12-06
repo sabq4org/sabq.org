@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   dbInsert: vi.fn(),
   dbUpdate: vi.fn(),
   authenticatePublisherToken: vi.fn(),
+  principalForMcpBridgeRequest: vi.fn(),
   canUserViewOpinionDesk: vi.fn(),
   userHasPermission: vi.fn(),
   logActivity: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock("../../server/db", () => ({
 
 vi.mock("../../server/services/botPublisherTokenService", () => ({
   authenticatePublisherToken: (...args: unknown[]) => mocks.authenticatePublisherToken(...args),
+  principalForMcpBridgeRequest: (...args: unknown[]) => mocks.principalForMcpBridgeRequest(...args),
 }));
 
 vi.mock("../../server/rbac", () => ({
@@ -90,7 +92,7 @@ vi.mock("../../server/storage", () => ({
   },
 }));
 
-import botDeskRouter from "../../server/routes/botDesk";
+import botDeskRouter, { requireBotDeskAuth } from "../../server/routes/botDesk";
 import { isCsrfExemptRequest } from "../../server/csrf";
 import { OpinionTicketServiceError } from "../../server/services/opinionTicketsService";
 import {
@@ -1007,4 +1009,16 @@ describe("Desk Bot Alerts — Recipient Resolution & Machine-Parseable Headers",
       vi.unstubAllEnvs();
     }
   });
+});
+
+it("binds bridged desk access to the bridge user's personal principal", async () => {
+  const principal = { userId: "bot-1", capabilities: ["meetingsRead"] };
+  mocks.principalForMcpBridgeRequest.mockResolvedValueOnce(principal);
+  const req = { headers: {}, sabqMcpBridge: { userId: "bot-1" } } as any;
+  const res = { setHeader: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() } as any;
+  const next = vi.fn();
+  await requireBotDeskAuth(req, res, next);
+  expect(req.botPrincipal).toEqual(principal);
+  expect(next).toHaveBeenCalledOnce();
+  expect(mocks.authenticatePublisherToken).not.toHaveBeenCalled();
 });
