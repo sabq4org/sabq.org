@@ -101,6 +101,7 @@ export async function loadOverview(): Promise<McpBotsOverview> {
       disabled: bot.disabled,
       managed: bot.managed,
       manageBots: bot.manageBots,
+      anyPublisher: bot.anyPublisher === true,
       botApis: bot.botApis,
       domains: bot.domains,
       read: bot.read,

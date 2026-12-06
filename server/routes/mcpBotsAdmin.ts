@@ -119,6 +119,7 @@ router.put(`${base}/:userId`, async (req, res) => {
       sensitive: saved.sensitive.length,
       deny: saved.deny.length,
       manageBots: saved.manageBots,
+      anyPublisher: saved.anyPublisher === true,
       socialIdentity: saved.botApis?.social ?? null,
     });
     res.json({ ok: true });

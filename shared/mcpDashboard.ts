@@ -63,6 +63,11 @@ export interface McpBotPolicy {
    * تعديل نفسه وإصدار التوكنات). يُفعَّل من الصفحة لبوت بعينه بقرار المالك (2026-12-06).
    */
   manageBots: boolean;
+  /**
+   * يختار أي وكالة (ناشر) عند النشر عبر الموصل ويُخصم من رصيدها، دون مستوى «كامل».
+   * يضبطه إنسان من صفحة «صلاحيات البوتات» فقط (2026-12-06).
+   */
+  anyPublisher?: boolean;
 }
 
 export interface McpPolicy {
@@ -273,12 +278,12 @@ export function decideMcpOperation(bot: McpBotPolicy | null | undefined, op: Mcp
 }
 
 /**
- * بوت الموصل ذو الصلاحية الكاملة يختار أي ناشر (وكالة) عند النشر، كما يفعل Grok
+ * بوت الموصل ذو الصلاحية الكاملة، أو الممنوح «يختار أي وكالة»، يختار أي ناشر (وكالة) عند النشر، كما يفعل Grok
  * في مسار المسودات بطلب المالك. الموصل المطفأ لا يمنح شيئًا.
  */
 export function mcpBotChoosesAnyPublisher(policy: McpPolicy, userId: string): boolean {
   const bot = policy.bots[userId];
-  return policy.enabled && bot?.full === true && !bot.disabled;
+  return Boolean(policy.enabled && bot && !bot.disabled && (bot.full === true || bot.anyPublisher === true));
 }
 
 /** هل يُسمح للبوت بحقول حساسة (حالة/نشر/أدوار…) في جسم هذه العملية؟ */
@@ -353,7 +358,7 @@ export function parseMcpPolicy(value: unknown): McpPolicy {
       if (!entry || typeof entry !== "object" || !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) continue;
       const e = entry as {
         name?: unknown; read?: unknown; write?: unknown; sensitive?: unknown; full?: unknown;
-        domains?: unknown; deny?: unknown; disabled?: unknown; level?: unknown; mascot?: unknown; managed?: unknown; manageBots?: unknown; botApis?: unknown;
+        domains?: unknown; deny?: unknown; disabled?: unknown; level?: unknown; mascot?: unknown; managed?: unknown; manageBots?: unknown; anyPublisher?: unknown; botApis?: unknown;
       };
       const full = e.full === true;
       bots[userId] = {
@@ -370,6 +375,7 @@ export function parseMcpPolicy(value: unknown): McpPolicy {
         mascot: typeof e.mascot === "string" && /^[a-z]{2,20}$/.test(e.mascot) ? e.mascot : null,
         managed: e.managed === true,
         manageBots: e.manageBots === true,
+        ...(e.anyPublisher === true ? { anyPublisher: true } : {}),
       };
     }
   }
