@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decideMcpOperation, isDeniedMcpPath, makeMcpOperation, parseMcpPolicy, type McpBotPolicy, type McpOperation } from "../../shared/mcpDashboard";
 import { buildCatalogView, isMcpManagedBotUserId, isRoleAllowedForBot, mcpBotCreateSchema, mcpBotSaveSchema, normalizeBotSave, operationLabelAr } from "../../shared/mcpBotsAdmin";
 import { PERMISSION_CODES } from "../../shared/rbac-constants";
@@ -58,13 +58,16 @@ describe("حفظ بوت", () => {
   const input = { name: "بوت", mascot: "zip" as const, level: "custom" as const, disabled: false, domains: { articles: "write" as const }, read: [], write: [CREATE.id], sensitive: [PUBLISH.id], deny: [] };
 
   it("يحفظ أسماء هويات واجهات البوتات ويحافظ عليها عند غيابها من الحفظ", () => {
-    const botApis = { drafts: "nashr-sabq", social: "nashr-x" };
+    const botApis = { social: "nashr-x" };
     const parsed = mcpBotSaveSchema.parse({ ...input, botApis });
     const saved = normalizeBotSave(parsed, undefined);
     expect(parseMcpPolicy({ enabled: true, bots: { u1: saved } }).bots.u1.botApis).toEqual(botApis);
     expect(normalizeBotSave(input, saved).botApis).toEqual(botApis);
     expect(normalizeBotSave({ ...input, botApis: {} }, saved).botApis).toEqual({});
-    expect(mcpBotSaveSchema.safeParse({ ...input, botApis: { drafts: "" } }).success).toBe(false);
+    expect(mcpBotSaveSchema.safeParse({ ...input, botApis: { social: "" } }).success).toBe(false);
+    // لا يُقبل ربط المسودات بهوية مشتركة، ويُهمل أي drafts مخزّن سابقًا.
+    expect(mcpBotSaveSchema.safeParse({ ...input, botApis: { drafts: "nashr-sabq" } }).success).toBe(false);
+    expect(parseMcpPolicy({ enabled: true, bots: { u1: { ...saved, botApis: { drafts: "nashr-sabq" } } } }).bots.u1.botApis).toEqual({});
   });
 
   it("«قراءة فقط» تُفرغ الكتابة والحساس وتخفض المجالات إلى قراءة", () => {
@@ -127,5 +130,19 @@ describe("توكنات البوتات المُدارة للموصل وحده", (
     expect(isMcpManagedBotUserId("bot-Abc123")).toBe(true);
     expect(isMcpManagedBotUserId("6igZ6HwAQBxxBN5U3MTVq")).toBe(false);
     expect(isMcpManagedBotUserId(null)).toBe(false);
+  });
+});
+
+describe("أداة sabq_bots لا تغيّر هوية إكس", () => {
+  it("تُهمل botApis القادمة من بوت فتبقى القيمة التي ضبطها إنسان", async () => {
+    const { prepareBotsAction } = await import("../../server/services/mcp/botsTool");
+    const save = vi.fn(async () => ({}));
+    const manager = { manageBots: true, disabled: false } as Parameters<typeof prepareBotsAction>[1];
+    const bot = { name: "بوت", mascot: "zip", level: "custom", disabled: false, domains: {}, read: [], write: [], sensitive: [], deny: [], botApis: { social: "nashr-x" } };
+    const out = prepareBotsAction({ action: "save", userId: "bot-abc", bot, idempotencyKey: "k1" }, manager, "bot-me", { save } as unknown as Parameters<typeof prepareBotsAction>[3]);
+    expect(out.kind).toBe("ready");
+    if (out.kind === "ready") await out.run();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect((save.mock.calls[0] as unknown[])[1]).not.toHaveProperty("botApis");
   });
 });

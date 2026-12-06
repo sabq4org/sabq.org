@@ -85,7 +85,7 @@
 | `POST /api/internal/bot-desk/social/posts/:id/publish` | `sensitive` |
 | `POST /api/internal/bot-desk/social/posts/:id/reject` | `sensitive` |
 | `POST /api/internal/bot-desk/social/posts/:id/schedule` | `sensitive` |
-| `POST /api/internal/bot-desk/social/tweets` | `write` |
+| `POST /api/internal/bot-desk/social/tweets` | `sensitive` |
 | `POST /api/internal/bot-desk/social/tweets/:id/cancel` | `write` |
 | `POST /api/internal/bot-desk/social/tweets/preview` | `write` |
 | `POST /api/internal/bot-desk/tickets/:id/reply` | `write` |

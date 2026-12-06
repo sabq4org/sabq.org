@@ -6,7 +6,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const state = vi.hoisted(() => ({ policy: vi.fn(), principal: vi.fn() }));
 vi.mock("../../server/services/mcp/store", () => ({ loadMcpPolicy: state.policy }));
 vi.mock("../../server/services/botPublisherTokenService", () => ({ principalForMcpBridgeRequest: state.principal }));
-vi.mock("../../server/services/botDraftsService", () => ({ parseBotDraftTokens: () => [{ name: "nashr-sabq" }] }));
 vi.mock("../../server/services/socialPublishing/botSocialLogic", () => ({ loadBotSocialTokens: () => [{ name: "nashr-x" }] }));
 import { bridgeBotIdentity } from "../../server/services/mcp/botApiIdentity";
 import { createBridgeIdentityMiddleware, issueBridgeNonce, MCP_BRIDGE_HEADER } from "../../server/services/mcp/bridge";
@@ -28,12 +27,14 @@ function call(path: string, valid = true) {
   return fetch(base + path, { headers: { [MCP_BRIDGE_HEADER]: nonce } });
 }
 describe("bot identities via verified MCP bridge", () => {
-  it("uses configured legacy names and rejects unknown names", async () => {
+  it("never lends the shared nashr-sabq identity for drafts; social uses the human-set X identity", async () => {
+    // حتى لو بقي مفتاح drafts قديم في السياسة، المسودات تعمل بحساب البوت نفسه.
     state.policy.mockResolvedValue({ enabled: true, bots: { "bot-1": { botApis: { drafts: "nashr-sabq", social: "nashr-x" } } } });
-    expect(await (await call("/api/internal/bot-drafts")).json()).toEqual({ identity: { name: "nashr-sabq" } });
+    state.principal.mockResolvedValue({ userId: "bot-1", capabilities: ["read"] });
+    expect(await (await call("/api/internal/bot-drafts")).json()).toMatchObject({ identity: { name: "publisher-bot-1", personal: { userId: "bot-1" } } });
     expect(await (await call("/api/internal/bot-social")).json()).toEqual({ identity: { name: "nashr-x" } });
-    state.policy.mockResolvedValue({ enabled: true, bots: { "bot-1": { botApis: { drafts: "unknown" } } } });
-    const bad = await call("/api/internal/bot-drafts");
+    state.policy.mockResolvedValue({ enabled: true, bots: { "bot-1": { botApis: { social: "unknown" } } } });
+    const bad = await call("/api/internal/bot-social");
     expect(bad.status).toBe(403);
     expect(await bad.json()).toMatchObject({ code: "unknown_bot_identity" });
   });

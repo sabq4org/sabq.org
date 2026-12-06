@@ -29,7 +29,8 @@ export interface McpOperation {
 export interface McpBotPolicy {
   name: string;
   /** أسماء الهويات القديمة التي يختارها مالك البوت لواجهات البوتات. */
-  botApis?: { drafts?: string; social?: string };
+  /** هوية إكس المشتركة فقط. المسودات تعمل دائمًا بحساب البوت (#2374). يضبطها إنسان من الصفحة. */
+  botApis?: { social?: string };
   /** عمليات قراءة مسموحة: معرّفات صريحة أو «preset:<اسم>». */
   read: string[];
   /** عمليات كتابة مسموحة: معرّفات صريحة فقط. */
@@ -100,6 +101,9 @@ const DENIED_PATH_PATTERNS: RegExp[] = [
 const SENSITIVE_WORDS =
   /(^|[/-])(publish|unpublish|schedule|delete|destroy|remove|purge|archive|restore|ban|unban|suspend|block|lock|unlock|role|roles|permission|permissions|grant|revoke|rotate|settings|config|push|broadcast|send|notify|email|sms|whatsapp|payment|payments|refund|invoice|billing|approve|reject|promote|demote|merge|bulk|batch|import|reset|cache|flush|force|takeover|verdict)([/-]|$)/i;
 
+/** عمليات قد تنشر للجمهور فورًا رغم أن مسارها بلا كلمة حساسة (تغريدة مكتب سبق تنشر مباشرة لمن يملك النشر الفوري). */
+const PUBLIC_POST_PATHS = [/^\/api\/internal\/bot-desk\/social\/tweets\/?$/];
+
 export function isMcpHttpMethod(value: string): value is McpHttpMethod {
   return METHODS.has(value);
 }
@@ -113,6 +117,7 @@ export function classifyMcpTier(method: McpHttpMethod, path: string): McpTier {
   // كل ما يخص المستخدمين والقرّاء (بيانات شخصية) يُعامل كحساس عند الكتابة.
   if (method !== "GET" && /\/(users|readers|staff|members|subscribers)\b/.test(path)) return "sensitive";
   if (SENSITIVE_WORDS.test(path)) return method === "GET" ? "read" : "sensitive";
+  if (method !== "GET" && PUBLIC_POST_PATHS.some((pattern) => pattern.test(path))) return "sensitive";
   return method === "GET" ? "read" : "write";
 }
 
@@ -295,7 +300,7 @@ function botApiNames(value: unknown): McpBotPolicy["botApis"] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
   const result: NonNullable<McpBotPolicy["botApis"]> = {};
-  for (const key of ["drafts", "social"] as const) {
+  for (const key of ["social"] as const) {
     const name = raw[key];
     if (name !== undefined) result[key] = typeof name === "string" && name.trim() === name && name.length > 0 && name.length <= 80 ? name : "__invalid__";
   }

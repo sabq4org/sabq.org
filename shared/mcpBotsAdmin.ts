@@ -50,7 +50,8 @@ export const mcpBotSaveSchema = z.strictObject({
   deny: z.array(opId).max(2000),
   /** يدير البوتات عبر الموصل. غيابه يُبقي القيمة السابقة. */
   manageBots: z.boolean().optional(),
-  botApis: z.strictObject({ drafts: z.string().trim().min(1).max(80).optional(), social: z.string().trim().min(1).max(80).optional() }).optional(),
+  /** هوية إكس المشتركة. لا تُقبل إلا من الصفحة (البوتات لا تغيّرها). */
+  botApis: z.strictObject({ social: z.string().trim().min(1).max(80).optional() }).optional(),
 });
 export type McpBotSave = z.infer<typeof mcpBotSaveSchema>;
 
@@ -208,6 +209,8 @@ export interface McpBotView {
 
 export interface McpBotsOverview {
   enabled: boolean;
+  /** أسماء هويات إكس المضبوطة على الخادم (أسماء فقط، بلا أسرار). */
+  socialIdentities?: string[];
   bots: McpBotView[];
   roles: McpBotRoleOption[];
   endpoint: string;

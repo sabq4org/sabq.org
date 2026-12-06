@@ -1,5 +1,5 @@
 import type { Request } from "express";
-import { parseBotDraftTokens, type BotIdentity } from "../botDraftsService";
+import type { BotIdentity } from "../botDraftsService";
 import { loadBotSocialTokens, type BotSocialIdentity } from "../socialPublishing/botSocialLogic";
 import { principalForMcpBridgeRequest } from "../botPublisherTokenService";
 import { loadMcpPolicy } from "./store";
@@ -15,13 +15,14 @@ export async function bridgeBotIdentity(req: Request, api: "drafts" | "social"):
   const policy = await loadMcpPolicy();
   const bot = policy.bots[bridge.userId];
   if (!policy.enabled || !bot || bot.disabled) return { code: "not_configured_for_bot", message: "البوت غير مفعّل في الموصل" };
-  const name = bot.botApis?.[api];
-  if (name) {
-    const configured = api === "drafts" ? parseBotDraftTokens() : loadBotSocialTokens();
-    if (!configured.some((entry) => entry.name === name)) return { code: "unknown_bot_identity", message: "اسم هوية البوت غير موجود في إعدادات الخادم" };
+  if (api === "social") {
+    // حساب إكس واحد للجريدة: الهوية المشتركة هنا فقط، ويضبطها إنسان من صفحة «صلاحيات البوتات».
+    const name = bot.botApis?.social;
+    if (!name) return { code: "not_configured_for_bot", message: "لم تُضبط هوية النشر الاجتماعي لهذا البوت" };
+    if (!loadBotSocialTokens().some((entry) => entry.name === name)) return { code: "unknown_bot_identity", message: "اسم هوية البوت غير موجود في إعدادات الخادم" };
     return { identity: { name } };
   }
-  if (api === "social") return { code: "not_configured_for_bot", message: "لم تُضبط هوية النشر الاجتماعي لهذا البوت" };
+  // المسودات دائمًا بحساب البوت نفسه، فتسري عليه صلاحيات دوره. لا هوية «نشر سبق» المشتركة عبر الموصل.
   const personal = await principalForMcpBridgeRequest(req);
   if (!personal) return { code: "not_configured_for_bot", message: "حساب البوت غير متاح للنشر" };
   return { identity: { name: `publisher-${personal.userId}`, personal } };

@@ -73,6 +73,9 @@ describe("catalog rules", () => {
     expect(classifyMcpTier("PATCH", "/api/admin/users/:id")).toBe("sensitive");
     expect(classifyMcpTier("POST", "/api/admin/comments/:id/approve")).toBe("sensitive");
     expect(classifyMcpTier("PUT", "/api/admin/settings/homepage")).toBe("sensitive");
+    // تغريدة مكتب سبق قد تُنشر فورًا على إكس.
+    expect(classifyMcpTier("POST", "/api/internal/bot-desk/social/tweets")).toBe("sensitive");
+    expect(classifyMcpTier("POST", "/api/internal/bot-desk/social/tweets/preview")).toBe("write");
     expect(classifyMcpTier("GET", "/api/admin/settings/homepage")).toBe("read");
   });
 
