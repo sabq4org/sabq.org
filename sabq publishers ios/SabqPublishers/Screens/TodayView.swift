@@ -402,37 +402,29 @@ private enum DecidedBucket: CaseIterable {
     }
 }
 
-/// Summary card: our bot, the day's count, stacked agency logos and a status bar.
+/// Summary card (the bot lives in the hero above): the day's count, stacked agency logos and a status bar.
 private struct DecidedSummaryCard: View {
     let items: [StaffPublisherDecidedItem]
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var bob = false
-
     private struct Agency: Identifiable { let id: String; let name: String; let logo: String? }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 8) {
-                        Text(verbatim: "\(items.count)")
-                            .font(DeskFonts.app(size: 44, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(DeskTheme.textPrimary)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("حُسمت اليوم")
-                                .deskText(DeskType.rowTitle)
-                                .fontWeight(.bold)
-                                .foregroundStyle(DeskTheme.textPrimary)
-                            Text(kindsLine)
-                                .deskText(DeskType.meta)
-                                .foregroundStyle(DeskTheme.textSecondary)
-                        }
-                    }
-                    logoStack
+            HStack(alignment: .center, spacing: 8) {
+                Text(verbatim: "\(items.count)")
+                    .font(DeskFonts.app(size: 44, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(DeskTheme.textPrimary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("حُسمت اليوم")
+                        .deskText(DeskType.rowTitle)
+                        .fontWeight(.bold)
+                        .foregroundStyle(DeskTheme.textPrimary)
+                    Text(kindsLine)
+                        .deskText(DeskType.meta)
+                        .foregroundStyle(DeskTheme.textSecondary)
                 }
-                Spacer(minLength: 4)
-                mascot
+                Spacer(minLength: 8)
+                logoStack
             }
             statusBar
             legend
@@ -443,40 +435,6 @@ private struct DecidedSummaryCard: View {
                            startPoint: .topTrailing, endPoint: .bottomLeading),
             in: RoundedRectangle(cornerRadius: DeskRadius.large, style: .continuous))
         .accessibilityElement(children: .combine)
-    }
-
-    private var mascot: some View {
-        ZStack(alignment: .topLeading) {
-            Image("Mascot")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 76, height: 76)
-                .rotationEffect(.degrees(bob ? 3 : -3))
-                .offset(y: bob ? -5 : 0)
-                .shadow(color: DeskTheme.textPrimary.opacity(0.12), radius: 6, y: 5)
-                .padding(.top, 14)
-            Text(bubble)
-                .font(DeskFonts.app(size: 11, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(DeskTheme.success, in: Capsule())
-                .fixedSize()
-                .offset(x: -18, y: bob ? -2 : 0)
-        }
-        .accessibilityHidden(true)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) { bob = true }
-        }
-    }
-
-    private var bubble: String {
-        switch items.count {
-        case 0...2: return "بداية طيبة"
-        case 3...8: return "يوم نشيط!"
-        default: return "يوم حافل!"
-        }
     }
 
     private var kindsLine: String {
@@ -504,7 +462,7 @@ private struct DecidedSummaryCard: View {
         let all = agencies
         let shown = Array(all.prefix(4))
         let extra = all.count - shown.count
-        return HStack(spacing: 10) {
+        return VStack(alignment: .trailing, spacing: 6) {
             HStack(spacing: -9) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, agency in
                     AgencyAvatar(name: agency.name, logoURL: agency.logo, size: 32)
