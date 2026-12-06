@@ -1,7 +1,7 @@
 {
   "$schemaNote": "Machine-readable catalog of Sabq product systems. Consumed by scripts/systems-inventory.mjs and /api/admin/systems-catalog. aiFeatureKeys must be exclusive (one system owner) to avoid double-counting.",
   "version": 2,
-  "updatedAt": "2026-11-29",
+  "updatedAt": "2026-12-06",
   "systems": [
     {
       "id": "account-center",
@@ -1853,6 +1853,25 @@
         "platform"
       ],
       "lastReviewed": "2026-11-27"
+    },
+    {
+      "id": "mcp-connector",
+      "nameAr": "موصل MCP للوحة التحكم",
+      "nameEn": "Dashboard MCP connector",
+      "status": "active",
+      "category": "ai",
+      "summary": "نقطة MCP واحدة (/api/mcp) يُشبك بها أي بوت بتوكن botpub_ لحساب موظف مخصص؛ كتالوج آلي لكل مسارات اللوحة، والتنفيذ بإذن صريح لكل بوت عبر جسر داخلي يطبق صلاحيات المسارات. الحساس ممنوع في المرحلة 1.",
+      "docPath": "docs/systems/mcp-connector/SYSTEM.md",
+      "relatedDocs": [
+        "docs/systems/agent-studio/SYSTEM.md"
+      ],
+      "pathGlobs": [
+        "shared/mcpDashboard.ts",
+        "server/services/mcp/**",
+        "server/routes/mcp.ts",
+        "tests/unit/mcpDashboard.test.ts"
+      ],
+      "lastReviewed": "2026-12-06"
     }
   ]
 }

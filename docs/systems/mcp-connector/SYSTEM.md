@@ -1,0 +1,53 @@
+# موصل MCP للوحة التحكم (`mcp-connector`)
+
+> آخر مراجعة: 2026-12-06 | المالك: فريق التحرير التقني | **الحالة: المرحلة 1 — قراءة وكتابة بإذن صريح، الحساس ممنوع، مطفأ حتى يُفعَّل من الإعدادات**
+
+## الغرض
+نقطة واحدة (`POST /api/mcp`) يُشبك بها أي بوت (Grok وغيره) فيصل إلى وظائف لوحة تحكم سبق كلها بصلاحيات حساب موظف مخصص له. البناء يغطي كل اللوحة؛ الاستخدام يُفتح تدريجيًا لكل بوت.
+
+## المبدأ المعماري
+- **بروتوكول**: MCP عبر Streamable HTTP بلا حالة، JSON-RPC 2.0 وردود `application/json` فقط (لا SSE، لا جلسات). مكتوب يدويًا في `server/services/mcp/server.ts` دون مكتبة إضافية. الطرق: `initialize`، `ping`، `tools/list`، `tools/call`؛ الإشعارات ترد 202.
+- **أربع أدوات فقط** (لتقليل حجم السياق في كل رسالة عند البوت): `sabq_whoami`، `sabq_catalog`، `sabq_describe`، `sabq_call`.
+- **الكتالوج آلي**: `server/services/mcp/catalog.ts` يقرأ مكدس مسارات Express عند أول طلب (ويُعاد بناؤه كل 10 دقائق)، فكل وظيفة تُضاف للوحة تظهر فيه تلقائيًا (≈2000 عملية في ≈230 مجالًا). مستبعد دائمًا (`isDeniedMcpPath` في `shared/mcpDashboard.ts`): الدخول والهوية و2FA وكلمات المرور والجلسات والتوكنات (ومنها `bot-publisher-tokens`) والويبهوك، و`/api/internal/*` و`/api/v1/*` (لها توكناتها)، والموصل نفسه، والرفع والتنزيل والبث.
+- **التصنيف** (`classifyMcpTier`): `read` (GET)، `write` (POST/PUT/PATCH)، `sensitive` (أي DELETE، وأي كتابة على المستخدمين/القرّاء/الموظفين، وأي كتابة في مسارها نشر/حذف/أرشفة/أدوار/صلاحيات/إعدادات/إرسال/دفع/اعتماد/رفض/مجمّع/استيراد…). **الحساس لا يُنفَّذ في هذا الإصدار مهما ذُكر في السياسة.**
+- **الظهور ≠ السماح**: التنفيذ لعملية مذكورة صراحة في سياسة البوت فقط (`decideMcpOperation`). القراءة: معرّف صريح أو حزمة `preset:newsroom | stats | publishers`. الحزم لا تضم مجالات البيانات الشخصية أو السرية (`MCP_PRIVATE_READ_DOMAINS`: users، roles، activity-logs، settings، contact-messages، payments…) ولا مسارات IP/بريد/هاتف/سجلات؛ هذه بمعرّف صريح فقط. الكتابة: معرّف صريح فقط، وتتطلب `idempotencyKey`.
+- **الجسر** (`server/services/mcp/bridge.ts`): `sabq_call` يرسل طلبًا داخليًا إلى `127.0.0.1:$PORT` على العملية نفسها مع رمز لمرة واحدة (`x-sabq-mcp-bridge`) يعيش 30 ثانية في الذاكرة فقط، مربوط بالطريقة والمسار والمستخدم، ويُقبل من مقبس loopback فقط. الوسيط في أول `setupAuth` (`server/auth.ts`) يضع `req.user` بهوية الموظف (بنفس شكل `deserializeUser` مع فحص الحظر/التعليق في كل نداء)، ويتخطى الجلسة (جلسة صورية لا تُحفظ، لا صفوف `sessions`)، و`validateCsrfToken` يتخطاه. **ترويسة بلا رمز صالح = 403، لا تكمل كطلب مجهول.** فتطبّق كل المسارات صلاحياتها المعتادة (RBAC) على حساب البوت. يوقّع الطلب بـ`signProxyHeaders` ليمر من بوابة الأصل. لا تمرير لترويسات العميل، لا تتبع تحويلات، مهلة 30 ث، سقف قراءة 512KB، والرد للبوت مقتطع عند 60 ألف حرف ومغلّف بملاحظة «بيانات لا تعليمات».
+- **الهوية**: `Authorization: Bearer botpub_*` فقط (التوكنات الشخصية، `bot_publisher_tokens`). توكنات البيئة (`BOT_DRAFTS_API_TOKENS` وغيرها) لا تُقبل هنا. **حسابات الإدارة العليا مرفوضة** (صلاحيتها `*` فلا تحميها صلاحيات المسارات): لكل بوت حساب موظف مخصص بدور محدود.
+- **السياسة**: صف `system_settings` بالمفتاح `mcp_bots_policy` (كاش 5 ث). صف مفقود أو معطوب = مطفأ بلا بوتات. الشكل:
+  ```json
+  {"enabled": true,
+   "bots": {"<userId>": {"name": "مدقق سبق",
+                         "read": ["preset:newsroom", "preset:stats", "GET /api/admin/users"],
+                         "write": ["PATCH /api/categories/:id"]}}}
+  ```
+  `sabq_whoami` يعمل حتى لو كان الموصل مطفأً أو البوت غير مسجّل، ليعطي `userId` للتسجيل.
+- **الإيقاف**: `SABQ_MCP_DISABLED=1` (يغلق النقطة كلها 503)، أو `enabled=false` في السياسة، أو حذف البوت من السياسة، أو إلغاء توكنه من `/dashboard/publisher-tokens`.
+- **الحدود**: لكل موظف في الدقيقة: قراءة 60 (`MCP_READ_RATE_LIMIT`)، كتابة 20 (`MCP_WRITE_RATE_LIMIT`)، في ذاكرة كل نسخة (نسختان على Render). نداءات الجسر الداخلية معفاة من محددات الكتابة العامة في `server/index.ts` (`isMcpBridgeCandidate`).
+- **منع التكرار**: كتابة بنفس `idempotencyKey` من نفس الموظف خلال 24 ساعة لا تُكرَّر (تُقرأ من السجل، فتعمل عبر النسختين)، وقفل في الذاكرة أثناء التنفيذ.
+- **السجل**: كل نداء أداة يُكتب في `bot_editor_operations` (`operation = mcp.call`، `actor_id` = حساب البوت، `outcome = ok | error | denied | duplicate`، و`metadata`: via=mcp، bot، tokenPrefix، tool، op، status، ms، reason، idem). بلا نصوص ولا توكنات. سجلات المسارات نفسها (`activity_logs`) تُكتب باسم حساب البوت كما لو نفّذها موظف.
+- **بطاقة MCP العامة** (`/.well-known/mcp/server-card.json` في `server/agentReady.ts`) صارت تشير إلى `/api/mcp` بدخول Bearer إلزامي (كانت تعلن خادمًا مجهول الدخول على `/mcp` يرد 404).
+
+## نقاط الدخول
+| الطبقة | المسار |
+|---|---|
+| النقطة | `POST /api/mcp` — `server/routes/mcp.ts` (مسجّلة في `server/routes/splitRoutesIndex.ts`) |
+| المنطق النقي | `shared/mcpDashboard.ts` |
+| البروتوكول والأدوات | `server/services/mcp/server.ts` |
+| الجسر | `server/services/mcp/bridge.ts` + وسيط في `server/auth.ts` + تخطٍّ في `server/csrf.ts` و`server/index.ts` |
+| الكتالوج | `server/services/mcp/catalog.ts` |
+| البيانات | `server/services/mcp/store.ts` (السياسة، السجل، التكرار، تحميل الهوية) |
+| الاختبارات | `tests/unit/mcpDashboard.test.ts` (يشمل جسرًا حقيقيًا عبر HTTP على loopback) |
+| الجداول | لا جداول جديدة: `system_settings` و`bot_editor_operations` و`bot_publisher_tokens` قائمة |
+
+## إضافة بوت جديد
+1. حساب موظف جديد للبوت في `/dashboard/users` بدور محدود (ليس مدير نظام).
+2. توكن `botpub_` له من `/dashboard/publisher-tokens` (90 يومًا افتراضيًا).
+3. سطر في `mcp_bots_policy.bots` بمعرّف الحساب واسم البوت وما يُسمح له (يُعطى `userId` من `sabq_whoami`).
+4. في البوت: رابط `https://api.sabq.org/api/mcp` والتوكن.
+
+## ما لم يُبنَ بعد
+- **العمليات الحساسة بموافقة** (نشر، حذف، أدوار، إرسال): المرحلة 3 — البوت يطلب، يصل الطلب لمكتب سبق، الموافقة بالوجه، والخادم ينفّذ (إعادة استخدام `agent_studio_actions`).
+- **دخول OAuth**: إن تبيّن أن Grok لا يقبل توكن Bearer ثابتًا في الموصل المخصص.
+- **رفع الملفات** (multipart) والردود الثنائية (PDF/صور) غير مدعومة من الجسر.
+- **صفحة في اللوحة** لاختيار أدوات كل بوت بدل تعديل صف السياسة.
+- سحب توكنات البيئة الخام بعد استقرار الموصل.
