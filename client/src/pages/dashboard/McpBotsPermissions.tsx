@@ -4,6 +4,7 @@
  * النموذج المعتمد: https://claude.ai/artifact/6B4eQVyGdRxfnPPNfTMkyn (2026-12-06).
  */
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { McpArchitecture } from "@/components/mcpBots/McpArchitecture";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { useToast } from "@/hooks/use-toast";
@@ -554,6 +555,7 @@ export default function McpBotsPermissions() {
   const [sel, setSel] = useState<string | null>(null);
   const [wizard, setWizard] = useState(false);
   const [issued, setIssued] = useState<Issued | null>(null);
+  const [view, setView] = useState<"bots" | "arch">(() => (typeof window !== "undefined" && window.location.hash === "#arch" ? "arch" : "bots"));
   const bots = overview?.bots ?? [];
   const current = bots.find((b) => b.userId === sel) ?? bots[0];
   const connector = useMutation({
@@ -584,7 +586,17 @@ export default function McpBotsPermissions() {
   }
 
   return (
-    <Shell guardClass={guardClass} guardLine={guardLine}>
+    <Shell guardClass={view === "arch" ? "mcpb-calm" : guardClass} guardLine={view === "arch" ? "هذا طريق كل بوت إلى اللوحة، وأنا عند باب السياسة." : guardLine}>
+      <div role="tablist" aria-label="عرض الصفحة" style={{ display: "flex", gap: 4, background: "#FFFFFF", borderRadius: 999, padding: 4, alignSelf: "flex-start", boxShadow: "0 1px 4px rgba(27,43,58,.06)" }}>
+        {([["bots", "البوتات وصلاحياتها"], ["arch", "الهيكل"]] as const).map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={view === k}
+            onClick={() => { setView(k); try { history.replaceState(null, "", k === "arch" ? "#arch" : window.location.pathname); } catch { /* تجاهل */ } }}
+            style={{ border: 0, borderRadius: 999, padding: "9px 20px", minHeight: 40, fontSize: 14, fontWeight: 600, cursor: "pointer", background: view === k ? C.blue : "transparent", color: view === k ? "#FFFFFF" : C.mute }}>{l}</button>
+        ))}
+      </div>
+      {view === "arch" ? (
+        <McpArchitecture operations={catalog?.total ?? null} bots={bots.length} connectorEnabled={overview.enabled} />
+      ) : (
       <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
         <div style={{ flex: "1 1 280px", maxWidth: 340, minWidth: 0, display: "flex", flexDirection: "column", gap: 10 }}>
           <label style={{ ...card, display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", fontSize: 14, fontWeight: 600, cursor: "pointer", overflow: "visible" }}>
@@ -632,6 +644,7 @@ export default function McpBotsPermissions() {
           )}
         </div>
       </div>
+      )}
     </Shell>
   );
 }
