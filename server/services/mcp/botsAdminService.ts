@@ -19,6 +19,7 @@ import { db } from "../../db";
 import { getEffectiveUserPermissions, invalidateUserPermissionCache } from "../../rbac";
 import { MCP_MANAGED_BOT_ID_PREFIX, issueManagedBotToken, revokeAllTokensForUser } from "../botPublisherTokenService";
 import { _resetPolicyCacheForTests } from "./store";
+import { loadBotSocialTokens } from "../socialPublishing/botSocialLogic";
 
 export { buildCatalogView } from "@shared/mcpBotsAdmin";
 
@@ -100,6 +101,7 @@ export async function loadOverview(): Promise<McpBotsOverview> {
       disabled: bot.disabled,
       managed: bot.managed,
       manageBots: bot.manageBots,
+      botApis: bot.botApis,
       domains: bot.domains,
       read: bot.read,
       write: bot.write,
@@ -133,6 +135,7 @@ export async function loadOverview(): Promise<McpBotsOverview> {
       .filter((r) => r.status === "active")
       .map((r) => ({ name: r.name, labelAr: r.nameAr, allowed: isRoleAllowedForBot(r.name) })),
     endpoint: MCP_ENDPOINT_PATH,
+    socialIdentities: loadBotSocialTokens().map((entry) => entry.name),
   };
 }
 
@@ -147,6 +150,10 @@ export async function saveBot(userId: string, input: McpBotSave): Promise<McpBot
     const previous = policy.bots[userId];
     if (!previous) throw new McpBotsAdminError("البوت غير مسجّل في الموصل", 404, "NOT_FOUND");
     if (!input.disabled) await assertNotSuperuser(userId);
+    const social = input.botApis?.social;
+    if (social && !loadBotSocialTokens().some((entry) => entry.name === social)) {
+      throw new McpBotsAdminError("هوية إكس غير موجودة في إعدادات الخادم", 400, "UNKNOWN_SOCIAL_IDENTITY");
+    }
     const next = normalizeBotSave(input, previous);
     policy.bots[userId] = next;
     return next;

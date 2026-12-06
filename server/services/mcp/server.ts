@@ -22,6 +22,7 @@ import {
 import { BOTS_ACTIVITY_ACTION, MCP_BOTS_TOOL, activitySummary, prepareBotsAction, type McpBotsAdminDeps } from "./botsTool";
 
 export interface McpPrincipal {
+  tokenId?: string;
   userId: string;
   name: string;
   tokenPrefix: string;
@@ -31,7 +32,7 @@ export interface McpPrincipal {
 export interface McpDeps {
   catalog: () => Map<string, McpOperation>;
   policy: () => Promise<McpPolicy>;
-  execute: (input: { method: string; path: string; query: string; body?: unknown; userId: string; botName: string }) => Promise<{ status: number; text: string; truncated: boolean }>;
+  execute: (input: { method: string; path: string; query: string; body?: unknown; userId: string; botName: string; tokenId?: string }) => Promise<{ status: number; text: string; truncated: boolean }>;
   audit: (entry: {
     tool: string; operationId?: string; outcome: "ok" | "error" | "denied" | "duplicate"; status?: number; ms?: number; reason?: string; idempotencyKey?: string;
   }) => Promise<void>;
@@ -242,7 +243,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
 
   const started = Date.now();
   try {
-    const result = await deps.execute({ method: op.method, path, query, body, userId: principal.userId, botName });
+    const result = await deps.execute({ method: op.method, path, query, body, userId: principal.userId, botName, tokenId: principal.tokenId });
     const ok = result.status >= 200 && result.status < 300;
     if (reservationId) await deps.finishWrite(reservationId, { outcome: ok ? "ok" : "error", status: result.status, ms: Date.now() - started });
     else await deps.audit({ tool: name, operationId: op.id, outcome: ok ? "ok" : "error", status: result.status, ms: Date.now() - started });

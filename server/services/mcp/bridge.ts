@@ -22,6 +22,7 @@ interface PendingBridgeCall {
   method: string;
   path: string;
   botName: string;
+  tokenId?: string;
   expiresAt: number;
 }
 
@@ -95,7 +96,7 @@ export function createBridgeIdentityMiddleware(loadUser: BridgeUserLoader) {
       r.user = user;
       r.isAuthenticated = () => true;
       r.isUnauthenticated = () => false;
-      r.sabqMcpBridge = { botName: call.botName, userId: call.userId };
+      r.sabqMcpBridge = { botName: call.botName, userId: call.userId, tokenId: call.tokenId };
       // جلسة صورية لا تُحفظ: بعض المسارات تقرأ req.session، ولا نريد صف جلسة لكل نداء.
       if (!r.session) {
         r.session = {
@@ -136,8 +137,9 @@ export async function executeBridgeCall(input: {
   body?: unknown;
   userId: string;
   botName: string;
+  tokenId?: string;
 }): Promise<BridgeCallResult> {
-  const nonce = issueBridgeNonce({ userId: input.userId, method: input.method, path: input.path, botName: input.botName });
+  const nonce = issueBridgeNonce({ userId: input.userId, method: input.method, path: input.path, botName: input.botName, tokenId: input.tokenId });
   const hasBody = input.method !== "GET" && input.body !== undefined;
   const response = await fetch(`http://127.0.0.1:${loopbackPort()}${input.path}${input.query}`, {
     method: input.method,

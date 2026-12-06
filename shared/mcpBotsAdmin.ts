@@ -50,6 +50,8 @@ export const mcpBotSaveSchema = z.strictObject({
   deny: z.array(opId).max(2000),
   /** يدير البوتات عبر الموصل. غيابه يُبقي القيمة السابقة. */
   manageBots: z.boolean().optional(),
+  /** هوية إكس المشتركة. لا تُقبل إلا من الصفحة (البوتات لا تغيّرها). */
+  botApis: z.strictObject({ social: z.string().trim().min(1).max(80).optional() }).optional(),
 });
 export type McpBotSave = z.infer<typeof mcpBotSaveSchema>;
 
@@ -194,6 +196,7 @@ export interface McpBotView {
   disabled: boolean;
   managed: boolean;
   manageBots: boolean;
+  botApis?: McpBotPolicy["botApis"];
   domains: Record<string, "read" | "write">;
   read: string[];
   write: string[];
@@ -206,6 +209,8 @@ export interface McpBotView {
 
 export interface McpBotsOverview {
   enabled: boolean;
+  /** أسماء هويات إكس المضبوطة على الخادم (أسماء فقط، بلا أسرار). */
+  socialIdentities?: string[];
   bots: McpBotView[];
   roles: McpBotRoleOption[];
   endpoint: string;
@@ -248,6 +253,7 @@ export function normalizeBotSave(input: McpBotSave, previous: McpBotPolicy | und
     mascot: input.mascot ?? previous?.mascot ?? null,
     managed: previous?.managed ?? false,
     manageBots: input.manageBots ?? previous?.manageBots ?? false,
+    botApis: input.botApis ?? previous?.botApis,
     disabled: input.disabled,
     level: input.level,
     full: input.level === "full",

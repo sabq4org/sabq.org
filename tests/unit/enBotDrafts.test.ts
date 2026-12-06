@@ -110,6 +110,14 @@ afterEach(() => {
 });
 
 describe("English bot drafts HTTP contract", () => {
+  it("stores a JSON image via the existing English R2 path", async () => {
+    state.uploadImage.mockResolvedValue({ success: true, provider: "r2", deliveryUrl: "https://media.sabq.org/news/test.jpg" });
+    const jpeg = await tinyJpeg();
+    const response = await call("POST", "/api/internal/bot-drafts/en/images/inline", { dataBase64: jpeg.toString("base64"), mimeType: "image/jpeg" });
+    expect(response.status).toBe(201);
+    expect(state.uploadImage).toHaveBeenCalledWith(expect.objectContaining({ buffer: jpeg, forceR2: true, metadata: expect.objectContaining({ source: "bot-drafts-en" }) }));
+  });
+
   it("keeps the English prefix inside the existing internal CSRF exemption", () => {
     expect(isCsrfExemptRequest("POST", "/internal/bot-drafts/en", "/api/internal/bot-drafts/en")).toBe(true);
     expect(isCsrfExemptRequest("POST", "/internal/bot-drafts/en/art/publish", "/api/internal/bot-drafts/en/art/publish")).toBe(true);

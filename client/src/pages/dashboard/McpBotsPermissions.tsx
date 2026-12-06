@@ -63,11 +63,11 @@ const TIER_CHIP: Record<McpTier, [string, string, string]> = {
 type Grant = "none" | "read" | "write";
 const GRANTS: Array<[Grant, string]> = [["none", "لا"], ["read", "قراءة"], ["write", "كتابة"]];
 
-type Draft = Pick<McpBotView, "name" | "mascot" | "level" | "disabled" | "domains" | "read" | "write" | "sensitive" | "deny" | "manageBots">;
+type Draft = Pick<McpBotView, "name" | "mascot" | "level" | "disabled" | "domains" | "read" | "write" | "sensitive" | "deny" | "manageBots"> & { xIdentity: string };
 type Issued = { userId: string; name: string; token: string; tokenPrefix: string; expiresAt: string };
 
 function draftOf(bot: McpBotView): Draft {
-  return { name: bot.name, mascot: bot.mascot, level: bot.level, disabled: bot.disabled, domains: { ...bot.domains }, read: [...bot.read], write: [...bot.write], sensitive: [...bot.sensitive], deny: [...bot.deny], manageBots: bot.manageBots };
+  return { name: bot.name, mascot: bot.mascot, level: bot.level, disabled: bot.disabled, domains: { ...bot.domains }, read: [...bot.read], write: [...bot.write], sensitive: [...bot.sensitive], deny: [...bot.deny], manageBots: bot.manageBots, xIdentity: bot.botApis?.social ?? "" };
 }
 
 function policyOf(d: Draft): McpBotPolicy {
@@ -356,6 +356,12 @@ function AreaRow({ area, draft, setDraft, locked, q }: { area: McpCatalogAreaVie
   );
 }
 
+function draftToSave(draft: Draft) {
+  const { xIdentity, ...rest } = draft;
+  // هوية إكس المشتركة تُضبط من هنا فقط؛ القيمة الفارغة تفكّ الربط.
+  return { ...rest, name: draft.name.trim(), mascot: draft.mascot ?? null, botApis: xIdentity ? { social: xIdentity } : {} };
+}
+
 function BotDetail({ bot, overview, catalog, onIssued }: { bot: McpBotView; overview: McpBotsOverview; catalog: McpCatalogView | undefined; onIssued: (i: Issued) => void }) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -369,7 +375,7 @@ function BotDetail({ bot, overview, catalog, onIssued }: { bot: McpBotView; over
   const fail = (title: string) => (e: Error) => toast({ title, description: e.message, variant: "destructive" });
 
   const save = useMutation({
-    mutationFn: () => apiRequest(`/api/admin/mcp-bots/${encodeURIComponent(bot.userId)}`, { method: "PUT", body: JSON.stringify({ ...draft, name: draft.name.trim(), mascot: draft.mascot ?? null }) }),
+    mutationFn: () => apiRequest(`/api/admin/mcp-bots/${encodeURIComponent(bot.userId)}`, { method: "PUT", body: JSON.stringify(draftToSave(draft)) }),
     onSuccess: () => { toast({ title: "حُفظ", description: "يسري خلال 5 ثوانٍ" }); void refresh(); },
     onError: fail("تعذر الحفظ"),
   });
@@ -455,6 +461,18 @@ function BotDetail({ bot, overview, catalog, onIssued }: { bot: McpBotView; over
           </span>
         </span>
       </label>
+
+      <div style={{ ...card, padding: "14px 18px", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: C.ink }}>حساب إكس</div>
+        <div style={{ fontSize: 13, color: C.mute, lineHeight: 1.7 }}>
+          يربط البوت بحساب سبق على إكس ليقترح التغريدات أو ينشرها حسب صلاحياته. يضبطه إنسان من هذه الصفحة فقط، ولا يقدر أي بوت يغيّره. أخبار البوت ومسوداته تبقى دائمًا بحسابه هو.
+        </div>
+        <select value={draft.xIdentity} onChange={(e) => setDraft({ ...draft, xIdentity: e.target.value })} style={{ height: 44, borderRadius: 999, border: "1px solid #DCE3EA", padding: "0 16px", fontSize: 15, background: "#FFFFFF", color: C.ink, maxWidth: 360 }}>
+          <option value="">غير مربوط</option>
+          {draft.xIdentity && !(overview.socialIdentities ?? []).includes(draft.xIdentity) && <option value={draft.xIdentity}>{draft.xIdentity} (غير موجود على الخادم)</option>}
+          {(overview.socialIdentities ?? []).map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </div>
 
       <div style={{ ...card, padding: "18px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>

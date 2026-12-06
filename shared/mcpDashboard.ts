@@ -28,6 +28,9 @@ export interface McpOperation {
 
 export interface McpBotPolicy {
   name: string;
+  /** أسماء الهويات القديمة التي يختارها مالك البوت لواجهات البوتات. */
+  /** هوية إكس المشتركة فقط. المسودات تعمل دائمًا بحساب البوت (#2374). يضبطها إنسان من الصفحة. */
+  botApis?: { social?: string };
   /** عمليات قراءة مسموحة: معرّفات صريحة أو «preset:<اسم>». */
   read: string[];
   /** عمليات كتابة مسموحة: معرّفات صريحة فقط. */
@@ -79,7 +82,9 @@ const DENIED_PATH_PATTERNS: RegExp[] = [
   /\/(2fa|two-factor|twofactor|otp|password|passwords|reset-password|forgot-password|sessions?|session-revocations?|impersonat\w*|login-as)\b/i,
   /\/(tokens?|api-keys?|secrets?|credentials?|webhooks?)\b/i,
   /bot-publisher-tokens/,
-  /^\/api\/internal\//,
+  /^\/api\/internal\/(?!bot-(?:drafts|desk|social)(?:\/|$))/,
+  /^\/api\/internal\/bot-(?:drafts(?:\/en)?|social)\/images\/?$/,
+  /^\/api\/internal\/bot-desk\/social\/tweets\/video-upload-url\/?$/,
   /^\/api\/v1\//,
   /^\/api\/mcp\b/,
   // البوت لا يدير البوتات: صفحة «صلاحيات البوتات» خارج الكتالوج دائمًا.
@@ -96,6 +101,9 @@ const DENIED_PATH_PATTERNS: RegExp[] = [
 const SENSITIVE_WORDS =
   /(^|[/-])(publish|unpublish|schedule|delete|destroy|remove|purge|archive|restore|ban|unban|suspend|block|lock|unlock|role|roles|permission|permissions|grant|revoke|rotate|settings|config|push|broadcast|send|notify|email|sms|whatsapp|payment|payments|refund|invoice|billing|approve|reject|promote|demote|merge|bulk|batch|import|reset|cache|flush|force|takeover|verdict)([/-]|$)/i;
 
+/** عمليات قد تنشر للجمهور فورًا رغم أن مسارها بلا كلمة حساسة (تغريدة مكتب سبق تنشر مباشرة لمن يملك النشر الفوري). */
+const PUBLIC_POST_PATHS = [/^\/api\/internal\/bot-desk\/social\/tweets\/?$/];
+
 export function isMcpHttpMethod(value: string): value is McpHttpMethod {
   return METHODS.has(value);
 }
@@ -109,12 +117,13 @@ export function classifyMcpTier(method: McpHttpMethod, path: string): McpTier {
   // كل ما يخص المستخدمين والقرّاء (بيانات شخصية) يُعامل كحساس عند الكتابة.
   if (method !== "GET" && /\/(users|readers|staff|members|subscribers)\b/.test(path)) return "sensitive";
   if (SENSITIVE_WORDS.test(path)) return method === "GET" ? "read" : "sensitive";
+  if (method !== "GET" && PUBLIC_POST_PATHS.some((pattern) => pattern.test(path))) return "sensitive";
   return method === "GET" ? "read" : "write";
 }
 
 /** المجال: أول مقطع بعد /api/admin أو /api/dashboard أو /api. */
 export function mcpDomainOf(path: string): string {
-  const m = /^\/api\/(?:admin\/|dashboard\/)?([a-z0-9][a-z0-9-_]*)/i.exec(path);
+  const m = /^\/api\/(?:admin\/|dashboard\/|internal\/)?([a-z0-9][a-z0-9-_]*)/i.exec(path);
   return (m?.[1] ?? "other").toLowerCase();
 }
 
@@ -190,7 +199,7 @@ export const MCP_READ_PRESETS: Record<string, { labelAr: string; domains: string
 /** مجالات قراءتها فيها بيانات شخصية أو سرية: لا تدخل أي حزمة، وتُمنح بمعرّف صريح فقط. */
 export const MCP_PRIVATE_READ_DOMAINS = new Set([
   "users", "readers", "staff", "members", "subscribers", "roles", "permissions", "activity-logs",
-  "settings", "system-settings", "contact-messages", "comments", "payments", "invoices", "ai-hub", "email-templates",
+  "bot-desk", "settings", "system-settings", "contact-messages", "comments", "payments", "invoices", "ai-hub", "email-templates",
 ]);
 
 /** مسارات قراءة فيها بيانات شخصية داخل مجال عام (عناوين IP، بريد، هاتف…): بمعرّف صريح فقط. */
@@ -287,6 +296,17 @@ function domainGrants(value: unknown): Record<string, "read" | "write"> {
   return out;
 }
 
+function botApiNames(value: unknown): McpBotPolicy["botApis"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const result: NonNullable<McpBotPolicy["botApis"]> = {};
+  for (const key of ["social"] as const) {
+    const name = raw[key];
+    if (name !== undefined) result[key] = typeof name === "string" && name.trim() === name && name.length > 0 && name.length <= 80 ? name : "__invalid__";
+  }
+  return result;
+}
+
 /** يقرأ قيمة system_settings بأمان: أي شكل غير متوقع = موصل مطفأ بلا بوتات. */
 export function parseMcpPolicy(value: unknown): McpPolicy {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { enabled: false, bots: {} };
@@ -297,11 +317,12 @@ export function parseMcpPolicy(value: unknown): McpPolicy {
       if (!entry || typeof entry !== "object" || !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) continue;
       const e = entry as {
         name?: unknown; read?: unknown; write?: unknown; sensitive?: unknown; full?: unknown;
-        domains?: unknown; deny?: unknown; disabled?: unknown; level?: unknown; mascot?: unknown; managed?: unknown; manageBots?: unknown;
+        domains?: unknown; deny?: unknown; disabled?: unknown; level?: unknown; mascot?: unknown; managed?: unknown; manageBots?: unknown; botApis?: unknown;
       };
       const full = e.full === true;
       bots[userId] = {
         name: typeof e.name === "string" ? e.name.slice(0, 80) : userId,
+        botApis: botApiNames(e.botApis),
         read: stringList(e.read),
         write: stringList(e.write),
         sensitive: stringList(e.sensitive),

@@ -77,7 +77,7 @@ import {
 } from "@shared/botPublisherTokens";
 import { logActivity, userHasPermission } from "../rbac";
 import { isProtectedArticleId } from "@shared/botEditorCapabilities";
-import { authenticatePublisherToken } from "../services/botPublisherTokenService";
+import { authenticatePublisherToken, principalForMcpBridgeRequest } from "../services/botPublisherTokenService";
 import {
   OpinionTicketServiceError,
   appendOpinionTicketMessage,
@@ -174,6 +174,12 @@ router.use(
 export async function requireBotDeskAuth(req: BotDeskRequest, res: Response, next: NextFunction) {
   res.setHeader("Cache-Control", "private, no-store");
   try {
+    if ((req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge) {
+      const principal = await principalForMcpBridgeRequest(req);
+      if (!principal) return res.status(403).json({ code: "not_configured_for_bot", message: "حساب البوت غير متاح للنشر" });
+      req.botPrincipal = principal;
+      return next();
+    }
     const authHeader = req.headers.authorization?.trim() ?? "";
     const match = /^Bearer\s+(.+)$/i.exec(authHeader);
     const rawToken = match?.[1]?.trim();
@@ -310,7 +316,7 @@ async function auditBotDeskWrite(
       oldValue: entry.oldValue,
       newValue: entry.newValue,
       metadata: {
-        channel: BOT_DESK_AUDIT_CHANNEL,
+        channel: (req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge ? "mcp" : BOT_DESK_AUDIT_CHANNEL,
         tokenId: principal.tokenId,
         tokenPrefix: principal.tokenPrefix ?? null,
         tokenLabel: principal.label ?? null,

@@ -8,6 +8,8 @@ import {
   decideMcpOperation,
   mcpBotChoosesAnyPublisher,
   makeMcpOperation,
+  MCP_PRIVATE_READ_DOMAINS,
+  MCP_READ_PRESETS,
   parseMcpPolicy,
   type McpOperation,
 } from "@shared/mcpDashboard";
@@ -27,19 +29,39 @@ const BASE = { domains: {}, deny: [] as string[], disabled: false, level: "custo
 const op = (method: string, path: string) => makeMcpOperation(method, path) as McpOperation;
 
 describe("catalog rules", () => {
-  it("keeps auth, tokens, bot APIs and the connector itself out of the catalog", () => {
+  it("keeps auth, tokens, other internal APIs and the connector itself out of the catalog", () => {
     for (const path of [
       "/api/login",
       "/api/auth/user",
       "/api/admin/users/:id/reset-password",
       "/api/admin/bot-publisher-tokens",
-      "/api/internal/bot-drafts",
+      "/api/internal/bot-banned-words",
       "/api/v1/staff/me",
       "/api/mcp",
       "/api/admin/2fa/disable",
       "/api/admin/articles/:id/upload",
     ]) {
       expect(makeMcpOperation("GET", path), path).toBeNull();
+    }
+  });
+
+  it("keeps bot domains out of read presets and treats desk as private", () => {
+    expect(MCP_PRIVATE_READ_DOMAINS.has("bot-desk")).toBe(true);
+    expect(Object.values(MCP_READ_PRESETS).flatMap((preset) => preset.domains)).not.toEqual(expect.arrayContaining(["bot-drafts"]));
+    for (const preset of Object.values(MCP_READ_PRESETS)) {
+      for (const domain of ["bot-drafts", "bot-desk", "bot-social"]) expect(preset.domains).not.toContain(domain);
+    }
+  });
+
+  it("exposes only supported JSON bot routes in their own domains", () => {
+    for (const domain of ["bot-drafts", "bot-desk", "bot-social"]) {
+      expect(op("GET", `/api/internal/${domain}/items`).domain).toBe(domain);
+      expect(op("POST", `/api/internal/${domain}/publish`).tier).toBe("sensitive");
+    }
+    expect(op("GET", "/api/internal/bot-drafts").domain).toBe("bot-drafts");
+    expect(op("POST", "/api/internal/bot-drafts/en/images/inline").tier).toBe("write");
+    for (const path of ["/api/internal/bot-drafts/images", "/api/internal/bot-drafts/en/images", "/api/internal/bot-social/images", "/api/internal/bot-desk/social/tweets/video-upload-url", "/api/internal/meetings-agent"]) {
+      expect(makeMcpOperation("POST", path)).toBeNull();
     }
   });
 
@@ -51,6 +73,9 @@ describe("catalog rules", () => {
     expect(classifyMcpTier("PATCH", "/api/admin/users/:id")).toBe("sensitive");
     expect(classifyMcpTier("POST", "/api/admin/comments/:id/approve")).toBe("sensitive");
     expect(classifyMcpTier("PUT", "/api/admin/settings/homepage")).toBe("sensitive");
+    // تغريدة مكتب سبق قد تُنشر فورًا على إكس.
+    expect(classifyMcpTier("POST", "/api/internal/bot-desk/social/tweets")).toBe("sensitive");
+    expect(classifyMcpTier("POST", "/api/internal/bot-desk/social/tweets/preview")).toBe("write");
     expect(classifyMcpTier("GET", "/api/admin/settings/homepage")).toBe("read");
   });
 
@@ -248,6 +273,10 @@ describe("JSON-RPC protocol and tools", () => {
     expect((list.body as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name)).toEqual([
       "sabq_whoami", "sabq_catalog", "sabq_describe", "sabq_call", "sabq_bots",
     ]);
+    const callTool = (list.body as { result: { tools: Array<{ name: string; description: string }> } }).result.tools.find((tool) => tool.name === "sabq_call")!;
+    expect(callTool.description).toContain("سياسة الموصل");
+    expect(callTool.description).toContain("sabq_describe");
+    expect(callTool.description).toContain("بطلب صريح");
     const unknown = await handleMcpMessage({ jsonrpc: "2.0", id: 3, method: "resources/list" }, principal, deps());
     expect((unknown.body as { error: { code: number } }).error.code).toBe(-32601);
   });

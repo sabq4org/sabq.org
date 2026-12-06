@@ -45,7 +45,7 @@ export const MCP_BOTS_TOOL = {
       action: { type: "string", enum: [...MCP_BOTS_ACTIONS] },
       userId: { type: "string" },
       area: { type: "string", description: "لـcatalog: مفتاح المنطقة" },
-      bot: { type: "object", description: "لـsave: name, mascot, level, disabled, domains, read, write, sensitive, deny, manageBots" },
+      bot: { type: "object", description: "لـsave: name, mascot, level, disabled, domains, read, write, sensitive, deny, manageBots (botApis يُهمل: تضبطه الصفحة فقط)" },
       name: { type: "string" },
       mascot: { type: "string" },
       role: { type: "string" },
@@ -96,7 +96,8 @@ export function prepareBotsAction(args: Record<string, unknown>, bot: McpBotPoli
       }
       case "save": {
         const userId = userIdArg.parse(args.userId);
-        const input = mcpBotSaveSchema.parse(args.bot);
+        // هوية إكس المشتركة يضبطها إنسان من الصفحة فقط: تُهمل هنا فتبقى القيمة السابقة.
+        const { botApis: _humanOnly, ...input } = mcpBotSaveSchema.parse(args.bot);
         return { kind: "ready", action, write, target: userId, run: () => deps.save(userId, input) };
       }
       case "role": {
