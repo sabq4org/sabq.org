@@ -7,6 +7,7 @@ import {
   buildMcpQueryString,
   decideMcpOperation,
   findSensitiveBodyKeys,
+  mcpAllowsSensitiveFields,
   redactMcpResponse,
   MCP_PRIVATE_READ_DOMAINS,
   MCP_READ_PRESETS,
@@ -85,7 +86,7 @@ const TOOLS = [
     name: "sabq_call",
     title: "تنفيذ عملية",
     description:
-      "ينفّذ عملية من الكتالوج بصلاحيات حسابك في سبق. القراءة مباشرة. الكتابة تتطلب idempotencyKey فريدًا (أعد إرساله نفسه عند إعادة المحاولة). العمليات الحساسة (نشر، حذف، أدوار، إعدادات، إرسال) غير متاحة من الموصل حاليًا.",
+      "ينفّذ عملية من الكتالوج بصلاحيات حسابك في سبق. القراءة مباشرة. الكتابة والعمليات الحساسة تتطلب idempotencyKey فريدًا (أعد إرساله نفسه عند إعادة المحاولة). العمليات الحساسة (نشر، حذف، أدوار، إعدادات، إرسال) تُنفَّذ فقط إن مُنحت لك في سياسة الموصل؛ تحقق بـ sabq_describe قبل التنفيذ، ولا تنفّذ عملية حساسة إلا بطلب صريح ممن تخدمه.",
     inputSchema: {
       type: "object",
       properties: {
@@ -98,7 +99,7 @@ const TOOLS = [
       required: ["operationId"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
   },
 ] as const;
 
@@ -112,7 +113,7 @@ function text(value: unknown, isError = false): ToolResult {
 const REASON_AR: Record<string, string> = {
   not_registered: "هذا البوت غير مسجّل في الموصل بعد. اطلب من مسؤول سبق تسجيله (أعطه userId من sabq_whoami).",
   not_granted: "هذه العملية غير مسموحة لهذا البوت. يمنحها مسؤول سبق في سياسة الموصل.",
-  sensitive: "عملية حساسة (نشر أو حذف أو أدوار أو إعدادات أو إرسال). غير متاحة من الموصل في هذا الإصدار.",
+  sensitive: "عملية حساسة (نشر أو حذف أو أدوار أو إعدادات أو إرسال) غير ممنوحة لهذا البوت. يمنحها مسؤول سبق في سياسة الموصل.",
   disabled: "الموصل مطفأ حاليًا من إعدادات سبق.",
 };
 
@@ -134,6 +135,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
       account: principal.name,
       bot: bot?.name ?? null,
       registered: Boolean(bot),
+      fullAccess: bot?.full === true,
       connectorEnabled: policy.enabled,
       tokenPrefix: principal.tokenPrefix,
       tokenExpiresAt: principal.tokenExpiresAt.toISOString(),
@@ -209,11 +211,11 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
   let reservationId: string | undefined;
   let idempotencyKey: string | undefined;
   if (tier === "write") {
-    // مسار متعدد الأغراض (مثل PATCH مقال) يصير حساسًا بحقول الحالة/النشر/الأدوار: يُرفض.
-    const sensitiveKeys = findSensitiveBodyKeys(body);
+    // مسار متعدد الأغراض (مثل PATCH مقال) يصير حساسًا بحقول الحالة/النشر/الأدوار: يُرفض ما لم يُمنح.
+    const sensitiveKeys = mcpAllowsSensitiveFields(bot, op) ? [] : findSensitiveBodyKeys(body);
     if (sensitiveKeys.length) {
       await deps.audit({ tool: name, operationId: op.id, outcome: "denied", reason: "sensitive_fields" });
-      return text(`الطلب يحوي حقولًا حساسة غير متاحة من الموصل (${sensitiveKeys.join("، ")}). النشر والجدولة والأرشفة وتغيير الحالة أو الأدوار تتم من اللوحة.`, true);
+      return text(`الطلب يحوي حقولًا حساسة غير ممنوحة لهذا البوت (${sensitiveKeys.join("، ")}). النشر والجدولة والأرشفة وتغيير الحالة أو الأدوار تحتاج منحًا في سياسة الموصل.`, true);
     }
     idempotencyKey = typeof args.idempotencyKey === "string" ? args.idempotencyKey.trim() : "";
     if (!/^[A-Za-z0-9_.:-]{8,80}$/.test(idempotencyKey)) {
@@ -236,8 +238,8 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
     else await deps.audit({ tool: name, operationId: op.id, outcome: ok ? "ok" : "error", status: result.status, ms: Date.now() - started });
     let data: unknown = result.text;
     try { data = JSON.parse(result.text); } catch { /* نص عادي */ }
-    // البيانات الشخصية تُحجب ما لم تُمنح العملية بمعرّف صريح؛ الأسرار تُحجب دائمًا.
-    const safe = redactMcpResponse(data, decision.via === "explicit");
+    // البيانات الشخصية تُحجب ما لم تُمنح العملية بمعرّف صريح أو «full»؛ الأسرار تُحجب دائمًا.
+    const safe = redactMcpResponse(data, decision.via === "explicit" || decision.via === "full");
     return text(
       `${UNTRUSTED_NOTE}\nHTTP ${result.status}${result.truncated ? " (اقتُطع الرد لكبر حجمه)" : ""}\n${typeof safe === "string" ? safe : JSON.stringify(safe)}`,
       !ok,
