@@ -191,8 +191,8 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
     publisherStatus: articles.publisherStatus,
     publisherId: articles.publisherId,
     publishedAt: articles.publishedAt,
-    publisherApprovedAt: articles.publisherApprovedAt,
-    publisherApprovedBy: articles.publisherApprovedBy,
+    scheduledAt: articles.scheduledAt,
+    publisherReviewedBy: articles.publisherReviewedBy,
     publisherReviewedAt: articles.publisherReviewedAt,
     updatedAt: articles.updatedAt,
     agencyName: publishers.agencyName,
@@ -202,7 +202,6 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
     inArray(articles.status, ["published", "scheduled", "draft"]),
     or(
       gte(articles.publishedAt, since),
-      gte(articles.publisherApprovedAt, since),
       gte(articles.publisherReviewedAt, since),
       gte(articles.updatedAt, since),
     ),

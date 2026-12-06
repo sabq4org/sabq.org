@@ -130,8 +130,10 @@ export interface DecidedArticleRow {
   publisherId: string | null;
   agencyName: string;
   publishedAt: Date | null;
-  publisherApprovedAt: Date | null;
-  publisherApprovedBy: string | null;
+  /** موعد النشر المجدول (المحرر يرسله هنا، لا في publishedAt). */
+  scheduledAt: Date | null;
+  /** يكتبه تعميد سبق (الويب والتطبيق). نشر الوكالة الموثوقة يكتب publisher_approved_* باسمها، فلا نعتمد عليه. */
+  publisherReviewedBy: string | null;
   publisherReviewedAt: Date | null;
   updatedAt: Date | null;
 }
@@ -168,19 +170,20 @@ export function buildDecidedToday(input: {
     let item: Omit<StaffPublisherDecidedItem, "id" | "kind" | "entityId" | "publisherId" | "agencyName" | "title"> | null =
       null;
     if (a.status === "published" && inDay(a.publishedAt, since)) {
-      const approved = a.publisherApprovedBy !== null && inDay(a.publisherApprovedAt, since);
+      const approved = a.publisherStatus === "approved" && a.publisherReviewedBy !== null && inDay(a.publisherReviewedAt, since);
       item = approved
         ? { outcome: "approved", statusLabel: "نُشر بموافقة سبق", tone: "success", at: a.publishedAt.toISOString(), scheduledFor: null }
         : { outcome: "published", statusLabel: "نشرته الوكالة", tone: "success", at: a.publishedAt.toISOString(), scheduledFor: null };
-    } else if (a.status === "scheduled" && a.publishedAt) {
-      const decidedAt = a.publisherApprovedAt ?? a.updatedAt;
+    } else if (a.status === "scheduled") {
+      const decidedAt = a.publisherReviewedAt ?? a.updatedAt;
+      const runAt = a.scheduledAt ?? a.publishedAt;
       if (inDay(decidedAt, since)) {
         item = {
           outcome: "scheduled",
-          statusLabel: `مجدول ${riyadhClock(a.publishedAt)}`,
+          statusLabel: runAt ? `مجدول ${riyadhClock(runAt)}` : "مجدول",
           tone: "info",
           at: decidedAt.toISOString(),
-          scheduledFor: a.publishedAt.toISOString(),
+          scheduledFor: runAt ? runAt.toISOString() : null,
         };
       }
     } else if (a.status === "draft" && inDay(a.publisherReviewedAt, since)) {

@@ -20,8 +20,8 @@ function art(over: Partial<DecidedArticleRow>): DecidedArticleRow {
     publisherId: "p1",
     agencyName: "الأفق",
     publishedAt: new Date("2026-12-06T18:42:00Z"),
-    publisherApprovedAt: null,
-    publisherApprovedBy: null,
+    scheduledAt: null,
+    publisherReviewedBy: null,
     publisherReviewedAt: null,
     updatedAt: new Date("2026-12-06T18:42:00Z"),
     ...over,
@@ -63,8 +63,10 @@ describe("buildDecidedToday", () => {
   it("labels agency-direct vs Sabq-approved publishes", () => {
     const items = buildDecidedToday({
       articles: [
-        art({ id: "direct" }),
-        art({ id: "ok", publisherApprovedBy: "u1", publisherApprovedAt: new Date("2026-12-06T17:00:00Z"), publishedAt: new Date("2026-12-06T17:00:00Z") }),
+        // الوكالة الموثوقة: submitPortalArticle يكتب publisher_approved_* باسم مستخدم الوكالة.
+        art({ id: "direct", publisherStatus: "approved" }),
+        // تعميد سبق: publisher_reviewed_* باسم الموظف.
+        art({ id: "ok", publisherStatus: "approved", publisherReviewedBy: "u1", publisherReviewedAt: new Date("2026-12-06T17:00:00Z"), publishedAt: new Date("2026-12-06T17:00:00Z") }),
       ],
       tweets: [],
       since,
@@ -91,7 +93,8 @@ describe("buildDecidedToday", () => {
   it("shows scheduled and returned articles with their own tone", () => {
     const items = buildDecidedToday({
       articles: [
-        art({ id: "s", status: "scheduled", publishedAt: new Date("2026-12-06T19:30:00Z"), publisherApprovedAt: new Date("2026-12-06T16:45:00Z") }),
+        // المحرر يرسل الموعد في scheduledAt، وقد يبقى publishedAt فارغًا.
+        art({ id: "s", status: "scheduled", publishedAt: null, scheduledAt: new Date("2026-12-06T19:30:00Z"), updatedAt: new Date("2026-12-06T16:45:00Z") }),
         art({ id: "r", status: "draft", publisherStatus: "needs_changes", publishedAt: null, publisherReviewedAt: new Date("2026-12-06T15:12:00Z") }),
       ],
       tweets: [],
