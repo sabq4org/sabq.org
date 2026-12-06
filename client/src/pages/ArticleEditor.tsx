@@ -218,6 +218,7 @@ import { displayTimeZone } from "@/lib/displayTimeZone";
 import { PublisherOnBehalfField } from "@/components/PublisherOnBehalfField";
 import { useEditorUiFlags } from "@/hooks/useEditorUiFlags";
 import { HibrBot, HIBR_CSS, useHibrHidden, type HibrScene } from "@/components/editor/HibrBot";
+import { EDITOR_BOT } from "@shared/editorUiFlags";
 import { EditorFoldPanel } from "@/components/editor/EditorFoldPanel";
 import { ON_BEHALF_PUBLISHER_FIELD, type PublisherChoicesResponse } from "@shared/publisherOnBehalf";
 
@@ -225,19 +226,239 @@ import { ON_BEHALF_PUBLISHER_FIELD, type PublisherChoicesResponse } from "@share
 // غيّر القيمة إلى true لإعادة الخطوة دون استرجاع الكود المحذوف.
 const HERO_RIGHTS_GATE_ENABLED = false;
 
-// المحرر الجديد: لمسات شكلية فقط على البطاقات القائمة (فاتح، أزرق سبق).
+// المحرر الجديد: شكل النموذج المعتمد (12-06) فوق المكونات القائمة نفسها.
+// كل القواعد محصورة في .editor-v2، فالمحرر السابق لا يتأثر.
 const EDITOR_V2_CSS = `
-  .article-editor-stage.editor-v2 .shadcn-card {
-    border-radius: 1rem;
-    border-color: hsl(205 60% 88%);
-    box-shadow: 0 1px 3px hsl(205 60% 40% / 0.06) !important;
+  .article-editor-stage.editor-v2 {
+    --ev-bg: #F4F7FB; --ev-ink: #1B2B3A; --ev-mut: #5B6B7A; --ev-line: #EEF2F6;
+    --ev-bd: #DCE6F0; --ev-blue: #1E9BE6; --ev-link: #0B6FA8; --ev-soft: #E6F4FD;
+    --ev-amb: #9A5B08; --ev-ambs: #FFF3DF; --ev-grn: #1B7F52; --ev-grns: #E5F5EC;
+    background: var(--ev-bg);
+    border-radius: 24px;
+    padding: 12px;
+    color: var(--ev-ink);
   }
-  .article-editor-stage.editor-v2 .shadcn-card > div:first-child .text-2xl {
-    font-size: 1rem;
+  @media (min-width: 1024px) {
+    .article-editor-stage.editor-v2 { padding: 18px 22px; }
+  }
+  /* الشريط العلوي */
+  .article-editor-stage.editor-v2 [data-editor-topbar] {
+    border: 0 !important;
+    border-radius: 20px !important;
+    background: #fff !important;
+    box-shadow: 0 1px 2px rgba(20,50,80,.05) !important;
+    padding: 10px 16px !important;
+  }
+  .article-editor-stage.editor-v2 [data-editor-topbar] h1 { font-size: 18px; font-weight: 800; }
+  /* البطاقات: بيضاء بلا إطار، زوايا 20 */
+  .article-editor-stage.editor-v2 .shadcn-card,
+  .article-editor-stage.editor-v2 [data-testid="publish-readiness"] {
+    border: 0 !important;
+    border-radius: 20px !important;
+    background: #fff !important;
+    box-shadow: 0 1px 2px rgba(20,50,80,.05) !important;
+    transition: box-shadow .2s ease;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card .shadcn-card {
+    box-shadow: inset 0 0 0 1px var(--ev-line) !important;
   }
   .article-editor-stage.editor-v2 .shadcn-card:focus-within {
-    border-color: hsl(203 80% 70%);
+    box-shadow: 0 0 0 1.5px #9ED3F6, 0 4px 14px rgba(30,155,230,.08) !important;
   }
+  .article-editor-stage.editor-v2 .shadcn-card > div:first-child { padding: 18px 20px 8px; }
+  .article-editor-stage.editor-v2 .shadcn-card > div:last-child {
+    padding-left: 20px; padding-right: 20px; padding-bottom: 18px;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card > div:first-child .text-2xl {
+    font-size: 15px; font-weight: 700; color: var(--ev-ink); letter-spacing: 0;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card > div:first-child .text-2xl > svg,
+  .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] .text-2xl > span:first-child:has(> svg) {
+    display: none;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card [class*="border-t"],
+  .article-editor-stage.editor-v2 .shadcn-card [class*="border-b"] { border-color: var(--ev-line); }
+  .article-editor-stage.editor-v2 .text-muted-foreground { color: var(--ev-mut); }
+  /* الحقول */
+  .article-editor-stage.editor-v2 .shadcn-card input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0),
+  .article-editor-stage.editor-v2 .shadcn-card textarea,
+  .article-editor-stage.editor-v2 .shadcn-card select,
+  .article-editor-stage.editor-v2 .shadcn-card button[role="combobox"] {
+    border: 1px solid var(--ev-bd) !important;
+    border-radius: 12px !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    font-size: 14px;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card div.border:has(> input.border-0) {
+    border: 1px solid var(--ev-bd) !important; border-radius: 12px !important; background: #fff !important;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card input::placeholder,
+  .article-editor-stage.editor-v2 .shadcn-card textarea::placeholder { font-style: normal; color: #93A3B3; }
+  .article-editor-stage.editor-v2 .shadcn-card input:focus-visible,
+  .article-editor-stage.editor-v2 .shadcn-card textarea:focus-visible,
+  .article-editor-stage.editor-v2 .shadcn-card button[role="combobox"]:focus-visible {
+    border-color: var(--ev-blue) !important;
+    box-shadow: 0 0 0 3px rgba(30,155,230,.14) !important;
+    outline: none;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card label { color: var(--ev-mut); font-weight: 500; }
+  /* العنوان والفرعي: بلا إطار، العنوان كبير وعريض */
+  .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    height: auto !important;
+    min-height: 52px;
+    padding: 2px 0 !important;
+    font-size: clamp(20px, 2.1vw, 26px) !important;
+    font-weight: 800 !important;
+    line-height: 1.5;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-title"]::placeholder {
+    font-size: clamp(18px, 1.8vw, 22px); font-weight: 600;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-subtitle"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+    border: 0 !important;
+    background: transparent !important;
+    height: auto !important;
+    min-height: 40px;
+    padding: 2px 0 !important;
+    font-size: 16px !important;
+  }
+  .article-editor-stage.editor-v2 [data-testid="title-char-count"] {
+    background: none !important; color: var(--ev-mut) !important; font-weight: 500;
+  }
+  /* الأزرار: حبوب بإطار رفيع ولون الرابط */
+  .article-editor-stage.editor-v2 button[class*="button-outline"],
+  .article-editor-stage.editor-v2 a[class*="button-outline"] {
+    border-radius: 999px !important;
+    border-color: var(--ev-bd) !important;
+    background: #fff !important;
+    color: var(--ev-link) !important;
+    box-shadow: none !important;
+    min-height: 34px;
+    font-weight: 500;
+  }
+  .article-editor-stage.editor-v2 button[class*="button-outline"]:hover:not(:disabled) {
+    background: #F5FBFF !important; border-color: #9ED3F6 !important;
+  }
+  .article-editor-stage.editor-v2 button[class*="button-outline"] svg { color: currentColor !important; }
+  .article-editor-stage.editor-v2 button[class*="border-primary-border"],
+  .article-editor-stage.editor-v2 a[class*="border-primary-border"] {
+    border-radius: 999px !important;
+    background: var(--ev-blue) !important;
+    border-color: var(--ev-blue) !important;
+    color: #fff !important;
+    min-height: 36px;
+    padding-inline: 18px;
+  }
+  .article-editor-stage.editor-v2 [data-editor-topbar] button { min-height: 40px !important; padding-inline: 18px; }
+  /* شريط أدوات المحتوى: «تحرير وتوليد شامل» كبير متدرّج، والباقي رقائق */
+  .article-editor-stage.editor-v2 .ev2-ribbon {
+    border: 0 !important; background: none !important; padding: 4px 0 0 !important;
+  }
+  .article-editor-stage.editor-v2 .ev2-ribbon > div { align-items: flex-start; }
+  .article-editor-stage.editor-v2 .ev2-ribbon button {
+    min-height: 40px !important; height: auto !important; padding: 6px 14px !important;
+    font-size: 14px !important; border-radius: 999px !important;
+    background: #F5FBFF !important; border: 1px solid #CFE6F7 !important; color: var(--ev-link) !important;
+    font-weight: 500 !important;
+  }
+  .article-editor-stage.editor-v2 .ev2-ribbon button svg { color: currentColor !important; width: 16px; height: 16px; }
+  .article-editor-stage.editor-v2 .ev2-ribbon button[data-testid="button-edit-and-generate"] {
+    background: linear-gradient(90deg, #1E9BE6, #4CBCFD) !important;
+    border: 0 !important;
+    color: #fff !important;
+    font-weight: 600 !important;
+    padding: 8px 20px !important;
+    min-height: 42px !important;
+    box-shadow: 0 6px 16px rgba(30,155,230,.25) !important;
+  }
+  .article-editor-stage.editor-v2 .ev2-ribbon button:disabled { opacity: .55; }
+  /* محرر النص */
+  .article-editor-stage.editor-v2 .rich-text-editor { border-color: var(--ev-line) !important; border-radius: 16px; }
+  .article-editor-stage.editor-v2 .rich-text-editor__toolbar { background: #fff !important; border-color: var(--ev-line) !important; }
+  .article-editor-stage.editor-v2 .rich-text-editor__chrome { box-shadow: 0 1px 0 var(--ev-line); background: #fff; }
+  .article-editor-stage.editor-v2 .shadcn-card .ProseMirror,
+  .article-editor-stage.editor-v2 .shadcn-card [data-editor-shell],
+  .article-editor-stage.editor-v2 .shadcn-card .tiptap { background: #fff !important; }
+  .article-editor-stage.editor-v2 .rich-text-editor__content { font-size: 17px; line-height: 1.95; }
+  .article-editor-stage.editor-v2 .rich-text-editor__toolbar button {
+    border-radius: 10px !important; padding-inline: 6px !important; min-height: 32px !important; box-shadow: none !important;
+  }
+  .article-editor-stage.editor-v2 .rich-text-editor__toolbar button:not([class*="border-primary-border"]),
+  .article-editor-stage.editor-v2 .rich-text-editor__toolbar button[class*="button-outline"] {
+    border-color: transparent !important; background: none !important; color: var(--ev-ink) !important;
+  }
+  .article-editor-stage.editor-v2 .rich-text-editor__toolbar button:not([class*="border-primary-border"]):hover:not(:disabled) {
+    background: #F1F5F9 !important;
+  }
+  /* الصورة البارزة: منطقة إسقاط منقطة هادئة */
+  .article-editor-stage.editor-v2 #editor-section-hero-image .border-dashed {
+    border: 1.5px dashed #CFE0EF !important;
+    border-radius: 16px !important;
+    background: #FAFCFE !important;
+    padding: 20px !important;
+  }
+  .article-editor-stage.editor-v2 [data-testid="featured-image-guidance"],
+  .article-editor-stage.editor-v2 [data-testid="infographic-mode-note"] {
+    border: 0 !important; border-radius: 14px !important; background: var(--ev-soft) !important; color: var(--ev-link);
+  }
+  /* توليد الصور: صندوق متدرّج ناعم، والأنماط رقائق */
+  .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] {
+    background: linear-gradient(120deg, #EEF7FF, #F3F1FF) !important;
+    box-shadow: none !important;
+    border-radius: 18px !important;
+  }
+  .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] button[class*="button-outline"] {
+    font-weight: 500 !important; font-size: 13px !important; min-height: 36px;
+  }
+  .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] [class*="bg-muted/50"] {
+    background: rgba(255,255,255,.75) !important; border: 0 !important; border-radius: 14px !important;
+  }
+  .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] .grid:has(> [data-testid^="image-style-"]) {
+    display: flex !important; flex-wrap: wrap; gap: 8px;
+  }
+  .article-editor-stage.editor-v2 [data-testid^="image-style-"] {
+    flex-direction: row !important; align-items: center !important; width: auto;
+    border: 1px solid var(--ev-bd) !important; border-radius: 999px !important;
+    background: #fff !important; color: var(--ev-link) !important;
+    padding: 6px 16px !important; min-height: 38px; box-shadow: none !important;
+  }
+  .article-editor-stage.editor-v2 [data-testid^="image-style-"] * { color: inherit !important; }
+  .article-editor-stage.editor-v2 [data-testid^="image-style-"] > span,
+  .article-editor-stage.editor-v2 [data-testid^="image-style-"] > div > span,
+  .article-editor-stage.editor-v2 [data-testid^="image-style-"] > div > div > span:first-child { display: none !important; }
+  .article-editor-stage.editor-v2 [data-testid^="image-style-"] > div { width: auto !important; }
+  .article-editor-stage.editor-v2 [data-testid^="image-style-"][aria-pressed="true"] {
+    background: var(--ev-blue) !important; border-color: var(--ev-blue) !important; color: #fff !important;
+  }
+  /* جاهزية النشر */
+  .article-editor-stage.editor-v2 .ev2-chk { list-style: none; margin: 6px 0 0; padding: 0; }
+  .article-editor-stage.editor-v2 .ev2-chk button {
+    display: flex; width: 100%; align-items: center; gap: 10px; padding: 7px 0; font-size: 14px;
+    background: none; border: 0; cursor: pointer; text-align: start; color: var(--ev-ink);
+  }
+  .article-editor-stage.editor-v2 .ev2-chk i {
+    width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    font-style: normal; font-size: 12px; font-weight: 700; background: var(--ev-ambs); color: var(--ev-amb);
+    transition: .3s;
+  }
+  .article-editor-stage.editor-v2 .ev2-chk .w { color: var(--ev-amb); }
+  .article-editor-stage.editor-v2 .ev2-chk .y i { background: var(--ev-grns); color: var(--ev-grn); }
+  .article-editor-stage.editor-v2 .ev2-bar { height: 6px; border-radius: 99px; background: var(--ev-line); overflow: hidden; margin-top: 10px; }
+  .article-editor-stage.editor-v2 .ev2-bar i {
+    display: block; height: 100%; border-radius: 99px; transition: width .6s;
+    background: linear-gradient(90deg, #4CBCFD, #1E9BE6);
+  }
+  .article-editor-stage.editor-v2 .ev2-pill {
+    display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 99px;
+    background: var(--ev-soft); color: var(--ev-link); font-size: 13px; font-weight: 700;
+    padding: 4px 14px 4px 6px; min-height: 40px; cursor: pointer; white-space: nowrap;
+  }
+  .article-editor-stage.editor-v2 .ev2-pill img { width: 30px; height: 30px; object-fit: contain; }
+  .article-editor-stage.editor-v2 .ev2-pill.ok { background: var(--ev-grns); color: var(--ev-grn); }
 `;
 
 export default function ArticleEditor() {
@@ -3531,7 +3752,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
         {/* Page Header with Actions - Newsroom Command Bar */}
         {!isOpinionAuthor && (
-        <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-border/80 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
+        <div data-editor-topbar={editorV2 ? "" : undefined} className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-border/80 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
           {/* Title & Status Row */}
           <div className="flex items-center gap-2.5 min-w-0 flex-wrap sm:flex-nowrap">
             <Button
@@ -3648,6 +3869,17 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
           {/* Actions Row */}
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:justify-end">
+            {editorV2 && (
+              <button
+                type="button"
+                onClick={() => scrollToEditorSection("editor-section-readiness")}
+                className={cn("ev2-pill no-min-touch-size self-start sm:self-auto", readinessReady === readinessTotal && hibrBannedWords.length === 0 && "ok")}
+                data-testid="ev2-readiness-pill"
+              >
+                <img src={EDITOR_BOT.image} alt="" aria-hidden />
+                <span className="tabular-nums">{readinessReady} من {readinessTotal} جاهز</span>
+              </button>
+            )}
             {/* Auto-save indicator - visible on mobile only */}
             {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
               <div className="flex sm:hidden items-center gap-1.5 text-[11px] text-muted-foreground" data-testid="autosave-indicator-mobile">
@@ -4668,7 +4900,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </div>
                 {/* AI Studio Ribbon - 2x2 grid on mobile, inline flex on desktop */}
                 {!isOpinionAuthor && canUseAIGenerate && (
-                  <div className="rounded-xl border border-primary/15 bg-gradient-to-l from-primary/[0.06] via-primary/[0.02] to-transparent p-2.5 space-y-2">
+                  <div className={cn("rounded-xl border border-primary/15 bg-gradient-to-l from-primary/[0.06] via-primary/[0.02] to-transparent p-2.5 space-y-2", editorV2 && "ev2-ribbon")}>
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/85">
                         <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
@@ -5099,6 +5331,55 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               data-testid="publish-readiness"
               id="editor-section-readiness"
             >
+              {editorV2 ? (
+                <div data-testid="ev2-readiness">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[14px] font-bold">قبل النشر</p>
+                    <span className="flex items-center gap-2 text-[12px] text-muted-foreground tabular-nums">
+                      {readinessReady} من {readinessTotal}
+                      {hibrHidden && (
+                        <button
+                          type="button"
+                          onClick={() => setHibrHidden(false)}
+                          className="no-min-touch-size font-semibold text-[#0B6FA8] underline underline-offset-2"
+                          data-testid="button-show-hibr"
+                        >
+                          أظهر حِبر
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                  <div className="ev2-bar" aria-hidden>
+                    <i style={{ width: `${Math.round((readinessReady / Math.max(1, readinessTotal)) * 100)}%` }} />
+                  </div>
+                  <ul className="ev2-chk">
+                    {publishReadiness.map((item) => (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => scrollToEditorSection(item.targetId)}
+                          className={cn("no-min-touch-size", item.ok ? "y" : "w")}
+                          data-testid={`readiness-chip-${item.id}`}
+                        >
+                          <i aria-hidden>{item.ok ? "✓" : "!"}</i>
+                          {item.label}
+                        </button>
+                      </li>
+                    ))}
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => scrollToEditorSection("editor-section-content")}
+                        className={cn("no-min-touch-size", hibrBannedWords.length === 0 ? "y" : "w")}
+                        data-testid="readiness-chip-banned"
+                      >
+                        <i aria-hidden>{hibrBannedWords.length === 0 ? "✓" : "!"}</i>
+                        {hibrBannedWords.length === 0 ? "لا عبارات ممنوعة" : `عبارة ممنوعة: «${hibrBannedWords[0]}»`}
+                      </button>
+                    </li>
+                  </ul>
+                </div>
+              ) : (<>
               <div className="flex items-center gap-3">
                 <div
                   className="relative flex h-11 w-11 shrink-0 items-center justify-center"
@@ -5178,6 +5459,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </button>
                 ))}
               </div>
+              </>)}
             </div>
 
             {/* Unified Classification, Content Type & Reporter/Author Card */}

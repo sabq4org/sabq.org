@@ -26,7 +26,8 @@ export interface HibrScene {
   celebrate?: boolean;
 }
 
-const HIDE_NAME = "sabq-hibr-hidden";
+// المفتاح الجديد يعيد إظهار «حِبر» مرة واحدة لمن أخفاه قبل إطلاق شكل النموذج.
+const HIDE_NAME = "sabq-hibr-hidden-v2";
 
 export const HIBR_CSS = `
 .hibr{position:absolute;z-index:30;transition:left .9s cubic-bezier(.45,.05,.25,1),top .9s cubic-bezier(.45,.05,.25,1),opacity .4s,transform .4s;pointer-events:none}
