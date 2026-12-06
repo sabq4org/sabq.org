@@ -6725,6 +6725,66 @@ export type CoverageTask = typeof coverageTasks.$inferSelect;
 export type CalendarFeedToken = typeof calendarFeedTokens.$inferSelect;
 
 // ============================================
+// «سجل الوعود» وبوته «وفيّ» (2026-12-06). المنطق النقي: shared/promiseTracker.ts
+// ============================================
+
+// وعد ملتقط من خبر منشور. «متأخر» محسوبة من due_date ولا تُخزَّن.
+export const newsPromises = pgTable("news_promises", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  articleId: varchar("article_id").references(() => articles.id, { onDelete: "set null" }),
+  what: text("what").notNull(),
+  entity: text("entity").notNull(),
+  entityKind: varchar("entity_kind", { length: 10 }), // gov | private
+  sector: text("sector"),
+  quote: text("quote"),
+  dateType: varchar("date_type", { length: 12 }).default("open").notNull(), // explicit | estimated | open
+  dueDate: date("due_date"),
+  dateBasis: text("date_basis"),
+  previousDueDate: date("previous_due_date"),
+  status: varchar("status", { length: 12 }).default("open").notNull(), // open | postponed | fulfilled | cancelled
+  reviewState: varchar("review_state", { length: 10 }).default("active").notNull(), // active | pending | rejected
+  confidence: integer("confidence").default(0).notNull(),
+  ownerId: varchar("owner_id").references(() => users.id, { onDelete: "set null" }),
+  source: varchar("source", { length: 12 }).default("auto").notNull(), // auto | archive | manual
+  remindersSent: jsonb("reminders_sent").$type<Record<string, string>>().default({}).notNull(),
+  resolvedAt: timestamp("resolved_at"),
+  resolvedBy: varchar("resolved_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_news_promises_review_due").on(table.reviewState, table.dueDate),
+  index("idx_news_promises_owner").on(table.ownerId),
+  index("idx_news_promises_article").on(table.articleId),
+]);
+
+// خبر لاحق مرتبط بوعد: اقتراح من «وفيّ» (suggested) يؤكده المحرر (confirmed) أو يرفضه (dismissed).
+export const newsPromiseLinks = pgTable("news_promise_links", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  promiseId: varchar("promise_id").references(() => newsPromises.id, { onDelete: "cascade" }).notNull(),
+  articleId: varchar("article_id").references(() => articles.id, { onDelete: "cascade" }).notNull(),
+  outcome: varchar("outcome", { length: 12 }).default("related").notNull(), // fulfilled | postponed | cancelled | related
+  newDueDate: date("new_due_date"),
+  note: text("note"),
+  state: varchar("state", { length: 12 }).default("suggested").notNull(), // suggested | confirmed | dismissed
+  decidedBy: varchar("decided_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("news_promise_links_uniq").on(table.promiseId, table.articleId),
+  index("idx_news_promise_links_state").on(table.state),
+]);
+
+// كل خبر قرأه «وفيّ» مرة واحدة، حتى لا يُقرأ مرتين ولا يتكرر الوعد.
+export const newsPromiseScans = pgTable("news_promise_scans", {
+  articleId: varchar("article_id").primaryKey().references(() => articles.id, { onDelete: "cascade" }),
+  found: integer("found").default(0).notNull(),
+  outcome: varchar("outcome", { length: 12 }).default("done").notNull(), // done | failed | skipped
+  scannedAt: timestamp("scanned_at").defaultNow().notNull(),
+});
+
+export type NewsPromise = typeof newsPromises.$inferSelect;
+export type NewsPromiseLink = typeof newsPromiseLinks.$inferSelect;
+
+// ============================================
 // Calendar System Relations
 // ============================================
 
