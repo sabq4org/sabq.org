@@ -59,7 +59,7 @@ describe("catalog rules", () => {
 });
 
 describe("policy decisions", () => {
-  const bot = { name: "مدقق", read: ["preset:newsroom", "GET /api/admin/users"], write: ["PATCH /api/admin/articles/:id"] };
+  const bot = { name: "مدقق", read: ["preset:newsroom", "GET /api/admin/users"], write: ["PATCH /api/admin/articles/:id"], sensitive: [] as string[], full: false };
 
   it("denies everything for an unregistered bot", () => {
     expect(decideMcpOperation(undefined, op("GET", "/api/admin/articles"))).toEqual({ allowed: false, reason: "not_registered" });
@@ -82,12 +82,29 @@ describe("policy decisions", () => {
     expect(decideMcpOperation(greedy, op("DELETE", "/api/admin/articles/:id"))).toEqual({ allowed: false, reason: "sensitive" });
   });
 
+  it("allows a sensitive operation only when listed under sensitive", () => {
+    const pub = { ...bot, sensitive: ["POST /api/admin/articles/:id/publish"] };
+    expect(decideMcpOperation(pub, op("POST", "/api/admin/articles/:id/publish"))).toEqual({ allowed: true, via: "explicit" });
+    expect(decideMcpOperation(pub, op("DELETE", "/api/admin/articles/:id"))).toEqual({ allowed: false, reason: "sensitive" });
+    const statusEdit = { ...bot, write: [], sensitive: ["PATCH /api/admin/articles/:id"] };
+    expect(decideMcpOperation(statusEdit, op("PATCH", "/api/admin/articles/:id"))).toEqual({ allowed: true, via: "explicit" });
+  });
+
+  it("grants every catalog operation to a full-access bot", () => {
+    const full = { ...bot, full: true };
+    for (const o of [op("GET", "/api/admin/activity-logs"), op("POST", "/api/admin/articles"), op("POST", "/api/admin/articles/:id/publish"), op("DELETE", "/api/admin/articles/:id"), op("PATCH", "/api/admin/users/:id")]) {
+      expect(decideMcpOperation(full, o)).toEqual({ allowed: true, via: "full" });
+    }
+    expect(parseMcpPolicy({ enabled: true, bots: { u9: { full: "yes" } } }).bots.u9.full).toBe(false);
+    expect(parseMcpPolicy({ enabled: true, bots: { u9: { full: true } } }).bots.u9.full).toBe(true);
+  });
+
   it("parses a missing or broken setting as disabled", () => {
     expect(parseMcpPolicy(null)).toEqual({ enabled: false, bots: {} });
     expect(parseMcpPolicy("x")).toEqual({ enabled: false, bots: {} });
     expect(parseMcpPolicy({ enabled: "yes", bots: [] })).toEqual({ enabled: false, bots: {} });
     const parsed = parseMcpPolicy({ enabled: true, bots: { u1: { name: "ب", read: ["a", 3], write: "x" }, "bad id!": {} } });
-    expect(parsed).toEqual({ enabled: true, bots: { u1: { name: "ب", read: ["a"], write: [] } } });
+    expect(parsed).toEqual({ enabled: true, bots: { u1: { name: "ب", read: ["a"], write: [], sensitive: [], full: false } } });
   });
 });
 
@@ -198,7 +215,7 @@ describe("JSON-RPC protocol and tools", () => {
   let finished: Array<Record<string, unknown>>;
   const deps = (enabled = true): McpDeps => ({
     catalog: () => catalog,
-    policy: async () => ({ enabled, bots: { u1: { name: "مدقق", read: ["preset:newsroom"], write: ["PATCH /api/admin/articles/:id"] } } }),
+    policy: async () => ({ enabled, bots: { u1: { name: "مدقق", read: ["preset:newsroom"], write: ["PATCH /api/admin/articles/:id"], sensitive: [], full: false } } }),
     execute: async (input) => { calls.push(input); return { status: 200, text: JSON.stringify({ ok: true }), truncated: false }; },
     audit: async (entry) => { audits.push(entry); },
     reserveWrite: async () => reservation,
@@ -269,6 +286,19 @@ describe("JSON-RPC protocol and tools", () => {
     expect(audits.every((a) => a.reason === "sensitive_fields")).toBe(true);
   });
 
+  it("runs publish and status edits for a full-access bot, with an idempotency key", async () => {
+    const d = deps();
+    d.policy = async () => ({ enabled: true, bots: { u1: { name: "كامل", read: [], write: [], sensitive: [], full: true } } });
+    const noKey = await call("sabq_call", { operationId: "POST /api/admin/articles/:id/publish", pathParams: { id: "a1" } }, d);
+    expect(isError(noKey)).toBe(true);
+    const pub = await call("sabq_call", { operationId: "POST /api/admin/articles/:id/publish", pathParams: { id: "a1" }, idempotencyKey: "pub-a1-0001" }, d);
+    expect(isError(pub)).toBe(false);
+    const status = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "a1" }, body: { status: "published" }, idempotencyKey: "edit-a1-0009" }, d);
+    expect(isError(status)).toBe(false);
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/admin/articles/a1/publish", "PATCH /api/admin/articles/a1"]);
+    expect(JSON.parse(textOf(await call("sabq_whoami", {}, d)))).toMatchObject({ fullAccess: true, allowedOperations: 3 });
+  });
+
   it("redacts personal data from preset reads and secrets from every read", async () => {
     const d = deps();
     d.execute = async (input) => { calls.push(input); return { status: 200, text: JSON.stringify({ items: [{ title: "t", userEmail: "a@b.c", phone: "05", passwordHash: "h" }] }), truncated: false }; };
@@ -276,7 +306,7 @@ describe("JSON-RPC protocol and tools", () => {
     expect(viaPreset).not.toContain("a@b.c");
     expect(viaPreset).not.toContain("\"05\"");
     expect(viaPreset).not.toContain("\"h\"");
-    d.policy = async () => ({ enabled: true, bots: { u1: { name: "م", read: ["GET /api/admin/articles"], write: [] } } });
+    d.policy = async () => ({ enabled: true, bots: { u1: { name: "م", read: ["GET /api/admin/articles"], write: [], sensitive: [], full: false } } });
     const explicit = textOf(await call("sabq_call", { operationId: "GET /api/admin/articles" }, d));
     expect(explicit).toContain("a@b.c");
     expect(explicit).not.toContain("\"h\"");

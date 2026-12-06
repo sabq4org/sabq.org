@@ -3,7 +3,7 @@
  *
  * الفكرة: كتالوج العمليات يُستخرج آليًا من مسارات الـAPI (كل وظائف اللوحة)،
  * لكن التنفيذ لا يتم إلا لعملية مذكورة صراحةً في سياسة البوت (أو في حزمة مسمّاة).
- * العمليات الحساسة لا تُنفَّذ أبدًا في هذا الإصدار مهما ذُكرت في السياسة.
+ * العمليات الحساسة لا تُنفَّذ إلا لبوت مُنح «full» أو ذُكرت العملية في قائمة «sensitive» الخاصة به.
  * docs/systems/mcp-connector/SYSTEM.md
  */
 
@@ -32,6 +32,13 @@ export interface McpBotPolicy {
   read: string[];
   /** عمليات كتابة مسموحة: معرّفات صريحة فقط. */
   write: string[];
+  /** عمليات حساسة مسموحة (نشر، حذف، أدوار…): معرّفات صريحة فقط. */
+  sensitive: string[];
+  /**
+   * صلاحية كاملة: كل عمليات الكتالوج (قراءة وكتابة وحساسة) بلا حجب بيانات شخصية.
+   * الضابط عندها دور حساب البوت في اللوحة (RBAC). الدخول والتوكنات وكلمات المرور خارج الكتالوج دائمًا.
+   */
+  full: boolean;
 }
 
 export interface McpPolicy {
@@ -61,8 +68,7 @@ const DENIED_PATH_PATTERNS: RegExp[] = [
 ];
 
 /**
- * كلمات تجعل العملية «حساسة»: لا تُنفَّذ من الموصل في هذا الإصدار.
- * لاحقًا: طلب موافقة في مكتب سبق بالوجه، والخادم ينفّذ.
+ * كلمات تجعل العملية «حساسة»: لا تُنفَّذ إلا بمنح صريح («sensitive» أو «full») في سياسة البوت.
  */
 const SENSITIVE_WORDS =
   /(^|[/-])(publish|unpublish|schedule|delete|destroy|remove|purge|archive|restore|ban|unban|suspend|block|lock|unlock|role|roles|permission|permissions|grant|revoke|rotate|settings|config|push|broadcast|send|notify|email|sms|whatsapp|payment|payments|refund|invoice|billing|approve|reject|promote|demote|merge|bulk|batch|import|reset|cache|flush|force|takeover|verdict)([/-]|$)/i;
@@ -175,22 +181,30 @@ function presetCovers(presetName: string, op: McpOperation): boolean {
 }
 
 export type McpDecision =
-  | { allowed: true; via: "explicit" | "preset" }
+  | { allowed: true; via: "explicit" | "preset" | "full" }
   | { allowed: false; reason: "sensitive" | "not_granted" | "not_registered" };
 
 export function decideMcpOperation(bot: McpBotPolicy | null | undefined, op: McpOperation): McpDecision {
   if (!bot) return { allowed: false, reason: "not_registered" };
-  if (op.tier === "sensitive") return { allowed: false, reason: "sensitive" };
+  if (bot.full) return { allowed: true, via: "full" };
+  // المنح الحساس الصريح يكفي وحده، حتى لعملية كتابة متعددة الأغراض (مثل PATCH مقال لتغيير حالته).
+  if (op.tier !== "read" && bot.sensitive.includes(op.id)) return { allowed: true, via: "explicit" };
+  if (op.tier === "sensitive") return bot.sensitive.includes(op.id) ? { allowed: true, via: "explicit" } : { allowed: false, reason: "sensitive" };
   if (op.tier === "write") return bot.write.includes(op.id) ? { allowed: true, via: "explicit" } : { allowed: false, reason: "not_granted" };
   if (bot.read.includes(op.id)) return { allowed: true, via: "explicit" };
   const byPreset = bot.read.some((entry) => entry.startsWith("preset:") && presetCovers(entry.slice("preset:".length), op));
   return byPreset ? { allowed: true, via: "preset" } : { allowed: false, reason: "not_granted" };
 }
 
+/** هل يُسمح للبوت بحقول حساسة (حالة/نشر/أدوار…) في جسم هذه العملية؟ */
+export function mcpAllowsSensitiveFields(bot: McpBotPolicy | null | undefined, op: McpOperation): boolean {
+  return Boolean(bot && (bot.full || bot.sensitive.includes(op.id)));
+}
+
 /**
  * حقول في جسم الكتابة تحوّل مسارًا متعدد الأغراض (مثل PATCH مقال) إلى عملية حساسة:
  * نشر أو جدولة أو أرشفة أو حذف أو تغيير حالة أو ظهور أو أدوار أو بيانات دخول.
- * وجود أي منها (في أي عمق حتى 4) يرفض الكتابة من الموصل.
+ * وجود أي منها (في أي عمق حتى 4) يرفض الكتابة ما لم يُمنح البوت العملية كحساسة أو «full».
  */
 const SENSITIVE_BODY_KEY =
   /^(status|state|review_?status|visibility|is_?(published|active|hidden|deleted|archived|banned|suspended|featured|breaking)|published(_?at)?|publish\w*|schedul\w*|archiv\w*|delet\w*|remov\w*|role|roles|role_?ids?|permissions?|password\w*|token\w*|secret\w*|e_?mail|phone\w*|verdict|approv\w*|reject\w*|force|override\w*|send\w*|notify\w*|push\w*)$/i;
@@ -232,11 +246,13 @@ export function parseMcpPolicy(value: unknown): McpPolicy {
   if (raw.bots && typeof raw.bots === "object" && !Array.isArray(raw.bots)) {
     for (const [userId, entry] of Object.entries(raw.bots as Record<string, unknown>)) {
       if (!entry || typeof entry !== "object" || !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) continue;
-      const e = entry as { name?: unknown; read?: unknown; write?: unknown };
+      const e = entry as { name?: unknown; read?: unknown; write?: unknown; sensitive?: unknown; full?: unknown };
       bots[userId] = {
         name: typeof e.name === "string" ? e.name.slice(0, 80) : userId,
         read: stringList(e.read),
         write: stringList(e.write),
+        sensitive: stringList(e.sensitive),
+        full: e.full === true,
       };
     }
   }
