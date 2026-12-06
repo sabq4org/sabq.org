@@ -594,10 +594,9 @@ export default function McpBotsPermissions() {
             style={{ border: 0, borderRadius: 999, padding: "9px 20px", minHeight: 40, fontSize: 14, fontWeight: 600, cursor: "pointer", background: view === k ? C.blue : "transparent", color: view === k ? "#FFFFFF" : C.mute }}>{l}</button>
         ))}
       </div>
-      {view === "arch" ? (
-        <McpArchitecture operations={catalog?.total ?? null} bots={bots.length} connectorEnabled={overview.enabled} />
-      ) : (
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
+      {view === "arch" && <McpArchitecture operations={catalog?.total ?? null} bots={bots.length} connectorEnabled={overview.enabled} />}
+      {/* يبقى تبويب البوتات مركّبًا عند فتح «الهيكل» حتى لا يضيع توكن جديد أو تعديل غير محفوظ. */}
+      <div hidden={view !== "bots"} style={{ display: view === "bots" ? "flex" : "none", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
         <div style={{ flex: "1 1 280px", maxWidth: 340, minWidth: 0, display: "flex", flexDirection: "column", gap: 10 }}>
           <label style={{ ...card, display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", fontSize: 14, fontWeight: 600, cursor: "pointer", overflow: "visible" }}>
             <input type="checkbox" checked={overview.enabled} disabled={connector.isPending} onChange={() => connector.mutate(!overview.enabled)} style={{ width: 20, height: 20, accentColor: C.blue }} />
@@ -644,7 +643,6 @@ export default function McpBotsPermissions() {
           )}
         </div>
       </div>
-      )}
     </Shell>
   );
 }
