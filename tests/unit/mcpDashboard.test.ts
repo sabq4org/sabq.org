@@ -22,6 +22,8 @@ import {
 import { collectOperations, mountPrefixFromRegexp } from "../../server/services/mcp/catalog";
 import { handleMcpMessage, type McpDeps } from "../../server/services/mcp/server";
 
+const BASE = { domains: {}, deny: [] as string[], disabled: false, level: "custom" as const, mascot: null, managed: false };
+
 const op = (method: string, path: string) => makeMcpOperation(method, path) as McpOperation;
 
 describe("catalog rules", () => {
@@ -60,7 +62,7 @@ describe("catalog rules", () => {
 });
 
 describe("policy decisions", () => {
-  const bot = { name: "مدقق", read: ["preset:newsroom", "GET /api/admin/users"], write: ["PATCH /api/admin/articles/:id"], sensitive: [] as string[], full: false };
+  const bot = { ...BASE, name: "مدقق", read: ["preset:newsroom", "GET /api/admin/users"], write: ["PATCH /api/admin/articles/:id"], sensitive: [] as string[], full: false };
 
   it("denies everything for an unregistered bot", () => {
     expect(decideMcpOperation(undefined, op("GET", "/api/admin/articles"))).toEqual({ allowed: false, reason: "not_registered" });
@@ -112,8 +114,8 @@ describe("policy decisions", () => {
     expect(parseMcpPolicy(null)).toEqual({ enabled: false, bots: {} });
     expect(parseMcpPolicy("x")).toEqual({ enabled: false, bots: {} });
     expect(parseMcpPolicy({ enabled: "yes", bots: [] })).toEqual({ enabled: false, bots: {} });
-    const parsed = parseMcpPolicy({ enabled: true, bots: { u1: { name: "ب", read: ["a", 3], write: "x" }, "bad id!": {} } });
-    expect(parsed).toEqual({ enabled: true, bots: { u1: { name: "ب", read: ["a"], write: [], sensitive: [], full: false } } });
+    const parsed = parseMcpPolicy({ enabled: true, bots: { u1: { ...BASE, name: "ب", read: ["a", 3], write: "x" }, "bad id!": {} } });
+    expect(parsed).toEqual({ enabled: true, bots: { u1: { ...BASE, name: "ب", read: ["a"], write: [], sensitive: [], full: false } } });
   });
 });
 
@@ -224,7 +226,7 @@ describe("JSON-RPC protocol and tools", () => {
   let finished: Array<Record<string, unknown>>;
   const deps = (enabled = true): McpDeps => ({
     catalog: () => catalog,
-    policy: async () => ({ enabled, bots: { u1: { name: "مدقق", read: ["preset:newsroom"], write: ["PATCH /api/admin/articles/:id"], sensitive: [], full: false } } }),
+    policy: async () => ({ enabled, bots: { u1: { ...BASE, name: "مدقق", read: ["preset:newsroom"], write: ["PATCH /api/admin/articles/:id"], sensitive: [], full: false } } }),
     execute: async (input) => { calls.push(input); return { status: 200, text: JSON.stringify({ ok: true }), truncated: false }; },
     audit: async (entry) => { audits.push(entry); },
     reserveWrite: async () => reservation,
@@ -297,7 +299,7 @@ describe("JSON-RPC protocol and tools", () => {
 
   it("runs publish and status edits for a full-access bot, with an idempotency key", async () => {
     const d = deps();
-    d.policy = async () => ({ enabled: true, bots: { u1: { name: "كامل", read: [], write: [], sensitive: [], full: true } } });
+    d.policy = async () => ({ enabled: true, bots: { u1: { ...BASE, name: "كامل", read: [], write: [], sensitive: [], full: true } } });
     const noKey = await call("sabq_call", { operationId: "POST /api/admin/articles/:id/publish", pathParams: { id: "a1" } }, d);
     expect(isError(noKey)).toBe(true);
     const pub = await call("sabq_call", { operationId: "POST /api/admin/articles/:id/publish", pathParams: { id: "a1" }, idempotencyKey: "pub-a1-0001" }, d);
@@ -315,7 +317,7 @@ describe("JSON-RPC protocol and tools", () => {
     expect(viaPreset).not.toContain("a@b.c");
     expect(viaPreset).not.toContain("\"05\"");
     expect(viaPreset).not.toContain("\"h\"");
-    d.policy = async () => ({ enabled: true, bots: { u1: { name: "م", read: ["GET /api/admin/articles"], write: [], sensitive: [], full: false } } });
+    d.policy = async () => ({ enabled: true, bots: { u1: { ...BASE, name: "م", read: ["GET /api/admin/articles"], write: [], sensitive: [], full: false } } });
     const explicit = textOf(await call("sabq_call", { operationId: "GET /api/admin/articles" }, d));
     expect(explicit).toContain("a@b.c");
     expect(explicit).not.toContain("\"h\"");

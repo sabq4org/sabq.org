@@ -428,3 +428,45 @@ export function hasBotPublisherCapability(
 }
 
 export { hashBotPublisherToken };
+
+type TokenWriter = Pick<typeof db, "insert" | "update">;
+
+/**
+ * توكن لحساب بوت يديره الموصل (صفحة «صلاحيات البوتات»). لا يمر بفحص سلطة إسناد الأدوار
+ * لأن من يملك mcp_bots.manage يدير بوتات الموصل تحديدًا؛ المتصل مسؤول عن التحقق من أن
+ * الحساب مسجّل في سياسة الموصل وليس حساب إدارة عليا. يبطل كل توكنات الحساب النشطة أولًا.
+ */
+export async function issueManagedBotToken(
+  writer: TokenWriter,
+  input: { userId: string; issuedByUserId: string; label: string; expiresInDays?: number },
+): Promise<{ tokenId: string; token: string; tokenPrefix: string; expiresAt: Date }> {
+  await writer
+    .update(botPublisherTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(botPublisherTokens.userId, input.userId), isNull(botPublisherTokens.revokedAt)));
+  const rawToken = generateBotPublisherToken();
+  const expiresAt = expiryDate(input.expiresInDays ?? 365);
+  const [row] = await writer
+    .insert(botPublisherTokens)
+    .values({
+      userId: input.userId,
+      tokenHash: hashBotPublisherToken(rawToken),
+      tokenPrefix: rawToken.slice(0, 16),
+      label: input.label.trim().slice(0, 80) || null,
+      expiresAt,
+      issuedBy: input.issuedByUserId,
+    })
+    .returning({ id: botPublisherTokens.id, expiresAt: botPublisherTokens.expiresAt });
+  if (!row) throw new Error("تعذر إنشاء توكن البوت");
+  return { tokenId: row.id, token: rawToken, tokenPrefix: rawToken.slice(0, 16), expiresAt: row.expiresAt };
+}
+
+/** يبطل كل توكنات الحساب النشطة (إيقاف فوري لبوت). يعيد عددها. */
+export async function revokeAllTokensForUser(userId: string): Promise<number> {
+  const rows = await db
+    .update(botPublisherTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(botPublisherTokens.userId, userId), isNull(botPublisherTokens.revokedAt)))
+    .returning({ id: botPublisherTokens.id });
+  return rows.length;
+}

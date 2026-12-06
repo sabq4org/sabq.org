@@ -115,6 +115,8 @@ const REASON_AR: Record<string, string> = {
   not_granted: "هذه العملية غير مسموحة لهذا البوت. يمنحها مسؤول سبق في سياسة الموصل.",
   sensitive: "عملية حساسة (نشر أو حذف أو أدوار أو إعدادات أو إرسال) غير ممنوحة لهذا البوت. يمنحها مسؤول سبق في سياسة الموصل.",
   disabled: "الموصل مطفأ حاليًا من إعدادات سبق.",
+  bot_disabled: "هذا البوت موقوف من صفحة «صلاحيات البوتات». يعيد تفعيله مسؤول سبق.",
+  read_only: "هذا البوت للقراءة فقط. الكتابة تحتاج رفع مستواه من صفحة «صلاحيات البوتات».",
 };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -136,6 +138,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
       bot: bot?.name ?? null,
       registered: Boolean(bot),
       fullAccess: bot?.full === true,
+      botDisabled: bot?.disabled === true,
       connectorEnabled: policy.enabled,
       tokenPrefix: principal.tokenPrefix,
       tokenExpiresAt: principal.tokenExpiresAt.toISOString(),

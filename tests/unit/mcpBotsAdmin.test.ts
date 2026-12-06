@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import { decideMcpOperation, isDeniedMcpPath, makeMcpOperation, parseMcpPolicy, type McpBotPolicy, type McpOperation } from "../../shared/mcpDashboard";
+import { buildCatalogView, isRoleAllowedForBot, mcpBotCreateSchema, mcpBotSaveSchema, normalizeBotSave, operationLabelAr } from "../../shared/mcpBotsAdmin";
+import { PERMISSION_CODES } from "../../shared/rbac-constants";
+import { TRACK_PERMISSION_CODES } from "../../shared/userAdmin";
+
+const op = (method: string, path: string): McpOperation => makeMcpOperation(method, path)!;
+const bot = (over: Partial<McpBotPolicy> = {}): McpBotPolicy => ({
+  name: "ب", read: [], write: [], sensitive: [], full: false, domains: {}, deny: [], disabled: false, level: "custom", mascot: null, managed: true, ...over,
+});
+
+const LIST = op("GET", "/api/admin/articles");
+const CREATE = op("POST", "/api/admin/articles");
+const PUBLISH = op("POST", "/api/admin/articles/:id/publish");
+const COMMENTS = op("GET", "/api/admin/comments");
+
+describe("منح المجال من صفحة صلاحيات البوتات", () => {
+  it("read يفتح قراءة المجال فقط، وwrite يفتح القراءة والكتابة، والحساس لا يُفتح بالمجال", () => {
+    expect(decideMcpOperation(bot({ domains: { articles: "read" } }), LIST)).toEqual({ allowed: true, via: "domain" });
+    expect(decideMcpOperation(bot({ domains: { articles: "read" } }), CREATE).allowed).toBe(false);
+    expect(decideMcpOperation(bot({ domains: { articles: "write" } }), CREATE)).toEqual({ allowed: true, via: "domain" });
+    expect(decideMcpOperation(bot({ domains: { articles: "write" } }), PUBLISH)).toEqual({ allowed: false, reason: "sensitive" });
+    expect(decideMcpOperation(bot({ domains: { articles: "write" }, sensitive: [PUBLISH.id] }), PUBLISH).allowed).toBe(true);
+  });
+
+  it("الاستثناء الصريح يغلب المجال، ولا يغلب «كامل»", () => {
+    expect(decideMcpOperation(bot({ domains: { articles: "read" }, deny: [LIST.id] }), LIST).allowed).toBe(false);
+    expect(decideMcpOperation(bot({ full: true, level: "full", deny: [LIST.id] }), LIST).allowed).toBe(true);
+  });
+
+  it("البوت الموقوف لا يقدر على شيء حتى مع «كامل»", () => {
+    expect(decideMcpOperation(bot({ full: true, level: "full", disabled: true }), LIST)).toEqual({ allowed: false, reason: "bot_disabled" });
+  });
+
+  it("«قراءة فقط» ترفض أي كتابة حتى لو بقيت في القوائم", () => {
+    expect(decideMcpOperation(bot({ level: "read", write: [CREATE.id], sensitive: [PUBLISH.id] }), CREATE)).toEqual({ allowed: false, reason: "read_only" });
+    expect(decideMcpOperation(bot({ level: "read", domains: { comments: "read" } }), COMMENTS).allowed).toBe(true);
+  });
+
+  it("parse يقرأ الحقول الجديدة بأمان، والسياسة القديمة تبقى تعمل", () => {
+    const p = parseMcpPolicy({ enabled: true, bots: { u1: { name: "x", domains: { articles: "write", "BAD KEY": "read", stats: "all" }, deny: ["GET /api/admin/articles"], disabled: true, level: "read", mascot: "zip" }, old: { name: "قديم", read: ["preset:newsroom"] } } });
+    expect(p.bots.u1.domains).toEqual({ articles: "write" });
+    expect(p.bots.u1.disabled).toBe(true);
+    expect(p.bots.u1.level).toBe("read");
+    expect(p.bots.u1.mascot).toBe("zip");
+    expect(p.bots.old).toMatchObject({ level: "custom", disabled: false, domains: {}, deny: [], managed: false });
+    expect(decideMcpOperation(p.bots.old, LIST)).toEqual({ allowed: true, via: "preset" });
+  });
+
+  it("صفحة البوتات نفسها خارج كتالوج الموصل", () => {
+    expect(isDeniedMcpPath("/api/admin/mcp-bots")).toBe(true);
+    expect(isDeniedMcpPath("/api/admin/mcp-bots/:userId/role")).toBe(true);
+    expect(makeMcpOperation("PUT", "/api/admin/mcp-bots/:userId")).toBeNull();
+  });
+});
+
+describe("حفظ بوت", () => {
+  const input = { name: "بوت", mascot: "zip" as const, level: "custom" as const, disabled: false, domains: { articles: "write" as const }, read: [], write: [CREATE.id], sensitive: [PUBLISH.id], deny: [] };
+
+  it("«قراءة فقط» تُفرغ الكتابة والحساس وتخفض المجالات إلى قراءة", () => {
+    const saved = normalizeBotSave({ ...input, level: "read" }, undefined);
+    expect(saved).toMatchObject({ level: "read", full: false, write: [], sensitive: [], domains: { articles: "read" } });
+  });
+
+  it("«كامل» يضبط full، وتبقى حزم preset القديمة وعلامة managed", () => {
+    const prev = bot({ read: ["preset:newsroom", "GET /api/x"], managed: true });
+    const saved = normalizeBotSave({ ...input, level: "full", read: [] }, prev);
+    expect(saved.full).toBe(true);
+    expect(saved.read).toEqual(["preset:newsroom"]);
+    expect(saved.managed).toBe(true);
+  });
+
+  it("المخطط يرفض معرّفات غير عمليات وأدوار الإدارة العليا غير مسموحة للبوت", () => {
+    expect(mcpBotSaveSchema.safeParse({ ...input, write: ["DROP TABLE"] }).success).toBe(false);
+    expect(mcpBotSaveSchema.safeParse(input).success).toBe(true);
+    expect(mcpBotCreateSchema.safeParse({ name: "س", mascot: "zip", role: "editor", level: "read" }).success).toBe(false);
+    expect(isRoleAllowedForBot("admin")).toBe(false);
+    expect(isRoleAllowedForBot("system_admin")).toBe(false);
+    expect(isRoleAllowedForBot("editor")).toBe(true);
+  });
+});
+
+describe("عرض الكتالوج", () => {
+  it("يجمع المجالات في أقسام ويضع غير المصنف في «أخرى» دون أن يُسقط شيئًا", () => {
+    const view = buildCatalogView([LIST, CREATE, PUBLISH, COMMENTS, op("GET", "/api/admin/zzz-new-thing")]);
+    expect(view.total).toBe(5);
+    const edit = view.areas.find((a) => a.key === "edit")!;
+    expect(edit.domains[0]).toMatchObject({ key: "articles", counts: { read: 1, write: 1, sensitive: 1 } });
+    expect(view.areas.find((a) => a.key === "other")!.domains[0].key).toBe("zzz-new-thing");
+    expect(view.areas.find((a) => a.key === "people")!.domains[0].private).toBe(true);
+    expect(view.areas.flatMap((a) => a.domains.flatMap((d) => d.operations)).length).toBe(5);
+  });
+
+  it("وصف عربي لكل عملية", () => {
+    expect(operationLabelAr("POST", "/api/admin/articles/:id/publish", "articles")).toBe("نشر · المقالات");
+    expect(operationLabelAr("GET", "/api/admin/articles/:id", "articles")).toBe("قراءة عنصر من المقالات");
+    expect(operationLabelAr("DELETE", "/api/admin/articles/:id", "articles")).toBe("حذف من المقالات");
+  });
+});
+
+describe("صلاحية إدارة البوتات", () => {
+  it("رمزها معرّف ويظهر في ملف المستخدم ليمنحه المسؤول", () => {
+    expect(PERMISSION_CODES.MCP_BOTS_MANAGE).toBe("mcp_bots.manage");
+    expect(TRACK_PERMISSION_CODES).toContain("mcp_bots.manage");
+  });
+});
