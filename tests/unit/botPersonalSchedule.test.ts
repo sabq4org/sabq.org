@@ -3,7 +3,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../server/db", () => ({ db: {} }));
 const deps = vi.hoisted(() => ({ auth: vi.fn(), license: vi.fn(), credit: vi.fn(), charge: vi.fn(), event: vi.fn(), activity: vi.fn() }));
-vi.mock("../../server/services/botPublisherTokenService", () => ({ authenticatePublisherTokenId: deps.auth }));
+vi.mock("../../server/services/botPublisherTokenService", () => ({ authenticateScheduledPublisherTokenId: deps.auth }));
 vi.mock("../../server/services/publisherCreditService", () => ({ deductPublisherCreditSafely: deps.credit, chargePublishInTx: deps.charge, PUBLISHER_NO_CREDITS_MESSAGE: "لا يوجد رصيد كافٍ" }));
 vi.mock("../../server/services/articleEventsService", () => ({ logArticleEvent: deps.event }));
 vi.mock("../../server/rbac", () => ({ logActivity: deps.activity }));

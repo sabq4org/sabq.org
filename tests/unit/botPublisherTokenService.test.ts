@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   gate: vi.fn(),
   authority: vi.fn(),
   targetRoles: vi.fn(),
+  policy: vi.fn(),
 }));
 
 function query(rows: unknown[]) {
@@ -54,6 +55,7 @@ vi.mock("../../server/rbac", () => ({
   getRoleAssignmentAuthority: state.authority,
   getUserRoleNames: state.targetRoles,
 }));
+vi.mock("../../server/services/mcp/store", () => ({ loadMcpPolicy: state.policy }));
 vi.mock("../../server/services/publisherPortalService", () => ({
   resolvePublisherForUser: state.publisher,
   getPublishingGate: state.gate,
@@ -63,6 +65,8 @@ vi.mock("../../server/services/publisherPortalService", () => ({
 import {
   authenticatePublisherToken,
   authenticatePublisherTokenId,
+  authenticateScheduledPublisherTokenId,
+  principalForMcpBridgeRequest,
   canUsePersonalTokenAccount,
   hashBotPublisherToken,
   issueBotPublisherToken,
@@ -125,6 +129,30 @@ beforeEach(() => {
 });
 
 describe("bot publisher token service", () => {
+  it("only resolves a bridge principal from its bound user and active token", async () => {
+    expect(await principalForMcpBridgeRequest({} as never)).toBeNull();
+    state.selects.push([{ token: tokenRow, user }]);
+    expect(await principalForMcpBridgeRequest({ sabqMcpBridge: { userId: "user-1", tokenId: "token-1" } } as never)).toMatchObject({ userId: "user-1", tokenId: "token-1" });
+    state.selects.push([{ token: tokenRow, user }]);
+    expect(await principalForMcpBridgeRequest({ sabqMcpBridge: { userId: "other", tokenId: "token-1" } } as never)).toBeNull();
+    state.selects.push([{ token: tokenRow, user }]);
+    state.gate.mockResolvedValue({ allowed: false });
+    expect(await principalForMcpBridgeRequest({ sabqMcpBridge: { userId: "user-1", tokenId: "token-1" } } as never)).toBeNull();
+  });
+
+  it("rechecks managed-bot scheduling grants when the scheduled article is released", async () => {
+    const managed = { ...user, id: "bot-managed" };
+    const bot = { name: "test", full: false, disabled: false, level: "custom", domains: {}, deny: [], read: [], write: [], sensitive: ["POST /api/internal/bot-drafts/:id/schedule"] };
+    state.policy.mockResolvedValue({ enabled: true, bots: { "bot-managed": bot } });
+    state.selects.push([{ token: tokenRow, user: managed }]);
+    expect(await authenticateScheduledPublisherTokenId("token-1", "ar")).toMatchObject({ userId: "bot-managed" });
+    state.selects.push([{ token: tokenRow, user: managed }]);
+    expect(await authenticateScheduledPublisherTokenId("token-1", "en")).toBeNull();
+    state.policy.mockResolvedValue({ enabled: false, bots: { "bot-managed": bot } });
+    state.selects.push([{ token: tokenRow, user: managed }]);
+    expect(await authenticateScheduledPublisherTokenId("token-1", "ar")).toBeNull();
+  });
+
   it("hashes the raw credential and never treats a hash as a bearer value", () => {
     const raw = "botpub_test-secret-value-123456789";
     expect(hashBotPublisherToken(raw)).toHaveLength(64);

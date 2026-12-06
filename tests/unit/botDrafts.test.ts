@@ -147,7 +147,7 @@ const GROK = "grok-secret-token-0123456789abcdef-QWERTY";
 const TOKENS = `legacy-bot:${NASHR}, grok-bot:${GROK}`;
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "25mb" }));
 app.use(router);
 const server = createServer(app);
 let base = "";
@@ -333,6 +333,22 @@ describe("POST /api/internal/bot-drafts", () => {
 });
 
 describe("POST /api/internal/bot-drafts/images", () => {
+  it("accepts a JSON image through the same storage path and rejects invalid inputs", async () => {
+    state.uploadImage.mockResolvedValue({ success: true, provider: "r2", deliveryUrl: "https://media.sabq.org/news/test.jpg" });
+    const send = (body: unknown) => fetch(`${base}${BOT_DRAFTS_IMAGES_PATH}/inline`, {
+      method: "POST", headers: { authorization: `Bearer ${NASHR}`, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const jpeg = await tinyJpeg();
+    const response = await send({ dataBase64: jpeg.toString("base64"), mimeType: "image/jpeg", filename: "a.jpg" });
+    expect(response.status).toBe(201);
+    expect(state.uploadImage).toHaveBeenCalledWith(expect.objectContaining({ buffer: jpeg, filename: "a.jpg", forceR2: true }));
+    state.uploadImage.mockClear();
+    expect((await send({ dataBase64: "%%%", mimeType: "image/jpeg" })).status).toBe(400);
+    expect((await send({ dataBase64: jpeg.toString("base64"), mimeType: "application/pdf" })).status).toBe(400);
+    expect((await send({ dataBase64: Buffer.alloc(BOT_DRAFTS_IMAGE_MAX_BYTES + 1).toString("base64"), mimeType: "image/jpeg" })).status).toBe(400);
+    expect(state.uploadImage).not.toHaveBeenCalled();
+  });
+
   it("returns 401 and never reaches storage when the token is missing or wrong", async () => {
     const jpeg = new Blob([await tinyJpeg()], { type: "image/jpeg" });
     for (const token of [null, "wrong-token-that-is-long-enough-0123456789"]) {
