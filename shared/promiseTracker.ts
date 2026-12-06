@@ -176,7 +176,9 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 export function sanitizeDueDate(v: unknown, published: Ymd): string | null {
   if (typeof v !== "string" || !ISO.test(v)) return null;
   const d = toYmd(v);
-  if (!d || d.month < 1 || d.month > 12 || d.day < 1 || d.day > 31) return null;
+  if (!d || d.month < 1 || d.month > 12 || d.day < 1) return null;
+  // يوم موجود فعلًا في شهره (يرفض 2027-02-31 و2026-02-29) قبل أن يصل إلى عمود date.
+  if (d.day > new Date(Date.UTC(d.year, d.month, 0)).getUTCDate()) return null;
   const n = daysBetween(published, d);
   if (n < -60 || n > 3650) return null;
   return ymdToIso(d);

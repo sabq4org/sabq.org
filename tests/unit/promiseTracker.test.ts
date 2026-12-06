@@ -101,6 +101,10 @@ describe("parseExtraction", () => {
   it("rejects dates far in the past or absurd future", () => {
     expect(sanitizeDueDate("2025-01-01", published)).toBeNull();
     expect(sanitizeDueDate("2040-01-01", published)).toBeNull();
+    expect(sanitizeDueDate("2027-02-31", published)).toBeNull();
+    expect(sanitizeDueDate("2027-02-29", published)).toBeNull();
+    expect(sanitizeDueDate("2028-02-29", published)).toBe("2028-02-29");
+    expect(sanitizeDueDate("2027-04-31", published)).toBeNull();
     expect(sanitizeDueDate("2026-12-31", published)).toBe("2026-12-31");
   });
 

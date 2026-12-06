@@ -284,7 +284,7 @@ export interface ArticleToScan {
   categoryName: string | null;
 }
 
-/** أخبار منشورة من `since` لم يقرأها «وفيّ» بعد، الأحدث أولًا. الرأي والإنفوجراف مستبعدان. */
+/** أخبار منشورة من `since` لم يقرأها «وفيّ» بعد، الأقدم أولًا (يُسجَّل الوعد قبل خبر تحققه). الرأي والإنفوجراف مستبعدان. */
 export async function listUnscannedArticles(since: Date, limit: number): Promise<ArticleToScan[]> {
   return db
     .select({
@@ -305,7 +305,7 @@ export async function listUnscannedArticles(since: Date, limit: number): Promise
         notExists(db.select({ one: sql`1` }).from(newsPromiseScans).where(eq(newsPromiseScans.articleId, articles.id))),
       ),
     )
-    .orderBy(desc(articles.publishedAt))
+    .orderBy(asc(articles.publishedAt))
     .limit(limit);
 }
 
@@ -324,7 +324,8 @@ export async function saveScanResult(
   found: ExtractedPromise[],
   followUps: ExtractedFollowUp[],
   opts: { autoAccept: number; source: "auto" | "archive"; outcome?: "done" | "failed" | "skipped" },
-): Promise<{ added: number; pending: number; links: number }> {
+): Promise<{ added: number; pending: number; links: number; active: { id: string; what: string; entity: string; dueDate: string | null }[] }> {
+  const active: { id: string; what: string; entity: string; dueDate: string | null }[] = [];
   let added = 0;
   let pending = 0;
   let links = 0;
@@ -337,7 +338,7 @@ export async function saveScanResult(
     if (!claimed) return; // قرأته نسخة أخرى للتو
     for (const f of found) {
       const reviewState = f.confidence >= opts.autoAccept ? "active" : "pending";
-      await tx.insert(newsPromises).values({
+      const [row] = await tx.insert(newsPromises).values({
         articleId: article.id,
         what: f.what,
         entity: f.entity,
@@ -351,8 +352,11 @@ export async function saveScanResult(
         reviewState,
         ownerId: article.ownerId,
         source: opts.source,
-      });
-      if (reviewState === "active") added++;
+      }).returning({ id: newsPromises.id });
+      if (reviewState === "active") {
+        added++;
+        if (row) active.push({ id: row.id, what: f.what, entity: f.entity, dueDate: f.dueDate });
+      }
       else pending++;
     }
     for (const fu of followUps) {
@@ -364,7 +368,7 @@ export async function saveScanResult(
       links += r.length;
     }
   });
-  return { added, pending, links };
+  return { added, pending, links, active };
 }
 
 // ─── التذكيرات ───

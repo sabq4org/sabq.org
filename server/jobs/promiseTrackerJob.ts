@@ -36,8 +36,12 @@ async function scanOne(article: ArticleToScan, open: Awaited<ReturnType<typeof l
     const { promises, followUps } = await extractPromises(article, refs);
     const fresh = promises.filter((p) => !isDuplicatePromise(p, open));
     const result = await saveScanResult(article, fresh, followUps, { autoAccept: PROMISE_AUTO_ACCEPT_CONFIDENCE, source });
-    // ما سُجّل للتو يدخل المقارنة لبقية الدفعة.
-    for (const p of fresh) open.push({ id: "", what: p.what, entity: p.entity, dueDate: p.dueDate, articleId: article.id });
+    // ما سُجّل للتو يدخل المقارنة لبقية الدفعة: المعتمد بمعرّفه الحقيقي ليُقترح ربط أخبار لاحقة به،
+    // وما ينتظر التأكيد بلا معرّف ليمنع التكرار فقط.
+    for (const p of result.active) open.push({ ...p, articleId: article.id });
+    for (const p of fresh) {
+      if (!result.active.some((a) => a.what === p.what)) open.push({ id: "", what: p.what, entity: p.entity, dueDate: p.dueDate, articleId: article.id });
+    }
     return result;
   } catch (err) {
     const msg = (err as Error)?.message || String(err);
