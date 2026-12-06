@@ -6,6 +6,7 @@ import {
   buildMcpQueryString,
   classifyMcpTier,
   decideMcpOperation,
+  mcpBotChoosesAnyPublisher,
   makeMcpOperation,
   parseMcpPolicy,
   type McpOperation,
@@ -97,6 +98,14 @@ describe("policy decisions", () => {
     }
     expect(parseMcpPolicy({ enabled: true, bots: { u9: { full: "yes" } } }).bots.u9.full).toBe(false);
     expect(parseMcpPolicy({ enabled: true, bots: { u9: { full: true } } }).bots.u9.full).toBe(true);
+  });
+
+  it("lets only a full-access bot on an enabled connector choose any publisher", () => {
+    const bots = { full: { ...bot, full: true }, limited: bot };
+    expect(mcpBotChoosesAnyPublisher({ enabled: true, bots }, "full")).toBe(true);
+    expect(mcpBotChoosesAnyPublisher({ enabled: false, bots }, "full")).toBe(false);
+    expect(mcpBotChoosesAnyPublisher({ enabled: true, bots }, "limited")).toBe(false);
+    expect(mcpBotChoosesAnyPublisher({ enabled: true, bots }, "nobody")).toBe(false);
   });
 
   it("parses a missing or broken setting as disabled", () => {

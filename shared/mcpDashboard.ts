@@ -196,6 +196,14 @@ export function decideMcpOperation(bot: McpBotPolicy | null | undefined, op: Mcp
   return byPreset ? { allowed: true, via: "preset" } : { allowed: false, reason: "not_granted" };
 }
 
+/**
+ * بوت الموصل ذو الصلاحية الكاملة يختار أي ناشر (وكالة) عند النشر، كما يفعل Grok
+ * في مسار المسودات بطلب المالك. الموصل المطفأ لا يمنح شيئًا.
+ */
+export function mcpBotChoosesAnyPublisher(policy: McpPolicy, userId: string): boolean {
+  return policy.enabled && policy.bots[userId]?.full === true;
+}
+
 /** هل يُسمح للبوت بحقول حساسة (حالة/نشر/أدوار…) في جسم هذه العملية؟ */
 export function mcpAllowsSensitiveFields(bot: McpBotPolicy | null | undefined, op: McpOperation): boolean {
   return Boolean(bot && (bot.full || bot.sensitive.includes(op.id)));
