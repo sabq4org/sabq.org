@@ -62,3 +62,9 @@
 - الضابط في الحالتين دور حساب البوت في اللوحة (RBAC): ما لا يملكه الدور يرفضه المسار نفسه. حسابات المدير العام (superuser) مرفوضة في الموصل كما هي.
 - الدخول وكلمات المرور والتوكنات والجلسات وواجهات البوتات الداخلية خارج الكتالوج دائمًا (`isDeniedMcpPath`)، فلا تفتحها `full`.
 - كل كتابة أو عملية حساسة تحتاج `idempotencyKey` وتُسجَّل في `bot_editor_operations` (`mcp.call`). الإيقاف الفوري: إلغاء توكن البوت، أو `full: false`، أو `enabled: false`.
+
+### النشر باسم وكالة عبر الموصل (2026-12-06)
+
+- بوت `full` يعامل كمن يختار أي ناشر (`allowedPublisherIds` يعيد `"all"` عبر `mcpBotChoosesAnyPublisher`)، كما يفعل Grok في مسار المسودات.
+- الطريق هو نفسه حقل «الناشر» في محرر اللوحة: `GET /api/publisher-choices` لقائمة الوكالات وأرصدتها، ثم `PATCH /api/admin/articles/:id` بجسم `{ onBehalfPublisherId, status: "published" }` (أو `scheduled` مع موعد). يختم الناشر ويتحقق من الرصيد قبل الحفظ ويخصمه بعد النشر (`resolvePublisherStamp` + `deductPublisherCreditSafely`).
+- `POST /api/admin/articles/:id/publish` (النشر السريع) لا يقبل ناشرًا: يخصم فقط لحساب وكالة نفسه. لا تستخدمه لأخبار الوكالات.
