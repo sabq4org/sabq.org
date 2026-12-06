@@ -81,6 +81,7 @@
 ### النشر باسم وكالة عبر الموصل (2026-12-06)
 
 - بوت `full` يعامل كمن يختار أي ناشر (`allowedPublisherIds` يعيد `"all"` عبر `mcpBotChoosesAnyPublisher`)، كما يفعل Grok في مسار المسودات.
+- مفتاح «يختار أي وكالة» (`anyPublisher` في سياسة البوت) يعطي البوت غير الكامل الشيء نفسه: كل وكالة نشطة، ومنها ما يُضاف لاحقًا، مع بقاء فحص الرصيد والنافذة. يضبطه إنسان من الصفحة فقط؛ `sabq_bots.save` يهمله.
 - الطريق هو نفسه حقل «الناشر» في محرر اللوحة: `GET /api/publisher-choices` لقائمة الوكالات وأرصدتها، ثم `PATCH /api/admin/articles/:id` بجسم `{ onBehalfPublisherId, status: "published" }` (أو `scheduled` مع موعد). يختم الناشر ويتحقق من الرصيد قبل الحفظ ويخصمه بعد النشر (`resolvePublisherStamp` + `deductPublisherCreditSafely`).
 - `POST /api/admin/articles/:id/publish` (النشر السريع) لا يقبل ناشرًا: يخصم فقط لحساب وكالة نفسه. لا تستخدمه لأخبار الوكالات.
 

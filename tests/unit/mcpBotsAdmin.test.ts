@@ -57,6 +57,14 @@ describe("منح المجال من صفحة صلاحيات البوتات", () =
 describe("حفظ بوت", () => {
   const input = { name: "بوت", mascot: "zip" as const, level: "custom" as const, disabled: false, domains: { articles: "write" as const }, read: [], write: [CREATE.id], sensitive: [PUBLISH.id], deny: [] };
 
+  it("«يختار أي وكالة» يُحفظ ويبقى عند غيابه من الحفظ", () => {
+    const saved = normalizeBotSave(mcpBotSaveSchema.parse({ ...input, anyPublisher: true }), undefined);
+    expect(parseMcpPolicy({ enabled: true, bots: { u1: saved } }).bots.u1.anyPublisher).toBe(true);
+    expect(normalizeBotSave(input, saved).anyPublisher).toBe(true);
+    expect(normalizeBotSave({ ...input, anyPublisher: false }, saved).anyPublisher).toBe(false);
+    expect(normalizeBotSave(input, undefined).anyPublisher).toBe(false);
+  });
+
   it("يحفظ أسماء هويات واجهات البوتات ويحافظ عليها عند غيابها من الحفظ", () => {
     const botApis = { social: "nashr-x" };
     const parsed = mcpBotSaveSchema.parse({ ...input, botApis });
@@ -138,11 +146,12 @@ describe("أداة sabq_bots لا تغيّر هوية إكس", () => {
     const { prepareBotsAction } = await import("../../server/services/mcp/botsTool");
     const save = vi.fn(async () => ({}));
     const manager = { manageBots: true, disabled: false } as Parameters<typeof prepareBotsAction>[1];
-    const bot = { name: "بوت", mascot: "zip", level: "custom", disabled: false, domains: {}, read: [], write: [], sensitive: [], deny: [], botApis: { social: "nashr-x" } };
+    const bot = { name: "بوت", mascot: "zip", level: "custom", disabled: false, domains: {}, read: [], write: [], sensitive: [], deny: [], botApis: { social: "nashr-x" }, anyPublisher: true };
     const out = prepareBotsAction({ action: "save", userId: "bot-abc", bot, idempotencyKey: "k1" }, manager, "bot-me", { save } as unknown as Parameters<typeof prepareBotsAction>[3]);
     expect(out.kind).toBe("ready");
     if (out.kind === "ready") await out.run();
     expect(save).toHaveBeenCalledTimes(1);
     expect((save.mock.calls[0] as unknown[])[1]).not.toHaveProperty("botApis");
+    expect((save.mock.calls[0] as unknown[])[1]).not.toHaveProperty("anyPublisher");
   });
 });

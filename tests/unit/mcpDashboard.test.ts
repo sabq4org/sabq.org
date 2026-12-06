@@ -137,6 +137,14 @@ describe("policy decisions", () => {
     expect(mcpBotChoosesAnyPublisher({ enabled: true, bots }, "nobody")).toBe(false);
   });
 
+  it("«يختار أي وكالة» يفتح اختيار الناشر لبوت غير كامل، إلا إن كان موقوفًا", () => {
+    const bots = { pick: { ...bot, anyPublisher: true }, stopped: { ...bot, anyPublisher: true, disabled: true } };
+    expect(mcpBotChoosesAnyPublisher({ enabled: true, bots }, "pick")).toBe(true);
+    expect(mcpBotChoosesAnyPublisher({ enabled: false, bots }, "pick")).toBe(false);
+    expect(mcpBotChoosesAnyPublisher({ enabled: true, bots }, "stopped")).toBe(false);
+    expect(parseMcpPolicy({ enabled: true, bots: { u9: { anyPublisher: "yes" } } }).bots.u9.anyPublisher).not.toBe(true);
+  });
+
   it("parses a missing or broken setting as disabled", () => {
     expect(parseMcpPolicy(null)).toEqual({ enabled: false, bots: {} });
     expect(parseMcpPolicy("x")).toEqual({ enabled: false, bots: {} });
