@@ -11,6 +11,8 @@ import { TextStyle } from "@tiptap/extension-text-style";
 import { TwitterEmbed } from "./editor-extensions/TwitterEmbed";
 import { ImageGallery } from "./editor-extensions/ImageGallery";
 import { VideoEmbed } from "./editor-extensions/VideoEmbed";
+import { InteractiveEmbed } from "./editor-extensions/InteractiveEmbed";
+import { normalizeInteractiveUrl } from "@shared/interactiveEmbed";
 import { WhatsAppCta } from "./editor-extensions/WhatsAppCta";
 import { qaExtensions } from "./editor-extensions/QaBlock";
 import { tableExtensions } from "./editor-extensions/SabqTable";
@@ -43,6 +45,7 @@ import {
   Twitter,
   Images,
   Youtube as YoutubeIcon,
+  MousePointerClick,
   Video,
   Sparkles,
   Wand2,
@@ -212,6 +215,9 @@ export function RichTextEditor({
   const [galleryDialogOpen, setGalleryDialogOpen] = useState(false);
   const [youtubeDialogOpen, setYoutubeDialogOpen] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [interactiveDialogOpen, setInteractiveDialogOpen] = useState(false);
+  const [interactiveUrl, setInteractiveUrl] = useState("");
+  const [interactiveError, setInteractiveError] = useState("");
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [aiImageDialogOpen, setAiImageDialogOpen] = useState(false);
@@ -253,6 +259,7 @@ export function RichTextEditor({
       TwitterEmbed,
       ImageGallery.configure({ uploadPurpose: imageUploadPurpose }),
       VideoEmbed,
+      InteractiveEmbed,
       WhatsAppCta,
       ...qaExtensions,
       ...tableExtensions,
@@ -472,6 +479,22 @@ export function RichTextEditor({
       } else {
         alert("رابط الفيديو غير صحيح. يرجى التأكد من أن الرابط من YouTube أو Dailymotion.");
       }
+    }
+  };
+
+  const handleAddInteractive = () => {
+    if (!editor) return;
+    if (!normalizeInteractiveUrl(interactiveUrl)) {
+      setInteractiveError("الرابط غير مقبول. يُقبل فقط رابط يبدأ بـ https://sabq.org/interactive/");
+      return;
+    }
+    const result = editor.chain().focus().setInteractiveEmbed({ url: interactiveUrl }).run();
+    if (result) {
+      setInteractiveUrl("");
+      setInteractiveError("");
+      setInteractiveDialogOpen(false);
+    } else {
+      setInteractiveError("تعذر إدراج المحتوى التفاعلي في هذا الموضع.");
     }
   };
 
@@ -882,6 +905,16 @@ export function RichTextEditor({
         </ToolbarButton>
 
         <ToolbarButton
+          onClick={() => {
+            setInteractiveError("");
+            setInteractiveDialogOpen(true);
+          }}
+          title="محتوى تفاعلي"
+        >
+          <MousePointerClick className="h-4 w-4" />
+        </ToolbarButton>
+
+        <ToolbarButton
           onClick={() => setTwitterDialogOpen(true)}
           title="تغريدة"
         >
@@ -1121,6 +1154,61 @@ export function RichTextEditor({
               إلغاء
             </Button>
             <Button onClick={handleAddYoutube} disabled={!youtubeUrl} data-testid="button-add-youtube">
+              إضافة
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Interactive content Dialog */}
+      <Dialog
+        open={interactiveDialogOpen}
+        onOpenChange={(open) => {
+          setInteractiveDialogOpen(open);
+          if (!open) setInteractiveError("");
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>إضافة محتوى تفاعلي</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="interactive-url">رابط الصفحة التفاعلية</Label>
+              <Input
+                id="interactive-url"
+                placeholder="https://sabq.org/interactive/..."
+                value={interactiveUrl}
+                onChange={(e) => {
+                  setInteractiveUrl(e.target.value);
+                  if (interactiveError) setInteractiveError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddInteractive();
+                  }
+                }}
+                dir="ltr"
+                aria-invalid={!!interactiveError}
+                data-testid="input-interactive-url"
+              />
+              {interactiveError ? (
+                <p className="text-xs text-destructive" role="alert" data-testid="text-interactive-error">
+                  {interactiveError}
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  يقبل صفحات sabq.org/interactive فقط، ويتكيف ارتفاعها تلقائيًا داخل الخبر.
+                </p>
+              )}
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setInteractiveDialogOpen(false)}>
+              إلغاء
+            </Button>
+            <Button onClick={handleAddInteractive} disabled={!interactiveUrl.trim()} data-testid="button-add-interactive">
               إضافة
             </Button>
           </DialogFooter>

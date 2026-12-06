@@ -1593,12 +1593,7 @@ private fun RichText(
         onClick = { offset ->
             annotatedString.getStringAnnotations(tag = "URL", start = offset, end = offset)
                 .firstOrNull()?.let { annotation ->
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(annotation.item))
-                        context.startActivity(intent)
-                    } catch (e: Exception) {
-                        // ignore
-                    }
+                    com.sabq.smart.util.ArticleLinkOpener.open(context, annotation.item)
                 }
         }
     )

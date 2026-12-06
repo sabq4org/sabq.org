@@ -61,7 +61,7 @@ import { formatDistanceToNow, format } from "date-fns";
 import { arSA } from "date-fns/locale";
 import type { ArticleWithDetails, CommentWithUser } from "@shared/schema";
 import { useEffect, useState, useRef, useMemo } from "react";
-import DOMPurify from "isomorphic-dompurify";
+import { INTERACTIVE_EMBED_ATTRS, sanitizeArticleBodyHtml, useInteractiveEmbedHeights } from "@/lib/articleEmbeds";
 import { formatArticleTimestamp } from "@/lib/formatTime";
 import { cleanOpinionAuthorBio } from "@/components/public/OpinionCard";
 import { displayTimeZone } from "@/lib/displayTimeZone";
@@ -319,11 +319,11 @@ export default function OpinionDetailPage() {
 
   const sanitizedArticleHtml = useMemo(() => {
     if (!article?.content) return "";
-    const sanitized = DOMPurify.sanitize(article.content, {
+    const sanitized = sanitizeArticleBodyHtml(article.content, {
       ADD_TAGS: ['iframe', 'blockquote', 'img', 'figure', 'figcaption'],
       ADD_ATTR: [
         'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'src',
-        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url',
+        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url', ...INTERACTIVE_EMBED_ATTRS,
         'data-whatsapp-cta', 'data-phone', 'data-phrase', 'data-message',
         'data-align', 'data-width', 'data-caption',
         'class', 'alt', 'loading', 'width', 'height', 'srcset', 'sizes',
@@ -336,6 +336,7 @@ export default function OpinionDetailPage() {
   }, [article?.content]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
+  useInteractiveEmbedHeights();
   useAnalyticsReadingEngagement({
     articleId: article?.id || "",
     contentRef: articleBodyRef,

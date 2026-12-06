@@ -505,9 +505,7 @@ private fun MuqInlineText(
         onClick = { offset ->
             annotated.getStringAnnotations(tag = "URL", start = offset, end = offset)
                 .firstOrNull()?.let { annotation ->
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(annotation.item)))
-                    }
+                    com.sabq.smart.util.ArticleLinkOpener.open(context, annotation.item)
                 }
         },
     )
