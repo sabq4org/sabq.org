@@ -12,6 +12,7 @@ export interface InfoDraft {
   phoneNumber: string;
   jobTitle: string;
   department: string;
+  bio: string;
 }
 
 export type StatusAction = "active" | "suspended" | "banned";
@@ -53,6 +54,7 @@ export function baseDraft(p: UserProfile): Draft {
       phoneNumber: u.phoneNumber ?? "",
       jobTitle: u.jobTitle ?? "",
       department: u.department ?? "",
+      bio: u.bio ?? "",
     },
     status: { action: currentStatusAction(u.status), duration: "manual", reason: "", touched: false },
   };
@@ -123,7 +125,7 @@ export function buildPayload(profile: UserProfile, draft: Draft, generalReason: 
   const infoKeys = changedInfoKeys(base.info, draft.info);
   if (infoKeys.length > 0) {
     const info: Record<string, string | null> = {};
-    const nullable = new Set<keyof InfoDraft>(["firstNameEn", "lastNameEn", "phoneNumber", "jobTitle", "department"]);
+    const nullable = new Set<keyof InfoDraft>(["firstNameEn", "lastNameEn", "phoneNumber", "jobTitle", "department", "bio"]);
     for (const k of infoKeys) {
       const v = draft.info[k].trim();
       info[k] = v === "" && nullable.has(k) ? null : v;
