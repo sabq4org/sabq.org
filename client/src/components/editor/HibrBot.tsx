@@ -30,7 +30,7 @@ export interface HibrScene {
 const HIDE_NAME = "sabq-hibr-hidden-v2";
 
 export const HIBR_CSS = `
-.hibr{position:absolute;z-index:30;transition:left .9s cubic-bezier(.45,.05,.25,1),top .9s cubic-bezier(.45,.05,.25,1),opacity .4s,transform .4s;pointer-events:none}
+.hibr{position:fixed;z-index:40;transition:left .35s cubic-bezier(.45,.05,.25,1),top .35s cubic-bezier(.45,.05,.25,1),bottom .35s cubic-bezier(.45,.05,.25,1),opacity .35s,transform .35s;pointer-events:none}
 .hibr.dragging{transition:none}
 .hibr-body{position:absolute;inset:0;pointer-events:auto;cursor:grab;touch-action:none;background:none;border:0;padding:0;transform-origin:50% 100%;animation:hibr-bob 3.2s ease-in-out infinite}
 .hibr.dragging .hibr-body{cursor:grabbing;animation:none;transform:scale(1.08)}
@@ -53,12 +53,12 @@ export const HIBR_CSS = `
 .hibr-spark{position:absolute;inset:-30px;pointer-events:none}
 .hibr-spark i{position:absolute;left:50%;top:50%;width:8px;height:8px;border-radius:2px;opacity:0;animation:hibr-burst 1s ease-out forwards}
 @keyframes hibr-burst{0%{transform:translate(-50%,-50%) scale(.4);opacity:1}100%{transform:translate(calc(-50% + var(--x)),calc(-50% + var(--y))) rotate(200deg);opacity:0}}
-.hibr-bubble{position:absolute;bottom:calc(100% + 10px);width:max-content;max-width:min(300px,78vw);background:#fff;border:1px solid #E3EEF8;border-radius:16px;padding:10px 14px;font-size:13.5px;line-height:1.65;color:#1B2B3A;box-shadow:0 8px 26px rgba(25,70,120,.16);pointer-events:auto;animation:hibr-pop .3s ease;text-align:right}
+.hibr-bubble{position:absolute;bottom:calc(100% + 12px);width:max-content;max-width:min(300px,78vw);background:#fff;border:1px solid #D7E6F4;border-radius:16px;padding:11px 14px;font-size:13.5px;line-height:1.65;color:#1B2B3A;box-shadow:0 10px 28px rgba(25,70,120,.16);pointer-events:auto;animation:hibr-pop .25s ease;text-align:right}
 .hibr-bubble::after{content:"";position:absolute;top:100%;border:8px solid transparent;border-top-color:#fff}
-.hibr-bubble.r{left:14px}.hibr-bubble.r::after{left:18px}
-.hibr-bubble.l{right:4px}.hibr-bubble.l::after{right:18px}
-.hibr-bubble.sd{bottom:auto;top:-6px;left:calc(100% + 10px);right:auto}
-.hibr-bubble.sd::after{top:22px;left:auto;right:100%;border-top-color:transparent;border-right-color:#fff}
+.hibr-bubble.r{left:0}.hibr-bubble.r::after{left:18px}
+.hibr-bubble.l{right:0}.hibr-bubble.l::after{right:18px}
+.hibr-bubble.down{bottom:auto;top:calc(100% + 12px)}
+.hibr-bubble.down::after{top:auto;bottom:100%;border-top-color:transparent;border-bottom-color:#fff}
 .hibr-name{display:block;font-size:11px;font-weight:700;color:#1E9BE6;margin-bottom:2px}
 .hibr-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .hibr-acts button{border-radius:999px;border:1px solid #CFE3F5;background:#fff;color:#1474B8;font-size:12px;font-weight:600;padding:4px 12px;cursor:pointer}
@@ -101,13 +101,13 @@ export function useHibrHidden() {
 }
 
 export function HibrBot(props: {
-  containerRef: RefObject<HTMLElement>;
+  containerRef?: RefObject<HTMLElement>;
   scene: HibrScene | null;
   /** عدد الملاحظات المنتظرة (يظهر رقمًا على البوت وهو صامت). */
   pending: number;
   onHide: () => void;
 }) {
-  const { containerRef, scene, pending, onHide } = props;
+  const { scene, pending, onHide } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<Place | null>(null);
   const [parked, setParked] = useState<{ x: number; y: number } | null>(null);
@@ -118,7 +118,7 @@ export function HibrBot(props: {
   const dragRef = useRef<{ startX: number; startY: number; ox: number; oy: number; moved: boolean } | null>(null);
   const justDraggedRef = useRef(false);
   const [narrow, setNarrow] = useState(false);
-  const size = narrow ? 48 : 62;
+  const size = narrow ? 48 : 58;
 
   // الصمت أثناء الكتابة في نص الخبر.
   useEffect(() => {
@@ -142,41 +142,28 @@ export function HibrBot(props: {
   }, []);
 
   const measure = useCallback(() => {
-    const cont = containerRef.current;
-    if (!cont || !scene) return;
-    const target = document.getElementById(scene.targetId);
-    const c = cont.getBoundingClientRect();
-    setNarrow(c.width < 640);
-    if (!target || target.offsetParent === null) {
-      setPlace(null);
-      return;
-    }
-    const t = target.getBoundingClientRect();
-    const s = c.width < 640 ? 48 : 62;
-    // يقف على الحافة العليا اليسرى للبطاقة (آخر السطر في RTL) فلا يغطي العناوين.
-    const x = Math.max(4, Math.min(t.left - c.left + 10, c.width - s - 4));
-    const y = Math.max(0, t.top - c.top - s * 0.62);
-    const side: "r" | "l" = x + 300 > c.width ? "l" : "r";
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const isNarrow = vw < 640;
+    setNarrow(isNarrow);
+    const s = isNarrow ? 48 : 58;
+    // نثبت «حِبر» في الركن السفلي الأيسر الهادئ للشاشة حتى لا يغطي الشريط العلوي أو حقول الكتابة.
+    const x = isNarrow ? 14 : 22;
+    const y = Math.max(80, vh - s - (isNarrow ? 18 : 24));
+    const side: "r" | "l" = x + 310 > vw ? "l" : "r";
     setPlace((prev) => (prev && prev.x === x && prev.y === y && prev.side === side ? prev : { x, y, side }));
-  }, [containerRef, scene]);
+  }, []);
 
   useLayoutEffect(() => {
     measure();
   }, [measure]);
 
   useEffect(() => {
-    const cont = containerRef.current;
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure()) : null;
-    if (cont && ro) ro.observe(cont);
     window.addEventListener("resize", measure);
-    // البطاقات تنطوي وتنفتح دون تغيير حجم الحاوية أحيانًا، فنعيد القياس بهدوء.
-    const timer = window.setInterval(measure, 1200);
     return () => {
-      ro?.disconnect();
       window.removeEventListener("resize", measure);
-      window.clearInterval(timer);
     };
-  }, [containerRef, measure]);
+  }, [measure]);
 
   // حالة جديدة تطوي الفقاعة على الجوال من جديد.
   useEffect(() => {
@@ -194,8 +181,6 @@ export function HibrBot(props: {
   }, [scene?.key, scene?.mood]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const cont = containerRef.current;
-    if (!cont) return;
     const cur = parked ?? place;
     if (!cur) return;
     dragRef.current = { startX: e.clientX, startY: e.clientY, ox: cur.x, oy: cur.y, moved: false };
@@ -203,15 +188,14 @@ export function HibrBot(props: {
   };
   const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const d = dragRef.current;
-    const cont = containerRef.current;
-    if (!d || !cont) return;
+    if (!d) return;
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
     if (!d.moved && Math.hypot(dx, dy) < 6) return;
     d.moved = true;
     setDragging(true);
-    const x = Math.max(0, Math.min(d.ox + dx, cont.clientWidth - size));
-    const y = Math.max(0, Math.min(d.oy + dy, cont.scrollHeight - size));
+    const x = Math.max(8, Math.min(d.ox + dx, window.innerWidth - size - 8));
+    const y = Math.max(72, Math.min(d.oy + dy, window.innerHeight - size - 8));
     setParked({ x, y });
   };
   const onPointerUp = () => {
@@ -227,14 +211,15 @@ export function HibrBot(props: {
   };
 
   if (!scene) return null;
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
   const base = parked
-    ? { x: parked.x, y: parked.y, side: (parked.x + 300 > (containerRef.current?.clientWidth ?? 0) ? "l" : "r") as "r" | "l" }
+    ? { x: parked.x, y: parked.y, side: (parked.x + 310 > vw ? "l" : "r") as "r" | "l" }
     : place;
   if (!base) return null;
 
   const quiet = typing && !peek;
-  // على الجوال لا تُفتح الفقاعة وحدها حتى لا تغطي الحقول: رقم على البوت، واللمس يفتحها.
-  const folded = narrow && !peek;
+  // تبدأ الفقاعة مطوية بهدوء حتى لا تغطي أي حقل في العمود الجانبي، والنقر على «حِبر» يفتحها فورًا.
+  const folded = !peek;
   const showBubble = !quiet && !folded && dismissed !== scene.key && !dragging;
 
   return (
@@ -255,7 +240,7 @@ export function HibrBot(props: {
         onPointerCancel={onPointerUp}
         onClick={() => {
           if (justDraggedRef.current) return;
-          if (quiet || narrow) setPeek((v) => (quiet ? true : !v));
+          setPeek((v) => !v);
           setDismissed(null);
         }}
       >
@@ -282,7 +267,7 @@ export function HibrBot(props: {
       )}
       {showBubble && (
         <div
-          className={`hibr-bubble ${base.side}${base.y < 150 && base.side === "r" ? " sd" : ""}`}
+          className={`hibr-bubble ${base.side}${base.y < 180 ? " down" : ""}`}
           key={scene.key}
           role="status"
           aria-live="polite"
@@ -304,7 +289,7 @@ export function HibrBot(props: {
             </button>
             {parked && (
               <button type="button" onClick={() => setParked(null)} data-testid="hibr-unpark">
-                رجّعه يتنقل بين الحقول
+                رجّعه للزاوية
               </button>
             )}
             <button type="button" onClick={onHide}>
