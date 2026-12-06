@@ -36,6 +36,7 @@ import aiPublicStatsRouter from "./aiPublicStats";
 import aiStaffRouter from "./aiStaff";
 import opsRoomRouter from "./opsRoom";
 import agentStudioRouter from "./agentStudio";
+import editorUiFlagsRouter from "./editorUiFlags";
 import articleEditLocksRouter from "./articleEditLocks";
 import articleDraftLockRouter from "./articleDraftLock";
 import opinionTicketsRouter from "./opinionTickets";
@@ -218,6 +219,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(aiStaffRouter);
   app.use(opsRoomRouter);
   app.use(agentStudioRouter);
+  app.use(editorUiFlagsRouter);
   app.use(articleEditLocksRouter);
   app.use(opinionTicketsRouter);
   app.use(opinionAuthorWorkspaceRouter);
