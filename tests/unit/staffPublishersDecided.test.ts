@@ -107,12 +107,16 @@ describe("buildDecidedToday", () => {
 
   it("keeps the first agency when the same article comes from two sources", () => {
     const items = buildDecidedToday({
-      articles: [art({ agencyName: "المختومة" }), art({ agencyName: "عن طريق الكاتب" })],
+      articles: [
+        art({ agencyName: "المختومة", agencyLogoUrl: "https://media.sabq.org/logos/a.png" }),
+        art({ agencyName: "عن طريق الكاتب", agencyLogoUrl: "https://media.sabq.org/logos/b.png" }),
+      ],
       tweets: [],
       since,
     });
     expect(items).toHaveLength(1);
     expect(items[0].agencyName).toBe("المختومة");
+    expect(items[0].agencyLogoUrl).toBe("https://media.sabq.org/logos/a.png");
   });
 
   it("tells a Sabq rejection from an agency withdrawal, newest first", () => {

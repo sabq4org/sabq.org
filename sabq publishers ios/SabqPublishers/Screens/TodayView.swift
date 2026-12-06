@@ -217,17 +217,40 @@ struct TodayView: View {
     private func decided(_ home: StaffPublishersHome) -> some View {
         let list = decidedItems(home)
         if !list.isEmpty {
-            sectionTitle("حُسم اليوم", "\(list.count)")
+            let groups = groupedDecided(list)
+            sectionTitle("حُسم اليوم", decidedSummary(items: list.count, agencies: groups.count))
             LazyVStack(spacing: DeskLayout.cardGap) {
-                ForEach(list) { item in
-                    NavigationLink(value: item.kind == "tweet" ? QueueRoute.tweet(item.entityId) : QueueRoute.article(item.entityId)) {
-                        DecidedCard(item: item, highlighted: highlightedID == item.id)
-                    }
-                    .buttonStyle(.plain)
-                    .id(item.id)
+                ForEach(groups) { group in
+                    DecidedAgencyGroupCard(group: group, highlightedID: highlightedID)
                 }
             }
         }
+    }
+
+    private func groupedDecided(_ items: [StaffPublisherDecidedItem]) -> [DecidedAgencyGroup] {
+        var order: [String] = []
+        var buckets: [String: [StaffPublisherDecidedItem]] = [:]
+        for item in items {
+            let key = item.publisherId ?? item.agencyName
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(item)
+        }
+        return order.compactMap { key in
+            guard let groupItems = buckets[key], let first = groupItems.first else { return nil }
+            let logo = groupItems.compactMap(\.agencyLogoUrl).first(where: { !$0.isEmpty })
+            return DecidedAgencyGroup(id: key, agencyName: first.agencyName, agencyLogoUrl: logo, items: groupItems)
+        }
+    }
+
+    private func decidedSummary(items: Int, agencies: Int) -> String {
+        guard agencies > 1 else { return "\(items)" }
+        let agencyWord: String
+        switch agencies {
+        case 2: agencyWord = "وكالتان"
+        case 3...10: agencyWord = "\(agencies) وكالات"
+        default: agencyWord = "\(agencies) وكالة"
+        }
+        return "\(items) · \(agencyWord)"
     }
 
     /// After a notification's story closes: scroll to it and outline it briefly.
@@ -288,7 +311,7 @@ private struct QueueCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                AgencyAvatar(name: item.agencyName, logoURL: nil, size: 36)
+                AgencyAvatar(name: item.agencyName, logoURL: item.agencyLogoUrl, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.agencyName)
                         .deskText(DeskType.metaEmphasis)
@@ -350,50 +373,155 @@ private struct QueueCard: View {
     }
 }
 
-/// A calm «حُسم اليوم» row: agency, kind, time, status — no decision buttons.
-private struct DecidedCard: View {
+private struct DecidedAgencyGroup: Identifiable {
+    let id: String
+    let agencyName: String
+    let agencyLogoUrl: String?
+    let items: [StaffPublisherDecidedItem]
+}
+
+/// One calm card per active agency in «حُسم اليوم», breaking the flat stack
+/// and eliminating repeated agency names and status pills (owner, 2026-12-06).
+private struct DecidedAgencyGroupCard: View {
+    let group: DecidedAgencyGroup
+    let highlightedID: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                AgencyAvatar(name: group.agencyName, logoURL: group.agencyLogoUrl, size: 32)
+                Text(group.agencyName)
+                    .deskText(DeskType.metaEmphasis)
+                    .foregroundStyle(DeskTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(countLabel)
+                    .font(DeskFonts.app(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(group.items.count > 1 ? DeskTheme.link : DeskTheme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        (group.items.count > 1 ? DeskTheme.softBlue : DeskTheme.chipGrey),
+                        in: Capsule()
+                    )
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(DeskTheme.background.opacity(0.55))
+
+            Divider().overlay(DeskTheme.hairline)
+
+            ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                NavigationLink(value: item.kind == "tweet" ? QueueRoute.tweet(item.entityId) : QueueRoute.article(item.entityId)) {
+                    DecidedItemRow(item: item, highlighted: highlightedID == item.id)
+                }
+                .buttonStyle(.plain)
+                .id(item.id)
+                if index < group.items.count - 1 {
+                    Divider().overlay(DeskTheme.hairline).padding(.leading, 30)
+                }
+            }
+        }
+        .background(DeskCardBackground(radius: DeskRadius.large))
+        .clipShape(RoundedRectangle(cornerRadius: DeskRadius.large, style: .continuous))
+    }
+
+    private var countLabel: String {
+        let n = group.items.count
+        let allArticles = group.items.allSatisfy { $0.kind == "article" }
+        let allTweets = group.items.allSatisfy { $0.kind == "tweet" }
+        if allArticles {
+            switch n {
+            case 1: return "خبر واحد"
+            case 2: return "خبران"
+            case 3...10: return "\(n) أخبار"
+            default: return "\(n) خبرًا"
+            }
+        }
+        if allTweets {
+            switch n {
+            case 1: return "تغريدة واحدة"
+            case 2: return "تغريدتان"
+            case 3...10: return "\(n) تغريدات"
+            default: return "\(n) تغريدة"
+            }
+        }
+        switch n {
+        case 1: return "عنصر واحد"
+        case 2: return "عنصران"
+        case 3...10: return "\(n) عناصر"
+        default: return "\(n) عنصرًا"
+        }
+    }
+}
+
+private struct DecidedItemRow: View {
     let item: StaffPublisherDecidedItem
     let highlighted: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                AgencyAvatar(name: item.agencyName, logoURL: nil, size: 36)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.agencyName)
-                        .deskText(DeskType.metaEmphasis)
-                        .foregroundStyle(DeskTheme.textPrimary)
-                        .lineLimit(1)
-                    HStack(spacing: 4) {
-                        Label(isTweet ? "تغريدة" : "خبر", systemImage: isTweet ? "bubble.left" : "doc.text")
-                            .foregroundStyle(isTweet ? DeskTone.teal.ink : DeskTone.info.ink)
-                        Text(verbatim: "·").foregroundStyle(DeskTheme.textSecondary)
-                        Text(verbatim: PubDate.time(item.at))
-                            .monospacedDigit()
-                            .environment(\.layoutDirection, .leftToRight)
+        HStack(alignment: .top, spacing: 10) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 7, height: 7)
+                .padding(.top, 8)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.title)
+                    .deskText(DeskType.rowTitle)
+                    .foregroundStyle(DeskTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 6) {
+                    if showsStatusBadge {
+                        PubTag(text: item.statusLabel, tone: tone)
+                        Text(verbatim: "·").foregroundStyle(DeskTheme.textTertiary)
+                    }
+                    Text(verbatim: PubDate.time(item.at))
+                        .monospacedDigit()
+                        .environment(\.layoutDirection, .leftToRight)
+                        .foregroundStyle(DeskTheme.textSecondary)
+                    if !showsStatusBadge {
+                        Text(verbatim: "·").foregroundStyle(DeskTheme.textTertiary)
+                        Text(isTweet ? "تغريدة" : "خبر")
                             .foregroundStyle(DeskTheme.textSecondary)
                     }
-                    .deskText(DeskType.tag)
                 }
-                Spacer()
-                PubTag(text: item.statusLabel, tone: tone)
+                .deskText(DeskType.tag)
             }
-            Text(item.title)
-                .deskText(DeskType.rowTitle)
-                .foregroundStyle(DeskTheme.textPrimary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "chevron.left")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DeskTheme.textTertiary)
+                .padding(.top, 6)
+                .accessibilityHidden(true)
         }
-        .deskCard(padding: 14)
-        .overlay(
-            RoundedRectangle(cornerRadius: DeskRadius.medium, style: .continuous)
-                .stroke(DeskTheme.buttonBlue, lineWidth: highlighted ? 2 : 0)
-        )
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(highlighted ? DeskTheme.softBlue.opacity(0.6) : Color.clear)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.title)، \(item.statusLabel)، \(PubDate.time(item.at))")
     }
 
     private var isTweet: Bool { item.kind == "tweet" }
+
+    /// Normal agency auto-publish is indicated calmly by the green dot;
+    /// colored pills are reserved for notable outcomes (approved, scheduled, returned, rejected, etc.).
+    private var showsStatusBadge: Bool { item.outcome != "published" }
+
+    private var dotColor: Color {
+        switch item.outcome {
+        case "published", "approved": return DeskTheme.success
+        case "scheduled": return DeskTheme.buttonBlue
+        case "returned", "rejected", "failed": return DeskTheme.danger
+        default: return DeskTheme.textTertiary
+        }
+    }
 
     private var tone: DeskTone {
         switch item.tone {

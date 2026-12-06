@@ -34,18 +34,21 @@ public struct StaffPublisherQueueItem: Codable, Sendable, Equatable, Identifiabl
     public var entityId: String
     public var publisherId: String?
     public var agencyName: String
+    public var agencyLogoUrl: String?
     public var title: String
     public var detail: String?
     public var waitingSince: Date
     public var impact: String?
 
     public init(id: String, kind: StaffPublisherQueueKind, entityId: String, publisherId: String? = nil,
-                agencyName: String, title: String, detail: String? = nil, waitingSince: Date, impact: String? = nil) {
+                agencyName: String, agencyLogoUrl: String? = nil, title: String, detail: String? = nil,
+                waitingSince: Date, impact: String? = nil) {
         self.id = id
         self.kind = kind
         self.entityId = entityId
         self.publisherId = publisherId
         self.agencyName = agencyName
+        self.agencyLogoUrl = agencyLogoUrl
         self.title = title
         self.detail = detail
         self.waitingSince = waitingSince
@@ -109,6 +112,7 @@ public struct StaffPublisherDecidedItem: Codable, Sendable, Equatable, Identifia
     public var entityId: String
     public var publisherId: String?
     public var agencyName: String
+    public var agencyLogoUrl: String?
     public var title: String
     /// published | approved | scheduled | returned | rejected | canceled | failed
     public var outcome: String
@@ -119,12 +123,14 @@ public struct StaffPublisherDecidedItem: Codable, Sendable, Equatable, Identifia
     public var scheduledFor: Date?
 
     public init(id: String, kind: String, entityId: String, publisherId: String? = nil, agencyName: String,
-                title: String, outcome: String, statusLabel: String, tone: String, at: Date, scheduledFor: Date? = nil) {
+                agencyLogoUrl: String? = nil, title: String, outcome: String, statusLabel: String, tone: String,
+                at: Date, scheduledFor: Date? = nil) {
         self.id = id
         self.kind = kind
         self.entityId = entityId
         self.publisherId = publisherId
         self.agencyName = agencyName
+        self.agencyLogoUrl = agencyLogoUrl
         self.title = title
         self.outcome = outcome
         self.statusLabel = statusLabel

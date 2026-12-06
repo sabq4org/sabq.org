@@ -89,25 +89,34 @@ struct AgencyAvatar: View {
     var size: CGFloat = 44
 
     var body: some View {
+        let radius = size * 0.28
         Group {
             if let url = logoURL.flatMap(URL.init(string:)), url.scheme == "https" {
                 AsyncImage(url: url) { phase in
                     if let image = phase.image {
-                        // The logo fills its tile (owner, 2026-12-05).
-                        image.resizable().scaledToFill()
+                        // Fit inside a clean white tile so wide marks aren't clipped.
+                        image
+                            .resizable()
+                            .scaledToFit()
+                            .padding(max(3, size * 0.1))
+                            .frame(width: size, height: size)
+                            .background(Color.white)
                     } else {
                         initials
                     }
                 }
                 .frame(width: size, height: size)
-                .background(Color.white)
             } else {
                 initials
             }
         }
         .frame(width: size, height: size)
-        .background(DeskTheme.softBlue, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+        .background(DeskTheme.softBlue, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(DeskTheme.hairline, lineWidth: 0.5)
+        )
         .accessibilityHidden(true)
     }
 
