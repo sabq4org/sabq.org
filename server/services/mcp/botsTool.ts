@@ -45,7 +45,7 @@ export const MCP_BOTS_TOOL = {
       action: { type: "string", enum: [...MCP_BOTS_ACTIONS] },
       userId: { type: "string" },
       area: { type: "string", description: "لـcatalog: مفتاح المنطقة" },
-      bot: { type: "object", description: "لـsave: name, mascot, level, disabled, domains, read, write, sensitive, deny, manageBots" },
+      bot: { type: "object", description: "لـsave: name, mascot, level, disabled, domains, read, write, sensitive, deny, manageBots, botApis" },
       name: { type: "string" },
       mascot: { type: "string" },
       role: { type: "string" },
