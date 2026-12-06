@@ -187,6 +187,8 @@ export type McpDecision =
 export function decideMcpOperation(bot: McpBotPolicy | null | undefined, op: McpOperation): McpDecision {
   if (!bot) return { allowed: false, reason: "not_registered" };
   if (bot.full) return { allowed: true, via: "full" };
+  // المنح الحساس الصريح يكفي وحده، حتى لعملية كتابة متعددة الأغراض (مثل PATCH مقال لتغيير حالته).
+  if (op.tier !== "read" && bot.sensitive.includes(op.id)) return { allowed: true, via: "explicit" };
   if (op.tier === "sensitive") return bot.sensitive.includes(op.id) ? { allowed: true, via: "explicit" } : { allowed: false, reason: "sensitive" };
   if (op.tier === "write") return bot.write.includes(op.id) ? { allowed: true, via: "explicit" } : { allowed: false, reason: "not_granted" };
   if (bot.read.includes(op.id)) return { allowed: true, via: "explicit" };

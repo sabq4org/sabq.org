@@ -86,6 +86,8 @@ describe("policy decisions", () => {
     const pub = { ...bot, sensitive: ["POST /api/admin/articles/:id/publish"] };
     expect(decideMcpOperation(pub, op("POST", "/api/admin/articles/:id/publish"))).toEqual({ allowed: true, via: "explicit" });
     expect(decideMcpOperation(pub, op("DELETE", "/api/admin/articles/:id"))).toEqual({ allowed: false, reason: "sensitive" });
+    const statusEdit = { ...bot, write: [], sensitive: ["PATCH /api/admin/articles/:id"] };
+    expect(decideMcpOperation(statusEdit, op("PATCH", "/api/admin/articles/:id"))).toEqual({ allowed: true, via: "explicit" });
   });
 
   it("grants every catalog operation to a full-access bot", () => {
