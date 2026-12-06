@@ -4,6 +4,7 @@
  * الإيقاف الفوري: SABQ_MCP_DISABLED=1، أو enabled=false في system_settings.mcp_bots_policy.
  * docs/systems/mcp-connector/SYSTEM.md
  */
+import { loadArticleStatusForMcp } from "../services/mcp/articleStatus";
 import { Router, type Request, type Response } from "express";
 import { MCP_ENDPOINT_PATH } from "@shared/mcpDashboard";
 import { authenticateMcpBotToken } from "../services/botPublisherTokenService";
@@ -106,6 +107,7 @@ router.all(MCP_ENDPOINT_PATH, async (req: Request, res: Response) => {
     },
     finishWrite: finishIdempotentWrite,
     rateLimit: (tier) => takeRate(principal.userId, tier),
+    articleStatus: loadArticleStatusForMcp,
     // تُستعمل فقط لبوت مُنح «يدير البوتات»؛ الفحص في prepareBotsAction.
     bots: {
       overview: loadOverview,

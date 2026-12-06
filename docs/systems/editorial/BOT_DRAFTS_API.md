@@ -1036,3 +1036,5 @@ Content-Type: application/json
 ## صور JSON (للموصل وطلبات JSON المباشرة)
 
 بالإضافة إلى multipart، يقبل `POST /api/internal/bot-drafts/images/inline` جسم `{ "dataBase64": "…", "mimeType": "image/jpeg", "filename": "cover.jpg" }`، ويقبل `POST /api/internal/bot-drafts/images/from-url` جسم `{ "url": "https://…" }`. يتوفر المساران نفسيهما تحت `/api/internal/bot-drafts/en/images/`. الاسم اختياري؛ الصيغ JPEG وPNG وWEBP وGIF، وبحد 10MB بعد فك base64. يُفحص محتوى الصورة الفعلي وتُشترط قدرة الصور للهوية الشخصية. لجلب الرابط تُقبل مضيفات الصور الموثوقة المحددة في `safeImageUrl` فقط، مع رفض التحويلات ومهلة وحجم محدودين. الرد 201 له شكل multipart نفسه، ومنه `deliveryUrl`، ويُخزّن في R2 عبر `newsImageStorageService`.
+
+> **عبر موصل MCP (2026-12-06):** المسارات الموصوفة أعلاه بأنها «حصرية لنشر سبق» تقبل أيضًا حساب بوت يصل عبر جسر الموصل، إن منحه المالك العملية في صفحة «صلاحيات البوتات» وسمح دور حسابه بالقدرة (التفاصيل في `docs/systems/mcp-connector/SYSTEM.md`). التنبيه (`push`) يبقى لنشر سبق وحده، والتوكن الشخصي المباشر لا يدخلها.

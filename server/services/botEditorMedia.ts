@@ -6,7 +6,8 @@ import { DEFAULT_IMAGE_MODEL, LEGACY_IMAGE_MODEL } from "@shared/imageStyles";
 import { isNewsImageR2DeliveryUrl } from "./newsImageStorageService";
 import { db } from "../db";
 import { buildMediaSearch } from "../mediaSearch";
-import { BotDraftError, resolveBotAuthorId } from "./botDraftsService";
+import { BotDraftError } from "./botDraftsService";
+import { resolveEditorActorId } from "./botEditorActorId";
 import { isSafeImageUrl } from "../utils/safeImageUrl";
 
 export type BotEditorLanguage = "ar" | "en";
@@ -63,7 +64,7 @@ async function persistGeneratedImage(input: { imageData: string; prompt: string;
 /** Generate and persist a real image. intent/model/styleSlug mirror the human nano-banana route. */
 export async function generateBotImage(_lang: BotEditorLanguage, body: unknown) {
   const input = parse(imageInput, body);
-  const userId = await resolveBotAuthorId();
+  const userId = await resolveEditorActorId();
   const { recordBotEditorOperation } = await import("./botEditorOperationsAudit");
   const meta = { language: _lang, intent: input.intent ?? null, model: input.model ?? null, styleSlug: input.styleSlug ?? null };
   await recordBotEditorOperation({ actorId: userId, operation: "generate_image", outcome: "started", metadata: meta });
@@ -120,7 +121,7 @@ export async function editBotImage(_lang: BotEditorLanguage, body: unknown) {
   if (!input.sourceImageUrl.startsWith("https://") || !isEditableSourceImageUrl(input.sourceImageUrl)) {
     throw new BotDraftError(422, "validation_error", "مصدر الصورة يجب أن يكون صورة مرفوعة على سبق (media.sabq.org أو Cloudflare Images)");
   }
-  const userId = await resolveBotAuthorId();
+  const userId = await resolveEditorActorId();
   const { recordBotEditorOperation } = await import("./botEditorOperationsAudit");
   const meta = { language: _lang };
   await recordBotEditorOperation({ actorId: userId, operation: "edit_image", outcome: "started", metadata: meta });
@@ -160,7 +161,7 @@ const deleteMediaInput = z.object({ updateReason: z.string().trim().min(3).max(5
 export async function deleteBotMedia(mediaId: string, body: unknown) {
   const input = parse(deleteMediaInput, body ?? {});
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(mediaId)) throw new BotDraftError(400, "validation_error", "معرّف الملف غير صالح");
-  const userId = await resolveBotAuthorId();
+  const userId = await resolveEditorActorId();
   const { articleMediaAssets, mediaUsageLog } = await import("@shared/schema");
   const { recordBotEditorOperation } = await import("./botEditorOperationsAudit");
   const result = await db.transaction(async (tx) => {

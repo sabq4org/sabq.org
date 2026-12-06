@@ -1,4 +1,5 @@
 import { eq, sql } from "drizzle-orm";
+import { currentMcpEditorActor } from "./mcp/editorActor";
 import { articleVersions, articles, categories, enArticles, enCategories } from "@shared/schema";
 import { changedSnapshotFields, snapshotFromArticle } from "@shared/articleHistory";
 import { nashrConcurrencySchema, nashrPublishSchema, nashrScheduleSchema } from "@shared/botEditorLifecycle";
@@ -140,7 +141,7 @@ async function writeArabicHistory(tx: any, before: any, after: any, operation: s
   const insert = async (snapshot: object, action: string, changed: string[], createdAt?: Date) => {
     next += 1;
     await tx.insert(articleVersions).values({
-      articleId: after.id, versionNumber: next, action, actorId: null, snapshot, changedFields: changed, reason,
+      articleId: after.id, versionNumber: next, action, actorId: currentMcpEditorActor()?.userId ?? null, snapshot, changedFields: changed, reason,
       ...(createdAt ? { createdAt } : {}),
     });
   };
