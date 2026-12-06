@@ -55,6 +55,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import {
   Save,
@@ -230,44 +236,46 @@ const HERO_RIGHTS_GATE_ENABLED = false;
 // كل القواعد محصورة في .editor-v2، فالمحرر السابق لا يتأثر؛ وفي الوضع الداكن يبقى شكل الثيم كما هو.
 const EDITOR_V2_CSS = `
   html:not(.dark) .article-editor-stage.editor-v2 {
-    --ev-bg: #F4F7FB; --ev-ink: #1B2B3A; --ev-mut: #5B6B7A; --ev-line: #EEF2F6;
-    --ev-bd: #DCE6F0; --ev-blue: #1E9BE6; --ev-link: #0B6FA8; --ev-soft: #E6F4FD;
-    --ev-amb: #9A5B08; --ev-ambs: #FFF3DF; --ev-grn: #1B7F52; --ev-grns: #E5F5EC;
+    --ev-bg: #F4F7FB; --ev-ink: #0F172A; --ev-mut: #475569; --ev-line: #E8EEF5;
+    --ev-bd: #CBD8E6; --ev-blue: #1E9BE6; --ev-link: #0B6FA8; --ev-soft: #E6F4FD;
+    --ev-amb: #9A5B08; --ev-ambs: #FFF3DF; --ev-grn: #166534; --ev-grns: #E5F5EC;
     background: var(--ev-bg);
-    border-radius: 24px;
+    border-radius: 22px;
     padding: 12px;
     color: var(--ev-ink);
   }
   @media (min-width: 1024px) {
-    html:not(.dark) .article-editor-stage.editor-v2 { padding: 18px 22px; }
+    html:not(.dark) .article-editor-stage.editor-v2 { padding: 16px 20px; }
   }
   /* الشريط العلوي */
   html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] {
-    border: 0 !important;
-    border-radius: 20px !important;
+    border: 1px solid var(--ev-line) !important;
+    border-radius: 18px !important;
     background: #fff !important;
-    box-shadow: 0 1px 2px rgba(20,50,80,.05) !important;
-    padding: 10px 16px !important;
+    box-shadow: 0 1px 2px rgba(15,23,42,.04) !important;
+    padding: 9px 14px !important;
   }
-  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] h1 { font-size: 18px; font-weight: 800; }
-  /* البطاقات: بيضاء بلا إطار، زوايا 20 */
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] h1 { font-size: 17px; font-weight: 800; }
+  /* البطاقات: بيضاء هادئة بحد خفيف وزوايا 18 */
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card,
-  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="publish-readiness"] {
-    border: 0 !important;
-    border-radius: 20px !important;
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="publish-readiness"],
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="fold-ai-image-studio"] {
+    border: 1px solid var(--ev-line) !important;
+    border-radius: 18px !important;
     background: #fff !important;
-    box-shadow: 0 1px 2px rgba(20,50,80,.05) !important;
-    transition: box-shadow .2s ease;
+    box-shadow: 0 1px 2px rgba(15,23,42,.04) !important;
+    transition: box-shadow .2s ease, border-color .2s ease;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card .shadcn-card {
     box-shadow: inset 0 0 0 1px var(--ev-line) !important;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card:focus-within {
+    border-color: #9ED3F6 !important;
     box-shadow: 0 0 0 1.5px #9ED3F6, 0 4px 14px rgba(30,155,230,.08) !important;
   }
-  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:first-child { padding: 18px 20px 8px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:first-child { padding: 14px 20px 6px; }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:last-child {
-    padding-left: 20px; padding-right: 20px; padding-bottom: 18px;
+    padding-left: 20px; padding-right: 20px; padding-bottom: 16px;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:first-child .text-2xl {
     font-size: 15px; font-weight: 700; color: var(--ev-ink); letter-spacing: 0;
@@ -289,12 +297,13 @@ const EDITOR_V2_CSS = `
     background: #fff !important;
     box-shadow: none !important;
     font-size: 14px;
+    color: var(--ev-ink);
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card div.border:has(> input.border-0) {
     border: 1px solid var(--ev-bd) !important; border-radius: 12px !important; background: #fff !important;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input::placeholder,
-  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card textarea::placeholder { font-style: normal; color: #93A3B3; }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card textarea::placeholder { font-style: normal; color: #64748B; }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input:focus-visible,
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card textarea:focus-visible,
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card button[role="combobox"]:focus-visible {
@@ -302,34 +311,35 @@ const EDITOR_V2_CSS = `
     box-shadow: 0 0 0 3px rgba(30,155,230,.14) !important;
     outline: none;
   }
-  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card label { color: var(--ev-mut); font-weight: 500; }
-  /* العنوان والفرعي: بلا إطار، العنوان كبير وعريض */
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card label { color: var(--ev-mut); font-weight: 600; }
+  /* العنوان والفرعي: بلا إطار، العنوان كبير وعريض بتباين واضح */
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
     border: 0 !important;
     background: transparent !important;
     box-shadow: none !important;
     height: auto !important;
-    min-height: 52px;
+    min-height: 48px;
     padding: 2px 0 !important;
-    font-size: clamp(20px, 2.1vw, 26px) !important;
+    font-size: clamp(22px, 2.3vw, 28px) !important;
     font-weight: 800 !important;
-    line-height: 1.5;
+    letter-spacing: -0.015em;
+    line-height: 1.45;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-title"]::placeholder {
-    font-size: clamp(18px, 1.8vw, 22px); font-weight: 600;
+    font-size: clamp(19px, 2vw, 24px); font-weight: 700; color: #64748B;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-subtitle"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
     border: 0 !important;
     background: transparent !important;
     height: auto !important;
-    min-height: 40px;
+    min-height: 36px;
     padding: 2px 0 !important;
-    font-size: 16px !important;
+    font-size: 15px !important;
   }
   html:not(.dark) .article-editor-stage.editor-v2 [data-testid="title-char-count"] {
-    background: none !important; color: var(--ev-mut) !important; font-weight: 500;
+    background: none !important; color: var(--ev-mut) !important; font-weight: 600;
   }
-  /* الأزرار: حبوب بإطار رفيع ولون الرابط */
+  /* الأزرار: حبوب بإطار رفيع وتباين واضح */
   html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"],
   html:not(.dark) .article-editor-stage.editor-v2 a[class*="button-outline"] {
     border-radius: 999px !important;
@@ -338,7 +348,11 @@ const EDITOR_V2_CSS = `
     color: var(--ev-link) !important;
     box-shadow: none !important;
     min-height: 34px;
-    font-weight: 500;
+    font-weight: 600;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"]:disabled {
+    opacity: .64 !important;
+    color: var(--ev-mut) !important;
   }
   html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"]:hover:not(:disabled) {
     background: #F5FBFF !important; border-color: #9ED3F6 !important;
@@ -353,17 +367,19 @@ const EDITOR_V2_CSS = `
     min-height: 36px;
     padding-inline: 18px;
   }
-  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] button { min-height: 40px !important; padding-inline: 18px; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] button { min-height: 36px !important; padding-inline: 14px; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] a { display: inline-flex; align-items: center; white-space: nowrap; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] button[data-testid="button-editor-more"] { padding-inline: 0 !important; width: 36px; }
   /* شريط أدوات المحتوى: «تحرير وتوليد شامل» كبير متدرّج، والباقي رقائق */
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon {
     border: 0 !important; background: none !important; padding: 4px 0 0 !important;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon > div { align-items: flex-start; }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button {
-    min-height: 40px !important; height: auto !important; padding: 6px 14px !important;
-    font-size: 14px !important; border-radius: 999px !important;
+    min-height: 38px !important; height: auto !important; padding: 6px 14px !important;
+    font-size: 13.5px !important; border-radius: 999px !important;
     background: #F5FBFF !important; border: 1px solid #CFE6F7 !important; color: var(--ev-link) !important;
-    font-weight: 500 !important;
+    font-weight: 600 !important;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button svg { color: currentColor !important; width: 16px; height: 16px; }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button[data-testid="button-edit-and-generate"] {
@@ -372,10 +388,10 @@ const EDITOR_V2_CSS = `
     color: #fff !important;
     font-weight: 600 !important;
     padding: 8px 20px !important;
-    min-height: 42px !important;
+    min-height: 40px !important;
     box-shadow: 0 6px 16px rgba(30,155,230,.25) !important;
   }
-  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button:disabled { opacity: .55; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button:disabled { opacity: .62; }
   /* محرر النص */
   html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor { border-color: var(--ev-line) !important; border-radius: 16px; }
   html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar { background: #fff !important; border-color: var(--ev-line) !important; }
@@ -394,12 +410,12 @@ const EDITOR_V2_CSS = `
   html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar button:not([class*="border-primary-border"]):hover:not(:disabled) {
     background: #F1F5F9 !important;
   }
-  /* الصورة البارزة: منطقة إسقاط منقطة هادئة */
+  /* الصورة البارزة: منطقة إسقاط منقطة مدمجة ونظيفة */
   html:not(.dark) .article-editor-stage.editor-v2 #editor-section-hero-image .border-dashed {
-    border: 1.5px dashed #CFE0EF !important;
-    border-radius: 16px !important;
+    border: 1.5px dashed #C7DBEC !important;
+    border-radius: 14px !important;
     background: #FAFCFE !important;
-    padding: 20px !important;
+    padding: 12px 14px !important;
   }
   html:not(.dark) .article-editor-stage.editor-v2 [data-testid="featured-image-guidance"],
   html:not(.dark) .article-editor-stage.editor-v2 [data-testid="infographic-mode-note"] {
@@ -409,10 +425,10 @@ const EDITOR_V2_CSS = `
   html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] {
     background: linear-gradient(120deg, #EEF7FF, #F3F1FF) !important;
     box-shadow: none !important;
-    border-radius: 18px !important;
+    border-radius: 16px !important;
   }
   html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] button[class*="button-outline"] {
-    font-weight: 500 !important; font-size: 13px !important; min-height: 36px;
+    font-weight: 600 !important; font-size: 13px !important; min-height: 36px;
   }
   html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] [class*="bg-muted/50"] {
     background: rgba(255,255,255,.75) !important; border: 0 !important; border-radius: 14px !important;
@@ -434,30 +450,38 @@ const EDITOR_V2_CSS = `
   html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"][aria-pressed="true"] {
     background: var(--ev-blue) !important; border-color: var(--ev-blue) !important; color: #fff !important;
   }
-  /* جاهزية النشر */
-  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk { list-style: none; margin: 6px 0 0; padding: 0; }
+  /* جاهزية النشر: شبكة رقائق مضغوطة من عمودين لإبراز بيانات المادة فوق الطيّة */
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk {
+    list-style: none; margin: 10px 0 0; padding: 0;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+  }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk button {
-    display: flex; width: 100%; align-items: center; gap: 10px; padding: 7px 0; font-size: 14px;
-    background: none; border: 0; cursor: pointer; text-align: start; color: var(--ev-ink);
+    display: flex; width: 100%; align-items: center; gap: 6px; padding: 6px 8px; font-size: 12.5px; font-weight: 600;
+    background: #F8FAFC; border: 1px solid var(--ev-line); border-radius: 10px; cursor: pointer; text-align: start; color: var(--ev-ink);
+    transition: background .15s, border-color .15s;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk button:hover {
+    background: #F1F5F9; border-color: var(--ev-bd);
   }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk i {
-    width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center;
-    font-style: normal; font-size: 12px; font-weight: 700; background: var(--ev-ambs); color: var(--ev-amb);
+    width: 18px; height: 18px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    font-style: normal; font-size: 11px; font-weight: 700; background: var(--ev-ambs); color: var(--ev-amb);
     transition: .3s;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk .w { color: var(--ev-amb); }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk .y { background: #F0FDF4; border-color: #DCFCE7; color: var(--ev-grn); }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk .y i { background: var(--ev-grns); color: var(--ev-grn); }
-  html:not(.dark) .article-editor-stage.editor-v2 .ev2-bar { height: 6px; border-radius: 99px; background: var(--ev-line); overflow: hidden; margin-top: 10px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-bar { height: 5px; border-radius: 99px; background: var(--ev-line); overflow: hidden; margin-top: 8px; }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-bar i {
     display: block; height: 100%; border-radius: 99px; transition: width .6s;
     background: linear-gradient(90deg, #4CBCFD, #1E9BE6);
   }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill {
-    display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 99px;
-    background: var(--ev-soft); color: var(--ev-link); font-size: 13px; font-weight: 700;
-    padding: 4px 14px 4px 6px; min-height: 40px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px;
+    background: var(--ev-soft); color: var(--ev-link); font-size: 12.5px; font-weight: 700;
+    padding: 3px 12px 3px 6px; min-height: 36px; cursor: pointer; white-space: nowrap;
   }
-  html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill img { width: 30px; height: 30px; object-fit: contain; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill img { width: 26px; height: 26px; object-fit: contain; }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill.ok { background: var(--ev-grns); color: var(--ev-grn); }
 `;
 
@@ -3427,7 +3451,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   ) : null;
 
   return (
-    <DashboardLayout fullBleed={isOpinionAuthor}>
+    <DashboardLayout fullBleed={isOpinionAuthor} defaultSidebarOpen={!editorV2}>
       <BannedWordNotice block={bannedWordBlock} content={content} onDismiss={() => setBannedWordBlock(null)} />
       {/* Draft Recovery Dialog */}
       {/* Title Proofread Dialog */}
@@ -3793,13 +3817,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </span>
                 )}
               </div>
-              <p className="hidden sm:block text-xs text-muted-foreground mt-0.5 truncate">
-                {isNewArticle
-                  ? isOpinionAuthor
-                    ? "اكتب مقالك واحفظه أو أرسله إلى فريق التحرير"
-                    : `اكتب ${contentNounAccusative} جديداً وحدد إعدادات النشر`
-                  : `حدّث محتوى ال${contentNoun} وأعدّ إرساله`}
-              </p>
+              {!editorV2 && (
+                <p className="hidden sm:block text-xs text-muted-foreground mt-0.5 truncate">
+                  {isNewArticle
+                    ? isOpinionAuthor
+                      ? "اكتب مقالك واحفظه أو أرسله إلى فريق التحرير"
+                      : `اكتب ${contentNounAccusative} جديداً وحدد إعدادات النشر`
+                    : `حدّث محتوى ال${contentNoun} وأعدّ إرساله`}
+                </p>
+              )}
             </div>
             {/* Auto-save indicator - visible on desktop */}
             {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
@@ -3832,7 +3858,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             )}
           </div>
 
-          {canSwitchEditor && (
+          {canSwitchEditor && !editorV2 && (
             <button
               type="button"
               disabled={editorUiFlags.saving}
@@ -3854,7 +3880,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               className="no-min-touch-size shrink-0 self-start text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground sm:self-center"
               data-testid="button-switch-editor-version"
             >
-              {editorUiFlags.editorV2 ? "الرجوع للمحرر السابق" : "تشغيل المحرر الجديد"}
+              تشغيل المحرر الجديد
             </button>
           )}
 
@@ -3993,6 +4019,50 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   : <span>{isOpinionAuthor ? "إرسال للتحرير" : "إرسال للمراجعة"}</span>
                 }
               </Button>
+              {editorV2 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="no-min-touch-size h-9 w-9 shrink-0"
+                      aria-label="خيارات المحرر"
+                      data-testid="button-editor-more"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="min-w-[11rem]">
+                    <DropdownMenuItem
+                      onClick={() => setHibrHidden(!hibrHidden)}
+                      data-testid="menu-toggle-hibr"
+                    >
+                      {hibrHidden ? `إظهار ${EDITOR_BOT.name}` : `إخفاء ${EDITOR_BOT.name}`}
+                    </DropdownMenuItem>
+                    {canSwitchEditor && (
+                      <DropdownMenuItem
+                        disabled={editorUiFlags.saving}
+                        onClick={async () => {
+                          const ok = window.confirm(
+                            "الرجوع إلى المحرر السابق لكل المحررين؟ يصل خلال نصف دقيقة تقريبًا، ويمكن تشغيل الجديد مرة أخرى.",
+                          );
+                          if (!ok) return;
+                          try {
+                            await editorUiFlags.setEditorV2(false);
+                            toast({ title: "رجع المحرر السابق لكل المحررين" });
+                          } catch (error: any) {
+                            toast({ title: "تعذر التبديل", description: error?.message, variant: "destructive" });
+                          }
+                        }}
+                        data-testid="button-switch-editor-version"
+                      >
+                        الرجوع للمحرر السابق
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
           </div>
         </div>
@@ -4293,7 +4363,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   )}
                 </div>
                 {!isOpinionAuthor && <EditorTitleCheckNotice articleId={id} />}
-                {!isOpinionAuthor && (
+                {!isOpinionAuthor && (!editorV2 || plainContentWords >= 15) && (
                   <InlineHeadlineSuggestions
                     language="ar"
                     editorInstance={editorInstance}
@@ -4354,7 +4424,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </p>
               </div>
             )}
-            {!isOpinionAuthor && !isInfographicMode && showFeaturedImageHint && (
+            {!editorV2 && !isOpinionAuthor && !isInfographicMode && showFeaturedImageHint && (
               <div
                 className="flex items-center gap-2.5 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2 text-xs"
                 role="note"
@@ -4497,7 +4567,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </div>
                 )}
                 <div className={cn("space-y-3", !imageUrl && "rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5")}>
-                  {!imageUrl && (
+                  {!imageUrl && (!editorV2 || isInfographicMode) && (
                     <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-background border border-border/60">
                         <ImagePlus className="h-4 w-4 text-primary" />
@@ -4802,31 +4872,39 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
             )}
             
-            {/* بلك توليد الصور بالذكاء الاصطناعي الموحد — يجمع صور GPT + استوديو التوليد + الأنماط التلقائية + الإنفوجرافيك والقصص المصورة */}
+            {/* بلك توليد الصور بالذكاء الاصطناعي الموحد — مطوي افتراضيًا في المحرر الجديد لإظهار مساحة الكتابة فوق الطيّة */}
             {!isOpinionAuthor && canGenerateImages && articleType !== "infographic" && (
-              <AutoImageGenerator
-                articleId={id}
-                title={title}
-                content={content}
-                excerpt={excerpt}
-                category={categories.find(c => c.id === categoryId)?.nameAr}
-                language="ar"
-                articleType={articleType}
-                hasImage={!!imageUrl}
-                canUseInfographics={!!canUseInfographics}
-                onOpenGptDialog={() => setShowOpenAIImageDialog(true)}
-                onOpenCustomAiDialog={() => setShowAIImageDialog(true)}
-                onOpenInfographicDialog={() => setShowInfographicDialog(true)}
-                onOpenStoryCardsDialog={() => setShowStoryCardsDialog(true)}
-                onImageGenerated={(url, altText) => {
-                  setImageUrl(url);
-                  setIsAiGeneratedImage(true);
-                  toast({
-                    title: "تم توليد الصورة بنجاح",
-                    description: `${altText}`,
-                  });
-                }}
-              />
+              <EditorFoldPanel
+                enabled={editorV2}
+                title="توليد الصور بالذكاء الاصطناعي"
+                hint="صور GPT · وصف مخصص · إنفوجرافيك · قصص مصورة"
+                icon={<Sparkles className="h-4 w-4 text-primary" />}
+                testId="fold-ai-image-studio"
+              >
+                <AutoImageGenerator
+                  articleId={id}
+                  title={title}
+                  content={content}
+                  excerpt={excerpt}
+                  category={categories.find(c => c.id === categoryId)?.nameAr}
+                  language="ar"
+                  articleType={articleType}
+                  hasImage={!!imageUrl}
+                  canUseInfographics={!!canUseInfographics}
+                  onOpenGptDialog={() => setShowOpenAIImageDialog(true)}
+                  onOpenCustomAiDialog={() => setShowAIImageDialog(true)}
+                  onOpenInfographicDialog={() => setShowInfographicDialog(true)}
+                  onOpenStoryCardsDialog={() => setShowStoryCardsDialog(true)}
+                  onImageGenerated={(url, altText) => {
+                    setImageUrl(url);
+                    setIsAiGeneratedImage(true);
+                    toast({
+                      title: "تم توليد الصورة بنجاح",
+                      description: `${altText}`,
+                    });
+                  }}
+                />
+              </EditorFoldPanel>
             )}
             
             {/* Thumbnail Generation - Collapsible - Hidden for infographics */}

@@ -62,11 +62,13 @@ interface DashboardLayoutProps {
   children: ReactNode;
   /** صفحات تملأ مساحة المحتوى بخلفيتها ورأسها الخاص (لوحة الكاتب): بلا حشوة ولا مسار تنقل. */
   fullBleed?: boolean;
+  /** حالة القائمة الجانبية عند أول تحميل (افتراضيًا مفتوحة). */
+  defaultSidebarOpen?: boolean;
 }
 
 const OPEN_GROUP_STORAGE_KEY = "sabq.sidebar.open-group.v2";
 
-export function DashboardLayout({ children, fullBleed = false }: DashboardLayoutProps) {
+export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpen = true }: DashboardLayoutProps) {
   const [location, navigate] = useLocation();
   const { user, isLoading, isUnavailable, isRetrying, retryAuth } = useAuth({ redirectToLogin: true });
   const { toast } = useToast();
@@ -425,7 +427,7 @@ export function DashboardLayout({ children, fullBleed = false }: DashboardLayout
   return (
     <DashboardThemeProvider>
     <DirectionProvider dir="rtl">
-    <SidebarProvider style={sidebarStyle}>
+    <SidebarProvider defaultOpen={defaultSidebarOpen} style={sidebarStyle}>
       <div className="flex h-screen w-full" dir="rtl">
         <Sidebar side="right" collapsible="offcanvas" className="border-l-0">
           <SidebarContent className="pr-0">
