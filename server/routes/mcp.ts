@@ -75,7 +75,7 @@ router.all(MCP_ENDPOINT_PATH, async (req: Request, res: Response) => {
     if (await isSuperuserAccount(personal.userId)) {
       return unauthorized(res, "حسابات الإدارة العليا لا تُستعمل للموصل. أنشئ حساب موظف مخصصًا للبوت.");
     }
-    principal = { userId: personal.userId, name: personal.name ?? personal.userId, tokenPrefix: personal.tokenPrefix ?? "", tokenExpiresAt: personal.expiresAt };
+    principal = { tokenId: personal.tokenId, userId: personal.userId, name: personal.name ?? personal.userId, tokenPrefix: personal.tokenPrefix ?? "", tokenExpiresAt: personal.expiresAt };
   } catch {
     res.status(503).json({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "خدمة التحقق غير متاحة مؤقتًا" } });
     return;

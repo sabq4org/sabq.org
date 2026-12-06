@@ -62,7 +62,7 @@ import {
 import { queueEnBotDraftSurfaceEffects } from "./enBotDraftPublishEffects";
 import { clearOtherBreakingArticles, clearOtherEnBreakingArticles, isBreakingNewsType } from "./breakingNewsService";
 import { getPublishFirstFlags, botDraftUploadIssue } from "./publishFirstService";
-import { authenticatePublisherTokenId } from "./botPublisherTokenService";
+import { authenticateScheduledPublisherTokenId } from "./botPublisherTokenService";
 import { recordBotEditorAudit } from "./botEditorAudit";
 import { legacyEnAuditedWrite } from "./botEditorLegacyEnAudit";
 
@@ -1068,7 +1068,7 @@ async function enPersonalScheduleAllowed(row: EnRow): Promise<boolean | "unknown
   const meta = readSeo(row);
   if (!meta.publisherUserId || !meta.publisherTokenId) return false;
   try {
-    const principal = await authenticatePublisherTokenId(meta.publisherTokenId);
+    const principal = await authenticateScheduledPublisherTokenId(meta.publisherTokenId, "en");
     if (!principal || principal.userId !== meta.publisherUserId || !principal.capabilities.includes("publish")) return false;
     if ((principal.publisherId ?? null) !== (meta.publisherId ?? null)) return false;
     if (row.articleType !== "news" && row.articleType !== "infographic") return false;

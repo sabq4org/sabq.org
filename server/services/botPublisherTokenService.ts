@@ -229,11 +229,32 @@ async function authenticateAnyPublisherToken(rawToken: string): Promise<BotPubli
   return principal;
 }
 
+/** Only a verified MCP bridge request may resolve the credential used by that call. */
+export async function principalForMcpBridgeRequest(req: import("express").Request): Promise<BotPublisherPrincipal | null> {
+  const bridge = (req as import("express").Request & { sabqMcpBridge?: { userId: string; tokenId?: string } }).sabqMcpBridge;
+  if (!bridge?.tokenId) return null;
+  const principal = await principalFromTokenRow(await findActiveToken(bridge.tokenId));
+  return principal?.userId === bridge.userId ? principal : null;
+}
+
 /** Re-check an already recorded token id for scheduled/background work. */
 export async function authenticatePublisherTokenId(tokenId: string): Promise<BotPublisherPrincipal | null> {
   if (!tokenId) return null;
   const principal = await principalFromTokenRow(await findActiveToken(tokenId));
   return principal && !isMcpManagedBotUserId(principal.userId) ? principal : null;
+}
+
+/** Scheduled MCP-created articles still require an active token and current MCP scheduling grant. */
+export async function authenticateScheduledPublisherTokenId(tokenId: string, language: "ar" | "en"): Promise<BotPublisherPrincipal | null> {
+  const principal = await principalFromTokenRow(await findActiveToken(tokenId));
+  if (!principal || !isMcpManagedBotUserId(principal.userId)) return principal;
+  const [{ loadMcpPolicy }, { decideMcpOperation, makeMcpOperation }] = await Promise.all([
+    import("./mcp/store"), import("@shared/mcpDashboard"),
+  ]);
+  const policy = await loadMcpPolicy();
+  const path = `/api/internal/bot-drafts${language === "en" ? "/en" : ""}/:id/schedule`;
+  const operation = makeMcpOperation("POST", path);
+  return policy.enabled && operation && decideMcpOperation(policy.bots[principal.userId], operation).allowed ? principal : null;
 }
 
 /** Alias used by worker integrations that speak in terms of resolving identity. */
