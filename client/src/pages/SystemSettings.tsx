@@ -1,5 +1,6 @@
 import { SummaryAudioSettings } from "@/components/admin/SummaryAudioSettings";
 import { PublishFirstFlagsCard } from "@/components/admin/PublishFirstFlagsCard";
+import { EditorV2FlagCard } from "@/components/admin/EditorV2FlagCard";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, type Resolver } from "react-hook-form";
@@ -1198,6 +1199,7 @@ export default function SystemSettings() {
           <div className="space-y-6">
             <SummaryAudioSettings />
             <PublishFirstFlagsCard />
+            <EditorV2FlagCard />
           </div>
         )}
 

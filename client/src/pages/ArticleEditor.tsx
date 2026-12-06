@@ -216,11 +216,29 @@ import { isAvifFile, transcodeAvifInBrowser } from "@/lib/browserImageTranscode"
 import { uploadNewsImage, newsImageUploadLabel, NEWS_IMAGE_MAX_BYTES, type NewsImageUploadProgress } from "@/lib/newsImageUpload";
 import { displayTimeZone } from "@/lib/displayTimeZone";
 import { PublisherOnBehalfField } from "@/components/PublisherOnBehalfField";
+import { useEditorUiFlags } from "@/hooks/useEditorUiFlags";
+import { HibrBot, HIBR_CSS, useHibrHidden, type HibrScene } from "@/components/editor/HibrBot";
+import { EditorFoldPanel } from "@/components/editor/EditorFoldPanel";
 import { ON_BEHALF_PUBLISHER_FIELD, type PublisherChoicesResponse } from "@shared/publisherOnBehalf";
 
 // تعطيل مؤقت لحاجز توثيق حقوق الصورة عند النشر.
 // غيّر القيمة إلى true لإعادة الخطوة دون استرجاع الكود المحذوف.
 const HERO_RIGHTS_GATE_ENABLED = false;
+
+// المحرر الجديد: لمسات شكلية فقط على البطاقات القائمة (فاتح، أزرق سبق).
+const EDITOR_V2_CSS = `
+  .article-editor-stage.editor-v2 .shadcn-card {
+    border-radius: 1rem;
+    border-color: hsl(205 60% 88%);
+    box-shadow: 0 1px 3px hsl(205 60% 40% / 0.06) !important;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card > div:first-child .text-2xl {
+    font-size: 1rem;
+  }
+  .article-editor-stage.editor-v2 .shadcn-card:focus-within {
+    border-color: hsl(203 80% 70%);
+  }
+`;
 
 export default function ArticleEditor() {
   const params = useParams<{ id: string }>();
@@ -490,6 +508,13 @@ export default function ArticleEditor() {
   const isOpinionAndReporter = isOpinionAndNewsContributor(user);
   const isOpinionAuthor =
     isOpinionOnlyContributor(user) || (isOpinionAndReporter && articleType === "opinion");
+  // المحرر الجديد مع «حِبر» خلف مفتاح system_settings.article_editor_v2 (الرجوع فوري بلا نشر).
+  // محرر كاتب الرأي له مساره الخاص ولا يتأثر.
+  const editorUiFlags = useEditorUiFlags();
+  const editorV2 = editorUiFlags.editorV2 && !isOpinionAuthor;
+  const canSwitchEditor = hasPermission(user, "system.manage_settings");
+  const { hidden: hibrHidden, setHidden: setHibrHidden } = useHibrHidden();
+  const editorStageRef = useRef<HTMLDivElement>(null);
 
   const {
     createBlocked,
@@ -2808,6 +2833,97 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     }
   };
 
+  // «حِبر»: حالة واحدة في كل لحظة من بيانات المحرر نفسها (بلا نداءات ذكاء إضافية).
+  const hibrBannedWords = (bannedWordBlock?.bannedWords ?? [])
+    .map((w) => w.word)
+    .filter((w): w is string => Boolean(w));
+  const hibrPending = publishReadiness.filter((item) => !item.ok).length + (hibrBannedWords.length > 0 ? 1 : 0);
+  const hibrScene: HibrScene | null = (() => {
+    if (!editorV2) return null;
+    if (hibrBannedWords.length > 0) {
+      return {
+        key: `banned-${hibrBannedWords.join("|")}`,
+        targetId: "editor-section-content",
+        mood: "worry",
+        text: `في النص عبارة ممنوعة: «${hibrBannedWords[0]}»${
+          hibrBannedWords.length > 1 ? ` و${hibrBannedWords.length - 1} غيرها` : ""
+        }. عدّلها، وإلا يُحجز الخبر لرئيس التحرير.`,
+        actions: [{ label: "اذهب للنص", primary: true, onClick: () => scrollToEditorSection("editor-section-content") }],
+      };
+    }
+    if (!title?.trim()) {
+      return {
+        key: "title",
+        targetId: "editor-section-title",
+        mood: "hop",
+        text: "ابدأ بالعنوان: من فعل ماذا، وأين. وأنا أتابع معك الباقي.",
+      };
+    }
+    if (plainContentLength < 20) {
+      return {
+        key: "content",
+        targetId: "editor-section-content",
+        mood: "read",
+        text: "اكتب نص الخبر. وأنت تكتب أهدأ وأبتعد، وإذا احتجتني اضغط عليّ.",
+      };
+    }
+    if (!imageUrl && !isInfographicMode) {
+      const actions: HibrScene["actions"] = [
+        { label: "من المكتبة", primary: true, onClick: () => setShowMediaPicker(true) },
+      ];
+      if (canGenerateImages) {
+        actions.push({
+          label: "توليد بالذكاء",
+          onClick: () =>
+            document
+              .querySelector('[data-testid="ai-image-studio-block"]')
+              ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+        });
+      }
+      return {
+        key: "image",
+        targetId: "editor-section-hero-image",
+        mood: "worry",
+        text: "الخبر بلا صورة بارزة. اختر من المكتبة أو ولّد صورة بالنمط المختار.",
+        actions,
+      };
+    }
+    if (!categoryId) {
+      return {
+        key: "category",
+        targetId: "editor-section-category",
+        mood: "hop",
+        text: "ما اخترت تصنيفًا بعد.",
+        actions: [{ label: "تصنيف ذكي", primary: true, onClick: () => autoClassifyMutation.mutate() }],
+      };
+    }
+    if (!publishReadiness.find((item) => item.id === "seo")?.ok) {
+      return {
+        key: "seo",
+        targetId: "editor-section-seo",
+        mood: "hop",
+        text: "عنوان ووصف الظهور في البحث ناقصان.",
+        actions: [{ label: "توليد SEO", primary: true, onClick: () => generateSeoMutation.mutate() }],
+      };
+    }
+    if (status === "published") {
+      return {
+        key: "live",
+        targetId: "editor-section-readiness",
+        mood: "idle",
+        text: "الخبر منشور. أي تعديل يُحفظ بزر «تحديث».",
+      };
+    }
+    const goLabel = canPublish ? (publishType === "scheduled" ? "جدولة" : "نشر") : "إرسال للمراجعة";
+    return {
+      key: "ready",
+      targetId: "editor-section-readiness",
+      mood: "joy",
+      celebrate: true,
+      text: `كل شيء جاهز. اضغط «${goLabel}» متى ما أردت.`,
+    };
+  })();
+
   // ── محرر كاتب الرأي (المرحلة 4): «قبل الإرسال» وملاحظة المحرر وكتلة الصورة ──
   const writerReadinessItems = buildWriterReadiness({
     title: title || "",
@@ -2915,6 +3031,180 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     return { label: "مسودة", className: "border-border/80 bg-muted/60 text-muted-foreground" };
   })();
 
+  {/* ألبوم الصور + مرفقات كاملة — في الوسائط وليس تحت SEO (مخفي عن كتّاب الرأي).
+                يظهر في الخبر الجديد أيضًا: الصور تُرفع دون رقم خبر وتُحفظ مع أول حفظ أو إرسال للمراجعة. */}
+  // في المحرر الجديد: الألبوم تحت بوكس المحتوى مباشرة، ومرفقاته في الشريط الجانبي فقط (كانت مكررة).
+  const albumCardNode = !isOpinionAuthor ? (
+              <Collapsible open={albumOpen} onOpenChange={setAlbumOpen}>
+              <Card data-testid="card-media-album">
+                <CollapsibleTrigger asChild>
+                <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors" data-testid="collapsible-media-album">
+                  <CardTitle className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      <LayoutGrid className="h-4 w-4 text-primary" />
+                      ألبوم الصور
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <Badge variant="outline" className="text-xs">
+                        {albumImages.length} صورة
+                      </Badge>
+                      <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${albumOpen ? 'rotate-180' : ''}`} />
+                    </span>
+                  </CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    صور إضافية تظهر داخل المقال
+                  </p>
+                </CardHeader>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                <CardContent className="space-y-4 pt-0">
+                  <div className="flex justify-end">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowAlbumUploadDialog(true)}
+                      disabled={isUploadingAlbumImage}
+                      className="gap-2"
+                      data-testid="button-add-album-image"
+                    >
+                      {isUploadingAlbumImage ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ImagePlus className="h-4 w-4" />
+                      )}
+                      إضافة صور
+                    </Button>
+                  </div>
+                  {albumImages.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      {albumImages.map((url, index) => (
+                        <div
+                          key={`album-${index}`}
+                          className="relative group rounded-lg overflow-hidden border bg-muted/30"
+                          data-testid={`album-image-${index}`}
+                        >
+                          <img
+                            src={url}
+                            alt={`صورة الألبوم ${index + 1}`}
+                            className="block w-full max-w-full h-auto transition-transform group-hover:scale-105"
+                            loading="lazy"
+                          />
+                          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-center justify-center opacity-0 group-hover:opacity-100">
+                            <Button
+                              variant="destructive"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => {
+                                const newImages = albumImages.filter((_, i) => i !== index);
+                                setAlbumImages(newImages);
+                                toast({
+                                  title: "تم حذف الصورة",
+                                  description: "تم حذف الصورة من الألبوم",
+                                });
+                              }}
+                              aria-label={`حذف صورة الألبوم ${index + 1}`}
+                              title={`حذف صورة الألبوم ${index + 1}`}
+                              data-testid={`button-delete-album-image-${index}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                          <div className="absolute top-2 right-2 bg-black/60 text-white text-xs px-2 py-1 rounded-full">
+                            {index + 1}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="border-2 border-dashed rounded-lg p-8 text-center bg-muted/20">
+                      <LayoutGrid className="h-10 w-10 mx-auto mb-3 text-muted-foreground/50" />
+                      <p className="text-sm text-muted-foreground mb-2">لا توجد صور في الألبوم</p>
+                      <p className="text-xs text-muted-foreground">اضغط على «إضافة صور» لرفع صور جديدة</p>
+                    </div>
+                  )}
+                  {isUploadingAlbumImage && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="text-muted-foreground">جاري رفع الصور...</span>
+                        <span className="font-medium">{uploadingAlbumProgress}%</span>
+                      </div>
+                      <Progress value={uploadingAlbumProgress} className="h-2" />
+                    </div>
+                  )}
+
+                  {/* المرفقات تُربط برقم الخبر (/api/articles/:id/media-assets)، فتنتظر إنشاء المسودة */}
+                  {!isNewArticle && !editorV2 && (
+                  <div className="space-y-4 pt-4 border-t">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-base flex items-center gap-2">
+                          <Paperclip className="h-4 w-4" />
+                          المرفقات
+                        </Label>
+                        <p className="text-xs text-muted-foreground">
+                          صور من البريد أو واتساب — يمكن إعادة ترتيبها بالسحب
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline" className="text-xs">
+                          {editableAttachments.length} مرفق
+                        </Badge>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShowAttachmentUploadDialog(true)}
+                          className="gap-2"
+                          data-testid="button-add-attachment"
+                        >
+                          <ImagePlus className="h-4 w-4" />
+                          إضافة
+                        </Button>
+                      </div>
+                    </div>
+                    {editableAttachments.some((a) => !mediaAssetUrl(a)) && (
+                      <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2">
+                        يوجد مرجع مرفق بلا صورة ظاهرة — احذفه من البطاقة التي تحمل علامة «!» إن لم تعد تحتاجه.
+                      </p>
+                    )}
+                    {editableAttachments.length > 0 ? (
+                      <div className="max-h-[400px] overflow-y-auto rounded-lg border bg-muted/10 p-2" dir="rtl">
+                        <DndContext
+                          sensors={sensors}
+                          collisionDetection={closestCenter}
+                          onDragEnd={handleAttachmentDragEnd}
+                        >
+                          <SortableContext
+                            items={editableAttachments.map((asset: any) => asset.id)}
+                            strategy={rectSortingStrategy}
+                          >
+                            <div className="grid grid-cols-2 gap-3">
+                              {editableAttachments.map((asset: any, index: number) => (
+                                  <SortableAttachmentItem
+                                    key={asset.id}
+                                    asset={asset}
+                                    index={index}
+                                    onDelete={(id) => deleteAttachmentMutation.mutate(id)}
+                                    isDeleting={deleteAttachmentMutation.isPending}
+                                  />
+                                ))}
+                            </div>
+                          </SortableContext>
+                        </DndContext>
+                      </div>
+                    ) : (
+                      <div className="border-2 border-dashed rounded-lg p-6 text-center bg-muted/20">
+                        <Paperclip className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
+                        <p className="text-sm text-muted-foreground">لا توجد مرفقات</p>
+                      </div>
+                    )}
+                  </div>
+                  )}
+                </CardContent>
+                </CollapsibleContent>
+              </Card>
+              </Collapsible>
+  ) : null;
+
   return (
     <DashboardLayout fullBleed={isOpinionAuthor}>
       <BannedWordNotice block={bannedWordBlock} content={content} onDismiss={() => setBannedWordBlock(null)} />
@@ -3018,7 +3308,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       {/* Scope wrapper for the per-card CSS below. Page background is
           deliberately left at the DashboardLayout default so this
           editor matches the rest of the dashboard. */}
-      <div className={cn("article-editor-stage", isOpinionAuthor && "px-3 pb-28 md:px-6 lg:pb-12")} dir="rtl">
+      <div
+        ref={editorStageRef}
+        className={cn("article-editor-stage", isOpinionAuthor && "px-3 pb-28 md:px-6 lg:pb-12", editorV2 && "editor-v2 relative")}
+        dir="rtl"
+      >
         <style>{`
           /* محايد: بطاقات بيضاء مضغوطة ومنظمة بصرياً لغرفة الأخبار */
           .article-editor-stage .shadcn-card {
@@ -3087,7 +3381,16 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             border-end-start-radius: inherit;
             border-end-end-radius: inherit;
           }
+          ${editorV2 ? EDITOR_V2_CSS + HIBR_CSS : ""}
         `}</style>
+        {editorV2 && !hibrHidden && (
+          <HibrBot
+            containerRef={editorStageRef}
+            scene={hibrScene}
+            pending={hibrPending}
+            onHide={() => setHibrHidden(true)}
+          />
+        )}
        <div className="w-full min-w-0">
         {/* Concurrent Editors Alert - Warns when other editors are working on the same article */}
         {coEditors.length > 0 && (
@@ -3308,6 +3611,32 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             )}
           </div>
 
+          {canSwitchEditor && (
+            <button
+              type="button"
+              disabled={editorUiFlags.saving}
+              onClick={async () => {
+                const next = !editorUiFlags.editorV2;
+                const ok = window.confirm(
+                  next
+                    ? "تشغيل المحرر الجديد مع «حِبر» لكل المحررين؟ يصل خلال ثوانٍ."
+                    : "الرجوع إلى المحرر السابق لكل المحررين؟ يصل خلال ثوانٍ، ويمكن تشغيل الجديد مرة أخرى.",
+                );
+                if (!ok) return;
+                try {
+                  await editorUiFlags.setEditorV2(next);
+                  toast({ title: next ? "تم تشغيل المحرر الجديد" : "رجع المحرر السابق لكل المحررين" });
+                } catch (error: any) {
+                  toast({ title: "تعذر التبديل", description: error?.message, variant: "destructive" });
+                }
+              }}
+              className="no-min-touch-size shrink-0 self-start text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground sm:self-center"
+              data-testid="button-switch-editor-version"
+            >
+              {editorUiFlags.editorV2 ? "الرجوع للمحرر السابق" : "تشغيل المحرر الجديد"}
+            </button>
+          )}
+
           {ownSubmissionBlocked ? (
             <div
               className="mb-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs sm:text-sm text-amber-950 dark:text-amber-100"
@@ -3412,7 +3741,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   void handleSave(true);
                 }}
                 disabled={isSaving || submitReviewMutation.isPending || isLockedByOther || hasBlockingActiveOpinionArticle}
-                className="no-min-touch-size h-9 gap-1.5 sm:gap-2 w-full sm:w-auto justify-center font-semibold"
+                className={cn(
+                  "no-min-touch-size h-9 gap-1.5 sm:gap-2 w-full sm:w-auto justify-center font-semibold",
+                  editorV2 && readinessReady === readinessTotal && hibrBannedWords.length === 0 && "hibr-publish-glow",
+                )}
                 data-testid="button-publish"
               >
                 {isSaving ? (
@@ -3814,7 +4146,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </div>
             )}
             <div className={cn(isInfographicMode && "grid items-start gap-3.5 2xl:grid-cols-2")}>
-            <Card>
+            <Card id="editor-section-hero-image">
               <CardHeader>
                 <div className="flex items-center justify-between gap-2">
                   <CardTitle className="flex items-center gap-2">
@@ -4011,7 +4343,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         </Button>
                       </span>
                     )}
-                    {!isOpinionAuthor && !isInfographicMode && canGenerateImages && (
+                    {!editorV2 && !isOpinionAuthor && !isInfographicMode && canGenerateImages && (
                       <Button
                         type="button"
                         variant="ghost"
@@ -4047,6 +4379,19 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 {imageUrl && !isOpinionAuthor && (
                   <div className="flex flex-col gap-3 mt-3">
                     <div className="flex items-center justify-between flex-wrap gap-2">
+                      {editorV2 ? (
+                        isAiGeneratedImage ? (
+                          <span
+                            className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2.5 py-1 text-xs font-medium text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+                            data-testid="badge-ai-image-fixed"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            صورة مولدة بالذكاء الاصطناعي، وتظهر عليها العلامة دائمًا
+                          </span>
+                        ) : (
+                          <span />
+                        )
+                      ) : (
                       <div className="flex items-center gap-3">
                         <Switch
                           id="ai-image-toggle"
@@ -4072,6 +4417,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           </Badge>
                         )}
                       </div>
+                      )}
                       <Button
                         variant="destructive"
                         size="sm"
@@ -4291,178 +4637,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
             )}
 
-            {/* ألبوم الصور + مرفقات كاملة — في الوسائط وليس تحت SEO (مخفي عن كتّاب الرأي).
-                يظهر في الخبر الجديد أيضًا: الصور تُرفع دون رقم خبر وتُحفظ مع أول حفظ أو إرسال للمراجعة. */}
-            {!isOpinionAuthor && (
-              <Collapsible open={albumOpen} onOpenChange={setAlbumOpen}>
-              <Card data-testid="card-media-album">
-                <CollapsibleTrigger asChild>
-                <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors" data-testid="collapsible-media-album">
-                  <CardTitle className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2">
-                      <LayoutGrid className="h-4 w-4 text-primary" />
-                      ألبوم الصور
-                    </span>
-                    <span className="flex items-center gap-2">
-                      <Badge variant="outline" className="text-xs">
-                        {albumImages.length} صورة
-                      </Badge>
-                      <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${albumOpen ? 'rotate-180' : ''}`} />
-                    </span>
-                  </CardTitle>
-                  <p className="text-xs text-muted-foreground">
-                    صور إضافية تظهر داخل المقال
-                  </p>
-                </CardHeader>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                <CardContent className="space-y-4 pt-0">
-                  <div className="flex justify-end">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setShowAlbumUploadDialog(true)}
-                      disabled={isUploadingAlbumImage}
-                      className="gap-2"
-                      data-testid="button-add-album-image"
-                    >
-                      {isUploadingAlbumImage ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <ImagePlus className="h-4 w-4" />
-                      )}
-                      إضافة صور
-                    </Button>
-                  </div>
-                  {albumImages.length > 0 ? (
-                    <div className="grid grid-cols-2 gap-3">
-                      {albumImages.map((url, index) => (
-                        <div
-                          key={`album-${index}`}
-                          className="relative group rounded-lg overflow-hidden border bg-muted/30"
-                          data-testid={`album-image-${index}`}
-                        >
-                          <img
-                            src={url}
-                            alt={`صورة الألبوم ${index + 1}`}
-                            className="block w-full max-w-full h-auto transition-transform group-hover:scale-105"
-                            loading="lazy"
-                          />
-                          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-center justify-center opacity-0 group-hover:opacity-100">
-                            <Button
-                              variant="destructive"
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => {
-                                const newImages = albumImages.filter((_, i) => i !== index);
-                                setAlbumImages(newImages);
-                                toast({
-                                  title: "تم حذف الصورة",
-                                  description: "تم حذف الصورة من الألبوم",
-                                });
-                              }}
-                              aria-label={`حذف صورة الألبوم ${index + 1}`}
-                              title={`حذف صورة الألبوم ${index + 1}`}
-                              data-testid={`button-delete-album-image-${index}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                          <div className="absolute top-2 right-2 bg-black/60 text-white text-xs px-2 py-1 rounded-full">
-                            {index + 1}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="border-2 border-dashed rounded-lg p-8 text-center bg-muted/20">
-                      <LayoutGrid className="h-10 w-10 mx-auto mb-3 text-muted-foreground/50" />
-                      <p className="text-sm text-muted-foreground mb-2">لا توجد صور في الألبوم</p>
-                      <p className="text-xs text-muted-foreground">اضغط على «إضافة صور» لرفع صور جديدة</p>
-                    </div>
-                  )}
-                  {isUploadingAlbumImage && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-muted-foreground">جاري رفع الصور...</span>
-                        <span className="font-medium">{uploadingAlbumProgress}%</span>
-                      </div>
-                      <Progress value={uploadingAlbumProgress} className="h-2" />
-                    </div>
-                  )}
-
-                  {/* المرفقات تُربط برقم الخبر (/api/articles/:id/media-assets)، فتنتظر إنشاء المسودة */}
-                  {!isNewArticle && (
-                  <div className="space-y-4 pt-4 border-t">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="space-y-1">
-                        <Label className="text-base flex items-center gap-2">
-                          <Paperclip className="h-4 w-4" />
-                          المرفقات
-                        </Label>
-                        <p className="text-xs text-muted-foreground">
-                          صور من البريد أو واتساب — يمكن إعادة ترتيبها بالسحب
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-xs">
-                          {editableAttachments.length} مرفق
-                        </Badge>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setShowAttachmentUploadDialog(true)}
-                          className="gap-2"
-                          data-testid="button-add-attachment"
-                        >
-                          <ImagePlus className="h-4 w-4" />
-                          إضافة
-                        </Button>
-                      </div>
-                    </div>
-                    {editableAttachments.some((a) => !mediaAssetUrl(a)) && (
-                      <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2">
-                        يوجد مرجع مرفق بلا صورة ظاهرة — احذفه من البطاقة التي تحمل علامة «!» إن لم تعد تحتاجه.
-                      </p>
-                    )}
-                    {editableAttachments.length > 0 ? (
-                      <div className="max-h-[400px] overflow-y-auto rounded-lg border bg-muted/10 p-2" dir="rtl">
-                        <DndContext
-                          sensors={sensors}
-                          collisionDetection={closestCenter}
-                          onDragEnd={handleAttachmentDragEnd}
-                        >
-                          <SortableContext
-                            items={editableAttachments.map((asset: any) => asset.id)}
-                            strategy={rectSortingStrategy}
-                          >
-                            <div className="grid grid-cols-2 gap-3">
-                              {editableAttachments.map((asset: any, index: number) => (
-                                  <SortableAttachmentItem
-                                    key={asset.id}
-                                    asset={asset}
-                                    index={index}
-                                    onDelete={(id) => deleteAttachmentMutation.mutate(id)}
-                                    isDeleting={deleteAttachmentMutation.isPending}
-                                  />
-                                ))}
-                            </div>
-                          </SortableContext>
-                        </DndContext>
-                      </div>
-                    ) : (
-                      <div className="border-2 border-dashed rounded-lg p-6 text-center bg-muted/20">
-                        <Paperclip className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
-                        <p className="text-sm text-muted-foreground">لا توجد مرفقات</p>
-                      </div>
-                    )}
-                  </div>
-                  )}
-                </CardContent>
-                </CollapsibleContent>
-              </Card>
-              </Collapsible>
-            )}
+            {!editorV2 && albumCardNode}
 
             </div>
             )}
@@ -4531,7 +4706,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         </Button>
                         )}
                         
-                        {/* محرر سبق — نظام التحرير الموحد (حرر/طور/ادمج/راجع/فحص...) */}
+                        {/* محرر سبق — نظام التحرير الموحد (حرر/طور/ادمج/راجع/فحص...)؛ أُزيل من المحرر الجديد بطلب المالك */}
+                        {!editorV2 && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -4543,6 +4719,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           <NotebookPen className="h-3.5 w-3.5 text-primary" />
                           محرر سبق
                         </Button>
+                        )}
 
                         {/* Proofread Button - Spell check only, no auto-modification */}
                         <Button
@@ -4615,6 +4792,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 )}
               </CardContent>
             </Card>
+            )}
+
+            {editorV2 && albumCardNode && (
+              <div className="order-[52] lg:order-none">{albumCardNode}</div>
             )}
 
             {/* Excerpt */}
@@ -4774,18 +4955,33 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             {/* Poll Editor — أسفل الصفحة على الموبايل */}
             {!isOpinionAuthor && canUsePolls && (
               <div className="order-[91] lg:order-none">
+              <EditorFoldPanel
+                enabled={editorV2}
+                title="استطلاع رأي"
+                hint="سؤال وخيارات تظهر للقارئ داخل الخبر"
+                badge={pollData?.enabled ? "مفعّل" : null}
+                testId="fold-poll"
+              >
               <PollEditor 
                 poll={pollData} 
                 onChange={setPollData}
                 articleContent={content}
                 articleTitle={title}
               />
+              </EditorFoldPanel>
               </div>
             )}
 
             {/* زر واتساب — يُدرج داخل نص الخبر (نهاية النص أو عند المؤشر) */}
             {!isOpinionAuthor && articleType !== "infographic" && (
               <div className="order-[91] lg:order-none">
+                <EditorFoldPanel
+                  enabled={editorV2}
+                  title="زر واتساب"
+                  hint="زر داخل نص الخبر يفتح محادثة واتساب"
+                  badge={whatsappCta?.enabled ? "مفعّل" : null}
+                  testId="fold-whatsapp"
+                >
                 <WhatsAppCtaEditor
                   value={whatsappCta}
                   onChange={(next) => {
@@ -4816,6 +5012,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                       .run();
                   }}
                 />
+                </EditorFoldPanel>
               </div>
             )}
 
@@ -4900,6 +5097,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             <div
               className="order-[10] rounded-xl border border-border/70 bg-card p-3.5 shadow-sm lg:order-none"
               data-testid="publish-readiness"
+              id="editor-section-readiness"
             >
               <div className="flex items-center gap-3">
                 <div
@@ -4937,7 +5135,18 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-bold tracking-tight">جاهزية النشر</p>
-                    <span className="text-[11px] text-muted-foreground">اضغط للانتقال</span>
+                    {editorV2 && hibrHidden ? (
+                      <button
+                        type="button"
+                        onClick={() => setHibrHidden(false)}
+                        className="no-min-touch-size text-[11px] font-semibold text-primary underline underline-offset-2"
+                        data-testid="button-show-hibr"
+                      >
+                        أظهر حِبر
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">اضغط للانتقال</span>
+                    )}
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {readinessReady === readinessTotal
@@ -5871,13 +6080,9 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </p>
               </CardHeader>
               <CardContent>
-                <Tabs defaultValue="seo" className="w-full">
-                  <TabsList className="grid w-full grid-cols-2">
-                    <TabsTrigger value="seo">الحقول</TabsTrigger>
-                    <TabsTrigger value="preview">المعاينة</TabsTrigger>
-                  </TabsList>
-                  
-                  <TabsContent value="seo" className="space-y-4">
+                {(() => {
+                  const seoFields = (
+                  <>
                     {/* SEO AI Analysis Button */}
                     {!isNewArticle && (
                       <div className="flex items-center justify-between gap-3 p-3 bg-muted/50 rounded-lg">
@@ -6031,7 +6236,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         value={metaDescription}
                         onChange={(e) => setMetaDescription(e.target.value)}
                         placeholder={excerpt || "وصف قصير..."}
-                        rows={3}
+                        rows={editorV2 ? 5 : 3}
                         maxLength={160}
                         data-testid="textarea-meta-description"
                       />
@@ -6046,16 +6251,43 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     />
                     {/* مساحة سفلية حتى لا يُقطع آخر صف من الكلمات عند نهاية الصفحة */}
                     <div className="h-6 lg:h-10" aria-hidden />
-                  </TabsContent>
-
-                  <TabsContent value="preview">
+                  </>
+                  );
+                  const seoPreview = (
+                  <>
                     <SeoPreview
                       title={metaTitle || title}
                       description={metaDescription || excerpt}
                       slug={slug}
                     />
+                  </>
+                  );
+                  // المحرر الجديد: الحقول بعرض كامل ثم المعاينة تحتها مباشرة (بلا تبويبات).
+                  return editorV2 ? (
+                    <div className="space-y-4" data-testid="seo-v2">
+                      {seoFields}
+                      <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3">
+                        <p className="text-xs font-semibold text-muted-foreground">المعاينة</p>
+                        {seoPreview}
+                      </div>
+                    </div>
+                  ) : (
+                <Tabs defaultValue="seo" className="w-full">
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="seo">الحقول</TabsTrigger>
+                    <TabsTrigger value="preview">المعاينة</TabsTrigger>
+                  </TabsList>
+                  
+                  <TabsContent value="seo" className="space-y-4">
+                    {seoFields}
+                  </TabsContent>
+
+                  <TabsContent value="preview">
+                    {seoPreview}
                   </TabsContent>
                 </Tabs>
+                  );
+                })()}
               </CardContent>
             </Card>
           </div>}
