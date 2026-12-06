@@ -160,6 +160,7 @@ import mawaeedRouter from "./mawaeed";
 import publishBannedWordsRouter from "./publishBannedWords";
 import articleArchiversRouter from "./articleArchivers";
 import botBannedWordsRouter from "./botBannedWords";
+import mcpRouter from "./mcp";
 import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
 import servicePagesRouter from "./servicePages";
@@ -363,6 +364,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(articleArchiversRouter);
   // Grok Bot يضيف الكلمات المحظورة (Bearer توكن البوت المشترك).
   app.use(botBannedWordsRouter);
+  // موصل MCP للوحة التحكم — POST /api/mcp، Bearer botpub_ لحساب بوت مخصص (docs/systems/mcp-connector)
+  app.use(mcpRouter);
   app.use(seoWeeklyRouter);
   app.use(infathRouter);
   app.use(servicePagesRouter);

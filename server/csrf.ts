@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import crypto from "crypto";
+import { MCP_ENDPOINT_PATH } from "@shared/mcpDashboard";
+import { isMcpBridgeRequest } from "./services/mcp/bridge";
 
 declare module "express-session" {
   interface SessionData {
@@ -197,6 +199,15 @@ export function isCsrfExemptRequest(
 
 export const validateCsrfToken: RequestHandler = (req, res, next) => {
   if (SAFE_METHODS.includes(req.method)) {
+    return next();
+  }
+
+  // موصل MCP: الطلب الداخلي تحقق برمز لمرة واحدة بدل الكوكي (server/services/mcp/bridge.ts).
+  if (isMcpBridgeRequest(req)) {
+    return next();
+  }
+  // نقطة الموصل نفسها تتحقق بـBearer botpub_ لا بكوكي (server/routes/mcp.ts). مطابقة تامة.
+  if (req.originalUrl.split("?", 1)[0] === MCP_ENDPOINT_PATH) {
     return next();
   }
 

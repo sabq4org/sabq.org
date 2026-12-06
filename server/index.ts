@@ -56,6 +56,7 @@ import { randomBytes } from "crypto";
 import { getRealIp, originGate, signProxyHeaders } from "./utils/trustedProxyIp";
 import { isNoindexPath } from "./utils/noindexPaths";
 import { httpPressure } from "./utils/httpPressure";
+import { isMcpBridgeCandidate } from "./services/mcp/bridge";
 
 process.on('uncaughtException', (error) => {
   console.error('[CRITICAL] Uncaught Exception:', error.message);
@@ -661,6 +662,7 @@ const generalApiLimiter = rateLimit({
     if (req.path.startsWith("/health") || req.path.startsWith("/ready")) return true;
     if (req.method === "GET") return true;
     if (isTelemetryWrite(req)) return true;
+    if (isMcpBridgeCandidate(req)) return true;
     return false;
   },
 });
@@ -684,6 +686,8 @@ const writeLimiter = rateLimit({
   skip: (req) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
     if (isTelemetryWrite(req)) return true;
+    // نداءات موصل MCP الداخلية (loopback برمز صالح) لها حدودها في server/routes/mcp.ts.
+    if (isMcpBridgeCandidate(req)) return true;
     // Meetings-agent (and future M2M) posts under /api/internal/* with a
     // shared secret — all Railway egress shares one IP; don't throttle it
     // with the anonymous write bucket. Mounted at /api so req.path is
