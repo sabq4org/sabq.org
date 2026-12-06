@@ -301,6 +301,7 @@ export const userAdminSaveSchema = z
           .optional(),
         jobTitle: z.string().trim().max(120).nullable().optional(),
         department: z.string().trim().max(120).nullable().optional(),
+        bio: z.string().trim().max(500, "النبذة يجب أن لا تزيد عن 500 حرف").nullable().optional(),
       })
       .strict()
       .optional(),

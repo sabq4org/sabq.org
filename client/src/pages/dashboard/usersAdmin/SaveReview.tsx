@@ -51,6 +51,7 @@ const INFO_LABELS: Record<keyof InfoDraft, string> = {
   phoneNumber: "الجوال",
   jobTitle: "المسمى الوظيفي",
   department: "القسم",
+  bio: "السيرة الذاتية",
 };
 
 export function ReviewDialog({
