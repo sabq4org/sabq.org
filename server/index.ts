@@ -1828,6 +1828,12 @@ if (!(globalThis as any).__sabqServer) {
           } catch (error) {
             console.error("[Server] Error starting coverage reminders:", error);
           }
+          try {
+            const { startPromiseTrackerJob } = await import("./jobs/promiseTrackerJob");
+            startPromiseTrackerJob();
+          } catch (error) {
+            console.error("[Server] Error starting promise tracker:", error);
+          }
         }, BACKGROUND_JOB_DELAY + 70000);
         
         setTimeout(async () => {

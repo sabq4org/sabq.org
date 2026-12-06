@@ -143,6 +143,7 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   // التصنيف مهمة «اختيار من قائمة» لا تحتاج Sonnet (وسيطه 7.6ث مقابل 2.9ث لـgpt-5.1
   // في ai_usage_logs) — وهو الفرع الأبطأ في «التوليد الشامل» (تشخيص 2026-08-28).
   { featureKey: "article-classification", displayName: "تصنيف المقالات", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA },
+  { featureKey: "promise-tracker-extract", displayName: "سجل الوعود — قراءة الأخبار المنشورة («وفيّ»)", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 1500 },
   { featureKey: "en-auto-translate-select", displayName: "اختيار أخبار الترجمة الإنجليزية", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 3000 },
   { featureKey: "sentiment-analysis", displayName: "تحليل المشاعر", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "content-analyzer", displayName: "محلل الجودة التحريرية", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },

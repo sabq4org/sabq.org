@@ -85,6 +85,7 @@ import { registerAnnouncementRoutes } from "./announcements";
 import { registerShortsRoutes } from "./shorts";
 import { registerCalendarRoutes } from "./calendar";
 import coverageRouter from "./coverage";
+import promiseTrackerRouter from "./promiseTracker";
 import { registerTaskRoutes } from "./tasks";
 import { registerWalletRoutes } from "./wallet";
 import { registerWorldCupRoutes } from "./worldCup";
@@ -285,6 +286,7 @@ export function registerSplitRoutes(app: Express) {
   registerCalendarRoutes(app);
   // خطط التغطية ورابط الاشتراك في «تقويم سبق» (المرحلة 3، docs/systems/calendar/SYSTEM.md)
   app.use(coverageRouter);
+  app.use(promiseTrackerRouter);
   registerTaskRoutes(app);
   registerWalletRoutes(app);
   registerWorldCupRoutes(app);
