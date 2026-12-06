@@ -1,3 +1,5 @@
+import { botDraftImageInput } from "../services/mcp/botDraftImageInput";
+import { bridgeBotIdentity } from "../services/mcp/botApiIdentity";
 // ----------------------------------------------------------------------------
 // «مسودات البوتات» — Bot Drafts API (HTTP فقط؛ البيانات في botDraftsService)
 //
@@ -103,6 +105,12 @@ function sendError(res: Response, status: number, body: BotDraftErrorBody): void
 async function requireBotToken(req: BotRequest, res: Response, next: NextFunction) {
   res.setHeader("Cache-Control", "private, no-store");
   try {
+    if ((req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge) {
+      const resolved = await bridgeBotIdentity(req, "drafts");
+      if ("code" in resolved) return res.status(403).json(resolved);
+      req.bot = resolved.identity;
+      return blockProtectedWrite(req, res, next);
+    }
     const raw = /^Bearer\s+(.+)$/i.exec(req.headers.authorization?.trim() ?? "")?.[1]?.trim();
     if (raw?.startsWith("botpub_")) {
       const personal = await authenticatePublisherToken(raw);
@@ -187,7 +195,7 @@ function handleError(res: Response, error: unknown, action: string): void {
 }
 
 function requestContext(req: Request) {
-  return { ip: req.ip, userAgent: req.get("user-agent") };
+  return { ip: req.ip, userAgent: (req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge ? "MCP bridge" : req.get("user-agent") };
 }
 
 async function forNashr(req: BotRequest, res: Response, action: Parameters<typeof runNashrAction>[1], label: string): Promise<boolean> {
@@ -273,13 +281,7 @@ router.post(
   },
 );
 
-router.post(
-  BOT_DRAFTS_IMAGES_PATH,
-  requireBotToken,
-  botWriteLimiter,
-  requireUploadCapability,
-  parseBotImageUpload,
-  async (req: BotRequest, res: Response) => {
+const handleBotImage = async (req: BotRequest, res: Response) => {
     const file = req.file;
     if (!file) {
       return sendError(res, 400, {
@@ -335,8 +337,11 @@ router.post(
     } catch (error) {
       handleError(res, error, "upload-image");
     }
-  },
-);
+  };
+
+router.post(BOT_DRAFTS_IMAGES_PATH, requireBotToken, botWriteLimiter, requireUploadCapability, parseBotImageUpload, handleBotImage);
+router.post(BOT_DRAFTS_IMAGES_PATH + "/from-url", requireBotToken, botWriteLimiter, requireUploadCapability, botDraftImageInput, handleBotImage);
+router.post(BOT_DRAFTS_IMAGES_PATH + "/inline", requireBotToken, botWriteLimiter, requireUploadCapability, botDraftImageInput, handleBotImage);
 
 router.get(`${BOT_DRAFTS_BASE_PATH}/me`, requireBotToken, async (req: BotRequest, res: Response) => {
   const principal = req.bot?.personal;

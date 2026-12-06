@@ -1,3 +1,5 @@
+import { botDraftImageInput } from "../services/mcp/botDraftImageInput";
+import { bridgeBotIdentity } from "../services/mcp/botApiIdentity";
 // مسودات بوت النسخة الإنجليزية. يُركَّب قبل راوتر المقالات العربية لأن
 // POST /api/internal/bot-drafts/en كان سيُلتقط كمعرّف «en» أو كفعل ممنوع.
 
@@ -80,6 +82,12 @@ function sendError(res: Response, status: number, body: BotDraftErrorBody): void
 async function requireBotToken(req: BotRequest, res: Response, next: NextFunction) {
   res.setHeader("Cache-Control", "private, no-store");
   try {
+    if ((req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge) {
+      const resolved = await bridgeBotIdentity(req, "drafts");
+      if ("code" in resolved) return res.status(403).json(resolved);
+      req.bot = resolved.identity;
+      return blockProtectedWrite(req, res, next);
+    }
     const raw = /^Bearer\s+(.+)$/i.exec(req.headers.authorization?.trim() ?? "")?.[1]?.trim();
     if (raw?.startsWith("botpub_")) {
       const personal = await authenticatePublisherToken(raw);
@@ -164,7 +172,7 @@ function handleError(res: Response, error: unknown, action: string): void {
 }
 
 function requestContext(req: Request) {
-  return { ip: req.ip, userAgent: req.get("user-agent") };
+  return { ip: req.ip, userAgent: (req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge ? "MCP bridge" : req.get("user-agent") };
 }
 
 async function forNashr(req: BotRequest, res: Response, action: Parameters<typeof runNashrAction>[1], label: string): Promise<boolean> {
@@ -235,13 +243,7 @@ router.post(BASE, requireBotToken, botWriteLimiter, rejectForbiddenFields, async
   }
 });
 
-router.post(
-  BOT_DRAFTS_EN_IMAGES_PATH,
-  requireBotToken,
-  botWriteLimiter,
-  requireUploadCapability,
-  parseBotImageUpload,
-  async (req: BotRequest, res: Response) => {
+const handleBotImage = async (req: BotRequest, res: Response) => {
     const file = req.file;
     if (!file) {
       return sendError(res, 400, { code: "validation_error", message: `لم يتم اختيار ملف. الحقل المطلوب: ${BOT_DRAFTS_IMAGE_FIELD}` });
@@ -280,8 +282,11 @@ router.post(
     } catch (error) {
       handleError(res, error, "upload-image");
     }
-  },
-);
+  };
+
+router.post(BOT_DRAFTS_EN_IMAGES_PATH, requireBotToken, botWriteLimiter, requireUploadCapability, parseBotImageUpload, handleBotImage);
+router.post(BOT_DRAFTS_EN_IMAGES_PATH + "/from-url", requireBotToken, botWriteLimiter, requireUploadCapability, botDraftImageInput, handleBotImage);
+router.post(BOT_DRAFTS_EN_IMAGES_PATH + "/inline", requireBotToken, botWriteLimiter, requireUploadCapability, botDraftImageInput, handleBotImage);
 
 router.get(`${BASE}/by-public-id/:publicId`, requireBotToken, async (req: BotRequest, res: Response) => {
   const publicId = normalizeBotDraftPublicId(req.params.publicId);
