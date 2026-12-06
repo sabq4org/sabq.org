@@ -13,6 +13,11 @@
  * containers that an article body never legitimately needs.
  */
 import { clearWindow, sanitize } from "isomorphic-dompurify";
+import {
+  INTERACTIVE_FALLBACK_CLASS,
+  INTERACTIVE_FALLBACK_LABEL,
+  interactiveAbsoluteUrl,
+} from "@shared/interactiveEmbed";
 
 let resetScheduled = false;
 
@@ -50,12 +55,41 @@ const IMAGE_LAYOUT_ATTRS = ["data-width", "data-align", "data-caption"];
 
 const SAFE_IMAGE_WIDTH = /^(?:\d{1,3}(?:\.\d+)?%|\d{1,4}(?:\.\d+)?px)$/;
 
+/**
+ * كتلة «محتوى تفاعلي» (`div[data-interactive-embed]`): iframe يبقى ممنوعًا هنا،
+ * فتتحول الكتلة إلى رابط نصي «استعرض المحتوى التفاعلي» يشير إلى الصفحة، بدل فراغ
+ * في SSR والزواحف. المحرر يحفظ الرابط داخل الكتلة أصلًا؛ هنا نعيد بناءه من
+ * `data-url` المتحقق منه حتى لمحتوى أُدرج بلا رابط (بوت، لصق).
+ */
+const INTERACTIVE_EMBED_ATTRS = ["data-interactive-embed", "data-url"];
+
 const SANITIZE_CONFIG = {
   FORBID_TAGS: ["script", "style", "iframe", "embed", "object", "form", "svg", "math"],
   FORBID_ATTR: ["style"],
   ALLOW_DATA_ATTR: false,
-  ADD_ATTR: IMAGE_LAYOUT_ATTRS,
+  ADD_ATTR: [...IMAGE_LAYOUT_ATTRS, ...INTERACTIVE_EMBED_ATTRS],
 };
+
+function linkInteractiveEmbeds(fragment: DocumentFragment): void {
+  fragment.querySelectorAll("div[data-interactive-embed]").forEach((holder) => {
+    const href = interactiveAbsoluteUrl(holder.getAttribute("data-url"));
+    const doc = holder.ownerDocument;
+    holder.textContent = "";
+    if (!href) {
+      holder.remove();
+      return;
+    }
+    const p = doc.createElement("p");
+    const a = doc.createElement("a");
+    a.setAttribute("href", href);
+    a.setAttribute("class", INTERACTIVE_FALLBACK_CLASS);
+    a.textContent = INTERACTIVE_FALLBACK_LABEL;
+    p.appendChild(a);
+    holder.replaceWith(p);
+  });
+  // data-url تبقى مسموحة للكتلة التفاعلية فقط؛ لا تُسرّب على عناصر أخرى.
+  fragment.querySelectorAll("[data-url]").forEach((el) => el.removeAttribute("data-url"));
+}
 
 function restoreImageWidths(fragment: DocumentFragment): void {
   fragment.querySelectorAll("img[data-width]").forEach((img) => {
@@ -75,11 +109,14 @@ function restoreImageWidths(fragment: DocumentFragment): void {
 export function sanitizeArticleHtml(html: string, editFragment?: (fragment: DocumentFragment) => void): string {
   if (!html) return "";
   try {
-    if (!editFragment && !html.includes("data-width")) return sanitize(html, SANITIZE_CONFIG);
+    if (!editFragment && !html.includes("data-width") && !html.includes("data-interactive-embed") && !html.includes("data-url")) {
+      return sanitize(html, SANITIZE_CONFIG);
+    }
 
     const fragment = sanitize(html, { ...SANITIZE_CONFIG, RETURN_DOM_FRAGMENT: true });
     // dompurify 3.5 types the fragment as nullable; nothing to return then.
     if (!fragment) return "";
+    linkInteractiveEmbeds(fragment);
     editFragment?.(fragment);
     restoreImageWidths(fragment);
     const host = fragment.ownerDocument.createElement("div");

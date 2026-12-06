@@ -55,7 +55,7 @@ import { Link, useLocation } from "wouter";
 import { formatArticleTimestamp } from "@/lib/formatTime";
 import type { ArticleWithDetails, CommentWithUser } from "@shared/schema";
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
-import DOMPurify from "isomorphic-dompurify";
+import { INTERACTIVE_EMBED_ATTRS, sanitizeArticleBodyHtml, useInteractiveEmbedHeights } from "@/lib/articleEmbeds";
 import { transformArticleHtml } from "@/lib/legacyHtmlTransformer";
 import { useHeroPreload } from "@/hooks/useHeroPreload";
 import { ARTICLE_HERO_QUALITY, ARTICLE_HERO_FALLBACK_WIDTH } from "@shared/articleHeroPreload";
@@ -176,11 +176,11 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
 
   const sanitizedArticleHtml = useMemo(() => {
     if (!article?.content) return "";
-    const sanitized = DOMPurify.sanitize(article.content, {
+    const sanitized = sanitizeArticleBodyHtml(article.content, {
       ADD_TAGS: ['iframe', 'blockquote', 'img', 'figure', 'figcaption'],
       ADD_ATTR: [
         'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'src',
-        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url',
+        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url', ...INTERACTIVE_EMBED_ATTRS,
         'data-whatsapp-cta', 'data-phone', 'data-phrase', 'data-message',
         'data-align', 'data-width', 'data-caption',
         'class', 'alt', 'loading', 'width', 'height', 'srcset', 'sizes',
@@ -193,6 +193,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
   }, [article?.content]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
+  useInteractiveEmbedHeights();
   useNaturalAspectRatio(articleBodyRef, sanitizedArticleHtml);
 
   // Track local reading history (for personal "match score" computation)

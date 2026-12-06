@@ -734,6 +734,6 @@ document.getElementById('zin').addEventListener('click', e => { e.stopPropagatio
 document.getElementById('zout').addEventListener('click', e => { e.stopPropagation(); zoom = Math.max(1, zoom - 0.5); applyZoom(); });
 if (window.innerWidth < 700) { zoom = 2; applyZoom(); requestAnimationFrame(() => { wrap.scrollLeft = 0; }); }
 setMetric('cong');
-(function(){function s(){try{parent.postMessage({sabqEmbedHeight:document.documentElement.scrollHeight},'*')}catch(e){}}
+(function(){function s(){try{parent.postMessage({sabqEmbedHeight:Math.ceil(document.body.getBoundingClientRect().height)},'*')}catch(e){}}
 window.addEventListener('load',s);window.addEventListener('resize',s);if(window.ResizeObserver)new ResizeObserver(s).observe(document.body);})();
 </script></body></html>

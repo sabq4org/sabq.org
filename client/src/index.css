@@ -3238,6 +3238,31 @@ html[data-dashboard-theme] .text-indigo-600,
   width: 100%;
 }
 
+/* كتلة «محتوى تفاعلي» (InteractiveEmbed): الإطار بعرض المتن وارتفاعه يتكيف عبر
+   postMessage. الرابط البديل للزواحف والتطبيقات يُخفى على الويب. */
+[data-interactive-embed] {
+  width: 100%;
+  margin: 1.5rem 0;
+}
+
+[data-interactive-embed] iframe {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  border: 0;
+}
+
+[data-interactive-embed] .interactive-embed-fallback {
+  display: none;
+}
+
+/* داخل المحرر: معاينة بارتفاع ثابت قابلة للتمرير بدل 1800px. */
+.ProseMirror [data-interactive-embed] iframe {
+  height: 520px !important;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+}
+
 .prose figure {
   contain: layout;
 }
