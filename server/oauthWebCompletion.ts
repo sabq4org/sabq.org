@@ -10,19 +10,30 @@ function safeTokenErrorField(value: unknown, fallback: string): string {
   return sanitized || fallback;
 }
 
-/** Handles expired/replayed OAuth grants; all other errors continue. */
+/** Handles expected OAuth callback failures; all other errors continue. */
 export function createOAuthTokenErrorHandler(provider: OAuthProvider): ErrorRequestHandler {
   const failure = `/ar/login?error=${provider}_auth_failed`;
   return (error, _req, res, next) => {
-    const tokenError = error as { name?: unknown; code?: unknown; status?: unknown } | undefined;
+    const oauthError = error as { name?: unknown; code?: unknown; status?: unknown } | undefined;
     if (
-      tokenError?.name !== "TokenError" ||
-      tokenError.code !== "invalid_grant"
+      provider === "apple" &&
+      oauthError?.name === "AuthorizationError" &&
+      oauthError.code === "user_cancelled_authorize"
+    ) {
+      const code = safeTokenErrorField(oauthError.code, "unknown");
+      const status = safeTokenErrorField(oauthError.status, "unknown");
+      console.warn(`[${provider} OAuth AuthorizationError] code=${code} status=${status}`);
+      return res.redirect(failure);
+    }
+
+    if (
+      oauthError?.name !== "TokenError" ||
+      oauthError.code !== "invalid_grant"
     ) {
       return next(error);
     }
-    const code = safeTokenErrorField(tokenError.code, "unknown");
-    const status = safeTokenErrorField(tokenError.status, "unknown");
+    const code = safeTokenErrorField(oauthError.code, "unknown");
+    const status = safeTokenErrorField(oauthError.status, "unknown");
     console.warn(`[${provider} OAuth TokenError] code=${code} status=${status}`);
     return res.redirect(failure);
   };

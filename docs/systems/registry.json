@@ -1143,14 +1143,15 @@
         "client/src/pages/dashboard/AdvertiserDashboard.tsx",
         "client/src/hooks/useDmsTopAdsVisibility.ts",
         "client/src/styles/dms-top-ads.css",
-        "tests/unit/routeAccessAndPaymentSettlement.test.ts"
+        "tests/unit/routeAccessAndPaymentSettlement.test.ts",
+        "tests/unit/adsAuthGuards.test.ts"
       ],
       "aiFeatureKeys": [],
       "dashboardPath": "/dashboard/ads",
       "owners": [
         "monetization"
       ],
-      "lastReviewed": "2026-10-24"
+      "lastReviewed": "2026-12-06"
     },
     {
       "id": "auth-rbac",
@@ -1247,7 +1248,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-11-29"
+      "lastReviewed": "2026-12-06"
     },
     {
       "id": "seo-ssr",
