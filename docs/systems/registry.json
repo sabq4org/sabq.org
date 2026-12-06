@@ -1890,7 +1890,7 @@
       "nameEn": "Dashboard MCP connector",
       "status": "active",
       "category": "ai",
-      "summary": "نقطة MCP واحدة (/api/mcp) يُشبك بها أي بوت بتوكن botpub_ لحساب موظف مخصص؛ كتالوج آلي لكل مسارات اللوحة، والتنفيذ بإذن صريح لكل بوت عبر جسر داخلي يطبق صلاحيات المسارات. الحساس ممنوع في المرحلة 1.",
+      "summary": "نقطة MCP واحدة (/api/mcp) يُشبك بها أي بوت بتوكن botpub_ لحساب موظف مخصص؛ كتالوج آلي لمسارات اللوحة وواجهات البوتات المحددة، والتنفيذ بإذن لكل بوت عبر جسر داخلي؛ العمليات الحساسة بمنح صريح أو صلاحية كاملة.",
       "docPath": "docs/systems/mcp-connector/SYSTEM.md",
       "relatedDocs": [
         "docs/systems/agent-studio/SYSTEM.md"

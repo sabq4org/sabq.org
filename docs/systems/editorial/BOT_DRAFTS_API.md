@@ -1031,3 +1031,8 @@ Content-Type: application/json
 | تنظيف | يُحذف من متن كل حفظ للبوت (العربي): الفقرات الفارغة (`<p>&nbsp;</p>`, `<p><br></p>`) و`text-align: right|start` الزائد (تبقى center/left/justify). |
 
 الاستجابة: كائن المسودة نفسه (`id`, `status`, `updatedAt`, …) مع `updatable`. مثال: `PATCH /api/internal/bot-drafts/opinion/published/<id>` بجسم `{"content": "<p>…</p>", "contentFormat": "html", "updateReason": "إصلاح تنسيق", "expectedUpdatedAt": "2026-11-20T06:00:00.126Z"}`.
+
+
+## صور JSON (للموصل وطلبات JSON المباشرة)
+
+بالإضافة إلى multipart، يقبل `POST /api/internal/bot-drafts/images/inline` جسم `{ "dataBase64": "…", "mimeType": "image/jpeg", "filename": "cover.jpg" }`، ويقبل `POST /api/internal/bot-drafts/images/from-url` جسم `{ "url": "https://…" }`. يتوفر المساران نفسيهما تحت `/api/internal/bot-drafts/en/images/`. الاسم اختياري؛ الصيغ JPEG وPNG وWEBP وGIF، وبحد 10MB بعد فك base64. يُفحص محتوى الصورة الفعلي وتُشترط قدرة الصور للهوية الشخصية. لجلب الرابط تُقبل مضيفات الصور الموثوقة المحددة في `safeImageUrl` فقط، مع رفض التحويلات ومهلة وحجم محدودين. الرد 201 له شكل multipart نفسه، ومنه `deliveryUrl`، ويُخزّن في R2 عبر `newsImageStorageService`.
