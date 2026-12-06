@@ -6,7 +6,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { MCP_ENDPOINT_PATH } from "@shared/mcpDashboard";
-import { authenticatePublisherToken } from "../services/botPublisherTokenService";
+import { authenticateMcpBotToken } from "../services/botPublisherTokenService";
 import { executeBridgeCall } from "../services/mcp/bridge";
 import { getMcpCatalog } from "../services/mcp/catalog";
 import { handleMcpMessage, type McpDeps, type McpPrincipal } from "../services/mcp/server";
@@ -59,7 +59,7 @@ router.all(MCP_ENDPOINT_PATH, async (req: Request, res: Response) => {
 
   let principal: McpPrincipal;
   try {
-    const personal = await authenticatePublisherToken(raw);
+    const personal = await authenticateMcpBotToken(raw);
     if (!personal) return unauthorized(res);
     if (await isSuperuserAccount(personal.userId)) {
       return unauthorized(res, "حسابات الإدارة العليا لا تُستعمل للموصل. أنشئ حساب موظف مخصصًا للبوت.");

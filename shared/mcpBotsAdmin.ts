@@ -34,22 +34,24 @@ export type McpBotLevel = (typeof MCP_BOT_LEVELS)[number];
 
 const opId = z.string().trim().min(5).max(300).regex(/^(GET|POST|PUT|PATCH|DELETE) \/api\//);
 const domainKey = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,60}$/);
+/** القراءة تقبل أيضًا حزم «preset:» القديمة (كتبها المالك بـ SQL) حتى يُحفظ بوت قائم دون أن يُرفض. */
+const readEntry = z.union([opId, z.string().regex(/^preset:[a-z_]{2,30}$/)]);
 
 /** حفظ صلاحيات بوت قائم. القوائم صريحة بالمعرّف؛ «domains» يفتح المجال كله (بلا الحساس). */
-export const mcpBotSaveSchema = z.object({
+export const mcpBotSaveSchema = z.strictObject({
   name: z.string().trim().min(2).max(60),
   mascot: z.enum(MCP_BOT_MASCOT_KEYS).nullable().optional(),
   level: z.enum(MCP_BOT_LEVELS),
   disabled: z.boolean(),
   domains: z.record(domainKey, z.enum(["read", "write"])).refine((v) => Object.keys(v).length <= 500),
-  read: z.array(opId).max(2000),
+  read: z.array(readEntry).max(2000),
   write: z.array(opId).max(2000),
   sensitive: z.array(opId).max(2000),
   deny: z.array(opId).max(2000),
 });
 export type McpBotSave = z.infer<typeof mcpBotSaveSchema>;
 
-export const mcpBotCreateSchema = z.object({
+export const mcpBotCreateSchema = z.strictObject({
   name: z.string().trim().min(2).max(60),
   mascot: z.enum(MCP_BOT_MASCOT_KEYS),
   role: z.string().trim().min(2).max(60),
@@ -57,8 +59,8 @@ export const mcpBotCreateSchema = z.object({
 });
 export type McpBotCreate = z.infer<typeof mcpBotCreateSchema>;
 
-export const mcpBotRoleSchema = z.object({ role: z.string().trim().min(2).max(60) });
-export const mcpEnabledSchema = z.object({ enabled: z.boolean() });
+export const mcpBotRoleSchema = z.strictObject({ role: z.string().trim().min(2).max(60) });
+export const mcpEnabledSchema = z.strictObject({ enabled: z.boolean() });
 
 /** أدوار الإدارة العليا: الموصل يرفض حساباتها، فلا تُسند لبوت. */
 export const MCP_BLOCKED_ROLE_NAMES = ["admin", "system_admin", "system.admin", "superadmin"];
@@ -259,4 +261,15 @@ export function normalizeBotSave(input: McpBotSave, previous: McpBotPolicy | und
   // الإبقاء على «preset:» القديمة (كتبها المالك بـ SQL) حتى لا يفقد بوت قائم قراءاته.
   if (previous) base.read = uniq([...previous.read.filter((r) => r.startsWith("preset:")), ...base.read]);
   return base;
+}
+
+/**
+ * حسابات البوتات التي تنشئها صفحة «صلاحيات البوتات» تبدأ معرّفاتها بهذه البادئة. توكناتها
+ * للموصل وحده: سياسة الموصل (المستوى، المنح، الإيقاف) لا تُطبَّق على مسارات المسودات
+ * ومكتب سبق، فلو قُبلت هناك لتجاوزت قيودها بصلاحيات الدور.
+ */
+export const MCP_MANAGED_BOT_ID_PREFIX = "bot-";
+
+export function isMcpManagedBotUserId(userId: string | null | undefined): boolean {
+  return typeof userId === "string" && userId.startsWith(MCP_MANAGED_BOT_ID_PREFIX);
 }

@@ -17,7 +17,7 @@ import {
 } from "@shared/mcpBotsAdmin";
 import { db } from "../../db";
 import { getEffectiveUserPermissions, invalidateUserPermissionCache } from "../../rbac";
-import { issueManagedBotToken, revokeAllTokensForUser } from "../botPublisherTokenService";
+import { MCP_MANAGED_BOT_ID_PREFIX, issueManagedBotToken, revokeAllTokensForUser } from "../botPublisherTokenService";
 import { _resetPolicyCacheForTests } from "./store";
 
 export { buildCatalogView } from "@shared/mcpBotsAdmin";
@@ -178,7 +178,7 @@ export interface CreatedBot {
 
 /** ينشئ حساب موظف للبوت (بلا بريد ولا كلمة مرور، فلا يدخل اللوحة)، بدوره، وتوكنه، ويسجله في الموصل. */
 export async function createBot(actorId: string, input: McpBotCreate): Promise<CreatedBot> {
-  const userId = `bot-${nanoid()}`;
+  const userId = `${MCP_MANAGED_BOT_ID_PREFIX}${nanoid()}`;
   const role = await resolveRole(input.role);
   const issued = await mutatePolicy(async (policy, tx) => {
     await tx.insert(users).values({

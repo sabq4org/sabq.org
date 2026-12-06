@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decideMcpOperation, isDeniedMcpPath, makeMcpOperation, parseMcpPolicy, type McpBotPolicy, type McpOperation } from "../../shared/mcpDashboard";
-import { buildCatalogView, isRoleAllowedForBot, mcpBotCreateSchema, mcpBotSaveSchema, normalizeBotSave, operationLabelAr } from "../../shared/mcpBotsAdmin";
+import { buildCatalogView, isMcpManagedBotUserId, isRoleAllowedForBot, mcpBotCreateSchema, mcpBotSaveSchema, normalizeBotSave, operationLabelAr } from "../../shared/mcpBotsAdmin";
 import { PERMISSION_CODES } from "../../shared/rbac-constants";
 import { TRACK_PERMISSION_CODES } from "../../shared/userAdmin";
 
@@ -78,6 +78,13 @@ describe("حفظ بوت", () => {
     expect(isRoleAllowedForBot("system_admin")).toBe(false);
     expect(isRoleAllowedForBot("editor")).toBe(true);
   });
+
+  it("يقبل حزم preset القديمة في القراءة ويرفض الحقول المجهولة", () => {
+    expect(mcpBotSaveSchema.safeParse({ ...input, read: ["preset:newsroom"] }).success).toBe(true);
+    expect(mcpBotSaveSchema.safeParse({ ...input, read: ["preset:NEWS ROOM"] }).success).toBe(false);
+    expect(mcpBotSaveSchema.safeParse({ ...input, denny: [CREATE.id] }).success).toBe(false);
+    expect(mcpBotCreateSchema.safeParse({ name: "س", mascot: "zip", role: "editor", level: "read", extra: 1 }).success).toBe(false);
+  });
 });
 
 describe("عرض الكتالوج", () => {
@@ -102,5 +109,13 @@ describe("صلاحية إدارة البوتات", () => {
   it("رمزها معرّف ويظهر في ملف المستخدم ليمنحه المسؤول", () => {
     expect(PERMISSION_CODES.MCP_BOTS_MANAGE).toBe("mcp_bots.manage");
     expect(TRACK_PERMISSION_CODES).toContain("mcp_bots.manage");
+  });
+});
+
+describe("توكنات البوتات المُدارة للموصل وحده", () => {
+  it("يميّز حسابات البوتات التي تنشئها الصفحة", () => {
+    expect(isMcpManagedBotUserId("bot-Abc123")).toBe(true);
+    expect(isMcpManagedBotUserId("6igZ6HwAQBxxBN5U3MTVq")).toBe(false);
+    expect(isMcpManagedBotUserId(null)).toBe(false);
   });
 });

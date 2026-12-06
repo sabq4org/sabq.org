@@ -4,6 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import { getEffectiveUserPermissions, getRoleAssignmentAuthority, getUserRoleNames } from "../rbac";
 import { canAssignRole } from "@shared/rbac-constants";
+import { MCP_MANAGED_BOT_ID_PREFIX, isMcpManagedBotUserId } from "@shared/mcpBotsAdmin";
 import {
   articles,
   enArticles,
@@ -185,8 +186,20 @@ async function principalFromTokenRow(row: Awaited<ReturnType<typeof findActiveTo
   };
 }
 
-/** Authenticate one raw botpub_* value. Never pass a shared/global bot token here. */
+export { MCP_MANAGED_BOT_ID_PREFIX, isMcpManagedBotUserId };
+
+/** Authenticate one raw botpub_* value. Never pass a shared/global bot token here. Refuses MCP-managed bot accounts. */
 export async function authenticatePublisherToken(rawToken: string): Promise<BotPublisherPrincipal | null> {
+  const principal = await authenticateAnyPublisherToken(rawToken);
+  return principal && !isMcpManagedBotUserId(principal.userId) ? principal : null;
+}
+
+/** For POST /api/mcp only: also accepts MCP-managed bot accounts (their policy is enforced there). */
+export async function authenticateMcpBotToken(rawToken: string): Promise<BotPublisherPrincipal | null> {
+  return authenticateAnyPublisherToken(rawToken);
+}
+
+async function authenticateAnyPublisherToken(rawToken: string): Promise<BotPublisherPrincipal | null> {
   if (typeof rawToken !== "string" || !isBotPublisherToken(rawToken)) return null;
   const tokenHash = hashBotPublisherToken(rawToken);
   const [row] = await db
@@ -219,7 +232,8 @@ export async function authenticatePublisherToken(rawToken: string): Promise<BotP
 /** Re-check an already recorded token id for scheduled/background work. */
 export async function authenticatePublisherTokenId(tokenId: string): Promise<BotPublisherPrincipal | null> {
   if (!tokenId) return null;
-  return principalFromTokenRow(await findActiveToken(tokenId));
+  const principal = await principalFromTokenRow(await findActiveToken(tokenId));
+  return principal && !isMcpManagedBotUserId(principal.userId) ? principal : null;
 }
 
 /** Alias used by worker integrations that speak in terms of resolving identity. */
