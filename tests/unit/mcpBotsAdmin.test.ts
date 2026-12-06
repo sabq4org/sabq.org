@@ -57,6 +57,16 @@ describe("منح المجال من صفحة صلاحيات البوتات", () =
 describe("حفظ بوت", () => {
   const input = { name: "بوت", mascot: "zip" as const, level: "custom" as const, disabled: false, domains: { articles: "write" as const }, read: [], write: [CREATE.id], sensitive: [PUBLISH.id], deny: [] };
 
+  it("يحفظ أسماء هويات واجهات البوتات ويحافظ عليها عند غيابها من الحفظ", () => {
+    const botApis = { drafts: "nashr-sabq", social: "nashr-x" };
+    const parsed = mcpBotSaveSchema.parse({ ...input, botApis });
+    const saved = normalizeBotSave(parsed, undefined);
+    expect(parseMcpPolicy({ enabled: true, bots: { u1: saved } }).bots.u1.botApis).toEqual(botApis);
+    expect(normalizeBotSave(input, saved).botApis).toEqual(botApis);
+    expect(normalizeBotSave({ ...input, botApis: {} }, saved).botApis).toEqual({});
+    expect(mcpBotSaveSchema.safeParse({ ...input, botApis: { drafts: "" } }).success).toBe(false);
+  });
+
   it("«قراءة فقط» تُفرغ الكتابة والحساس وتخفض المجالات إلى قراءة", () => {
     const saved = normalizeBotSave({ ...input, level: "read" }, undefined);
     expect(saved).toMatchObject({ level: "read", full: false, write: [], sensitive: [], domains: { articles: "read" } });
