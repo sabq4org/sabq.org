@@ -141,7 +141,8 @@ export async function getStaffPublishersHome(now: Date = new Date()): Promise<St
     listDecidedToday(now),
   ]);
   const creditByPublisher = new Map(rich.map((r) => [r.id, toCredit(r)] as const));
-  const items = buildStaffQueue({ sabq: queue.sabq, applications: apps.applications, creditByPublisher });
+  const logoByPublisher = new Map(rich.map((r) => [r.id, r.logoUrl ?? null] as const));
+  const items = buildStaffQueue({ sabq: queue.sabq, applications: apps.applications, creditByPublisher, logoByPublisher });
   const count = (kind: StaffPublisherQueueItem["kind"]) => items.filter((i) => i.kind === kind).length;
   return {
     summary: {
@@ -196,6 +197,7 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
     publisherReviewedAt: articles.publisherReviewedAt,
     updatedAt: articles.updatedAt,
     agencyName: publishers.agencyName,
+    agencyLogoUrl: publishers.logoUrl,
     agencyId: publishers.id,
   };
   const touched = and(
@@ -237,6 +239,7 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
         status: socialPosts.status,
         publisherId: socialPosts.publisherId,
         agencyName: publishers.agencyName,
+        agencyLogoUrl: publishers.logoUrl,
         publishedAt: socialPosts.publishedAt,
         scheduledAt: socialPosts.scheduledAt,
         updatedAt: socialPosts.updatedAt,

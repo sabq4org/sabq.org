@@ -18,6 +18,7 @@ export interface StaffPublisherQueueItem {
   entityId: string;
   publisherId: string | null;
   agencyName: string;
+  agencyLogoUrl?: string | null;
   title: string;
   detail: string | null;
   /** ISO — منذ متى ينتظر قرار سبق. */
@@ -84,6 +85,7 @@ export interface StaffPublisherDecidedItem {
   entityId: string;
   publisherId: string | null;
   agencyName: string;
+  agencyLogoUrl?: string | null;
   title: string;
   /** published | approved | scheduled | returned | rejected | canceled | failed */
   outcome: StaffPublisherDecidedOutcome;
@@ -129,6 +131,7 @@ export interface DecidedArticleRow {
   publisherStatus: string | null;
   publisherId: string | null;
   agencyName: string;
+  agencyLogoUrl?: string | null;
   publishedAt: Date | null;
   /** موعد النشر المجدول (المحرر يرسله هنا، لا في publishedAt). */
   scheduledAt: Date | null;
@@ -145,6 +148,7 @@ export interface DecidedTweetRow {
   status: string;
   publisherId: string | null;
   agencyName: string;
+  agencyLogoUrl?: string | null;
   publishedAt: Date | null;
   scheduledAt: Date | null;
   updatedAt: Date | null;
@@ -196,7 +200,16 @@ export function buildDecidedToday(input: {
     if (!item) continue;
     const id = `article:${a.id}`;
     if (out.has(id)) continue;
-    out.set(id, { id, kind: "article", entityId: a.id, publisherId: a.publisherId, agencyName: a.agencyName, title: a.title, ...item });
+    out.set(id, {
+      id,
+      kind: "article",
+      entityId: a.id,
+      publisherId: a.publisherId,
+      agencyName: a.agencyName,
+      agencyLogoUrl: a.agencyLogoUrl ?? null,
+      title: a.title,
+      ...item,
+    });
   }
 
   for (const t of input.tweets) {
@@ -225,7 +238,16 @@ export function buildDecidedToday(input: {
     if (!item) continue;
     const id = `tweet:${t.id}`;
     if (out.has(id)) continue;
-    out.set(id, { id, kind: "tweet", entityId: t.id, publisherId: t.publisherId, agencyName: t.agencyName, title, ...item });
+    out.set(id, {
+      id,
+      kind: "tweet",
+      entityId: t.id,
+      publisherId: t.publisherId,
+      agencyName: t.agencyName,
+      agencyLogoUrl: t.agencyLogoUrl ?? null,
+      title,
+      ...item,
+    });
   }
 
   return [...out.values()].sort((x, y) => y.at.localeCompare(x.at));
@@ -439,8 +461,9 @@ export function computeStaffPublishersCapabilities(has: {
 /** يبني الطابور الموحّد من طابور الإدارة القائم وطلبات الانضمام المعلقة. */
 export function buildStaffQueue(input: {
   sabq: Array<Pick<ActionQueueItem, "id" | "kind" | "publisherId" | "agencyName" | "title" | "detail" | "waitingSince">>;
-  applications: Array<{ id: string; agencyName: string; contactPerson: string; createdAt: Date | string }>;
+  applications: Array<{ id: string; agencyName: string; contactPerson: string; logoUrl?: string | null; createdAt: Date | string }>;
   creditByPublisher: Map<string, StaffPublisherCredit | null>;
+  logoByPublisher?: Map<string, string | null>;
 }): StaffPublisherQueueItem[] {
   const items: StaffPublisherQueueItem[] = [];
   for (const row of input.sabq) {
@@ -463,6 +486,7 @@ export function buildStaffQueue(input: {
       entityId,
       publisherId: row.publisherId,
       agencyName: row.agencyName,
+      agencyLogoUrl: input.logoByPublisher?.get(row.publisherId) ?? null,
       title: row.title,
       detail: row.detail,
       waitingSince: row.waitingSince,
@@ -481,6 +505,7 @@ export function buildStaffQueue(input: {
       entityId: app.id,
       publisherId: null,
       agencyName: app.agencyName,
+      agencyLogoUrl: app.logoUrl ?? null,
       title: "طلب انضمام وكالة جديدة",
       detail: `المسؤول: ${app.contactPerson}`,
       waitingSince: new Date(app.createdAt).toISOString(),

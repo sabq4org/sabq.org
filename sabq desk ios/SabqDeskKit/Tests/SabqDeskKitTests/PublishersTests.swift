@@ -62,6 +62,7 @@ final class PublishersTests: XCTestCase {
           "queue": [],
           "decided": [
             { "id": "article:a1", "kind": "article", "entityId": "a1", "publisherId": "p1", "agencyName": "الأفق",
+              "agencyLogoUrl": "https://media.sabq.org/logos/ofoq.png",
               "title": "خبر", "outcome": "published", "statusLabel": "نشرته الوكالة", "tone": "success",
               "at": "2026-12-06T18:42:00.000Z", "scheduledFor": null },
             { "id": "poll:x", "kind": "poll", "entityId": "x", "agencyName": "مدار",
@@ -74,6 +75,8 @@ final class PublishersTests: XCTestCase {
         XCTAssertEqual(home.summary.publishedToday, 1)
         XCTAssertEqual(home.decided?.map(\.id), ["article:a1", "poll:x"])
         XCTAssertEqual(home.decided?.first?.statusLabel, "نشرته الوكالة")
+        XCTAssertEqual(home.decided?.first?.agencyLogoUrl, "https://media.sabq.org/logos/ofoq.png")
+        XCTAssertNil(home.decided?.last?.agencyLogoUrl)
         XCTAssertNil(home.decided?.last?.publisherId)
     }
 

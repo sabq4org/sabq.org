@@ -142,7 +142,13 @@ private struct AgencyRow: View {
                 }
             }
             Spacer(minLength: 8)
-            CreditRing(credit: agency.activeCredit)
+            HStack(spacing: 8) {
+                AgencyCreditBadge(credit: agency.activeCredit)
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DeskTheme.textTertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -155,5 +161,59 @@ private struct AgencyRow: View {
         if agency.openRequests > 0 { parts.append("\(agency.openRequests) طلب") }
         if let expiry = agency.activeCredit?.expiryDate { parts.append("حتى \(PubDate.day(expiry))") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Calm package indicator for agency rows: a quiet «مفتوحة» capsule for open
+/// packages, and a compact remaining bar for capped packages (so finite quotas stand out).
+private struct AgencyCreditBadge: View {
+    let credit: StaffPublisherCredit?
+
+    var body: some View {
+        if let credit {
+            if credit.isUnlimited {
+                Text("مفتوحة")
+                    .font(DeskFonts.app(size: 12, weight: .semibold))
+                    .foregroundStyle(DeskTheme.textSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(DeskTheme.chipGrey, in: Capsule())
+                    .accessibilityLabel("باقة مفتوحة")
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 3) {
+                        Text(verbatim: "\(credit.remainingCredits)")
+                            .font(DeskFonts.app(size: 12, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(tint)
+                        Text("من \(credit.totalCredits)")
+                            .font(DeskFonts.app(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(tint.opacity(0.8))
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(tint.opacity(0.16))
+                            Capsule()
+                                .fill(tint)
+                                .frame(width: geo.size.width * credit.remainingShare)
+                        }
+                    }
+                    .frame(width: 56, height: 4)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("يبقى \(credit.remainingCredits) من \(credit.totalCredits)")
+            }
+        }
+    }
+
+    private var tint: Color {
+        guard let credit else { return DeskTheme.disabledInk }
+        if credit.remainingShare <= 0.1 { return DeskTheme.danger }
+        if credit.remainingShare <= 0.25 { return DeskTheme.warning }
+        return DeskTheme.buttonBlue
     }
 }
