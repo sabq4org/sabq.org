@@ -76,6 +76,8 @@ describe("catalog rules", () => {
     // تغريدة مكتب سبق قد تُنشر فورًا على إكس.
     expect(classifyMcpTier("POST", "/api/internal/bot-desk/social/tweets")).toBe("sensitive");
     expect(classifyMcpTier("POST", "/api/internal/bot-desk/social/tweets/preview")).toBe("write");
+    expect(classifyMcpTier("PATCH", "/api/internal/bot-drafts/opinion/published/:id")).toBe("sensitive");
+    expect(classifyMcpTier("PATCH", "/api/internal/bot-drafts/opinion/drafts/:id")).toBe("write");
     expect(classifyMcpTier("GET", "/api/admin/settings/homepage")).toBe("read");
   });
 
@@ -242,7 +244,7 @@ describe("bridge (real loopback HTTP)", () => {
 
 describe("JSON-RPC protocol and tools", () => {
   const catalog = new Map<string, McpOperation>(
-    [op("GET", "/api/admin/articles"), op("PATCH", "/api/admin/articles/:id"), op("POST", "/api/admin/articles/:id/publish")].map((o) => [o.id, o]),
+    [op("GET", "/api/admin/articles"), op("PATCH", "/api/admin/articles/:id"), op("POST", "/api/admin/articles/:id/publish"), op("POST", "/api/internal/bot-drafts/:id/request-revision")].map((o) => [o.id, o]),
   );
   const principal = { userId: "u1", name: "بوت", tokenPrefix: "botpub_x", tokenExpiresAt: new Date("2027-01-01T00:00:00Z") };
   let calls: Array<Record<string, unknown>>;
@@ -396,7 +398,7 @@ describe("JSON-RPC protocol and tools", () => {
     const status = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "a1" }, body: { status: "published" }, idempotencyKey: "edit-a1-0009" }, d);
     expect(isError(status)).toBe(false);
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/admin/articles/a1/publish", "PATCH /api/admin/articles/a1"]);
-    expect(JSON.parse(textOf(await call("sabq_whoami", {}, d)))).toMatchObject({ fullAccess: true, allowedOperations: 3 });
+    expect(JSON.parse(textOf(await call("sabq_whoami", {}, d)))).toMatchObject({ fullAccess: true, allowedOperations: 4 });
   });
 
   it("redacts personal data from preset reads and secrets from every read", async () => {
@@ -424,5 +426,56 @@ describe("JSON-RPC protocol and tools", () => {
     const reply = await call("sabq_catalog", { domain: "articles" });
     const ids = (JSON.parse(textOf(reply)) as { operations: Array<{ id: string }> }).operations.map((o) => o.id);
     expect(ids).toEqual(["GET /api/admin/articles", "PATCH /api/admin/articles/:id"]);
+  });
+
+  it("تعديل مادة منشورة حساس: يُرفض بلا منح، والمسودة تمر، والمنح الحساس يفتحه", async () => {
+    const statuses: Record<string, string> = { pub1: "published", d1: "draft" };
+    const withStatus = (sensitive: string[] = []): McpDeps => ({
+      ...deps(),
+      policy: async () => ({ enabled: true, bots: { u1: { ...BASE, name: "مدقق", read: ["preset:newsroom"], write: ["PATCH /api/admin/articles/:id"], sensitive, full: false } } }),
+      articleStatus: async (_lang, id) => statuses[id] ?? null,
+    });
+    const published = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "pub1" }, body: { title: "x" }, idempotencyKey: "edit-pub-01" }, withStatus());
+    expect(isError(published)).toBe(true);
+    expect(textOf(published)).toContain("منشورة");
+    expect(calls).toEqual([]);
+    expect(audits.at(-1)).toMatchObject({ outcome: "denied", reason: "published_edit" });
+    const draft = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "d1" }, body: { title: "x" }, idempotencyKey: "edit-dr-001" }, withStatus());
+    expect(isError(draft)).toBe(false);
+    expect(calls).toHaveLength(1);
+    const granted = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "pub1" }, body: { title: "x" }, idempotencyKey: "edit-pub-02" }, withStatus(["PATCH /api/admin/articles/:id"]));
+    expect(isError(granted)).toBe(false);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("طلب التعديل يُرفض على المنشور والمجدول بلا منح حساس، ويمر على المسودة", async () => {
+    const id = "POST /api/internal/bot-drafts/:id/request-revision";
+    const statuses: Record<string, string> = { s1: "scheduled", p1: "published", d1: "draft" };
+    const d: McpDeps = {
+      ...deps(),
+      policy: async () => ({ enabled: true, bots: { u1: { ...BASE, name: "مدقق", read: [], write: [id], sensitive: [], full: false } } }),
+      articleStatus: async (_lang, articleId) => statuses[articleId] ?? null,
+    };
+    for (const [articleId, key] of [["s1", "rev-sched-01"], ["p1", "rev-publ-01"]]) {
+      const reply = await call("sabq_call", { operationId: id, pathParams: { id: articleId }, body: {}, idempotencyKey: key }, d);
+      expect(isError(reply)).toBe(true);
+    }
+    expect(calls).toEqual([]);
+    const draft = await call("sabq_call", { operationId: id, pathParams: { id: "d1" }, body: {}, idempotencyKey: "rev-draft-01" }, d);
+    expect(isError(draft)).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("الترجمة والإنعاش حساسان دائمًا", () => {
+    expect(classifyMcpTier("POST", "/api/internal/bot-drafts/:id/translate-to-english")).toBe("sensitive");
+    expect(classifyMcpTier("POST", "/api/internal/bot-drafts/en/:id/resurface")).toBe("sensitive");
+    expect(classifyMcpTier("POST", "/api/internal/bot-drafts/:id/request-revision")).toBe("write");
+  });
+
+  it("تعذّر قراءة حالة المادة يوقف التعديل بدل تمريره", async () => {
+    const failing: McpDeps = { ...deps(), articleStatus: async () => { throw new Error("db down"); } };
+    const reply = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "pub1" }, body: { title: "x" }, idempotencyKey: "edit-pub-03" }, failing);
+    expect(isError(reply)).toBe(true);
+    expect(calls).toEqual([]);
   });
 });

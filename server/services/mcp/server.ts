@@ -15,6 +15,8 @@ import {
   MCP_SERVER_VERSION,
   negotiateMcpProtocolVersion,
   truncateForMcp,
+  MCP_PUBLISHED_EDIT_OPERATIONS,
+  MCP_PUBLISHED_EDIT_EXTRA_STATUSES,
   type McpBotPolicy,
   type McpOperation,
   type McpPolicy,
@@ -41,6 +43,8 @@ export interface McpDeps {
   >;
   finishWrite: (id: string, result: { outcome: "ok" | "error"; status?: number; ms: number; reason?: string }) => Promise<void>;
   rateLimit: (tier: "read" | "write") => boolean;
+  /** حالة المقال لعمليات تعديل المنشور (MCP_PUBLISHED_EDIT_OPERATIONS). null = غير موجود. */
+  articleStatus?: (language: "ar" | "en" | "ur", id: string) => Promise<string | null>;
   /** خدمات صفحة «صلاحيات البوتات» لأداة sabq_bots (لبوت مُنح manageBots). */
   bots?: McpBotsAdminDeps;
 }
@@ -227,6 +231,21 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
     if (sensitiveKeys.length) {
       await deps.audit({ tool: name, operationId: op.id, outcome: "denied", reason: "sensitive_fields" });
       return text(`الطلب يحوي حقولًا حساسة غير ممنوحة لهذا البوت (${sensitiveKeys.join("، ")}). النشر والجدولة والأرشفة وتغيير الحالة أو الأدوار تحتاج منحًا في سياسة الموصل.`, true);
+    }
+    // تعديل مادة منشورة حساس حتى لو كان المسار نفسه «كتابة» (المسودات تبقى كتابة).
+    const publishedEditLanguage = MCP_PUBLISHED_EDIT_OPERATIONS[op.id];
+    if (publishedEditLanguage && !mcpAllowsSensitiveFields(bot, op)) {
+      const articleId = asRecord(args.pathParams)?.id;
+      let status: string | null = null;
+      try {
+        status = typeof articleId === "string" && deps.articleStatus ? await deps.articleStatus(publishedEditLanguage, articleId) : null;
+      } catch {
+        return text("تعذّر التحقق من حالة المادة الآن. أعد المحاولة بعد قليل.", true);
+      }
+      if (status === "published" || (status && MCP_PUBLISHED_EDIT_EXTRA_STATUSES[op.id]?.includes(status))) {
+        await deps.audit({ tool: name, operationId: op.id, outcome: "denied", reason: "published_edit" });
+        return text("هذه المادة منشورة أو مجدولة، وتعديلها عملية حساسة تحتاج منحًا صريحًا في سياسة الموصل (صفحة «صلاحيات البوتات»). المسودات تُعدَّل بلا هذا المنح.", true);
+      }
     }
     idempotencyKey = typeof args.idempotencyKey === "string" ? args.idempotencyKey.trim() : "";
     if (!/^[A-Za-z0-9_.:-]{8,80}$/.test(idempotencyKey)) {

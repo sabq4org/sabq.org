@@ -101,8 +101,44 @@ const DENIED_PATH_PATTERNS: RegExp[] = [
 const SENSITIVE_WORDS =
   /(^|[/-])(publish|unpublish|schedule|delete|destroy|remove|purge|archive|restore|ban|unban|suspend|block|lock|unlock|role|roles|permission|permissions|grant|revoke|rotate|settings|config|push|broadcast|send|notify|email|sms|whatsapp|payment|payments|refund|invoice|billing|approve|reject|promote|demote|merge|bulk|batch|import|reset|cache|flush|force|takeover|verdict)([/-]|$)/i;
 
-/** عمليات قد تنشر للجمهور فورًا رغم أن مسارها بلا كلمة حساسة (تغريدة مكتب سبق تنشر مباشرة لمن يملك النشر الفوري). */
-const PUBLIC_POST_PATHS = [/^\/api\/internal\/bot-desk\/social\/tweets\/?$/];
+/**
+ * عمليات حساسة رغم أن مسارها بلا كلمة حساسة: تغريدة مكتب سبق تنشر فورًا لمن يملك النشر الفوري،
+ * وتحرير مقال رأي منشور.
+ */
+const ALWAYS_SENSITIVE_PATHS = [
+  /^\/api\/internal\/bot-desk\/social\/tweets\/?$/,
+  /^\/api\/internal\/bot-drafts\/opinion\/published\/:id\/?$/,
+  // الترجمة تنشر مادة إنجليزية فورًا، والإنعاش يعيد رفع خبر منشور.
+  /^\/api\/internal\/bot-drafts\/(en\/)?:id\/(translate-to-english|resurface)\/?$/,
+];
+
+/**
+ * عمليات تعديل مقال تصير حساسة إن كانت المادة منشورة (يُفحص في الخادم قبل التنفيذ).
+ * المفتاح معرّف العملية، والقيمة جدول المقالات (عربي/إنجليزي/أردو). المسودات تبقى «كتابة».
+ */
+export const MCP_PUBLISHED_EDIT_OPERATIONS: Readonly<Record<string, "ar" | "en" | "ur">> = {
+  "PATCH /api/admin/articles/:id": "ar",
+  "PUT /api/dashboard/articles/:id": "ar",
+  "PATCH /api/dashboard/opinion/:id": "ar",
+  "PATCH /api/admin/ifox/articles/:id": "ar",
+  "PATCH /api/internal/bot-drafts/:id": "ar",
+  "PATCH /api/en/dashboard/articles/:id": "en",
+  "PATCH /api/en/articles/:id": "en",
+  "PATCH /api/internal/bot-drafts/en/:id": "en",
+  "PATCH /api/ur/dashboard/articles/:id": "ur",
+  // توليد الغلاف يحفظ الصورة على المادة.
+  "POST /api/internal/bot-drafts/:id/cover/generate": "ar",
+  "POST /api/internal/bot-drafts/en/:id/cover/generate": "en",
+  // طلب التعديل يعيد المنشور أو المجدول إلى مسودة.
+  "POST /api/internal/bot-drafts/:id/request-revision": "ar",
+  "POST /api/internal/bot-drafts/en/:id/request-revision": "en",
+};
+
+/** حالات إضافية (فوق published) تجعل العملية حساسة. طلب التعديل يُلغي جدولة المجدول أيضًا. */
+export const MCP_PUBLISHED_EDIT_EXTRA_STATUSES: Readonly<Record<string, readonly string[]>> = {
+  "POST /api/internal/bot-drafts/:id/request-revision": ["scheduled"],
+  "POST /api/internal/bot-drafts/en/:id/request-revision": ["scheduled"],
+};
 
 export function isMcpHttpMethod(value: string): value is McpHttpMethod {
   return METHODS.has(value);
@@ -117,7 +153,7 @@ export function classifyMcpTier(method: McpHttpMethod, path: string): McpTier {
   // كل ما يخص المستخدمين والقرّاء (بيانات شخصية) يُعامل كحساس عند الكتابة.
   if (method !== "GET" && /\/(users|readers|staff|members|subscribers)\b/.test(path)) return "sensitive";
   if (SENSITIVE_WORDS.test(path)) return method === "GET" ? "read" : "sensitive";
-  if (method !== "GET" && PUBLIC_POST_PATHS.some((pattern) => pattern.test(path))) return "sensitive";
+  if (method !== "GET" && ALWAYS_SENSITIVE_PATHS.some((pattern) => pattern.test(path))) return "sensitive";
   return method === "GET" ? "read" : "write";
 }
 

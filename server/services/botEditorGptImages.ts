@@ -5,7 +5,8 @@ import { aiImageGenerations } from "@shared/schema";
 import { EDITORIAL_IMAGE_FEATURE_KEY, EDITORIAL_IMAGE_MODELS, editorialImageRequestSchema, type EditorialImageRequest } from "@shared/editorialImages";
 import { BOT_GPT_DEFAULT_DAILY_CAP, botGptDailyCap } from "@shared/botEditorCapabilities";
 import { db } from "../db";
-import { BotDraftError, resolveBotAuthorId } from "./botDraftsService";
+import { BotDraftError } from "./botDraftsService";
+import { resolveEditorActorId } from "./botEditorActorId";
 import { createEditorialImageJob, getEditorialImageJob, runEditorialImageJob } from "./editorialImagesService";
 import { areOpenAIImagesConfigured, EditorialImageError, safeImageError } from "./openaiImagesProvider";
 
@@ -44,7 +45,7 @@ export async function startBotGptImage(language: "ar" | "en", body: unknown) {
   const parsed = input.safeParse(body);
   if (!parsed.success) throw new BotDraftError(400, "validation_error", "بيانات الطلب غير صالحة", { issues: parsed.error.issues });
   if (!areOpenAIImagesConfigured()) throw new BotDraftError(503, "not_configured", "خدمة صور GPT غير مفعّلة على الخادم (OPENAI_IMAGES_API_KEY)");
-  const userId = await resolveBotAuthorId();
+  const userId = await resolveEditorActorId();
   const cap = botGptDailyCap();
   const used = await usedToday(userId);
   if (used >= cap) throw new BotDraftError(429, "daily_cap_reached", "بلغ البوت السقف اليومي لصور GPT", { cap, used });
@@ -87,7 +88,7 @@ async function finish(userId: string, request: EditorialImageRequest, meta: Reco
 
 export async function getBotGptImage(jobId: string) {
   if (!z.string().uuid().safeParse(jobId).success) throw new BotDraftError(400, "validation_error", "معرّف العملية غير صالح");
-  const userId = await resolveBotAuthorId();
+  const userId = await resolveEditorActorId();
   const job = await getEditorialImageJob(userId, jobId);
   if (!job) throw new BotDraftError(404, "not_found", "عملية التوليد غير موجودة");
   return { jobId: job.id, status: job.status, model: job.model, imageUrl: job.imageUrl, error: job.error };

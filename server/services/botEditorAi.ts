@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { BotDraftError, resolveBotAuthorId } from "./botDraftsService";
+import { BotDraftError } from "./botDraftsService";
+import { resolveEditorActorId } from "./botEditorActorId";
 
 type Lang = "ar" | "en";
 
@@ -52,7 +53,7 @@ export async function suggestBotTitles(lang: Lang, body: unknown) {
 /** تدقيق لغوي لمتن أو عنوان بلا تعديل أي مادة (نفس proofreadService في اللوحة). */
 export async function proofreadBot(lang: Lang, body: unknown) {
   const input = parse(proofreadInput, body);
-  const userId = await resolveBotAuthorId();
+  const userId = await resolveEditorActorId();
   const service = await import("./proofreadService");
   try {
     if (input.title) return await service.proofreadTitle(input.title, userId);

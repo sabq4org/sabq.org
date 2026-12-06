@@ -76,7 +76,7 @@
 | `PATCH /api/internal/bot-drafts/en/:id/schedule` | `sensitive` |
 | `PATCH /api/internal/bot-drafts/en/:id/visibility` | `write` |
 | `PATCH /api/internal/bot-drafts/opinion/drafts/:id` | `write` |
-| `PATCH /api/internal/bot-drafts/opinion/published/:id` | `write` |
+| `PATCH /api/internal/bot-drafts/opinion/published/:id` | `sensitive` |
 | `POST /api/internal/bot-desk/opinion/drafts/:id/image` | `write` |
 | `POST /api/internal/bot-desk/opinion/drafts/:id/prepare` | `write` |
 | `POST /api/internal/bot-desk/opinion/drafts/:id/publish` | `sensitive` |

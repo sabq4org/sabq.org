@@ -2623,11 +2623,15 @@ async function recordEvent(
   extraMetadata?: Record<string, unknown>,
 ): Promise<void> {
   actorId = bot.personal?.userId ?? actorId;
+  // حساب شخصي (توكن أو موصل): الوصف باسم الحساب المقروء بدل المعرّف التقني publisher-<id>.
+  const displayName = bot.personal?.name?.trim() || bot.personal?.label?.trim();
+  if (displayName) summary = summary.split(`«${bot.name}»`).join(`«${displayName}»`);
   const metadata = {
     ...(bot.personal ? { userId: bot.personal.userId, tokenId: bot.personal.tokenId } : {}),
     bot: bot.name,
+    ...(displayName ? { botDisplayName: displayName } : {}),
     clientReference: clientReference ?? null,
-    channel: "bot-drafts-api",
+    channel: ctx.userAgent === "MCP bridge" ? "mcp" : "bot-drafts-api",
     ...extraMetadata,
   };
   // تعديلات البوت تمر بسجل النسخ نفسه الذي يمر به المحرر: نسخة كاملة وقيم قبل وبعد

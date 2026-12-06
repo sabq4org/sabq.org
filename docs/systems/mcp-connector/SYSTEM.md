@@ -94,3 +94,19 @@
 لصور المسودات: `POST /api/internal/bot-drafts/images/from-url` بجسم `{ "url": "https://…" }` أو `POST /api/internal/bot-drafts/images/inline` بجسم `{ "dataBase64": "…", "mimeType": "image/jpeg", "filename": "cover.jpg" }`، والمساران متاحان أيضًا تحت `/api/internal/bot-drafts/en/images/`. رابط المصدر HTTPS من قائمة المضيفين الموثوقة في `safeImageUrl` فقط، بلا تحويلات، والقراءة محدودة بـ10MB ومهلة 15 ثانية. يستخدمان فحص النوع والبصمة وقدرة الصور وتخزين R2 والرد نفسه لمسار multipart. حد JSON العام الحالي 25MB يكفي لترميز صورة 10MB دون زيادته.
 
 للانتقال، يضبط مالك البوت السياسة والهوية والمنح اللازمة، ثم يستخدم البوت `sabq_describe` و`sabq_call` ومفتاح تكرار لكل كتابة ويتحقق من النتيجة قبل إيقاف استخدام الرموز القديمة. مسارات Bearer القديمة تبقى عاملة خلال الانتقال؛ لا يُسحب أي رمز تلقائيًا.
+
+### مسارات محرر نشر سبق الحصرية عبر الموصل (2026-12-06)
+
+مسارات `botNewsEditor` الحصرية (قائمة المسودات، التصنيفات والكتّاب والوسوم، بحث الوسائط وحذفها، توليد الصور وتعديلها وGPT والغلاف، العناوين والتدقيق والمقارنة، المراجعات، related، السحب، إعادة الرفع وطلب المراجعة والإرجاع والترجمة، وكل `/opinion/*`) تقبل طلب **جسر الموصل** بحساب البوت الشخصي بثلاثة شروط معًا:
+
+1. منح العملية في سياسة الموصل (صفحة «صلاحيات البوتات»)، كبقية العمليات.
+2. صلاحية دور حساب البوت لكل قدرة، يفحصها `requireEditorCap` عبر `MCP_EDITOR_CAPABILITY_PERMISSIONS` في `server/services/botEditorCapabilityGuard.ts` (مثل `articles.view` للقراءة، `articles.generate_images` للصور، `opinion.publish` لدورة الرأي، `media.delete` لحذف الوسائط). الدور الناقص = 403 مع اسم الصلاحية المطلوبة.
+3. مفتاح الإيقاف `BOT_EDITOR_DISABLED_CAPS` كما كان.
+
+التنبيه (`article.push`) غير مفتوح للموصل. التوكن الشخصي المباشر (بلا جسر) ما زال مرفوضًا على هذه المسارات، وهوية `nashr-sabq` القديمة كما هي.
+
+الفاعل في السجلات حساب البوت الفعلي: سياق `server/services/mcp/editorActor.ts` (AsyncLocalStorage) يضبطه الحارس، فتكتب `recordBotEditorAudit` و`recordBotEditorOperation` (`channel: "mcp"`) معرّفه واسمه، وتستعمله خدمات الرأي والصور (`resolveEditorActorId`). حد التوليد لكل حساب بوت مستقل عن حد نشر سبق. وصف أحداث المسودات للحساب الشخصي يعرض اسمه المقروء (`botDisplayName`) بدل `publisher-<id>`.
+
+### تعديل المنشور حساس (2026-12-06)
+
+`MCP_PUBLISHED_EDIT_OPERATIONS` في `shared/mcpDashboard.ts` (PATCH المقال في اللوحة والإنجليزية والأردو وbot-drafts) تُفحص قبل التنفيذ: إن كانت المادة `published` يُرفض التعديل (`published_edit`) ما لم تُمنح العملية نفسها في `sensitive` أو كان البوت `full`. المسودات والمجدولة تبقى «كتابة». تعذّر قراءة الحالة يوقف التعديل. `PATCH /api/internal/bot-drafts/opinion/published/:id` حساس دائمًا. تشمل القائمة أيضًا توليد الغلاف (`cover/generate`، يحفظ الصورة) وطلب التعديل (`request-revision`، ويُعامل المجدول فيه كمنشور لأنه يلغي الجدولة: `MCP_PUBLISHED_EDIT_EXTRA_STATUSES`). الترجمة إلى الإنجليزية (تنشر فورًا) والإنعاش حساسان دائمًا، والترجمة تتطلب `articles.publish` والغلاف `articles.edit_any` فوق صلاحيته.
