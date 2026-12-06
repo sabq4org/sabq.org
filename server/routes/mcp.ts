@@ -7,7 +7,18 @@
 import { Router, type Request, type Response } from "express";
 import { MCP_ENDPOINT_PATH } from "@shared/mcpDashboard";
 import { authenticateMcpBotToken } from "../services/botPublisherTokenService";
+import { logActivity } from "../rbac";
 import { executeBridgeCall } from "../services/mcp/bridge";
+import {
+  buildCatalogView,
+  createBot,
+  loadOverview,
+  rotateBotToken,
+  saveBot,
+  setBotRole,
+  setConnectorEnabled,
+  stopBot,
+} from "../services/mcp/botsAdminService";
 import { getMcpCatalog } from "../services/mcp/catalog";
 import { handleMcpMessage, type McpDeps, type McpPrincipal } from "../services/mcp/server";
 import {
@@ -95,6 +106,24 @@ router.all(MCP_ENDPOINT_PATH, async (req: Request, res: Response) => {
     },
     finishWrite: finishIdempotentWrite,
     rateLimit: (tier) => takeRate(principal.userId, tier),
+    // تُستعمل فقط لبوت مُنح «يدير البوتات»؛ الفحص في prepareBotsAction.
+    bots: {
+      overview: loadOverview,
+      catalog: () => buildCatalogView(getMcpCatalog(req.app as never).values()),
+      create: createBot,
+      save: saveBot,
+      role: setBotRole,
+      stop: stopBot,
+      rotate: rotateBotToken,
+      connector: setConnectorEnabled,
+      activity: async (action, entityId, newValue) => {
+        try {
+          await logActivity({ userId: principal.userId, action, entityType: "mcp_bot", entityId, ...(newValue ? { newValue } : {}), metadata: { ip: req.ip, userAgent: req.get("user-agent") ?? undefined } });
+        } catch {
+          console.error("[MCP] bots activity write failed");
+        }
+      },
+    },
   };
 
   try {

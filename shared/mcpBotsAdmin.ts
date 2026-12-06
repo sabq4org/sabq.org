@@ -48,6 +48,8 @@ export const mcpBotSaveSchema = z.strictObject({
   write: z.array(opId).max(2000),
   sensitive: z.array(opId).max(2000),
   deny: z.array(opId).max(2000),
+  /** يدير البوتات عبر الموصل. غيابه يُبقي القيمة السابقة. */
+  manageBots: z.boolean().optional(),
 });
 export type McpBotSave = z.infer<typeof mcpBotSaveSchema>;
 
@@ -191,6 +193,7 @@ export interface McpBotView {
   full: boolean;
   disabled: boolean;
   managed: boolean;
+  manageBots: boolean;
   domains: Record<string, "read" | "write">;
   read: string[];
   write: string[];
@@ -244,6 +247,7 @@ export function normalizeBotSave(input: McpBotSave, previous: McpBotPolicy | und
     name: input.name,
     mascot: input.mascot ?? previous?.mascot ?? null,
     managed: previous?.managed ?? false,
+    manageBots: input.manageBots ?? previous?.manageBots ?? false,
     disabled: input.disabled,
     level: input.level,
     full: input.level === "full",
