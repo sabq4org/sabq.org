@@ -3619,8 +3619,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 const next = !editorUiFlags.editorV2;
                 const ok = window.confirm(
                   next
-                    ? "تشغيل المحرر الجديد مع «حِبر» لكل المحررين؟ يصل خلال ثوانٍ."
-                    : "الرجوع إلى المحرر السابق لكل المحررين؟ يصل خلال ثوانٍ، ويمكن تشغيل الجديد مرة أخرى.",
+                    ? "تشغيل المحرر الجديد مع «حِبر» لكل المحررين؟ يصل خلال نصف دقيقة تقريبًا."
+                    : "الرجوع إلى المحرر السابق لكل المحررين؟ يصل خلال نصف دقيقة تقريبًا، ويمكن تشغيل الجديد مرة أخرى.",
                 );
                 if (!ok) return;
                 try {
@@ -5973,11 +5973,39 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <p className="text-xs text-muted-foreground">
-                    صور مرفقة من البريد أو واتساب — بما فيها المراجع اليتيمة بلا معاينة
+                    {editorV2
+                      ? "صور مرفقة من البريد أو واتساب — اسحبها لإعادة الترتيب"
+                      : "صور مرفقة من البريد أو واتساب — بما فيها المراجع اليتيمة بلا معاينة"}
                   </p>
                   
-                  {/* Quick preview of attachments (يشمل اليتامى) */}
-                  {editableAttachments.length > 0 ? (
+                  {/* المحرر الجديد: القائمة كاملة مع الترتيب بالسحب هنا (حُذف القسم المكرر تحت الألبوم).
+                      السابق: معاينة سريعة لأول 6 (يشمل اليتامى). */}
+                  {editableAttachments.length > 0 && editorV2 ? (
+                    <div className="max-h-[420px] overflow-y-auto rounded-lg border bg-muted/10 p-2" dir="rtl" data-testid="sidebar-attachments-sortable">
+                      <DndContext
+                        sensors={sensors}
+                        collisionDetection={closestCenter}
+                        onDragEnd={handleAttachmentDragEnd}
+                      >
+                        <SortableContext
+                          items={editableAttachments.map((asset: any) => asset.id)}
+                          strategy={rectSortingStrategy}
+                        >
+                          <div className="grid grid-cols-2 gap-2">
+                            {editableAttachments.map((asset: any, index: number) => (
+                              <SortableAttachmentItem
+                                key={asset.id}
+                                asset={asset}
+                                index={index}
+                                onDelete={(id) => deleteAttachmentMutation.mutate(id)}
+                                isDeleting={deleteAttachmentMutation.isPending}
+                              />
+                            ))}
+                          </div>
+                        </SortableContext>
+                      </DndContext>
+                    </div>
+                  ) : editableAttachments.length > 0 ? (
                     <div className="grid grid-cols-3 gap-2">
                       {editableAttachments.slice(0, 6).map((asset: any, index: number) => {
                           const previewUrl = mediaAssetUrl(asset);
@@ -6031,7 +6059,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     </div>
                   )}
                   
-                  {editableAttachments.length > 6 && (
+                  {!editorV2 && editableAttachments.length > 6 && (
                     <p className="text-xs text-center text-muted-foreground">
                       +{editableAttachments.length - 6} مرفق آخر
                     </p>

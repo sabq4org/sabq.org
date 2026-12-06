@@ -9,6 +9,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { EDITOR_V2_DEFAULT, type EditorUiFlags } from "@shared/editorUiFlags";
 
 const LOCAL_NAME = "sabq-editor-v2-last";
+const POLL_MS = 20_000;
 
 function readLocal(): boolean {
   try {
@@ -33,19 +34,28 @@ export function useEditorUiFlags() {
   const [editorV2, setEditorV2State] = useState<boolean>(() => readLocal());
   const [saving, setSaving] = useState(false);
 
+  // يُقرأ عند الفتح ثم كل 20 ثانية والصفحة ظاهرة، وعند العودة إليها؛ فيصل الرجوع للصفحات المفتوحة أيضًا.
   useEffect(() => {
     let cancelled = false;
-    apiRequest<EditorUiFlags>("/api/editor-ui/flags")
-      .then((data) => {
-        if (cancelled || typeof data?.editorV2 !== "boolean") return;
-        setEditorV2State(data.editorV2);
-        writeLocal(data.editorV2);
-      })
-      .catch(() => {
-        /* عند تعذر القراءة تبقى آخر قيمة معروفة */
-      });
+    const load = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      apiRequest<EditorUiFlags>("/api/editor-ui/flags")
+        .then((data) => {
+          if (cancelled || typeof data?.editorV2 !== "boolean") return;
+          setEditorV2State(data.editorV2);
+          writeLocal(data.editorV2);
+        })
+        .catch(() => {
+          /* عند تعذر القراءة تبقى آخر قيمة معروفة */
+        });
+    };
+    load();
+    const timer = window.setInterval(load, POLL_MS);
+    document.addEventListener("visibilitychange", load);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
     };
   }, []);
 

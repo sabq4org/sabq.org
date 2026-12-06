@@ -12,7 +12,7 @@ export function EditorV2FlagCard() {
       <CardHeader>
         <CardTitle>محرر الأخبار الجديد</CardTitle>
         <CardDescription>
-          الشكل الجديد مع البوت «حِبر». الإطفاء يعيد المحرر السابق لكل المحررين خلال ثوانٍ، بلا إعادة نشر.
+          الشكل الجديد مع البوت «حِبر». الإطفاء يعيد المحرر السابق لكل المحررين خلال نصف دقيقة تقريبًا، حتى الصفحات المفتوحة، بلا إعادة نشر.
         </CardDescription>
       </CardHeader>
       <CardContent>
