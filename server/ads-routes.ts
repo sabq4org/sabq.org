@@ -110,8 +110,9 @@ const upload = multer({
 // ============================================
 
 // التحقق من أن المستخدم معلن أو مشرف
-function requireAdvertiser(req: Request, res: Response, next: Function) {
-  if (!req.isAuthenticated()) {
+export function requireAdvertiser(req: Request, res: Response, next: Function) {
+  const isAuthenticated = typeof req.isAuthenticated === "function" && req.isAuthenticated();
+  if (!isAuthenticated) {
     console.log('[Ads Auth] Rejected - not authenticated:', { 
       path: req.path,
       sessionID: req.sessionID?.slice(0, 10) + '...'
@@ -209,8 +210,9 @@ async function requireCampaignScope(req: Request, res: Response, next: Function)
 }
 
 // التحقق من أن المستخدم مشرف
-function requireAdmin(req: Request, res: Response, next: Function) {
-  if (!req.isAuthenticated()) {
+export function requireAdmin(req: Request, res: Response, next: Function) {
+  const isAuthenticated = typeof req.isAuthenticated === "function" && req.isAuthenticated();
+  if (!isAuthenticated) {
     return res.status(401).json({ error: "يجب تسجيل الدخول أولاً" });
   }
   

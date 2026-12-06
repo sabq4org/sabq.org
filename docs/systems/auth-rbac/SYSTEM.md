@@ -1,6 +1,6 @@
 # المصادقة والصلاحيات (`auth-rbac`)
 
-> آخر مراجعة: 2026-11-30 (صفحة توكنات نشر سبق: إبطال جماعي، تنبيه الانتهاء، تخفيف كتابة آخر استخدام) | المالك: platform
+> آخر مراجعة: 2026-12-06 (إلغاء المستخدم لتسجيل الدخول عبر Apple) | المالك: platform
 
 ## الغرض
 مصادقة الويب (Passport) وموبايل (Bearer member session) + طبقتا RBAC (DB + constants).
@@ -114,6 +114,7 @@
 - **سجل النشاط:** `logActivity` يحذف `passwordHash` و`twoFactorSecret` و`twoFactorBackupCodes` (وصيغها snake_case) من oldValue/newValue/metadata قبل الحفظ، ومسارات `/api/admin/activity-logs*` و`/api/profile/activity` تحذفها عند القراءة أيضًا لأن الصفوف القديمة ما زالت تحملها. مسح الصفوف القديمة تصحيح بيانات منفصل يحتاج اعتمادًا.
 - **OAuth على الويب و2FA:** استراتيجيتا Google/Apple تمرران `twoFactorEnabled` الحقيقي، والـcallback يعمل بـ`session: false` ثم `createOAuthWebCompletion` (`server/oauthWebCompletion.ts`): حساب 2FA يأخذ `pending2FAUserId` ويُحوّل إلى `/2fa-verify` بلا جلسة، وإلا `req.logIn` ثم الوجهة المعتادة.
 - خطأ `TokenError` ذي `code=invalid_grant` من تبادل رمز OAuth المنتهي أو المعاد استخدامه في callback الويب يُعالج بوسيط Express ضيق بعد `passport.authenticate` لمساري Google وApple: يسجّل provider و`code/status` منظّفين فقط ثم يعيد التحويل إلى failure المقرر؛ `invalid_request` و`invalid_client` وبقية الأخطاء تمرّر إلى `next` حتى تبقى أعطال التكامل قابلة للرصد.
+- إلغاء المستخدم لتسجيل الدخول عبر Apple يصل من Passport باسم `AuthorizationError` ورمز `user_cancelled_authorize`؛ يعامله الوسيط كفشل متوقع ويعيد التحويل إلى صفحة الدخول دون تسجيل وصف المزوّد. أي رمز Authorization آخر يبقى خطأً قابلاً للرصد ويمر إلى `next`.
 - **CSRF:** أُزيلت البادئات `/api/native-ads/` و`/api/muqtarab/topics/` و`/api/whatsapp/`. المستثنى الآن: نبضات الإعلانات (impression/click) ومسار المعلن العام (submit/upload/my-ads budget) وعدّاد مشاهدة موضوع مقترب كـregex مثبت، وwebhook وstatus-callback لـTwilio كمسارين محددين. إنشاء الإعلانات وتعديلها وتعليقات المواضيع ومسارات واتساب الإدارية محمية.
 - **تغيير الدور:** `storage.updateUserRole` يمر عبر `setUserSingleRole` (`services/userRoleSync.ts`): تحديث `users.role` واستبدال صفوف `user_roles` في معاملة واحدة. الإضافة وحدها كانت تُبقي صف `admin` القديم بعد التخفيض.
 
