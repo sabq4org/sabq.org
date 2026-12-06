@@ -6,6 +6,8 @@ import {
   buildMcpConcretePath,
   buildMcpQueryString,
   decideMcpOperation,
+  findSensitiveBodyKeys,
+  redactMcpResponse,
   MCP_PRIVATE_READ_DOMAINS,
   MCP_READ_PRESETS,
   MCP_SERVER_NAME,
@@ -31,7 +33,10 @@ export interface McpDeps {
   audit: (entry: {
     tool: string; operationId?: string; outcome: "ok" | "error" | "denied" | "duplicate"; status?: number; ms?: number; reason?: string; idempotencyKey?: string;
   }) => Promise<void>;
-  priorIdempotent: (key: string) => Promise<{ status: number | null } | null>;
+  reserveWrite: (key: string, operationId: string) => Promise<
+    { state: "reserved"; id: string } | { state: "done"; status: number | null } | { state: "pending" }
+  >;
+  finishWrite: (id: string, result: { outcome: "ok" | "error"; status?: number; ms: number; reason?: string }) => Promise<void>;
   rateLimit: (tier: "read" | "write") => boolean;
 }
 
@@ -115,8 +120,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
-const inflightWrites = new Set<string>();
-
 export async function callMcpTool(name: string, rawArgs: unknown, principal: McpPrincipal, deps: McpDeps): Promise<ToolResult> {
   const args = asRecord(rawArgs) ?? {};
   const policy = await deps.policy();
@@ -193,57 +196,56 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
     return text("تجاوزت حد النداءات للدقيقة. انتظر قليلًا ثم أعد المحاولة.", true);
   }
 
-  let idempotencyKey: string | undefined;
-  if (tier === "write") {
-    idempotencyKey = typeof args.idempotencyKey === "string" ? args.idempotencyKey.trim() : "";
-    if (!/^[A-Za-z0-9_.:-]{8,80}$/.test(idempotencyKey)) {
-      return text("الكتابة تتطلب idempotencyKey (8–80 حرفًا من الحروف اللاتينية والأرقام و_.:-).", true);
-    }
-    const lockKey = `${principal.userId}:${idempotencyKey}`;
-    if (inflightWrites.has(lockKey)) return text("هذه العملية قيد التنفيذ الآن بنفس المفتاح. انتظر نتيجتها.", true);
-    const prior = await deps.priorIdempotent(idempotencyKey);
-    if (prior) {
-      await deps.audit({ tool: name, operationId: op.id, outcome: "duplicate", idempotencyKey });
-      return text({ duplicate: true, message: "نُفّذت هذه العملية سابقًا بنفس المفتاح ولم تُكرَّر.", status: prior.status });
-    }
-    inflightWrites.add(lockKey);
-  }
-
   let path: string;
   let query: string;
   try {
     path = buildMcpConcretePath(op.path, asRecord(args.pathParams));
     query = buildMcpQueryString(asRecord(args.query));
   } catch (error) {
-    if (idempotencyKey) inflightWrites.delete(`${principal.userId}:${idempotencyKey}`);
     return text(`معطيات غير صالحة: ${(error as Error).message}`, true);
+  }
+
+  const body = tier === "write" ? asRecord(args.body) ?? {} : undefined;
+  let reservationId: string | undefined;
+  let idempotencyKey: string | undefined;
+  if (tier === "write") {
+    // مسار متعدد الأغراض (مثل PATCH مقال) يصير حساسًا بحقول الحالة/النشر/الأدوار: يُرفض.
+    const sensitiveKeys = findSensitiveBodyKeys(body);
+    if (sensitiveKeys.length) {
+      await deps.audit({ tool: name, operationId: op.id, outcome: "denied", reason: "sensitive_fields" });
+      return text(`الطلب يحوي حقولًا حساسة غير متاحة من الموصل (${sensitiveKeys.join("، ")}). النشر والجدولة والأرشفة وتغيير الحالة أو الأدوار تتم من اللوحة.`, true);
+    }
+    idempotencyKey = typeof args.idempotencyKey === "string" ? args.idempotencyKey.trim() : "";
+    if (!/^[A-Za-z0-9_.:-]{8,80}$/.test(idempotencyKey)) {
+      return text("الكتابة تتطلب idempotencyKey (8–80 حرفًا من الحروف اللاتينية والأرقام و_.:-).", true);
+    }
+    const reservation = await deps.reserveWrite(idempotencyKey, op.id);
+    if (reservation.state === "pending") return text("هذه العملية قيد التنفيذ الآن بنفس المفتاح. انتظر نتيجتها.", true);
+    if (reservation.state === "done") {
+      await deps.audit({ tool: name, operationId: op.id, outcome: "duplicate", idempotencyKey });
+      return text({ duplicate: true, message: "نُفّذت هذه العملية سابقًا بنفس المفتاح ولم تُكرَّر.", status: reservation.status });
+    }
+    reservationId = reservation.id;
   }
 
   const started = Date.now();
   try {
-    const result = await deps.execute({
-      method: op.method,
-      path,
-      query,
-      body: tier === "write" ? asRecord(args.body) ?? {} : undefined,
-      userId: principal.userId,
-      botName,
-    });
+    const result = await deps.execute({ method: op.method, path, query, body, userId: principal.userId, botName });
     const ok = result.status >= 200 && result.status < 300;
-    await deps.audit({
-      tool: name, operationId: op.id, outcome: ok ? "ok" : "error", status: result.status, ms: Date.now() - started, idempotencyKey,
-    });
+    if (reservationId) await deps.finishWrite(reservationId, { outcome: ok ? "ok" : "error", status: result.status, ms: Date.now() - started });
+    else await deps.audit({ tool: name, operationId: op.id, outcome: ok ? "ok" : "error", status: result.status, ms: Date.now() - started });
     let data: unknown = result.text;
     try { data = JSON.parse(result.text); } catch { /* نص عادي */ }
+    // البيانات الشخصية تُحجب ما لم تُمنح العملية بمعرّف صريح؛ الأسرار تُحجب دائمًا.
+    const safe = redactMcpResponse(data, decision.via === "explicit");
     return text(
-      `${UNTRUSTED_NOTE}\nHTTP ${result.status}${result.truncated ? " (اقتُطع الرد لكبر حجمه)" : ""}\n${typeof data === "string" ? data : JSON.stringify(data)}`,
+      `${UNTRUSTED_NOTE}\nHTTP ${result.status}${result.truncated ? " (اقتُطع الرد لكبر حجمه)" : ""}\n${typeof safe === "string" ? safe : JSON.stringify(safe)}`,
       !ok,
     );
   } catch (error) {
-    await deps.audit({ tool: name, operationId: op.id, outcome: "error", ms: Date.now() - started, reason: (error as Error).name, idempotencyKey });
+    if (reservationId) await deps.finishWrite(reservationId, { outcome: "error", ms: Date.now() - started, reason: (error as Error).name });
+    else await deps.audit({ tool: name, operationId: op.id, outcome: "error", ms: Date.now() - started, reason: (error as Error).name });
     return text("تعذّر تنفيذ العملية الآن (مهلة أو خطأ داخلي). أعد المحاولة لاحقًا.", true);
-  } finally {
-    if (idempotencyKey) inflightWrites.delete(`${principal.userId}:${idempotencyKey}`);
   }
 }
 

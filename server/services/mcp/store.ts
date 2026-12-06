@@ -89,24 +89,71 @@ export async function recordMcpAudit(entry: McpAuditEntry): Promise<void> {
   }
 }
 
-/** هل نُفّذت كتابة بنفس مفتاح التكرار من نفس الموظف خلال 24 ساعة؟ (يعمل عبر النسختين) */
-export async function findPriorIdempotentCall(userId: string, key: string): Promise<{ status: number | null } | null> {
+export type WriteReservation =
+  | { state: "reserved"; id: string }
+  | { state: "done"; status: number | null }
+  | { state: "pending" };
+
+/**
+ * يحجز مفتاح منع التكرار ذريًا قبل الكتابة (يعمل عبر النسختين): قفل استشاري
+ * داخل معاملة قصيرة على (الموظف، المفتاح)، ثم فحص السجل، ثم صف «pending».
+ * طلب متزامن بالمفتاح نفسه إما يفشل في أخذ القفل أو يرى الصف فلا يكرر التنفيذ.
+ */
+export async function reserveIdempotentWrite(entry: {
+  userId: string; key: string; botName: string; tokenPrefix: string; operationId: string;
+}): Promise<WriteReservation> {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [row] = await db
-    .select({ metadata: botEditorOperations.metadata })
-    .from(botEditorOperations)
-    .where(
-      and(
-        eq(botEditorOperations.actorId, userId),
-        eq(botEditorOperations.operation, "mcp.call"),
-        gt(botEditorOperations.createdAt, since),
-        sql`${botEditorOperations.metadata}->>'idem' = ${key}`,
-        sql`${botEditorOperations.outcome} = 'ok'`,
-      ),
-    )
-    .orderBy(desc(botEditorOperations.createdAt))
-    .limit(1);
-  if (!row) return null;
-  const status = (row.metadata as { status?: unknown } | null)?.status;
-  return { status: typeof status === "number" ? status : null };
+  return db.transaction(async (tx) => {
+    const lock = await tx.execute(sql`select pg_try_advisory_xact_lock(hashtext(${`mcp:${entry.userId}:${entry.key}`})) as ok`);
+    const ok = (lock as unknown as { rows?: Array<{ ok: boolean }> }).rows?.[0]?.ok ?? (lock as unknown as Array<{ ok: boolean }>)[0]?.ok;
+    if (!ok) return { state: "pending" } as const;
+    const [prior] = await tx
+      .select({ outcome: botEditorOperations.outcome, metadata: botEditorOperations.metadata })
+      .from(botEditorOperations)
+      .where(
+        and(
+          eq(botEditorOperations.actorId, entry.userId),
+          eq(botEditorOperations.operation, "mcp.call"),
+          gt(botEditorOperations.createdAt, since),
+          sql`${botEditorOperations.metadata}->>'idem' = ${entry.key}`,
+          sql`${botEditorOperations.outcome} in ('ok', 'pending')`,
+        ),
+      )
+      .orderBy(desc(botEditorOperations.createdAt))
+      .limit(1);
+    if (prior?.outcome === "pending") return { state: "pending" } as const;
+    if (prior) {
+      const status = (prior.metadata as { status?: unknown } | null)?.status;
+      return { state: "done", status: typeof status === "number" ? status : null } as const;
+    }
+    const [row] = await tx
+      .insert(botEditorOperations)
+      .values({
+        actorId: entry.userId,
+        operation: "mcp.call",
+        outcome: "pending",
+        metadata: { via: "mcp", bot: entry.botName, tokenPrefix: entry.tokenPrefix, tool: "sabq_call", op: entry.operationId, idem: entry.key },
+      })
+      .returning({ id: botEditorOperations.id });
+    return { state: "reserved", id: row.id } as const;
+  });
+}
+
+/** يغلق صف الحجز بالنتيجة. فشل التنفيذ يحرر المفتاح لإعادة المحاولة (outcome=error). */
+export async function finishIdempotentWrite(id: string, result: { outcome: "ok" | "error"; status?: number; ms: number; reason?: string }): Promise<void> {
+  try {
+    await db
+      .update(botEditorOperations)
+      .set({
+        outcome: result.outcome,
+        metadata: sql`coalesce(${botEditorOperations.metadata}, '{}'::jsonb) || ${JSON.stringify({
+          ...(result.status !== undefined ? { status: result.status } : {}),
+          ms: result.ms,
+          ...(result.reason ? { reason: result.reason } : {}),
+        })}::jsonb`,
+      })
+      .where(eq(botEditorOperations.id, id));
+  } catch {
+    console.error("[MCP] audit finish failed");
+  }
 }

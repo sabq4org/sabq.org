@@ -23,7 +23,9 @@
   `sabq_whoami` يعمل حتى لو كان الموصل مطفأً أو البوت غير مسجّل، ليعطي `userId` للتسجيل.
 - **الإيقاف**: `SABQ_MCP_DISABLED=1` (يغلق النقطة كلها 503)، أو `enabled=false` في السياسة، أو حذف البوت من السياسة، أو إلغاء توكنه من `/dashboard/publisher-tokens`.
 - **الحدود**: لكل موظف في الدقيقة: قراءة 60 (`MCP_READ_RATE_LIMIT`)، كتابة 20 (`MCP_WRITE_RATE_LIMIT`)، في ذاكرة كل نسخة (نسختان على Render). نداءات الجسر الداخلية معفاة من محددات الكتابة العامة في `server/index.ts` (`isMcpBridgeCandidate`).
-- **منع التكرار**: كتابة بنفس `idempotencyKey` من نفس الموظف خلال 24 ساعة لا تُكرَّر (تُقرأ من السجل، فتعمل عبر النسختين)، وقفل في الذاكرة أثناء التنفيذ.
+- **حقول حساسة في جسم الكتابة**: مسار متعدد الأغراض (مثل PATCH مقال) يُرفض إن حوى جسمه حقلًا مثل `status` أو `publishedAt` أو `scheduledAt` أو `isPublished` أو `reviewStatus` أو `visibility` أو `roleIds` أو كلمة مرور أو بريد (`findSensitiveBodyKeys`، حتى عمق 4).
+- **حجب البيانات**: الأسرار (كلمات مرور، توكنات، hash) تُحجب من كل الردود؛ البريد والهاتف وعنوان IP تُحجب ما لم تُمنح العملية بمعرّف صريح (لا عبر حزمة) — `redactMcpResponse`. التعليقات خارج حزمة newsroom لأن ردود الإشراف تحمل بريد المعلّقين.
+- **منع التكرار ذريًا**: قبل أي كتابة يُحجز المفتاح في معاملة قصيرة بقفل استشاري `pg_try_advisory_xact_lock` على (الموظف، المفتاح) ثم صف `outcome=pending` في `bot_editor_operations`، فلا تُنفَّذ كتابة مرتين حتى بطلبات متزامنة عبر النسختين. الصف يُغلق بـ`ok` أو `error` (الخطأ يحرر المفتاح لإعادة المحاولة).
 - **السجل**: كل نداء أداة يُكتب في `bot_editor_operations` (`operation = mcp.call`، `actor_id` = حساب البوت، `outcome = ok | error | denied | duplicate`، و`metadata`: via=mcp، bot، tokenPrefix، tool، op، status، ms، reason، idem). بلا نصوص ولا توكنات. سجلات المسارات نفسها (`activity_logs`) تُكتب باسم حساب البوت كما لو نفّذها موظف.
 - **بطاقة MCP العامة** (`/.well-known/mcp/server-card.json` في `server/agentReady.ts`) صارت تشير إلى `/api/mcp` بدخول Bearer إلزامي (كانت تعلن خادمًا مجهول الدخول على `/mcp` يرد 404).
 

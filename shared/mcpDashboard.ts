@@ -144,8 +144,9 @@ export function buildMcpQueryString(query: Record<string, unknown> | undefined):
  */
 export const MCP_READ_PRESETS: Record<string, { labelAr: string; domains: string[] }> = {
   newsroom: {
-    labelAr: "غرفة الأخبار: المقالات والتصنيفات والتعليقات والشريط العاجل",
-    domains: ["articles", "categories", "comments", "breaking-ticker", "opinion", "tags", "blocks", "stories", "shorts", "muqtarab"],
+    // التعليقات خارج الحزمة: ردود الإشراف تحمل بريد المعلّقين وأسماءهم (تُمنح بمعرّف صريح).
+    labelAr: "غرفة الأخبار: المقالات والتصنيفات والشريط العاجل",
+    domains: ["articles", "categories", "breaking-ticker", "opinion", "tags", "blocks", "stories", "shorts", "muqtarab"],
   },
   stats: {
     labelAr: "الإحصاءات: أرقام المقالات والقراءة واللوحة",
@@ -160,7 +161,7 @@ export const MCP_READ_PRESETS: Record<string, { labelAr: string; domains: string
 /** مجالات قراءتها فيها بيانات شخصية أو سرية: لا تدخل أي حزمة، وتُمنح بمعرّف صريح فقط. */
 export const MCP_PRIVATE_READ_DOMAINS = new Set([
   "users", "readers", "staff", "members", "subscribers", "roles", "permissions", "activity-logs",
-  "settings", "system-settings", "contact-messages", "payments", "invoices", "ai-hub", "email-templates",
+  "settings", "system-settings", "contact-messages", "comments", "payments", "invoices", "ai-hub", "email-templates",
 ]);
 
 /** مسارات قراءة فيها بيانات شخصية داخل مجال عام (عناوين IP، بريد، هاتف…): بمعرّف صريح فقط. */
@@ -173,16 +174,50 @@ function presetCovers(presetName: string, op: McpOperation): boolean {
   return preset.domains.includes(op.domain);
 }
 
-export type McpDecision = { allowed: true } | { allowed: false; reason: "sensitive" | "not_granted" | "not_registered" };
+export type McpDecision =
+  | { allowed: true; via: "explicit" | "preset" }
+  | { allowed: false; reason: "sensitive" | "not_granted" | "not_registered" };
 
 export function decideMcpOperation(bot: McpBotPolicy | null | undefined, op: McpOperation): McpDecision {
   if (!bot) return { allowed: false, reason: "not_registered" };
   if (op.tier === "sensitive") return { allowed: false, reason: "sensitive" };
-  if (op.tier === "write") return bot.write.includes(op.id) ? { allowed: true } : { allowed: false, reason: "not_granted" };
-  const granted = bot.read.some((entry) =>
-    entry === op.id || (entry.startsWith("preset:") && presetCovers(entry.slice("preset:".length), op)),
-  );
-  return granted ? { allowed: true } : { allowed: false, reason: "not_granted" };
+  if (op.tier === "write") return bot.write.includes(op.id) ? { allowed: true, via: "explicit" } : { allowed: false, reason: "not_granted" };
+  if (bot.read.includes(op.id)) return { allowed: true, via: "explicit" };
+  const byPreset = bot.read.some((entry) => entry.startsWith("preset:") && presetCovers(entry.slice("preset:".length), op));
+  return byPreset ? { allowed: true, via: "preset" } : { allowed: false, reason: "not_granted" };
+}
+
+/**
+ * حقول في جسم الكتابة تحوّل مسارًا متعدد الأغراض (مثل PATCH مقال) إلى عملية حساسة:
+ * نشر أو جدولة أو أرشفة أو حذف أو تغيير حالة أو ظهور أو أدوار أو بيانات دخول.
+ * وجود أي منها (في أي عمق حتى 4) يرفض الكتابة من الموصل.
+ */
+const SENSITIVE_BODY_KEY =
+  /^(status|state|review_?status|visibility|is_?(published|active|hidden|deleted|archived|banned|suspended|featured|breaking)|published(_?at)?|publish\w*|schedul\w*|archiv\w*|delet\w*|remov\w*|role|roles|role_?ids?|permissions?|password\w*|token\w*|secret\w*|e_?mail|phone\w*|verdict|approv\w*|reject\w*|force|override\w*|send\w*|notify\w*|push\w*)$/i;
+
+export function findSensitiveBodyKeys(body: unknown, depth = 0, out: string[] = []): string[] {
+  if (depth > 4 || !body || typeof body !== "object") return out;
+  for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
+    if (SENSITIVE_BODY_KEY.test(key) && !out.includes(key)) out.push(key);
+    if (value && typeof value === "object") findSensitiveBodyKeys(value, depth + 1, out);
+  }
+  return out;
+}
+
+/** مفاتيح تُحجب دائمًا من الردود، ومفاتيح بيانات شخصية تُحجب ما لم تُمنح العملية بمعرّف صريح. */
+const ALWAYS_REDACT_KEY = /(password|passwd|token|secret|api_?key|otp|two_?factor|session_?id|hash)/i;
+const PII_KEY = /(e_?mail|phone|mobile|ip_?address|^ip$|client_?ip|national_?id|address)/i;
+export const MCP_REDACTED = "[محجوب]";
+
+export function redactMcpResponse(value: unknown, allowPii: boolean, depth = 0): unknown {
+  if (depth > 12 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => redactMcpResponse(item, allowPii, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (ALWAYS_REDACT_KEY.test(key) || (!allowPii && PII_KEY.test(key))) out[key] = item === null || item === undefined ? item : MCP_REDACTED;
+    else out[key] = redactMcpResponse(item, allowPii, depth + 1);
+  }
+  return out;
 }
 
 function stringList(value: unknown): string[] {

@@ -69,6 +69,7 @@ describe("policy decisions", () => {
     expect(decideMcpOperation(bot, op("GET", "/api/admin/articles")).allowed).toBe(true);
     expect(decideMcpOperation(bot, op("GET", "/api/admin/activity-logs")).allowed).toBe(false);
     expect(decideMcpOperation(bot, op("GET", "/api/admin/articles/:id/ip-views")).allowed).toBe(false);
+    expect(decideMcpOperation(bot, op("GET", "/api/admin/comments")).allowed).toBe(false);
     expect(decideMcpOperation({ ...bot, read: ["preset:newsroom"] }, op("GET", "/api/admin/users")).allowed).toBe(false);
     expect(decideMcpOperation(bot, op("GET", "/api/admin/users")).allowed).toBe(true);
   });
@@ -193,13 +194,15 @@ describe("JSON-RPC protocol and tools", () => {
   const principal = { userId: "u1", name: "بوت", tokenPrefix: "botpub_x", tokenExpiresAt: new Date("2027-01-01T00:00:00Z") };
   let calls: Array<Record<string, unknown>>;
   let audits: Array<Record<string, unknown>>;
-  let prior: { status: number | null } | null;
+  let reservation: { state: "reserved"; id: string } | { state: "done"; status: number | null } | { state: "pending" };
+  let finished: Array<Record<string, unknown>>;
   const deps = (enabled = true): McpDeps => ({
     catalog: () => catalog,
     policy: async () => ({ enabled, bots: { u1: { name: "مدقق", read: ["preset:newsroom"], write: ["PATCH /api/admin/articles/:id"] } } }),
     execute: async (input) => { calls.push(input); return { status: 200, text: JSON.stringify({ ok: true }), truncated: false }; },
     audit: async (entry) => { audits.push(entry); },
-    priorIdempotent: async () => prior,
+    reserveWrite: async () => reservation,
+    finishWrite: async (id, result) => { finished.push({ id, ...result }); },
     rateLimit: () => true,
   });
   const call = (name: string, args: unknown, d = deps()) =>
@@ -207,7 +210,7 @@ describe("JSON-RPC protocol and tools", () => {
   const textOf = (reply: { body?: unknown }) => (reply.body as { result: { content: Array<{ text: string }> } }).result.content[0].text;
   const isError = (reply: { body?: unknown }) => Boolean((reply.body as { result: { isError?: boolean } }).result.isError);
 
-  beforeEach(() => { calls = []; audits = []; prior = null; });
+  beforeEach(() => { calls = []; audits = []; finished = []; reservation = { state: "reserved", id: "r1" }; });
 
   it("answers initialize, notifications, tools/list and unknown methods", async () => {
     const init = await handleMcpMessage({ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } }, principal, deps());
@@ -243,10 +246,40 @@ describe("JSON-RPC protocol and tools", () => {
     const ok = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "a1" }, body: { title: "x" }, idempotencyKey: "edit-a1-0001" });
     expect(isError(ok)).toBe(false);
     expect(calls[0]).toMatchObject({ method: "PATCH", path: "/api/admin/articles/a1", body: { title: "x" } });
-    prior = { status: 200 };
+    expect(finished[0]).toMatchObject({ id: "r1", outcome: "ok", status: 200 });
+    reservation = { state: "done", status: 200 };
     const again = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "a1" }, body: { title: "x" }, idempotencyKey: "edit-a1-0001" });
     expect(textOf(again)).toContain("duplicate");
     expect(calls).toHaveLength(1);
+  });
+
+  it("does not run a write while the same key is reserved elsewhere", async () => {
+    reservation = { state: "pending" };
+    const reply = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "a1" }, body: { title: "x" }, idempotencyKey: "edit-a1-0002" });
+    expect(isError(reply)).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses a granted write whose body would publish, schedule, archive or change status", async () => {
+    for (const body of [{ status: "published" }, { scheduledAt: "2027-01-01" }, { isPublished: true }, { meta: { reviewStatus: "approved" } }, { roleIds: ["x"] }]) {
+      const reply = await call("sabq_call", { operationId: "PATCH /api/admin/articles/:id", pathParams: { id: "a1" }, body, idempotencyKey: "edit-a1-0003" });
+      expect(isError(reply), JSON.stringify(body)).toBe(true);
+    }
+    expect(calls).toHaveLength(0);
+    expect(audits.every((a) => a.reason === "sensitive_fields")).toBe(true);
+  });
+
+  it("redacts personal data from preset reads and secrets from every read", async () => {
+    const d = deps();
+    d.execute = async (input) => { calls.push(input); return { status: 200, text: JSON.stringify({ items: [{ title: "t", userEmail: "a@b.c", phone: "05", passwordHash: "h" }] }), truncated: false }; };
+    const viaPreset = textOf(await call("sabq_call", { operationId: "GET /api/admin/articles" }, d));
+    expect(viaPreset).not.toContain("a@b.c");
+    expect(viaPreset).not.toContain("\"05\"");
+    expect(viaPreset).not.toContain("\"h\"");
+    d.policy = async () => ({ enabled: true, bots: { u1: { name: "م", read: ["GET /api/admin/articles"], write: [] } } });
+    const explicit = textOf(await call("sabq_call", { operationId: "GET /api/admin/articles" }, d));
+    expect(explicit).toContain("a@b.c");
+    expect(explicit).not.toContain("\"h\"");
   });
 
   it("keeps whoami available but blocks the rest when the connector is off", async () => {

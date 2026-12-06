@@ -11,10 +11,11 @@ import { executeBridgeCall } from "../services/mcp/bridge";
 import { getMcpCatalog } from "../services/mcp/catalog";
 import { handleMcpMessage, type McpDeps, type McpPrincipal } from "../services/mcp/server";
 import {
-  findPriorIdempotentCall,
+  finishIdempotentWrite,
   isSuperuserAccount,
   loadMcpPolicy,
   recordMcpAudit,
+  reserveIdempotentWrite,
 } from "../services/mcp/store";
 
 const router = Router();
@@ -82,7 +83,17 @@ router.all(MCP_ENDPOINT_PATH, async (req: Request, res: Response) => {
         tokenPrefix: principal.tokenPrefix,
       });
     },
-    priorIdempotent: (key) => findPriorIdempotentCall(principal.userId, key),
+    reserveWrite: async (key, operationId) => {
+      const policy = await loadMcpPolicy().catch(() => null);
+      return reserveIdempotentWrite({
+        userId: principal.userId,
+        key,
+        operationId,
+        botName: policy?.bots[principal.userId]?.name ?? principal.name,
+        tokenPrefix: principal.tokenPrefix,
+      });
+    },
+    finishWrite: finishIdempotentWrite,
     rateLimit: (tier) => takeRate(principal.userId, tier),
   };
 
