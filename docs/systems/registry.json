@@ -1,7 +1,7 @@
 {
   "$schemaNote": "Machine-readable catalog of Sabq product systems. Consumed by scripts/systems-inventory.mjs and /api/admin/systems-catalog. aiFeatureKeys must be exclusive (one system owner) to avoid double-counting.",
   "version": 2,
-  "updatedAt": "2026-11-29",
+  "updatedAt": "2026-12-06",
   "systems": [
     {
       "id": "account-center",
@@ -1853,6 +1853,35 @@
         "platform"
       ],
       "lastReviewed": "2026-11-27"
+    },
+    {
+      "id": "promise-tracker",
+      "nameAr": "سجل الوعود",
+      "nameEn": "Promise Tracker",
+      "status": "active",
+      "category": "content",
+      "summary": "وعود الجهات الملتقطة من الأخبار المنشورة بتواريخها، وتذكيرات المسؤول، ودورة حياة الوعد، وبوت الخدمة «وفيّ».",
+      "docPath": "docs/systems/promise-tracker/SYSTEM.md",
+      "relatedDocs": [],
+      "pathGlobs": [
+        "shared/promiseTracker.ts",
+        "server/services/promiseTracker*.ts",
+        "server/services/promiseExtractor.ts",
+        "server/routes/promiseTracker.ts",
+        "server/jobs/promiseTrackerJob.ts",
+        "client/src/pages/dashboard/PromiseTracker.tsx",
+        "client/src/components/promises/**",
+        "migrations/20261206_news_promises.sql",
+        "tests/unit/promiseTracker.test.ts"
+      ],
+      "aiFeatureKeys": [
+        "promise-tracker-extract"
+      ],
+      "dashboardPath": "/dashboard/promises",
+      "owners": [
+        "editorial"
+      ],
+      "lastReviewed": "2026-12-06"
     }
   ]
 }

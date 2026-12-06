@@ -65,6 +65,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
           "smart_radar",
           "calendar",
           "world_days",
+          "promise_tracker",
           "media_library",
           "publish_banned_words",
           "smart_editor_usage",

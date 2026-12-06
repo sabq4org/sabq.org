@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   CalendarClock,
   CalendarDays,
+  CalendarCheck,
   FileText,
   FolderOpen,
   Users,
@@ -487,6 +488,15 @@ export const navConfig: NavItem[] = [
         path: "/dashboard/world-days",
         icon: Globe,
         roles: ["admin", "editor", "content_manager"],
+      },
+      {
+        id: "promise_tracker",
+        labelKey: "nav.promise_tracker",
+        labelAr: "سجل الوعود",
+        path: "/dashboard/promises",
+        icon: CalendarCheck,
+        roles: ["admin", "editor", "content_manager", "reporter"],
+        permissions: ["articles.publish", "articles.edit_any", "articles.create"],
       },
       {
         id: "mawaeed",
