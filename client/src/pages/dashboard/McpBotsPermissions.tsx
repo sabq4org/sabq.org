@@ -62,11 +62,11 @@ const TIER_CHIP: Record<McpTier, [string, string, string]> = {
 type Grant = "none" | "read" | "write";
 const GRANTS: Array<[Grant, string]> = [["none", "لا"], ["read", "قراءة"], ["write", "كتابة"]];
 
-type Draft = Pick<McpBotView, "name" | "mascot" | "level" | "disabled" | "domains" | "read" | "write" | "sensitive" | "deny">;
+type Draft = Pick<McpBotView, "name" | "mascot" | "level" | "disabled" | "domains" | "read" | "write" | "sensitive" | "deny" | "manageBots">;
 type Issued = { userId: string; name: string; token: string; tokenPrefix: string; expiresAt: string };
 
 function draftOf(bot: McpBotView): Draft {
-  return { name: bot.name, mascot: bot.mascot, level: bot.level, disabled: bot.disabled, domains: { ...bot.domains }, read: [...bot.read], write: [...bot.write], sensitive: [...bot.sensitive], deny: [...bot.deny] };
+  return { name: bot.name, mascot: bot.mascot, level: bot.level, disabled: bot.disabled, domains: { ...bot.domains }, read: [...bot.read], write: [...bot.write], sensitive: [...bot.sensitive], deny: [...bot.deny], manageBots: bot.manageBots };
 }
 
 function policyOf(d: Draft): McpBotPolicy {
@@ -408,7 +408,7 @@ function BotDetail({ bot, overview, catalog, onIssued }: { bot: McpBotView; over
   let canText = can.join("، ") || "لا شيء بعد";
   let cantText = cant.join("، ") || "لا شيء";
   if (draft.disabled) { canText = "لا شيء، البوت موقوف"; cantText = "أي عملية حتى تعيد تفعيله"; }
-  else if (draft.level === "full") { canText = `كل ما يسمح به دور «${roleLabel}»، ومنه النشر والحذف`; cantText = "الدخول وكلمات المرور والتوكنات، وإدارة البوتات، وما يمنعه دوره"; }
+  else if (draft.level === "full") { canText = `كل ما يسمح به دور «${roleLabel}»، ومنه النشر والحذف`; cantText = `الدخول وكلمات المرور${draft.manageBots ? "" : "، وإدارة البوتات"}، وما يمنعه دوره`; }
   else if (draft.level === "read") cantText = `${cantText ? `${cantText}، ` : ""}أي كتابة`;
   const locked = draft.level === "full";
   const token = bot.tokens[0];
@@ -444,6 +444,16 @@ function BotDetail({ bot, overview, catalog, onIssued }: { bot: McpBotView; over
         <div style={label13}>مستوى الوصول</div>
         <LevelButtons value={draft.level} onPick={(l) => setDraft({ ...draft, level: l })} />
       </div>
+
+      <label style={{ ...card, padding: "14px 18px", display: "flex", alignItems: "flex-start", gap: 12, cursor: "pointer", background: draft.manageBots ? C.amberSoft : "#FFFFFF" }}>
+        <input type="checkbox" checked={draft.manageBots} onChange={() => setDraft({ ...draft, manageBots: !draft.manageBots })} style={{ width: 20, height: 20, accentColor: C.blue, flex: "none", marginTop: 2 }} />
+        <span style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <span style={{ fontSize: 15, fontWeight: 700, color: C.ink }}>يدير البوتات</span>
+          <span style={{ fontSize: 13, color: C.mute, lineHeight: 1.7 }}>
+            يقدر عبر الموصل يسوي كل ما في هذه الصفحة: ينشئ بوتات، ويعدّل صلاحياتها ونفسه، ويوقفها، ويصدر توكنات جديدة تصله في الرد. فعّله لبوت تثق فيه فقط.
+          </span>
+        </span>
+      </label>
 
       <div style={{ ...card, padding: "18px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>

@@ -22,7 +22,7 @@ import {
 import { collectOperations, mountPrefixFromRegexp } from "../../server/services/mcp/catalog";
 import { handleMcpMessage, type McpDeps } from "../../server/services/mcp/server";
 
-const BASE = { domains: {}, deny: [] as string[], disabled: false, level: "custom" as const, mascot: null, managed: false };
+const BASE = { domains: {}, deny: [] as string[], disabled: false, level: "custom" as const, mascot: null, managed: false, manageBots: false };
 
 const op = (method: string, path: string) => makeMcpOperation(method, path) as McpOperation;
 
@@ -246,10 +246,70 @@ describe("JSON-RPC protocol and tools", () => {
     expect((await handleMcpMessage({ jsonrpc: "2.0", method: "notifications/initialized" }, principal, deps())).status).toBe(202);
     const list = await handleMcpMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" }, principal, deps());
     expect((list.body as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name)).toEqual([
-      "sabq_whoami", "sabq_catalog", "sabq_describe", "sabq_call",
+      "sabq_whoami", "sabq_catalog", "sabq_describe", "sabq_call", "sabq_bots",
     ]);
     const unknown = await handleMcpMessage({ jsonrpc: "2.0", id: 3, method: "resources/list" }, principal, deps());
     expect((unknown.body as { error: { code: number } }).error.code).toBe(-32601);
+  });
+
+  describe("sabq_bots (إدارة البوتات)", () => {
+    let botCalls: Array<[string, ...unknown[]]>;
+    const botsDeps = (manageBots: boolean, disabled = false): McpDeps => {
+      botCalls = [];
+      return {
+        ...deps(),
+        policy: async () => ({ enabled: true, bots: { u1: { ...BASE, name: "مهندس سبق", read: [], write: [], sensitive: [], full: false, manageBots, disabled } } }),
+        bots: {
+          overview: async () => { botCalls.push(["overview"]); return { enabled: true, bots: [], roles: [], endpoint: "/api/mcp" }; },
+          catalog: () => ({ total: 0, areas: [] }),
+          create: async (actor, input) => { botCalls.push(["create", actor, input]); return { userId: "bot-new", token: "botpub_secret", tokenPrefix: "botpub_se" }; },
+          save: async (userId, input) => { botCalls.push(["save", userId, input]); return {} as never; },
+          role: async (actor, userId, role) => { botCalls.push(["role", actor, userId, role]); },
+          stop: async (userId) => { botCalls.push(["stop", userId]); return { revoked: 1 }; },
+          rotate: async (actor, userId) => { botCalls.push(["rotate", actor, userId]); return { token: "botpub_new" }; },
+          connector: async (enabled) => { botCalls.push(["connector", enabled]); },
+          activity: async (action, entityId) => { botCalls.push(["activity", action, entityId]); },
+        },
+      };
+    };
+
+    it("يرفض بوتًا لم يُمنح «يدير البوتات» أو موقوفًا", async () => {
+      for (const d of [botsDeps(false), botsDeps(true, true)]) {
+        const reply = await call("sabq_bots", { action: "overview" }, d);
+        expect(isError(reply)).toBe(true);
+        expect(botCalls).toEqual([]);
+      }
+      expect(audits.at(-1)).toMatchObject({ tool: "sabq_bots", outcome: "denied", reason: "manage_bots_not_granted" });
+    });
+
+    it("ينشئ بوتًا باسم البوت المدير ويرجع التوكن ويسجل النشاط", async () => {
+      const d = botsDeps(true);
+      const reply = await call("sabq_bots", { action: "create", name: "حارس", mascot: "zip", role: "editor", level: "read", idempotencyKey: "create-0001" }, d);
+      expect(isError(reply)).toBe(false);
+      expect(textOf(reply)).toContain("botpub_secret");
+      expect(botCalls[0]).toEqual(["create", "u1", { name: "حارس", mascot: "zip", role: "editor", level: "read" }]);
+      expect(botCalls[1]).toEqual(["activity", "mcp_bot_created", "bot-new"]);
+      expect(finished[0]).toMatchObject({ id: "r1", outcome: "ok" });
+    });
+
+    it("يعدّل نفسه ويوقف ويصدر توكنًا، والكتابة تتطلب idempotencyKey", async () => {
+      const d = botsDeps(true);
+      expect(isError(await call("sabq_bots", { action: "stop", userId: "u1" }, d))).toBe(true);
+      expect(botCalls).toEqual([]);
+      await call("sabq_bots", { action: "save", userId: "u1", idempotencyKey: "save-0001", bot: { name: "مهندس سبق", level: "full", disabled: false, domains: {}, read: [], write: [], sensitive: [], deny: [], manageBots: true } }, d);
+      await call("sabq_bots", { action: "rotate_token", userId: "bot-x", idempotencyKey: "rot-00001" }, d);
+      expect(botCalls.filter((c) => c[0] !== "activity").map((c) => c[0])).toEqual(["save", "rotate"]);
+    });
+
+    it("يرفض المعطيات الخاطئة والإجراء المكرر بلا تنفيذ", async () => {
+      const d = botsDeps(true);
+      expect(isError(await call("sabq_bots", { action: "role", userId: "bad id!", role: "editor", idempotencyKey: "role-0001" }, d))).toBe(true);
+      expect(isError(await call("sabq_bots", { action: "nuke" }, d))).toBe(true);
+      reservation = { state: "done", status: 200 };
+      const dup = await call("sabq_bots", { action: "connector", enabled: false, idempotencyKey: "conn-0001" }, d);
+      expect(textOf(dup)).toContain("duplicate");
+      expect(botCalls).toEqual([]);
+    });
   });
 
   it("runs an allowed read and wraps it as untrusted data", async () => {

@@ -55,6 +55,11 @@ export interface McpBotPolicy {
   mascot: string | null;
   /** أُنشئ حسابه من صفحة «صلاحيات البوتات». */
   managed: boolean;
+  /**
+   * يدير البوتات عبر أداة sabq_bots في الموصل (كل ما تفعله صفحة «صلاحيات البوتات»، بما فيها
+   * تعديل نفسه وإصدار التوكنات). يُفعَّل من الصفحة لبوت بعينه بقرار المالك (2026-12-06).
+   */
+  manageBots: boolean;
 }
 
 export interface McpPolicy {
@@ -292,7 +297,7 @@ export function parseMcpPolicy(value: unknown): McpPolicy {
       if (!entry || typeof entry !== "object" || !/^[A-Za-z0-9_-]{1,64}$/.test(userId)) continue;
       const e = entry as {
         name?: unknown; read?: unknown; write?: unknown; sensitive?: unknown; full?: unknown;
-        domains?: unknown; deny?: unknown; disabled?: unknown; level?: unknown; mascot?: unknown; managed?: unknown;
+        domains?: unknown; deny?: unknown; disabled?: unknown; level?: unknown; mascot?: unknown; managed?: unknown; manageBots?: unknown;
       };
       const full = e.full === true;
       bots[userId] = {
@@ -307,6 +312,7 @@ export function parseMcpPolicy(value: unknown): McpPolicy {
         level: full ? "full" : e.level === "read" ? "read" : "custom",
         mascot: typeof e.mascot === "string" && /^[a-z]{2,20}$/.test(e.mascot) ? e.mascot : null,
         managed: e.managed === true,
+        manageBots: e.manageBots === true,
       };
     }
   }

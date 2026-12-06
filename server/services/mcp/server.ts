@@ -19,6 +19,7 @@ import {
   type McpOperation,
   type McpPolicy,
 } from "@shared/mcpDashboard";
+import { BOTS_ACTIVITY_ACTION, MCP_BOTS_TOOL, activitySummary, prepareBotsAction, type McpBotsAdminDeps } from "./botsTool";
 
 export interface McpPrincipal {
   userId: string;
@@ -39,6 +40,8 @@ export interface McpDeps {
   >;
   finishWrite: (id: string, result: { outcome: "ok" | "error"; status?: number; ms: number; reason?: string }) => Promise<void>;
   rateLimit: (tier: "read" | "write") => boolean;
+  /** خدمات صفحة «صلاحيات البوتات» لأداة sabq_bots (لبوت مُنح manageBots). */
+  bots?: McpBotsAdminDeps;
 }
 
 type JsonRpcId = string | number | null;
@@ -101,6 +104,7 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
   },
+  MCP_BOTS_TOOL,
 ] as const;
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean; structuredContent?: Record<string, unknown> };
@@ -138,6 +142,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
       bot: bot?.name ?? null,
       registered: Boolean(bot),
       fullAccess: bot?.full === true,
+      manageBots: bot?.manageBots === true && !bot.disabled,
       botDisabled: bot?.disabled === true,
       connectorEnabled: policy.enabled,
       tokenPrefix: principal.tokenPrefix,
@@ -176,6 +181,8 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
       .filter((op) => includeAll || op.allowed);
     return text({ domain, operations: list });
   }
+
+  if (name === "sabq_bots") return callBotsTool(args, bot, principal, deps);
 
   const operationId = typeof args.operationId === "string" ? args.operationId.trim() : "";
   const op = deps.catalog().get(operationId);
@@ -251,6 +258,51 @@ export async function callMcpTool(name: string, rawArgs: unknown, principal: Mcp
     if (reservationId) await deps.finishWrite(reservationId, { outcome: "error", ms: Date.now() - started, reason: (error as Error).name });
     else await deps.audit({ tool: name, operationId: op.id, outcome: "error", ms: Date.now() - started, reason: (error as Error).name });
     return text("تعذّر تنفيذ العملية الآن (مهلة أو خطأ داخلي). أعد المحاولة لاحقًا.", true);
+  }
+}
+
+async function callBotsTool(args: Record<string, unknown>, bot: McpBotPolicy | undefined, principal: McpPrincipal, deps: McpDeps): Promise<ToolResult> {
+  if (!deps.bots) return text("إدارة البوتات غير متاحة في هذا الخادم.", true);
+  const prepared = prepareBotsAction(args, bot, principal.userId, deps.bots);
+  const opLabel = `sabq_bots.${typeof args.action === "string" ? args.action : "?"}`;
+  if (prepared.kind === "denied") {
+    await deps.audit({ tool: "sabq_bots", operationId: opLabel, outcome: "denied", reason: prepared.reason });
+    return text(prepared.message, true);
+  }
+  if (prepared.kind === "invalid") return text(prepared.message, true);
+  if (!deps.rateLimit(prepared.write ? "write" : "read")) {
+    await deps.audit({ tool: "sabq_bots", operationId: opLabel, outcome: "denied", reason: "rate_limited" });
+    return text("تجاوزت حد النداءات للدقيقة. انتظر قليلًا ثم أعد المحاولة.", true);
+  }
+  let reservationId: string | undefined;
+  if (prepared.write) {
+    const key = typeof args.idempotencyKey === "string" ? args.idempotencyKey.trim() : "";
+    if (!/^[A-Za-z0-9_.:-]{8,80}$/.test(key)) return text("هذا الإجراء يتطلب idempotencyKey (8–80 حرفًا من الحروف اللاتينية والأرقام و_.:-).", true);
+    const reservation = await deps.reserveWrite(key, `${opLabel} ${prepared.target}`);
+    if (reservation.state === "pending") return text("هذا الإجراء قيد التنفيذ الآن بنفس المفتاح. انتظر نتيجته.", true);
+    if (reservation.state === "done") {
+      await deps.audit({ tool: "sabq_bots", operationId: opLabel, outcome: "duplicate", idempotencyKey: key });
+      return text({ duplicate: true, message: "نُفّذ هذا الإجراء سابقًا بنفس المفتاح ولم يُكرَّر (التوكن لا يُعرض مرة ثانية؛ أصدر توكنًا جديدًا إن لزم)." });
+    }
+    reservationId = reservation.id;
+  }
+  const started = Date.now();
+  try {
+    const result = await prepared.run();
+    if (reservationId) await deps.finishWrite(reservationId, { outcome: "ok", status: 200, ms: Date.now() - started });
+    else await deps.audit({ tool: "sabq_bots", operationId: opLabel, outcome: "ok", ms: Date.now() - started });
+    const activity = BOTS_ACTIVITY_ACTION[prepared.action];
+    if (activity) {
+      const entityId = prepared.action === "create" ? String((result as { userId?: unknown })?.userId ?? "new") : prepared.target;
+      await deps.bots.activity(activity, entityId, activitySummary(prepared.action, args, result)).catch(() => undefined);
+    }
+    return text(result === undefined ? { ok: true } : (result as object));
+  } catch (error) {
+    const err = error as { status?: number; message?: string; code?: string; name?: string };
+    const known = typeof err.status === "number" && err.status < 500;
+    if (reservationId) await deps.finishWrite(reservationId, { outcome: "error", status: err.status, ms: Date.now() - started, reason: err.code ?? err.name });
+    else await deps.audit({ tool: "sabq_bots", operationId: opLabel, outcome: "error", ms: Date.now() - started, reason: err.code ?? err.name });
+    return text(known ? `تعذّر: ${err.message}` : "تعذّر تنفيذ الإجراء الآن. أعد المحاولة لاحقًا.", true);
   }
 }
 
