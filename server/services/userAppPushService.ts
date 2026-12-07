@@ -86,16 +86,27 @@ export async function sendPushToUserApp(
   return sendPushToUserApps(userId, [bundleId], message);
 }
 
+export interface PushDeviceInfo {
+  token: string;
+  provider: string;
+  bundleId: string | null;
+  platform: string;
+  appVersion: string | null;
+}
+
 async function sendPushToUserApps(
   userId: string,
   bundleIds: string[],
   message: UserAppPushMessage,
+  deviceFilter?: (device: PushDeviceInfo) => boolean,
 ): Promise<UserAppPushResult> {
   const rows = await db
     .select({
       token: pushDevices.deviceToken,
       provider: pushDevices.tokenProvider,
       bundleId: pushDevices.bundleId,
+      platform: pushDevices.platform,
+      appVersion: pushDevices.appVersion,
     })
     .from(pushDevices)
     .where(
@@ -112,8 +123,9 @@ async function sendPushToUserApps(
   const normalized = rows.map((row) =>
     row.bundleId && SABQ_ANDROID_BUNDLE_IDS.has(row.bundleId) ? { ...row, provider: "fcm" } : row,
   );
+  const eligible = deviceFilter ? normalized.filter(deviceFilter) : normalized;
   const devices = Array.from(
-    new Map(normalized.map((row) => [`${row.provider}:${row.token}`, row])).values(),
+    new Map(eligible.map((row) => [`${row.provider}:${row.token}`, row])).values(),
   );
   if (devices.length === 0) return { attempted: 0, sent: 0, failed: 0, errors: [] };
 
@@ -214,6 +226,23 @@ export function sendPushToSabqReaderApps(
     userId,
     [SABQ_READER_BUNDLE_ID, ...SABQ_ANDROID_BUNDLE_IDS],
     message,
+  );
+}
+
+/**
+ * مثل sendPushToSabqReaderApps لكن لأجهزة يقبلها المرشّح فقط (مثلًا نسخة
+ * التطبيق التي تفهم رابطًا جديدًا).
+ */
+export function sendPushToSabqReaderAppsWhere(
+  userId: string,
+  message: UserAppPushMessage,
+  deviceFilter: (device: PushDeviceInfo) => boolean,
+): Promise<UserAppPushResult> {
+  return sendPushToUserApps(
+    userId,
+    [SABQ_READER_BUNDLE_ID, ...SABQ_ANDROID_BUNDLE_IDS],
+    message,
+    deviceFilter,
   );
 }
 

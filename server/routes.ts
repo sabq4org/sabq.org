@@ -118,6 +118,7 @@ import { LOYALTY_ACTIONS } from "@shared/loyalty";
 import { partialWithoutDefaults } from "@shared/zodPartial";
 import { notifyArticleStakeholders } from "./services/editorialNotifications";
 import { assertOpinionAuthorPipelineOpen, notifyOpinionArticleSubmittedForReview, opinionResubmitReviewPatch } from "./services/opinionWritersService";
+import { notifyNewsSubmittedForReview, shouldNotifyNewsSubmitted } from "./services/newsSubmitNotify";
 import {
   assertMediaLicenseAllowsSubmission,
   isInstitutionalMediaByline,
@@ -8256,6 +8257,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             if (updatedArticle.articleType === "opinion" && updatedArticle.reviewStatus === "pending_review" && existingArticle.reviewStatus !== "pending_review") {
               await notifyOpinionArticleSubmittedForReview(updatedArticle);
             }
+            if (shouldNotifyNewsSubmitted(existingArticle, updatedArticle)) {
+              setImmediate(() => { void notifyNewsSubmittedForReview(updatedArticle, existingArticle.reviewStatus); });
+            }
 
             // status: anything → published (only first transition)
             if (updatedArticle.status === "published" && existingArticle.status !== "published") {
@@ -11960,6 +11964,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
       if (updatedArticle.articleType === "opinion" && existingArticle.reviewStatus !== "pending_review") {
         setImmediate(() => { void notifyOpinionArticleSubmittedForReview(updatedArticle); });
+      } else if (shouldNotifyNewsSubmitted(existingArticle, updatedArticle)) {
+        setImmediate(() => { void notifyNewsSubmittedForReview(updatedArticle, existingArticle.reviewStatus); });
       }
       res.json(updatedArticle);
     } catch (error) {
