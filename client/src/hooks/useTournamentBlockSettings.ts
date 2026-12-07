@@ -58,6 +58,8 @@ export function useTournamentBlockSettings(slug: TournamentBlockSlug) {
     startAt: data?.startAt ?? null,
     endAt: data?.endAt ?? null,
     save: (patch: Partial<TournamentBlockSettings>) => updateMutation.mutate(patch),
+    /** مثل save لكن يعيد وعدًا يرفض عند الفشل. */
+    saveAsync: (patch: Partial<TournamentBlockSettings>) => updateMutation.mutateAsync(patch),
     isLoading,
     isSaving: updateMutation.isPending,
   };
