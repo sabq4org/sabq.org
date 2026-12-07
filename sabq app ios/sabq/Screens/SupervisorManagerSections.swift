@@ -398,7 +398,7 @@ struct OpinionReviewView: View {
                                 .foregroundStyle(SabqTheme.textSecondary)
                         }
                     }
-                    if let url = EditorialText.https(content.imageUrl) {
+                    if let url = EditorialURL.https(content.imageUrl) {
                         AsyncImage(url: url) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
