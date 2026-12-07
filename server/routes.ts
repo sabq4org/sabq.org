@@ -8560,6 +8560,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (article.status !== "draft" && article.status !== "scheduled") {
         return res.status(409).json({ message: "المقال ليس مسودة ولا مجدولًا، فلا يُنشر من هنا", code: "ARTICLE_NOT_PUBLISHABLE" });
       }
+      // الترخيص المهني لصاحب الإسناد، كما في حفظ المحرر (النشر من القائمة لا يتجاوزه).
+      { const licenseGate = await assertMediaLicenseAllowsSubmission(resolveContentBylineUserId({ articleType: article.articleType, authorId: article.authorId, reporterId: article.reporterId })); if (!licenseGate.ok) return res.status(403).json({ message: licenseGate.message, code: licenseGate.code }); }
       { const banned = await denyBannedWords({ userId, nextStatus: "published", content: article, articleId, surface: "dashboard", hold: { language: "ar" } }); if (banned) return res.status(banned.httpStatus).json(banned); }
       // الشرط نفسه داخل UPDATE يحسم السباق (ضغطتان معًا)، ومعه قفل التحرير.
       const publishableNow = and(
