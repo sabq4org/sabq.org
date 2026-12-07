@@ -313,19 +313,23 @@ const EDITOR_V2_CSS = `
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card label { color: var(--ev-mut); font-weight: 600; }
   /* العنوان والفرعي: بلا إطار، العنوان كبير وعريض بتباين واضح */
-  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
     border: 0 !important;
     background: transparent !important;
     box-shadow: none !important;
-    height: auto !important;
     min-height: 48px;
     padding: 2px 0 !important;
     font-size: clamp(22px, 2.3vw, 28px) !important;
     font-weight: 800 !important;
     letter-spacing: -0.015em;
     line-height: 1.45;
+    /* العنوان الطويل يلتف على سطر ثانٍ بدل أن يختفي آخره تحت الأزرار. */
+    resize: none !important;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
-  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-title"]::placeholder {
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]::placeholder {
     font-size: clamp(19px, 2vw, 24px); font-weight: 700; color: #64748B;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-subtitle"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
@@ -527,7 +531,7 @@ const EDITOR_V2_CSS = `
     }
     /* العنوان يأخذ السطر كاملًا، وزرّا التدقيق والاقتراح ينزلان تحته صغيرين بأسمائهما. */
     .article-editor-stage.editor-v2 div:has(> [data-testid="input-title"]) { flex-wrap: wrap; row-gap: 6px; }
-    .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+    .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
       flex: 1 0 100% !important;
       min-height: 44px;
       font-size: 20px !important;
@@ -540,6 +544,52 @@ const EDITOR_V2_CSS = `
     .article-editor-stage.editor-v2 [data-testid="button-ai-title"] span { display: inline !important; }
   }
 `;
+
+/** عنوان المحرر الجديد: يلتف على أكثر من سطر ويطول مع النص، ويبقى سطرًا منطقيًا واحدًا (Enter لا يضيف سطرًا). */
+function AutoGrowTitle({
+  value,
+  onChange,
+  placeholder,
+  disabled,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  disabled?: boolean;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+  useEffect(() => {
+    fit();
+  }, [value, fit]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => fit());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fit]);
+  return (
+    <Textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/[\r\n]+/g, " "))}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.preventDefault();
+      }}
+      placeholder={placeholder}
+      disabled={disabled}
+      className="min-h-11 min-w-0 flex-1 resize-none overflow-hidden text-base font-bold sm:text-lg"
+      data-testid="input-title"
+    />
+  );
+}
 
 export default function ArticleEditor() {
   const params = useParams<{ id: string }>();
@@ -4372,7 +4422,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </CardHeader>
               <CollapsibleContent>
               <CardContent className="space-y-3 pt-0">
-                <div className="flex items-center gap-2">
+                <div className={cn("flex gap-2", editorV2 ? "items-start" : "items-center")}>
+                  {editorV2 ? (
+                    <AutoGrowTitle
+                      value={title}
+                      onChange={handleTitleChange}
+                      placeholder="اكتب عنوان المقال الرئيسي..."
+                      disabled={isLockedByOther}
+                    />
+                  ) : (
                   <Input
                     value={title}
                     onChange={(e) => handleTitleChange(e.target.value)}
@@ -4381,6 +4439,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     disabled={isLockedByOther}
                     data-testid="input-title"
                   />
+                  )}
                   {!isOpinionAuthor && (
                     <Button
                       variant="outline"
