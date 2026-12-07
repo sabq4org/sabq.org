@@ -237,7 +237,7 @@ export default function PublishBannedWords() {
                       <div className="min-w-[200px] flex-1 space-y-1">
                         <p className="text-[15px] font-semibold leading-6">{hold.articleTitle || "بلا عنوان"}</p>
                         <p className="text-[13px] text-[#55667A]">
-                          {hold.actorName ? `${hold.actorName} · ` : ""}{actorRole(hold.actorLabel)} · {SURFACE_LABELS[hold.surface] ?? hold.surface} ·{" "}
+                          {hold.actorName ? `${hold.actorName}${hold.actorLabel ? ` · ${actorRole(hold.actorLabel)}` : ""}` : actorRole(hold.actorLabel)} · {SURFACE_LABELS[hold.surface] ?? hold.surface} ·{" "}
                           <span dir="ltr">{day(hold.createdAt)} {timeFormat.format(new Date(hold.createdAt))}</span>
                           {hold.requestedScheduledAt ? (
                             <>

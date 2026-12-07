@@ -189,19 +189,34 @@ async function withActorNames(rows: Array<typeof publishBannedWordHolds.$inferSe
 async function settleDecidedHolds<T extends { id: string; articleId: string; language: string; status: string }>(rows: T[]): Promise<T[]> {
   const candidates = rows.filter((row) => row.status === "pending" && row.language === "ar");
   if (candidates.length === 0) return rows;
-  const live = await db
-    .select({ id: articles.id })
+  const found = await db
+    .select({ id: articles.id, status: articles.status })
     .from(articles)
-    .where(and(inArray(articles.id, candidates.map((row) => row.articleId)), inArray(articles.status, ["published", "scheduled"])));
-  if (live.length === 0) return rows;
-  const liveIds = new Set(live.map((row) => row.id));
-  const settled = candidates.filter((row) => liveIds.has(row.articleId)).map((row) => row.id);
-  await db
-    .update(publishBannedWordHolds)
-    .set({ status: "published", decidedAt: new Date(), updatedAt: new Date() })
-    .where(and(inArray(publishBannedWordHolds.id, settled), eq(publishBannedWordHolds.status, "pending")));
-  const settledIds = new Set(settled);
-  return rows.filter((row) => !settledIds.has(row.id));
+    .where(inArray(articles.id, candidates.map((row) => row.articleId)));
+  const statusById = new Map(found.map((row) => [row.id, row.status]));
+  const published: string[] = [];
+  const deleted: string[] = [];
+  for (const row of candidates) {
+    const status = statusById.get(row.articleId);
+    if (status === "published" || status === "scheduled") published.push(row.id);
+    // حُذف الخبر (أُرشف أو لم يعد موجودًا): لا قرار ينتظره، فلا يبقى في «بانتظار قرارك».
+    else if (status === undefined || status === "archived") deleted.push(row.id);
+  }
+  const now = new Date();
+  if (published.length > 0) {
+    await db
+      .update(publishBannedWordHolds)
+      .set({ status: "published", decidedAt: now, updatedAt: now })
+      .where(and(inArray(publishBannedWordHolds.id, published), eq(publishBannedWordHolds.status, "pending")));
+  }
+  if (deleted.length > 0) {
+    await db
+      .update(publishBannedWordHolds)
+      .set({ status: "deleted", decidedAt: now, updatedAt: now })
+      .where(and(inArray(publishBannedWordHolds.id, deleted), eq(publishBannedWordHolds.status, "pending")));
+  }
+  const settledIds = new Set([...published, ...deleted]);
+  return settledIds.size === 0 ? rows : rows.filter((row) => !settledIds.has(row.id));
 }
 
 /** قسم «بانتظار قرارك»: كل المفتوح، وآخر القرارات للسياق. */
@@ -244,9 +259,24 @@ export async function decidePublishHold(
   if (!hold || hold.status !== "pending") throw new PublishHoldError(404, "الخبر لم يعد بانتظار القرار");
   if (hold.language !== "ar") throw new PublishHoldError(409, "افتح الخبر في المحرر لتقرر فيه");
   if (action === "schedule" && !hold.requestedScheduledAt) throw new PublishHoldError(409, "لم يطلب المحرر موعدًا لهذا الخبر");
+  const [article] = await db
+    .select({ articleType: articles.articleType, status: articles.status })
+    .from(articles)
+    .where(eq(articles.id, hold.articleId))
+    .limit(1);
+  if (!article || article.status === "archived") {
+    // حُذف الخبر من المسودات قبل القرار: يُغلق الحجز بدل رسالة «غير موجود».
+    const now = new Date();
+    const [closed] = await db
+      .update(publishBannedWordHolds)
+      .set({ status: "deleted", decidedBy: decider.id, decidedAt: now, updatedAt: now })
+      .where(and(eq(publishBannedWordHolds.id, id), eq(publishBannedWordHolds.status, "pending")))
+      .returning();
+    if (action === "delete") return serializeHold(closed ?? hold);
+    throw new PublishHoldError(409, "هذا الخبر محذوف من المسودات، فأزلناه من القائمة");
+  }
   if (action !== "delete") {
-    const [article] = await db.select({ articleType: articles.articleType }).from(articles).where(eq(articles.id, hold.articleId)).limit(1);
-    if (article?.articleType === "opinion") {
+    if (article.articleType === "opinion") {
       // مسار «مكتب سبق» للأخبار فقط؛ مقال الرأي يُنشر بزر النشر السريع أو من المحرر.
       throw new PublishHoldError(409, "مقال الرأي يُنشر من المحرر أو زر «نشر» في قائمة المقالات");
     }
