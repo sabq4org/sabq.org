@@ -15,7 +15,7 @@ import retrofit2.http.POST
 /**
  * أدوات الذكاء في محرر المدير العام — مرآة iOS `AdminService`
  * (generate-all / edit-and-generate / proofread / auto-image). نفس مسارات
- * `/api/v1/admin/*` التي يستخدمها iOS، بمهلة أطول لأن التوليد يأخذ دقيقة أو أكثر.
+ * مسارات `/api/v1/admin/ai` التي يستخدمها iOS، بمهلة أطول لأن التوليد يأخذ دقيقة أو أكثر.
  */
 interface AdminAiApi {
     @POST("api/v1/admin/ai/generate-all")
