@@ -53,6 +53,7 @@ type HoldRow = {
   status: string;
   decidedAt: string | null;
   returnNote: string | null;
+  actorName?: string | null;
   createdAt: string;
 };
 type HoldsResponse = { pending: HoldRow[]; recent: HoldRow[] };
@@ -60,7 +61,9 @@ type Preview = { word: string; days: number; count: number; samples: Array<{ id:
 
 const LIST_QUERY = ["/api/admin/publish-banned-words"];
 const HOLDS_QUERY = ["/api/admin/publish-holds"];
-const DECISION_LABELS: Record<string, string> = { published: "نُشر", returned: "أُعيد للمحرر", cleared: "حُذفت الكلمة" };
+const DECISION_LABELS: Record<string, string> = { published: "نُشر", returned: "أُعيد للمحرر", cleared: "حُذفت الكلمة", deleted: "حُذف الخبر" };
+type HoldDecision = "publish" | "schedule" | "delete";
+const DECISION_TOASTS: Record<HoldDecision, string> = { publish: "نُشر الخبر", schedule: "اعتُمدت الجدولة", delete: "حُذف الخبر ونُقل إلى المؤرشف" };
 const ACTION_LABELS: Record<string, string> = { publish: "محاولة نشر", schedule: "محاولة جدولة", edit: "تعديل منشور" };
 const SURFACE_LABELS: Record<string, string> = { dashboard: "لوحة التحكم", desk: "مكتب سبق", bot: "نشر سبق", email: "البريد الذكي", whatsapp: "واتساب" };
 
@@ -100,6 +103,7 @@ export default function PublishBannedWords() {
   const [deleting, setDeleting] = useState<WordRow | null>(null);
   const [returning, setReturning] = useState<HoldRow | null>(null);
   const [returnNote, setReturnNote] = useState("");
+  const [deletingHold, setDeletingHold] = useState<HoldRow | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedWord(word.trim()), 450);
@@ -156,11 +160,14 @@ export default function PublishBannedWords() {
 
   const refreshHolds = () => queryClient.invalidateQueries({ queryKey: HOLDS_QUERY });
 
-  const publishHoldMutation = useMutation({
-    mutationFn: (hold: HoldRow) => apiRequest(`/api/admin/articles/${hold.articleId}/publish`, { method: "POST" }),
-    onSuccess: () => {
-      toast({ title: "نُشر الخبر" });
+  const decideHoldMutation = useMutation({
+    mutationFn: ({ hold, action }: { hold: HoldRow; action: HoldDecision }) =>
+      apiRequest(`/api/admin/publish-holds/${hold.id}/decide`, { method: "POST", body: JSON.stringify({ action }) }),
+    onSuccess: (_data, { action }) => {
+      toast({ title: DECISION_TOASTS[action], description: "وصل المحرر تنبيه بقرارك." });
+      setDeletingHold(null);
       refreshHolds();
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/articles"] });
     },
     onError: fail,
   });
@@ -212,7 +219,8 @@ export default function PublishBannedWords() {
                 </p>
               ) : (
                 pendingHolds.map((hold, index) => {
-                  const canQuickPublish = hold.language === "ar" && hold.requestedStatus === "published";
+                  const decidable = hold.language === "ar";
+                  const canApproveSchedule = decidable && Boolean(hold.requestedScheduledAt) && new Date(hold.requestedScheduledAt!).getTime() > Date.now();
                   return (
                     <div
                       key={hold.id}
@@ -225,7 +233,7 @@ export default function PublishBannedWords() {
                       <div className="min-w-[200px] flex-1 space-y-1">
                         <p className="text-[15px] font-semibold leading-6">{hold.articleTitle || "بلا عنوان"}</p>
                         <p className="text-[13px] text-[#55667A]">
-                          {actorRole(hold.actorLabel)} · {SURFACE_LABELS[hold.surface] ?? hold.surface} ·{" "}
+                          {hold.actorName ? `${hold.actorName} · ` : ""}{actorRole(hold.actorLabel)} · {SURFACE_LABELS[hold.surface] ?? hold.surface} ·{" "}
                           <span dir="ltr">{day(hold.createdAt)} {timeFormat.format(new Date(hold.createdAt))}</span>
                           {hold.requestedScheduledAt ? (
                             <>
@@ -241,13 +249,35 @@ export default function PublishBannedWords() {
                           ))}
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                        {decidable ? (
+                          <button
+                            type="button"
+                            disabled={decideHoldMutation.isPending}
+                            onClick={() => decideHoldMutation.mutate({ hold, action: "publish" })}
+                            className="h-11 rounded-full bg-[#1E9BE6] px-5 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(30,155,230,0.3)] disabled:opacity-60"
+                            data-testid={`publish-hold-publish-${hold.id}`}
+                          >
+                            انشر الآن
+                          </button>
+                        ) : null}
+                        {canApproveSchedule ? (
+                          <button
+                            type="button"
+                            disabled={decideHoldMutation.isPending}
+                            onClick={() => decideHoldMutation.mutate({ hold, action: "schedule" })}
+                            className="h-11 rounded-full border-[1.5px] border-[#1E9BE6] bg-white px-4 text-sm font-semibold text-[#0B6FA8] disabled:opacity-60"
+                            data-testid={`publish-hold-schedule-${hold.id}`}
+                          >
+                            اعتمد الجدولة
+                          </button>
+                        ) : null}
                         <Link
                           href={`/dashboard/articles/${hold.articleId}/edit`}
                           className="flex h-11 items-center rounded-full bg-[#E6F4FD] px-4 text-sm font-semibold text-[#0B6FA8]"
                           data-testid={`publish-hold-open-${hold.id}`}
                         >
-                          {canQuickPublish ? "استعراض" : "افتح في المحرر"}
+                          {decidable ? "استعراض" : "افتح في المحرر"}
                         </Link>
                         <button
                           type="button"
@@ -260,15 +290,14 @@ export default function PublishBannedWords() {
                         >
                           أعده للمحرر
                         </button>
-                        {canQuickPublish ? (
+                        {decidable ? (
                           <button
                             type="button"
-                            disabled={publishHoldMutation.isPending}
-                            onClick={() => publishHoldMutation.mutate(hold)}
-                            className="h-11 rounded-full bg-[#1E9BE6] px-5 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(30,155,230,0.3)] disabled:opacity-60"
-                            data-testid={`publish-hold-publish-${hold.id}`}
+                            onClick={() => setDeletingHold(hold)}
+                            className="h-11 rounded-full px-4 text-sm font-semibold text-[#BF3038] hover:bg-[#FDECEC]"
+                            data-testid={`publish-hold-delete-${hold.id}`}
                           >
-                            انشر
+                            احذف
                           </button>
                         ) : null}
                       </div>
@@ -464,6 +493,29 @@ export default function PublishBannedWords() {
           )}
         </div>
       </div>
+
+      <AlertDialog open={Boolean(deletingHold)} onOpenChange={(open) => !open && setDeletingHold(null)}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>حذف «{deletingHold?.articleTitle || "الخبر"}»؟</AlertDialogTitle>
+            <AlertDialogDescription>
+              يُنقل الخبر إلى المؤرشف ويمكن استرجاعه، ويصل المحرر تنبيه: «لن يُنشر خبرك، قرار رئيس التحرير».
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>تراجع</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={decideHoldMutation.isPending}
+              onClick={(event) => {
+                event.preventDefault();
+                if (deletingHold) decideHoldMutation.mutate({ hold: deletingHold, action: "delete" });
+              }}
+            >
+              احذف الخبر
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={Boolean(returning)} onOpenChange={(open) => !open && setReturning(null)}>
         <AlertDialogContent dir="rtl">
