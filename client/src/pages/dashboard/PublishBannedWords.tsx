@@ -67,7 +67,7 @@ const DECISION_LABELS: Record<string, string> = { published: "نُشر", returne
 type HoldDecision = "publish" | "schedule" | "delete";
 const DECISION_TOASTS: Record<HoldDecision, string> = { publish: "نُشر الخبر", schedule: "اعتُمدت الجدولة", delete: "حُذف الخبر ونُقل إلى المؤرشف" };
 const ACTION_LABELS: Record<string, string> = { publish: "محاولة نشر", schedule: "محاولة جدولة", edit: "تعديل منشور" };
-const SURFACE_LABELS: Record<string, string> = { dashboard: "لوحة التحكم", desk: "مكتب سبق", bot: "نشر سبق", email: "البريد الذكي", whatsapp: "واتساب" };
+const SURFACE_LABELS: Record<string, string> = { dashboard: "لوحة التحكم", desk: "مكتب سبق", bot: "نشر سبق", email: "البريد الذكي", whatsapp: "واتساب", schedule: "الجدولة التلقائية" };
 
 const dateFormat = new Intl.DateTimeFormat("en-CA", { timeZone: displayTimeZone(), year: "numeric", month: "2-digit", day: "2-digit" });
 const timeFormat = new Intl.DateTimeFormat("en-GB", { timeZone: displayTimeZone(), hour: "2-digit", minute: "2-digit", hour12: false });

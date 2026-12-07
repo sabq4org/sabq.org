@@ -3557,7 +3557,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   ) : null;
 
   return (
-    <DashboardLayout fullBleed={isOpinionAuthor} defaultSidebarOpen={!editorV2}>
+    <DashboardLayout fullBleed={isOpinionAuthor}>
       <BannedWordNotice block={bannedWordBlock} content={content} onDismiss={() => setBannedWordBlock(null)} />
       {/* Draft Recovery Dialog */}
       {/* Title Proofread Dialog */}

@@ -7,7 +7,7 @@
  */
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import * as Sentry from "@sentry/node";
-import { articles, publishBannedWordBlocks, publishBannedWords, users } from "@shared/schema";
+import { articles, publishBannedWordBlocks, publishBannedWordHolds, publishBannedWords, users } from "@shared/schema";
 import {
   BANNED_WORD_CODE,
   BANNED_WORD_HOLD_PERMISSION,
@@ -51,7 +51,7 @@ export type BannedWordDenial = {
   holdMessage: string;
 };
 
-export type BannedWordSurface = "dashboard" | "desk" | "bot" | "email" | "whatsapp";
+export type BannedWordSurface = "dashboard" | "desk" | "bot" | "email" | "whatsapp" | "schedule";
 
 async function activeWords(): Promise<BannedWordEntry[]> {
   const cached = memoryCache.get<BannedWordEntry[]>(ACTIVE_WORDS_CACHE_ID);
@@ -196,6 +196,88 @@ export async function denyBannedWords(input: {
     console.error("[publish-banned-words] تعذر الفحص — يمر النشر", error);
     Sentry.captureException(error, { tags: { subsystem: "publish-banned-words" } });
     return null;
+  }
+}
+
+/**
+ * لحظة النشر المجدول: خبر جُدول ثم أُضيفت كلمة محظورة بعد آخر حفظ له.
+ * فحص الجدولة لم يرَ الكلمة لأنها لم تكن موجودة، فنعيد الخبر مسودة ونفتح
+ * حجزًا لرئيس التحرير بدل نشره (بلاغ 12-07: «وزير الشؤون الإسلامية»).
+ *
+ * الكلمات الأقدم من آخر حفظ فحصها الحفظ نفسه (ومرّت لأن صاحبها معتمِد أو لم
+ * تكن في النص)، فلا تُعاد هنا حتى لا يُحجز ما قرّر رئيس التحرير جدولته.
+ * يفشل مفتوحًا مثل بقية المنع. يعيد true إن حُجز الخبر ولم يُنشر.
+ */
+export async function holdScheduledArticleIfBanned(article: {
+  id: string;
+  title?: unknown;
+  subtitle?: unknown;
+  excerpt?: unknown;
+  content?: unknown;
+  seo?: unknown;
+  scheduledAt?: Date | null;
+  updatedAt?: Date | null;
+  authorId?: string | null;
+}): Promise<boolean> {
+  try {
+    const savedAt = article.updatedAt instanceof Date ? article.updatedAt.getTime() : 0;
+    const rows = await db
+      .select({ id: publishBannedWords.id, word: publishBannedWords.word, createdAt: publishBannedWords.createdAt })
+      .from(publishBannedWords)
+      .where(eq(publishBannedWords.isActive, true));
+    const newer = rows.filter((row) => row.createdAt.getTime() > savedAt).map(({ id, word }) => ({ id, word }));
+    if (newer.length === 0) return false;
+    const matches = findBannedWords(newer, article);
+    if (matches.length === 0) return false;
+
+    const [moved] = await db
+      .update(articles)
+      .set({ status: "draft", updatedAt: new Date() })
+      .where(and(eq(articles.id, article.id), eq(articles.status, "scheduled")))
+      .returning({ id: articles.id });
+    // غيّر أحد الحالة في اللحظة نفسها: لا نحجز ولا ننشر من هنا.
+    if (!moved) return true;
+
+    const actorLabel = "جدولة تلقائية";
+    await openPublishHold({
+      articleId: article.id,
+      language: "ar",
+      title: article.title,
+      matches,
+      requestedStatus: "published",
+      actorId: article.authorId ?? null,
+      actorLabel,
+      surface: "schedule",
+    });
+    // openPublishHold يبتلع أخطاءه: إن لم يوجد حجز مفتوح بعده نعيد الجدولة
+    // حتى لا يبقى الخبر مسودة بلا قرار ولا تنبيه (يفشل مفتوحًا فيُنشر).
+    const [pending] = await db
+      .select({ id: publishBannedWordHolds.id })
+      .from(publishBannedWordHolds)
+      .where(and(eq(publishBannedWordHolds.articleId, article.id), eq(publishBannedWordHolds.status, "pending")))
+      .limit(1);
+    if (!pending) {
+      await db
+        .update(articles)
+        .set({ status: "scheduled" })
+        .where(and(eq(articles.id, article.id), eq(articles.status, "draft")));
+      return false;
+    }
+    await recordBlocks({
+      matches,
+      articleId: article.id,
+      articleTitle: article.title,
+      actorId: article.authorId ?? null,
+      actorLabel,
+      action: "schedule",
+      surface: "schedule",
+    });
+    console.warn(`[publish-banned-words] held scheduled article ${article.id}: ${matches.map((m) => m.word).join(", ")}`);
+    return true;
+  } catch (error) {
+    console.error("[publish-banned-words] تعذر فحص الخبر المجدول — يمر النشر", error);
+    Sentry.captureException(error, { tags: { subsystem: "publish-banned-words", stage: "scheduled" } });
+    return false;
   }
 }
 
