@@ -41,6 +41,10 @@
 
 - تعليق لكل صورة، والتصنيف و«عاجل» عند الإرسال من الجوال: تحتاج تغيير `/articles/submit` في `mobileApiRoutes.ts` (فوق سقف الأسطر) فتُنقل لوحدة مستقلة أولًا.
 
+## محرر مسؤول المنصة في أندرويد (12-07)
+
+`android-native/.../feature/admin/AdminArticleEditorScreen.kt` (مسار `admin/editor?id=&type=`) مرآة iOS `AdminArticleEditorView`: يقرأ ويكتب عبر `/api/v1/admin/articles` (`GET`/`PATCH :id` مع `expectedUpdatedAt`، و`POST` للجديد خبرًا أو رأيًا مع `opinionAuthorId`)، ويستخدم `/admin/ai/summarize` و`/admin/seo/generate` و`/admin/media/upload` و`/admin/users`. المتن محرر HTML داخل WebView. لا endpoint جديد في السيرفر.
+
 ## القاموس الموحّد للحالات (2026-10-31)
 
 كلمات الحالات والأزرار وملصق طلب التعديل في `shared/editorialStates.ts`، ونسختها الحرفية في iOS `sabq app ios/sabq/Services/EditorialStates.swift`. يقرؤها الويب (`/dashboard/reporter/articles`، مساحة الكاتب) والسيرفر (`stateLabel` هنا) وتطبيق «سبق». الاختبار `tests/unit/editorialStates.test.ts` يفشل إن اختلف نص في Swift عن الويب. لا تكتب اسم حالة جديدًا في شاشة؛ أضفه للقاموس.
