@@ -255,7 +255,16 @@ export function registerStaffNewsRoutes(router: Router, deps: StaffNewsRouteDeps
 
   router.get("/news/:id", requireStaffAuth, requireNews, requireId("id"), async (req: StaffRequest, res: Response) => {
     try {
-      res.json({ article: await getStaffNewsPreview(req.params.id, req.staffAuth!.user.id) });
+      const userId = req.staffAuth!.user.id;
+      const article = await getStaffNewsPreview(req.params.id, userId);
+      // الحجز معلومة إضافية: فشله لا يمنع عرض الخبر.
+      const publishHold = await (await import("../services/publishHoldService"))
+        .publishHoldForArticle(article.id, userId)
+        .catch((error: unknown) => {
+          console.error("[StaffNews] publish hold lookup failed:", error);
+          return null;
+        });
+      res.json({ article: { ...article, publishHold } });
     } catch (error) {
       handle(res, error, "تعذر جلب الخبر");
     }

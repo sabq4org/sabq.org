@@ -53,7 +53,7 @@ import { isAwaitingContributorRevision, isResubmittedAfterRevision } from "@/lib
 import { fmtSocialDateTime } from "@/components/social/socialFormat";
 import { cn } from "@/lib/utils";
 import { DraftLockBadge, DraftLockButton, DraftLockFilterChip, useDraftLockSummary } from "@/components/articles/DraftLockControls";
-import { PublishHoldBadge, usePublishHoldMap } from "@/components/articles/PublishHoldBadge";
+import { HeldFilterChip, PublishHoldBadge, usePendingHoldCount, usePublishHoldMap } from "@/components/articles/PublishHoldBadge";
 import { ArchiveReasonLine, useArchiverMap } from "@/components/articles/ArchiveReasonLine";
 import { TitleCheckBadge, useTitleCheckFlags } from "@/components/articles/TitleCheckBadge";
 import { draftLockBlocksUser } from "@shared/draftLock";
@@ -1287,10 +1287,18 @@ export default function ArticlesManagement() {
   const [draftLockedOnly, setDraftLockedOnly] = useState(false);
   const draftLockSummary = useDraftLockSummary(!!canViewArticles);
   const { data: titleCheckFlags } = useTitleCheckFlags(!!user && hasAnyPermission(user, "articles.view"));
+  // «موقوفة عندي» (12-07): المسودات المحجوزة لكلمة محظورة، لصاحب الاعتماد.
+  const [heldOnly, setHeldOnly] = useState(false);
+  const canApproveHeld = !!user && hasAnyPermission(user, "articles.approve_held");
+  const pendingHoldCount = usePendingHoldCount(!!canViewArticles && canApproveHeld);
   useEffect(() => {
-    if (activeStatus !== "draft") setDraftLockedOnly(false);
+    if (activeStatus !== "draft") {
+      setDraftLockedOnly(false);
+      setHeldOnly(false);
+    }
   }, [activeStatus]);
-  const articlesQueryKey = ["/api/admin/articles", user?.id, listParams.search, activeStatus, typeFilter, categoryFilter, currentPage, draftLockedOnly ? "locked" : "all"];
+  const draftChip = draftLockedOnly ? "locked" : heldOnly ? "held" : "all";
+  const articlesQueryKey = ["/api/admin/articles", user?.id, listParams.search, activeStatus, typeFilter, categoryFilter, currentPage, draftChip];
   const { data: articlesData, isLoading: articlesLoading, isFetching: articlesFetching, isPlaceholderData, isError: articlesError, refetch: refetchArticles } = useQuery<ArticlesPage>({
     queryKey: articlesQueryKey,
     queryFn: async ({ signal }) => {
@@ -1302,6 +1310,7 @@ export default function ArticlesManagement() {
       params.append("page", currentPage.toString());
       params.append("limit", "30");
       if (draftLockedOnly) params.append("draftLocked", "true");
+      else if (heldOnly) params.append("held", "true");
       
       const url = `/api/admin/articles?${params.toString()}`;
       const response = await fetch(apiUrl(url), { credentials: "include", signal });
@@ -1329,7 +1338,6 @@ export default function ArticlesManagement() {
     [canViewArticles, articlesData?.articles],
   );
   const publishHolds = usePublishHoldMap(rawArticles);
-  const canApproveHeld = !!user && hasAnyPermission(user, "articles.approve_held");
   // «نشر» من القائمة: مسودة خبر عربية لمن يملك النشر. المحجوزة لرئيس التحرير
   // يراها بزر النشر صاحب الاعتماد فقط؛ غيره يرى الشارة.
   const canQuickPublishDraft = (article: Article) =>
@@ -1987,7 +1995,18 @@ export default function ArticlesManagement() {
             onToggle={() => {
               const next = !draftLockedOnly;
               setDraftLockedOnly(next);
+              if (next) setHeldOnly(false);
               // القفل للمسودات فقط: الشريحة تفتح تبويب «مسودة»
+              setListParams((previous) => ({ ...previous, ...(next ? { status: "draft" as const } : {}), page: 1 }));
+            }}
+          />
+          <HeldFilterChip
+            total={pendingHoldCount}
+            active={heldOnly}
+            onToggle={() => {
+              const next = !heldOnly;
+              setHeldOnly(next);
+              if (next) setDraftLockedOnly(false);
               setListParams((previous) => ({ ...previous, ...(next ? { status: "draft" as const } : {}), page: 1 }));
             }}
           />

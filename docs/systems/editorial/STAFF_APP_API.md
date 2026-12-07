@@ -393,6 +393,18 @@ Content-Type: application/json
 - **التعارض:** كل كتابة مشروطة بقفل التحرير ونسخة المادة. خبر نُشر أو أُرشف، أو مقفل لمحرر آخر، أو حُفظ بعد فتح المعاينة ← `409` (`already_published` / `ARTICLE_LOCKED` / `ARTICLE_CHANGED`).
 - **قبل SQL طلبات التعديل:** `editRequestsReady: false` وتختفي الطلبات من القائمة، ومساراتها ترد `503 EDIT_REQUESTS_NOT_READY`.
 
+#### 13-1. الأخبار المحجوزة «بانتظار قرارك» `/api/v1/staff/holds*` (منذ 2026-12-07)
+
+خبر طُلب نشره وفيه كلمة محظورة يُحفظ مسودة ويُحجز لرئيس التحرير (`publish_banned_word_holds`، الخدمة `server/services/publishHoldService.ts`، المسارات `server/routes/staffPublishHolds.ts`). القائمة لمن يملك `canNews`، والقرار لمن يملك `articles.approve_held` أو «*» (وإلا `403 forbidden`).
+
+| المسار | الوصف |
+|---|---|
+| `GET /holds` | `{ canApprove, pending[] }`: الحجوزات المفتوحة للأخبار العربية (مقالات الرأي لا تظهر، قرارها من المحرر). |
+| `POST /holds/:id/decide` | `{ action: "publish" \| "schedule" \| "delete" }`. النشر والجدولة بمسار المكتب نفسه، والجدولة للموعد الذي طلبه المحرر فقط، والحذف أرشفة قابلة للاسترجاع. `404` إن حُسم قبلك، `409` لمقال رأي أو خبر حُذف. |
+| `POST /holds/:id/return` | `{ note? }`: يبقى مسودة ويصل المحرر تنبيه بالسبب. |
+
+`GET /news/:id` يعيد أيضًا `publishHold` (`{ id, words, requestedScheduledAt, actorName, createdAt, canApprove }` أو `null`)، فيعرض التطبيق شريط الحجز وأزرار القرار بدل أزرار النشر. الإشعار `desk.publish_hold` (`sabqdesk://news/<articleId>`، مفتاح `newsDrafts`) يتبع اختيار «تصلني على» (`editorial.push_target`) كإشعار الخبر الجديد: مكتب سبق أو تطبيق «سبق» (`sabq://editorial/news/<id>`، نسخ iOS ≥ 10.5.0 وأندرويد ≥ 168) أو الاثنان.
+
 ### 14. العدّادات في طلب واحد `GET /api/v1/staff/counts` (منذ 2026-11-09)
 طلب واحد عند فتح التطبيق بدل `/unread-counts` و`/alerts` و`/opinion/board` و`/news` و`/notifications/unread` لمجرد العدّ. استعلامات `COUNT` فقط بلا تحميل اللوحات، تعمل بالتوازي. المصادقة نفسها (`requireStaffAuth`) بلا شرط صلاحية على المسار: **كل عدّاد محجوب بصلاحية مساره الأصلي، وبلا صلاحية يعود `0`** (و`latest: null`). مصدر يفشل يعود `0` ويُسجَّل، ولا يُسقط الرد. لا تخزين مؤقت (`Cache-Control: private, no-store`). المسار في `server/routes/staffDeskCounts.ts`، الاستعلامات في `server/services/staffDeskCountsService.ts`، والمنطق الخالص في `shared/staffDeskCounts.ts`.
 

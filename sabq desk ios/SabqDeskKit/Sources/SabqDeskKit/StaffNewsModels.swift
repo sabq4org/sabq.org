@@ -295,6 +295,8 @@ public struct StaffNewsPreview: Codable, Sendable, Equatable {
     public var pendingEditRequestId: String?
     /// Kept as the server's string: sent back verbatim as `expectedUpdatedAt`.
     public var updatedAt: String?
+    /// Held for a banned word, waiting for the editor-in-chief (12-07; absent on older servers).
+    public var publishHold: StaffPublishHold?
 
     public init(id: String, title: String, subtitle: String? = nil, status: String = "draft",
                 reviewStatus: String? = "pending_review", content: String = "", excerpt: String? = nil,
@@ -302,10 +304,11 @@ public struct StaffNewsPreview: Codable, Sendable, Equatable {
                 isBreaking: Bool = false, channel: StaffNewsChannel = .app, reporterName: String? = nil,
                 submittedAt: Date? = nil, summaryReady: Bool = false, seoReady: Bool = false,
                 lockedBy: String? = nil, webEditUrl: String? = nil, pendingEditRequestId: String? = nil,
-                updatedAt: String? = nil) {
+                updatedAt: String? = nil, publishHold: StaffPublishHold? = nil) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
+        self.publishHold = publishHold
         self.status = status
         self.reviewStatus = reviewStatus
         self.content = content

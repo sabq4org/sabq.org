@@ -219,6 +219,32 @@ async function settleDecidedHolds<T extends { id: string; articleId: string; lan
   return settledIds.size === 0 ? rows : rows.filter((row) => !settledIds.has(row.id));
 }
 
+/**
+ * الحجز المفتوح لخبر واحد، لشاشة «استعراض الخبر» في «مكتب سبق» وتطبيق «سبق»
+ * (12-07). null حين لا حجز أو حين نُشر الخبر أو حُذف منذ الحجز.
+ */
+export async function publishHoldForArticle(
+  articleId: string,
+  userId: string,
+): Promise<import("@shared/staffNews").StaffNewsPublishHold | null> {
+  const rows = await db
+    .select()
+    .from(publishBannedWordHolds)
+    .where(and(eq(publishBannedWordHolds.articleId, articleId), eq(publishBannedWordHolds.status, "pending")))
+    .limit(1);
+  const open = await settleDecidedHolds(rows);
+  if (open.length === 0) return null;
+  const [view] = await withActorNames(open);
+  return {
+    id: view.id,
+    words: view.words,
+    requestedScheduledAt: view.requestedScheduledAt,
+    actorName: view.actorName ?? null,
+    createdAt: view.createdAt,
+    canApprove: await canApprovePublishHolds(userId),
+  };
+}
+
 /** قسم «بانتظار قرارك»: كل المفتوح، وآخر القرارات للسياق. */
 export async function listPublishHolds(): Promise<{ pending: PublishHoldView[]; recent: PublishHoldView[] }> {
   const [pending, recent] = await Promise.all([
@@ -414,13 +440,22 @@ async function notifyApproversOfHold(input: {
   try {
     const recipients = await approverIds(input.actorId);
     if (recipients.length === 0) return;
-    const [{ storage }, push, { STAFF_APP_BUNDLE_ID }] = await Promise.all([
+    const [{ storage }, push, { STAFF_APP_BUNDLE_ID }, pushPrefs, supervisor, routing] = await Promise.all([
       import("../storage"),
       import("./staffAppPushService"),
       import("@shared/staffApp"),
+      import("./editorialPushPrefsService"),
+      import("./editorialSupervisorPush"),
+      import("@shared/editorialSupervisorPush"),
     ]);
-    const { sendPushToUserApp } = await import("./userAppPushService");
-    const prefs = await push.loadStaffDeskPrefs(recipients);
+    const { sendPushToUserApp, sendPushToSabqReaderAppsWhere } = await import("./userAppPushService");
+    // «تصلني على» (12-07): مكتب سبق أو تطبيق سبق أو الاثنان، كإشعار الخبر الجديد.
+    const [prefs, choices, withDesk, muted] = await Promise.all([
+      push.loadStaffDeskPrefs(recipients),
+      pushPrefs.getEditorialPushTargets(recipients),
+      pushPrefs.usersWithActiveDesk(recipients),
+      supervisor.usersWhoMutedDrafts(recipients),
+    ]);
     const names = input.words.map((word) => `«${word}»`).join(" و");
     const title = "خبر بانتظار موافقتك";
     const body = `${input.title.slice(0, 140)}. ورد فيه ${names}.`;
@@ -437,19 +472,42 @@ async function notifyApproversOfHold(input: {
       } catch (error) {
         console.error("[publish-holds] inbox notify failed", error);
       }
-      const message = push.applyStaffDeskPrefs(prefs.get(userId), "newsDrafts", {
-        title,
-        body,
-        type: "desk.publish_hold",
-        deeplink: `sabqdesk://news/${input.articleId}`,
-        data: { articleId: input.articleId },
-        collapseId: `desk-publish-hold-${input.articleId}`,
-      });
-      if (!message) return;
-      try {
-        await sendPushToUserApp(userId, STAFF_APP_BUNDLE_ID, message);
-      } catch (error) {
-        console.error("[publish-holds] desk push failed", error);
+      const routes = routing.resolveEditorialPushRoutes(choices.get(userId) ?? "auto", withDesk.has(userId));
+      const message = routes.desk
+        ? push.applyStaffDeskPrefs(prefs.get(userId), "newsDrafts", {
+            title,
+            body,
+            type: "desk.publish_hold",
+            deeplink: `sabqdesk://news/${input.articleId}`,
+            data: { articleId: input.articleId },
+            collapseId: `desk-publish-hold-${input.articleId}`,
+          })
+        : null;
+      if (message) {
+        try {
+          await sendPushToUserApp(userId, STAFF_APP_BUNDLE_ID, message);
+        } catch (error) {
+          console.error("[publish-holds] desk push failed", error);
+        }
+      }
+      if (routes.reader && !muted.has(userId)) {
+        try {
+          await sendPushToSabqReaderAppsWhere(
+            userId,
+            {
+              title,
+              body,
+              type: "editorial.supervisor.publish_hold",
+              deeplink: routing.supervisorPushDeepLink({ kind: "draft", articleId: input.articleId }),
+              interruptionLevel: "active",
+              collapseId: `ed-publish-hold-${input.articleId}`,
+              data: { editorial_article_id: input.articleId },
+            },
+            routing.readerDeviceSupportsSupervisorPush,
+          );
+        } catch (error) {
+          console.error("[publish-holds] reader push failed", error);
+        }
       }
     }));
   } catch (error) {

@@ -7050,7 +7050,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (featured !== undefined) {
         whereConditions.push(eq(articles.isFeatured, featured === "true"));
       }
-      if (req.query.draftLocked === "true") whereConditions.push(isNotNull(articles.draftLockedBy), eq(articles.status, "draft")); // «قفل المسودات»
+      if (req.query.draftLocked === "true") whereConditions.push(isNotNull(articles.draftLockedBy), eq(articles.status, "draft")); /* «قفل المسودات» */ else if (req.query.held === "true") whereConditions.push(eq(articles.status, "draft"), sql`exists (select 1 from publish_banned_word_holds h where h.article_id = ${articles.id} and h.status = 'pending')`); // «موقوفة عندي»
 
       // IMPORTANT: Include AI articles by default in admin panel
       const shouldIncludeAI = includeAI !== 'false'; // Only exclude if explicitly set to 'false'
