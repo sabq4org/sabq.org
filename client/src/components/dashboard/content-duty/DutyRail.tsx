@@ -41,8 +41,13 @@ export default function DutyRail() {
   const [justAcked, setJustAcked] = useState<DutyChatMessage | null>(null);
 
   const conversations = inbox.data?.conversations;
-  // الضغط على إشعار المتصفح وأنا في هذه الصفحة يفتح المحادثة هنا.
+  const me = data?.onDuty.find((e) => e.userId && e.userId === user?.id);
+  const visible = Boolean(me);
+  useEffect(() => (visible ? markDutyRailMounted() : undefined), [visible]);
+  // الضغط على إشعار المتصفح وأنا في هذه الصفحة يفتح المحادثة هنا. والشريط مخفي (غير المناوب)
+  // لا يستهلك الطلب، فينقله DutyChatNotifier إلى الرئيسية وتفتحه بطاقتها.
   useEffect(() => {
+    if (!visible) return;
     const openPeer = (peerId: string | null) => {
       if (!peerId) return;
       const c = conversations?.find((x) => x.peer.id === peerId);
@@ -51,11 +56,8 @@ export default function DutyRail() {
     const onOpen = (e: Event) => openPeer(takePendingDutyChat() ?? (e as CustomEvent<string>).detail);
     dutyChatEvents.addEventListener("open", onOpen);
     return () => dutyChatEvents.removeEventListener("open", onOpen);
-  }, [conversations]);
+  }, [conversations, visible]);
 
-  const me = data?.onDuty.find((e) => e.userId && e.userId === user?.id);
-  const visible = Boolean(me);
-  useEffect(() => (visible ? markDutyRailMounted() : undefined), [visible]);
   // لغير المناوب الآن لا شيء: الصفحة كما هي.
   if (!me) return null;
 
