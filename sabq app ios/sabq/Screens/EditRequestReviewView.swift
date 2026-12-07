@@ -209,11 +209,20 @@ struct EditRequestReviewView: View {
                         .foregroundStyle(SabqTheme.danger)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                EditorialActionButton(
-                    title: EditRequestReview.approveTitle(selected: selected.count, total: review.fields.count),
-                    busy: busy,
-                    enabled: !selected.isEmpty || review.fields.isEmpty
-                ) { Task { await approve(review) } }
+                if review.fields.isEmpty {
+                    // طلب قديم بملاحظة فقط: اعتماده لا يغيّر شيئًا في الخبر ويبلّغ
+                    // المراسل أنه اعتُمد. الخادم يرفض هذه الطلبات من 12-07.
+                    Text("هذا الطلب ملاحظة بلا تعديل في الخبر. ارفضه واطلب من المراسل أن يعدّل الخبر نفسه، أو عدّله أنت من لوحة الويب.")
+                        .sabqText(SabqType.meta)
+                        .foregroundStyle(SabqTheme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    EditorialActionButton(
+                        title: EditRequestReview.approveTitle(selected: selected.count, total: review.fields.count),
+                        busy: busy,
+                        enabled: !selected.isEmpty
+                    ) { Task { await approve(review) } }
+                }
                 EditorialActionButton(title: "ارفض مع سبب", style: .secondary, enabled: !busy) { showReject = true }
             } else {
                 Text(review.request.status == "approved" ? "اعتُمد هذا الطلب" : "أُغلق هذا الطلب")

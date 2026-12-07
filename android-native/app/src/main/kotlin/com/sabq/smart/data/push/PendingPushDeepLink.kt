@@ -34,6 +34,12 @@ class PendingPushDeepLink @Inject constructor() {
         val surveyToken: String? = null,
         /** معرف مسودة من sabq://draft/<id> — إشعار needs_revision يفتح المحرر مباشرة */
         val draftArticleId: String? = null,
+        /** sabq://editorial/news/<id> — خبر مراسل بانتظار قرار المحرر (12-07) */
+        val supervisorNewsId: String? = null,
+        /** sabq://editorial/edit-request/<id> — طلب تعديل بانتظار المحرر (12-07) */
+        val editRequestId: String? = null,
+        /** sabq://feedback/<id> — يفتح قائمة إشعارات التحرير */
+        val openEditorialNotifications: Boolean = false,
     )
 
     private val _target = MutableStateFlow<Target?>(null)
@@ -46,6 +52,9 @@ class PendingPushDeepLink @Inject constructor() {
         deepLinkPath: String? = null,
         surveyToken: String? = null,
         draftArticleId: String? = null,
+        supervisorNewsId: String? = null,
+        editRequestId: String? = null,
+        openEditorialNotifications: Boolean = false,
     ) {
         val slug = articleSlug?.takeIf { it.isNotBlank() }
         val id = notificationId?.takeIf { it.isNotBlank() }
@@ -59,7 +68,11 @@ class PendingPushDeepLink @Inject constructor() {
         }
         val survey = surveyToken?.takeIf { it.isNotBlank() }
         val draft = draftArticleId?.takeIf { it.isNotBlank() }
-        if (slug == null && id == null && path == null && survey == null && draft == null) return
+        val news = supervisorNewsId?.takeIf { isSafeId(it) }
+        val request = editRequestId?.takeIf { isSafeId(it) }
+        if (slug == null && id == null && path == null && survey == null && draft == null &&
+            news == null && request == null && !openEditorialNotifications
+        ) return
         _target.value = Target(
             articleSlug = slug,
             notificationId = id,
@@ -67,7 +80,17 @@ class PendingPushDeepLink @Inject constructor() {
             deepLinkPath = path,
             surveyToken = survey,
             draftArticleId = draft,
+            supervisorNewsId = news,
+            editRequestId = request,
+            openEditorialNotifications = openEditorialNotifications,
         )
+    }
+
+    /** نفس حراسة iOS: أحرف/أرقام لاتينية وشرطة/underscore فقط، بحد 128. */
+    private fun isSafeId(value: String): Boolean = SAFE_ID.matches(value)
+
+    private companion object {
+        val SAFE_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
     }
 
     fun consume() {

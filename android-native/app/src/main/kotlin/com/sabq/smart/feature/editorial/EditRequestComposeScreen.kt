@@ -132,8 +132,19 @@ class EditRequestComposeViewModel @Inject constructor(
             return t.isNotEmpty() && t != (context?.article?.title ?: fallback)
         }
 
+        /** فقرة فُتحت ولم تتغيّر لا تُحسب تعديلًا (كان زر الإرسال يتفعّل بلمسها فقط). */
+        val hasParagraphChange: Boolean
+            get() = paragraphEdits.any { (index, after) ->
+                val before = context?.paragraphs?.getOrNull(index)
+                before != null && after.trim() != before
+            }
+
+        /**
+         * الطلب يحتاج تعديلًا فعليًا في الخبر؛ الملاحظة لسبب التعديل فقط
+         * (الخادم يرفض الملاحظة وحدها منذ 12-07).
+         */
         fun hasProposal(fallback: String): Boolean =
-            note.isNotBlank() || titleChanged(fallback) || paragraphEdits.isNotEmpty() ||
+            titleChanged(fallback) || hasParagraphChange ||
                 appendParagraph.isNotBlank() || album.any { it.url != null } || heroUrl != null
     }
 
@@ -340,6 +351,13 @@ fun EditRequestComposeScreen(
                 }
                 state.sendError?.let {
                     Text(it, modifier = Modifier.fillMaxWidth(), style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.coral))
+                }
+                if (state.note.isNotBlank() && !state.hasProposal(viewModel.articleTitle)) {
+                    Text(
+                        "عدّل في الخبر نفسه: العنوان أو الفقرة أو الصورة. الملاحظة لسبب التعديل فقط",
+                        modifier = Modifier.fillMaxWidth(),
+                        style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
+                    )
                 }
                 EditorialActionButton(
                     title = state.uploadingLabel ?: "أرسل الطلب",

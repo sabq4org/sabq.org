@@ -256,6 +256,8 @@ struct ContentView: View {
                 case .roshnMatch: return "roshn_match"
                 case .survey: return "survey"
                 case .writerTicket: return "writer_ticket"
+                case .supervisorNews: return "supervisor_news"
+                case .supervisorEditRequest: return "supervisor_edit_request"
                 }
             }()
             SabqAnalytics.deepLinkOpen(kind: kind, source: source)
@@ -294,6 +296,12 @@ struct ContentView: View {
         case .writerTicket(let id):
             if source == "notification" { SabqAnalytics.notificationOpen(type: "writer_ticket", articleId: nil) }
             navigation.paths[.home, default: NavigationPath()].append(WriterTicketRoute(id: id))
+        case .supervisorNews(let id):
+            if source == "notification" { SabqAnalytics.notificationOpen(type: "supervisor_news", articleId: id) }
+            navigation.paths[.home, default: NavigationPath()].append(SupervisorNewsPreviewRoute(id: id))
+        case .supervisorEditRequest(let id):
+            if source == "notification" { SabqAnalytics.notificationOpen(type: "supervisor_edit_request", articleId: nil) }
+            navigation.paths[.home, default: NavigationPath()].append(EditRequestReviewRoute(id: id))
         }
     }
 }

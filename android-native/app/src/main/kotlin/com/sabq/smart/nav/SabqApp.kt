@@ -312,6 +312,13 @@ fun SabqApp(
                 // إشعار needs_revision يفتح محرر المسودة مباشرة
                 !target.draftArticleId.isNullOrBlank() ->
                     navController.navigate(SabqRoutes.revisionEditor(target.draftArticleId!!))
+                // إشعار المحرر (12-07): طلب تعديل أو خبر مراسل بانتظار القرار.
+                !target.editRequestId.isNullOrBlank() ->
+                    navController.navigate(SabqRoutes.editRequestReview(target.editRequestId!!))
+                !target.supervisorNewsId.isNullOrBlank() ->
+                    navController.navigate(SabqRoutes.supervisorNewsPreview(target.supervisorNewsId!!))
+                target.openEditorialNotifications ->
+                    navController.navigate(SabqRoutes.Notifications)
                 // دعوة استطلاع — الأعلى أولوية: توكن شخصي يفتح شاشته مباشرة
                 !target.surveyToken.isNullOrBlank() ->
                     navController.navigate(SabqRoutes.survey(target.surveyToken!!))

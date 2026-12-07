@@ -188,7 +188,10 @@ private fun detailStyle(type: String): DetailStyle {
         "scheduled" -> DetailStyle(Icons.Filled.Schedule, colors.sky, "جدولة")
         "published" -> DetailStyle(Icons.Filled.CheckCircle, colors.leaf, "نشر")
         "rejected" -> DetailStyle(Icons.Filled.Cancel, colors.coral, "اعتذار")
-        "needs_revision" -> DetailStyle(Icons.Filled.Edit, colors.primaryEnd, "طلب تعديل")
+        "needs_revision" -> DetailStyle(Icons.Filled.Edit, colors.primaryEnd, "يحتاج تعديلك")
+        // ردّ المحرر على «طلب تعديل» خبر منشور (مطابق iOS).
+        "edit_request_approved" -> DetailStyle(Icons.Filled.CheckCircle, colors.leaf, "اعتُمد طلب التعديل")
+        "edit_request_rejected" -> DetailStyle(Icons.Filled.Cancel, colors.coral, "لم يُعتمد طلب التعديل")
         "archived" -> DetailStyle(Icons.Filled.Archive, colors.tertiaryInk, "أرشفة")
         "survey_invite" -> DetailStyle(Icons.Filled.Checklist, colors.sky, "دعوة استطلاع")
         else -> DetailStyle(Icons.Filled.Notifications, colors.secondaryInk, "إشعار")

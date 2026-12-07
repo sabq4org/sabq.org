@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
             (uri?.scheme == "https" && uri.host in setOf("sabq.org", "www.sabq.org"))
         val rawKind = intent.getStringExtra(SabqMessagingService.EXTRA_KIND)
             ?: intent.getStringExtra("kind") ?: uri?.host
-        val allowedKinds = setOf("article", "opinion", "draft", "feedback", "survey", "match",
+        val allowedKinds = setOf("article", "opinion", "draft", "feedback", "survey", "match", "editorial",
             "majlis", "roshn", "roshn_team", "roshn_match", "asian_cup_match", "breaking")
         val kind = rawKind?.takeIf { it in allowedKinds }
             ?: uri?.pathSegments?.firstOrNull()?.takeIf { it in allowedKinds } ?: "unknown"
@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
         // /article/ في URI أو deeplink الخام.
         val slug = intent.getStringExtra(SabqMessagingService.EXTRA_ARTICLE_SLUG)
             ?: intent.getStringExtra("article_slug")
+            ?: sabqHostSlug(intent.data)
             ?: intent.data?.getQueryParameter("slug")
             ?: articleSlugFromPath(intent.data?.path)
             ?: articleSlugFromPath(intent.getStringExtra("deeplink"))
@@ -125,7 +126,27 @@ class MainActivity : ComponentActivity() {
             deepLinkPath = intent.data?.path,
             surveyToken = surveyTokenFrom(intent.data),
             draftArticleId = draftIdFrom(intent.data),
+            supervisorNewsId = editorialIdFrom(intent.data, "news"),
+            editRequestId = editorialIdFrom(intent.data, "edit-request"),
+            openEditorialNotifications = intent.data?.let { it.scheme == "sabq" && it.host == "feedback" } == true,
         )
+    }
+
+    /**
+     * sabq://article/<slug> و sabq://opinion/<slug>: المضيف هو «article» والمسار
+     * «/<slug>»، فلا يطابقه articleSlugFromPath (كان يفتح الرئيسية فقط).
+     */
+    private fun sabqHostSlug(uri: Uri?): String? {
+        if (uri == null || uri.scheme != "sabq") return null
+        if (uri.host != "article" && uri.host != "opinion") return null
+        return uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    /** sabq://editorial/news/<id> أو sabq://editorial/edit-request/<id> (إشعار المحرر). */
+    private fun editorialIdFrom(uri: Uri?, kind: String): String? {
+        if (uri == null || uri.scheme != "sabq" || uri.host != "editorial") return null
+        val segments = uri.pathSegments
+        return if (segments.size >= 2 && segments[0] == kind) segments[1] else null
     }
 
     /** sabq://draft/<id> — إشعار needs_revision يفتح محرر المسودة مباشرة. */
