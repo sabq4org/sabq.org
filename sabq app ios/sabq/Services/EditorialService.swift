@@ -32,6 +32,38 @@ nonisolated struct EditorialMe: Decodable, Equatable {
     let name: String
     let canReport: Bool
     let canNews: Bool
+    /// كاتب رأي (12-07؛ اختياري للخادم الأقدم).
+    var canWrite: Bool = false
+    /// مكان إشعار «خبر جديد / طلب تعديل» للمحرر.
+    var pushTarget: EditorialPushTarget?
+    var hasDesk: Bool = false
+
+    private enum CodingKeys: String, CodingKey { case userId, name, canReport, canNews, canWrite, pushTarget, hasDesk }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        userId = try c.decode(String.self, forKey: .userId)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        canReport = try c.decodeIfPresent(Bool.self, forKey: .canReport) ?? false
+        canNews = try c.decodeIfPresent(Bool.self, forKey: .canNews) ?? false
+        canWrite = try c.decodeIfPresent(Bool.self, forKey: .canWrite) ?? false
+        pushTarget = try? c.decodeIfPresent(EditorialPushTarget.self, forKey: .pushTarget)
+        hasDesk = try c.decodeIfPresent(Bool.self, forKey: .hasDesk) ?? false
+    }
+}
+
+/// أين يصل إشعار «خبر جديد / طلب تعديل» للمحرر — مطابق shared/editorialSupervisorPush.ts.
+nonisolated enum EditorialPushTarget: String, Codable, CaseIterable, Identifiable {
+    case auto, reader, desk, both
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: return "تلقائي: مكتب سبق إن كان مثبتًا"
+        case .reader: return "تطبيق سبق"
+        case .desk: return "مكتب سبق"
+        case .both: return "الاثنان"
+        }
+    }
 }
 
 // MARK: - أخباري (المراسل)
@@ -681,6 +713,13 @@ nonisolated enum EditorialAPI {
     // Me
     static func me() async throws -> EditorialMe {
         try await send(EditorialMe.self, path: "/me")
+    }
+
+    private struct PushTargetBody: Encodable { let target: String }
+    private struct PushTargetResponse: Decodable { let pushTarget: EditorialPushTarget }
+
+    static func setPushTarget(_ target: EditorialPushTarget) async throws -> EditorialPushTarget {
+        try await send(PushTargetResponse.self, method: "PUT", path: "/push-target", body: PushTargetBody(target: target.rawValue)).pushTarget
     }
 
     // Reporter

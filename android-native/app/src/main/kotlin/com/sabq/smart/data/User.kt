@@ -117,6 +117,12 @@ data class User(
     val isAdminLike: Boolean
         get() = roles.plus(role).filterNotNull().any { it.lowercase() in ADMIN_LIKE_KEYS }
 
+    /** أي دور غير «قارئ»: يستحق سؤال الخادم عن قدراته التحريرية (/editorial/me)
+     *  حتى تظهر اللوحة لأدوار مخصصة لا تعرفها القوائم (12-07، مطابق iOS). */
+    val mayHaveEditorialAccess: Boolean
+        get() = isWriter || isReporter || isAdminLike ||
+            roles.plus(role).filterNotNull().any { it.lowercase() !in READER_KEYS }
+
     /** مسؤول منصة حصراً — مجموعة أضيق من [isAdminLike] عمداً (المحررون
      *  مستثنون): بوابة معاينة «سبق بلس» الداخلية، والخادم بدوره يرد
      *  بـ404 لغير المسؤول فالبوابة مزدوجة. */
@@ -141,6 +147,7 @@ data class User(
         get() = interests.isNotEmpty()
 
     companion object {
+        private val READER_KEYS = setOf("reader", "user", "member", "subscriber", "guest")
         private val WRITER_KEYS = setOf(
             "writer", "author", "article_writer", "article-writer",
             "article_author", "article-author", "opinion_author",

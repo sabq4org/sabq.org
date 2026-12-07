@@ -453,7 +453,10 @@ export async function notifyStaffDeskOfNewsItem(input: {
       input.senderId,
     );
     if (recipientIds.length === 0) return 0;
-    const prefs = await loadStaffDeskPrefs(recipientIds);
+    // من اختار «تطبيق سبق وحده» لا يصله شيء هنا (12-07).
+    const { getEditorialPushTargets } = await import("./editorialPushPrefsService");
+    const [prefs, choices] = await Promise.all([loadStaffDeskPrefs(recipientIds), getEditorialPushTargets(recipientIds)]);
+    const deskRecipients = recipientIds.filter((id) => choices.get(id) !== "reader");
     const isRequest = input.kind === "edit_request";
     const title = isRequest
       ? `${input.urgent ? "طلب تعديل عاجل" : "طلب تعديل"} من ${input.senderName}`
@@ -464,7 +467,7 @@ export async function notifyStaffDeskOfNewsItem(input: {
       ? `sabqdesk://news/edit-request/${input.requestId}`
       : `sabqdesk://news/${input.articleId}`;
     const results = await Promise.all(
-      recipientIds.map(async (recipientId) => {
+      deskRecipients.map(async (recipientId) => {
         const message = applyStaffDeskPrefs(prefs.get(recipientId), "newsDrafts", {
           title,
           body,

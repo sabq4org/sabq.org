@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -97,6 +98,10 @@ class SupervisorNewsViewModel @Inject constructor(
         val boardFilter: EditorialNewsFilter? = null,
         val board: EditorialNewsBoard = EditorialNewsBoard(),
         val error: EditorialError? = null,
+        /** مكان إشعار المحرر (12-07)؛ null قبل التحميل أو لغير المحرر. */
+        val me: EditorialMe? = null,
+        val pushTargetSaving: Boolean = false,
+        val pushTargetError: String? = null,
     )
 
     private val _state = MutableStateFlow(UiState(filter = EditorialNewsFilter.fromWire(savedStateHandle.get<String>("filter"))))
@@ -108,7 +113,28 @@ class SupervisorNewsViewModel @Inject constructor(
             auth.user.map { it?.id }.distinctUntilChanged().drop(1).collect {
                 _state.value = UiState(filter = _state.value.filter)
                 load()
+                loadMe()
             }
+        }
+        loadMe()
+    }
+
+    private fun loadMe() {
+        viewModelScope.launch {
+            editorialCall { api.me() }.onSuccess { me -> _state.update { it.copy(me = me) } }
+        }
+    }
+
+    fun setPushTarget(target: EditorialPushTarget) {
+        val me = _state.value.me ?: return
+        if (EditorialPushTarget.fromWire(me.pushTarget) == target || _state.value.pushTargetSaving) return
+        _state.update { it.copy(pushTargetSaving = true, pushTargetError = null) }
+        viewModelScope.launch {
+            editorialCall { api.setPushTarget(PushTargetBody(target.wire)) }
+                .onSuccess { r ->
+                    _state.update { s -> s.copy(pushTargetSaving = false, me = s.me?.copy(pushTarget = r.pushTarget ?: target.wire)) }
+                }
+                .onFailure { e -> _state.update { it.copy(pushTargetSaving = false, pushTargetError = e.editorialError().message) } }
         }
     }
 
@@ -203,6 +229,9 @@ fun SupervisorNewsScreen(
                     }
                 }
             }
+            state.me?.takeIf { it.canNews }?.let { me ->
+                PushTargetRow(me, state.pushTargetSaving, state.pushTargetError, viewModel::setPushTarget)
+            }
         }
     }
 
@@ -217,6 +246,54 @@ fun SupervisorNewsScreen(
                 TextButton(onClick = { showNewChoice = false; onNewOpinion() }) { Text("مقال رأي") }
             },
         )
+    }
+}
+
+/** «تصلني إشعارات الأخبار الجديدة على» — مطابق iOS `pushTargetRow`. */
+@Composable
+private fun PushTargetRow(
+    me: EditorialMe,
+    saving: Boolean,
+    error: String?,
+    onSelect: (EditorialPushTarget) -> Unit,
+) {
+    val current = EditorialPushTarget.fromWire(me.pushTarget)
+    var open by remember { mutableStateOf(false) }
+    EditorialSurface {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "إشعارات الأخبار الجديدة وطلبات التعديل",
+                style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.secondaryInk),
+            )
+            Box {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = !saving) { open = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("تصلني على", modifier = Modifier.weight(1f), style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink))
+                    if (saving) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        Text(current.title, style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.brandBlue))
+                    }
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    EditorialPushTarget.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(if (option == current) "✓ ${option.title}" else option.title) },
+                            onClick = { open = false; onSelect(option) },
+                        )
+                    }
+                }
+            }
+            Text(
+                if (me.hasDesk) "«مكتب سبق» مثبت على جهازك." else "«مكتب سبق» غير مثبت، فتصلك هنا في الوضع التلقائي.",
+                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
+            )
+            if (error != null) {
+                Text(error, style = SabqTheme.typography.meta.copy(color = EditorialWarning))
+            }
+        }
     }
 }
 

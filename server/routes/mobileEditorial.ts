@@ -13,6 +13,7 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import rateLimit from "express-rate-limit";
 import { isBotPublisherToken } from "@shared/botPublisherTokens";
 import { parseEditRequestInput } from "@shared/articleEditRequests";
+import { isEditorialPushTarget } from "@shared/editorialSupervisorPush";
 import { myNewsQuerySchema, type MobileEditorialMe } from "@shared/mobileEditorial";
 import type { StaffAppErrorBody } from "@shared/staffApp";
 import { logActivity } from "../rbac";
@@ -138,7 +139,7 @@ const auth = requireEditorialAuth as unknown as RequestHandler;
 const reporter = requireReporter as unknown as RequestHandler;
 const owner = requireContentOwner as unknown as RequestHandler;
 
-router.get("/me", auth, (req: EditorialRequest, res) => {
+router.get("/me", auth, async (req: EditorialRequest, res) => {
   const ctx = req.staffAuth!;
   const me: MobileEditorialMe = {
     userId: ctx.user.id,
@@ -146,8 +147,47 @@ router.get("/me", auth, (req: EditorialRequest, res) => {
     canReport: ctx.capabilities.canReport || ctx.capabilities.canNews,
     canNews: ctx.capabilities.canNews,
     twoFactorEnabled: Boolean(ctx.user.twoFactorEnabled),
+    canWrite: ctx.capabilities.canWrite,
   };
+  if (ctx.capabilities.canNews) {
+    try {
+      const prefs = await import("../services/editorialPushPrefsService");
+      const [target, desk] = await Promise.all([
+        prefs.getEditorialPushTarget(ctx.user.id),
+        prefs.usersWithActiveDesk([ctx.user.id]),
+      ]);
+      me.pushTarget = target;
+      me.hasDesk = desk.has(ctx.user.id);
+    } catch (error) {
+      console.error("[MobileEditorial] push target lookup failed:", error);
+    }
+  }
   res.json(me);
+});
+
+// أين يصل إشعار «خبر جديد / طلب تعديل» للمحرر: تلقائي، تطبيق سبق، مكتب سبق، الاثنان (12-07).
+router.put("/push-target", auth, writeLimiter, async (req: EditorialRequest, res) => {
+  if (!req.staffAuth!.capabilities.canNews) {
+    return sendError(res, 403, { code: "forbidden", message: "هذا الإعداد للمحررين" });
+  }
+  const target = (req.body as { target?: unknown } | undefined)?.target;
+  if (!isEditorialPushTarget(target)) {
+    return sendError(res, 400, { code: "validation_error", message: "اختيار غير معروف" });
+  }
+  try {
+    const prefs = await import("../services/editorialPushPrefsService");
+    const saved = await prefs.setEditorialPushTarget(req.staffAuth!.user.id, target);
+    await audit(req, {
+      action: "mobile_editorial.push_target.update",
+      entityType: "user",
+      entityId: req.staffAuth!.user.id,
+      newValue: { target: saved },
+    });
+    res.json({ pushTarget: saved });
+  } catch (error) {
+    console.error("[MobileEditorial] push target save failed:", error);
+    sendError(res, 500, { code: "server_error", message: "تعذر حفظ الاختيار" });
+  }
 });
 
 // ── المراسل ────────────────────────────────────────────────────────────

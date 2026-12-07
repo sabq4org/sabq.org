@@ -15,7 +15,8 @@
 
 | المسار | من | الوصف |
 |---|---|---|
-| `GET /me` | أي منسوب | `{ userId, name, canReport, canNews, twoFactorEnabled }` |
+| `GET /me` | أي منسوب | `{ userId, name, canReport, canNews, twoFactorEnabled, canWrite? }`، وللمحرر (`canNews`) أيضًا `pushTarget` و`hasDesk` (12-07). التطبيقان يبنيان بوابات اللوحات على هذه القدرات مع أسماء الأدوار |
+| `PUT /push-target` | المحرر (`canNews`) | `{ target: "auto"\|"reader"\|"desk"\|"both" }` → `{ pushTarget }`. أين يصل إشعار «خبر جديد / طلب تعديل»: `auto` = «مكتب سبق» إن كان مثبتًا ونشطًا وإلا تطبيق «سبق». مخزن في `system_settings` (`editorial.push_target:<userId>`)، المنطق `resolveEditorialPushRoutes` في `shared/editorialSupervisorPush.ts` |
 | `GET /my-news?filter=all\|pending\|needs_changes\|scheduled\|published\|draft` | المراسل | `{ counts, editRequestsReady, items[] }`. أخبار المستخدم (مؤلف أو مراسل أو مُرسِل، بلا الرأي) المحدَّثة خلال 120 يومًا، حتى 100. المُعاد له أولًا. الحالات كما في `/dashboard/reporter/articles` (`myNewsStatus` في `shared/mobileEditorial.ts`). كل عنصر يحمل `stateLabel` (من القاموس الموحّد) و`pendingEditRequest` و`lastEditRequest` (`outcome` pending/approved/rejected، `label`، `urgent`، `decisionNote` للمرفوض، `decidedAt`؛ الملغى لا يظهر) و`canRequestEdit` و`url` للمنشور |
 | `GET /performance?period=7\|30\|all` | المراسل أو كاتب الرأي | «أداء أخباري»/«أدائي» في طلب واحد (`ContributorPerformance` في `shared/contributorPerformance.ts`): المشاهدات وتغيرها عن الفترة السابقة، وسلسلة يومية، والتفاعل، وأكثر 5 مواد قراءة، وعدادات الحالات، والنشاط، والترتيب الشهري بين أصحاب الأخبار (كاش 5 دقائق مشترك)، وتعليق القرّاء. الاستعلامات متوازية في `contributorPerformanceService.ts`، وكاش دقيقة لكل مستخدم وفترة |
 | `GET /edit-requests/context/:articleId` | المراسل أو كاتب الرأي (منذ 2026-10-31) | المادة وفقراتها القابلة للتعديل وطلبه المفتوح (خدمة الويب `getEditRequestContext`) |

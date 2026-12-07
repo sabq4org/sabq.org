@@ -2,38 +2,25 @@
  * إشعار المحررين في تطبيق «سبق» (iOS وأندرويد) بخبر جديد من مراسل أو طلب
  * تعديل (2026-12-07). القاعدة في shared/editorialSupervisorPush.ts:
  * - المستلمون: كل من يملك articles.publish (القائمة نفسها التي تصل «مكتب سبق»).
- * - من لديه «مكتب سبق» مثبتًا ونشطًا يبقى الإشعار هناك وحده.
+ * - مكان الوصول اختيار كل محرر (editorialPushPrefsService): الافتراضي «مكتب سبق»
+ *   إن كان مثبتًا ونشطًا، وإلا هذا التطبيق.
  * - من كتم إشعارات المسودات في تفضيلاته لا يصله شيء.
  * - فقط أجهزة النسخ التي تفهم رابط sabq://editorial/*.
  */
 import { and, eq, inArray, or } from "drizzle-orm";
-import { pushDevices, userNotificationPrefs } from "@shared/schema";
+import { userNotificationPrefs } from "@shared/schema";
 import { PERMISSION_CODES } from "@shared/rbac-constants";
-import { STAFF_APP_BUNDLE_ID } from "@shared/staffApp";
 import {
   readerDeviceSupportsSupervisorPush,
+  resolveEditorialPushRoutes,
   supervisorPushDeepLink,
   type SupervisorPushKind,
 } from "@shared/editorialSupervisorPush";
 import { db } from "../db";
 import { clipDeskAlertExcerpt } from "./deskBotAlerts";
+import { getEditorialPushTargets, usersWithActiveDesk } from "./editorialPushPrefsService";
 import { listStaffPermissionRecipientUserIds } from "./staffAppPushService";
 import { sendPushToSabqReaderAppsWhere } from "./userAppPushService";
-
-async function usersWithActiveDesk(userIds: string[]): Promise<Set<string>> {
-  if (userIds.length === 0) return new Set();
-  const rows = await db
-    .select({ userId: pushDevices.userId })
-    .from(pushDevices)
-    .where(
-      and(
-        inArray(pushDevices.userId, userIds),
-        eq(pushDevices.bundleId, STAFF_APP_BUNDLE_ID),
-        eq(pushDevices.isActive, true),
-      ),
-    );
-  return new Set(rows.map((r) => r.userId).filter((id): id is string => !!id));
-}
 
 /**
  * من كتم إشعارات المسودات («إشعارات غرفة الأخبار» أو «وضع المباريات فقط»)
@@ -70,11 +57,14 @@ export async function notifyEditorsInReaderApp(input: {
       input.senderId,
     );
     if (recipientIds.length === 0) return 0;
-    const [withDesk, muted] = await Promise.all([
+    const [withDesk, muted, choices] = await Promise.all([
       usersWithActiveDesk(recipientIds),
       usersWhoMutedDrafts(recipientIds),
+      getEditorialPushTargets(recipientIds),
     ]);
-    const targets = recipientIds.filter((id) => !withDesk.has(id) && !muted.has(id));
+    const targets = recipientIds.filter(
+      (id) => !muted.has(id) && resolveEditorialPushRoutes(choices.get(id) ?? "auto", withDesk.has(id)).reader,
+    );
     if (targets.length === 0) return 0;
 
     const isRequest = input.kind === "edit_request";

@@ -59,3 +59,46 @@ export function readerDeviceSupportsSupervisorPush(device: {
   }
   return semverAtLeast(version, SUPERVISOR_PUSH_MIN_IOS_VERSION);
 }
+
+/**
+ * أين يصل إشعار «خبر جديد / طلب تعديل» للمحرر (12-07، اختيار كل محرر):
+ * - auto: «مكتب سبق» إن كان مثبتًا ونشطًا، وإلا تطبيق «سبق» (الافتراضي، بلا تكرار).
+ * - reader: تطبيق «سبق» وحده.
+ * - desk: «مكتب سبق» وحده.
+ * - both: الاثنان.
+ */
+export const EDITORIAL_PUSH_TARGETS = ["auto", "reader", "desk", "both"] as const;
+export type EditorialPushTarget = (typeof EDITORIAL_PUSH_TARGETS)[number];
+
+export const EDITORIAL_PUSH_TARGET_LABELS: Record<EditorialPushTarget, string> = {
+  auto: "تلقائي: مكتب سبق إن كان مثبتًا",
+  reader: "تطبيق سبق",
+  desk: "مكتب سبق",
+  both: "الاثنان",
+};
+
+export function isEditorialPushTarget(value: unknown): value is EditorialPushTarget {
+  return typeof value === "string" && (EDITORIAL_PUSH_TARGETS as readonly string[]).includes(value);
+}
+
+/** قيمة الصف المخزن ← اختيار صالح؛ غيابه أو تلفه = auto. */
+export function normalizeEditorialPushTarget(value: unknown): EditorialPushTarget {
+  const raw = value && typeof value === "object" ? (value as Record<string, unknown>).target : value;
+  return isEditorialPushTarget(raw) ? raw : "auto";
+}
+
+export function resolveEditorialPushRoutes(
+  target: EditorialPushTarget,
+  hasActiveDesk: boolean,
+): { reader: boolean; desk: boolean } {
+  switch (target) {
+    case "reader":
+      return { reader: true, desk: false };
+    case "desk":
+      return { reader: false, desk: true };
+    case "both":
+      return { reader: true, desk: true };
+    default:
+      return { reader: !hasActiveDesk, desk: true };
+  }
+}

@@ -43,6 +43,9 @@ struct SettingsView: View {
     @State private var didClearData = false
     /// عدد ما ينتظر قرار المشرف، للشارة على مدخل «لوحة التحكم». فشله يخفي الشارة فقط.
     @State private var pendingDecisions: Int?
+    /// قدرات الحساب من الخادم (/editorial/me، 12-07): تفتح اللوحة الصحيحة لأدوار
+    /// مخصصة لا تعرفها قائمة الأسماء. غيابها (قارئ أو فشل) = أسماء الأدوار وحدها.
+    @State private var editorialMe: EditorialMe?
     /// Live observable so the toggle reflects the current state +
     /// reacts to changes from elsewhere (e.g. scenePhase recompute
     /// when the user opens the app at the start of the window).
@@ -568,9 +571,11 @@ struct SettingsView: View {
     /// التعديل، والإشعارات التحريرية صارت داخل كل لوحة كما في الويب.
     @ViewBuilder
     private func editorialAndAdminSection(for user: APIUser) -> some View {
-        let supervisorVisible = user.isPlatformAdmin || user.isAdminLike
-        let reporterVisible = user.isReporter
-        let writerVisible = user.isWriter
+        let me = editorialMe?.userId == user.id ? editorialMe : nil
+        let supervisorVisible = user.isPlatformAdmin || user.isAdminLike || me?.canNews == true
+        // canReport في /me يشمل المحرر؛ «أخباري» لصاحب الأخبار الذي ليس محررًا.
+        let reporterVisible = user.isReporter || (me?.canReport == true && me?.canNews != true)
+        let writerVisible = user.isWriter || me?.canWrite == true
         let waiting = revisionsStore.count
 
         if supervisorVisible || reporterVisible || writerVisible {
@@ -681,11 +686,23 @@ struct SettingsView: View {
     }
 
     private func loadPendingDecisions() async {
-        guard let user = authStore.currentUser, user.isPlatformAdmin || user.isAdminLike else {
+        guard let user = authStore.currentUser else {
+            editorialMe = nil
             pendingDecisions = nil
             return
         }
         let generation = EditorialAccountScope.generation
+        if user.mayHaveEditorialAccess {
+            let me = try? await EditorialAPI.me()
+            guard generation == EditorialAccountScope.generation else { return }
+            editorialMe = me
+        } else {
+            editorialMe = nil
+        }
+        guard user.isPlatformAdmin || user.isAdminLike || editorialMe?.canNews == true else {
+            pendingDecisions = nil
+            return
+        }
         let board = try? await EditorialAPI.newsBoard(filter: .all)
         guard generation == EditorialAccountScope.generation else { return }
         pendingDecisions = board?.counts.all

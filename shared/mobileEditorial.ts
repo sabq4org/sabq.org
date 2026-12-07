@@ -1,6 +1,7 @@
 // لوحة المراسل والمشرف في تطبيق «سبق» (iOS) — /api/v1/editorial/* (2026-10-31).
 // منطق خالص بلا قاعدة بيانات: تصنيف حالة الخبر كما يعرضها الويب، والعدّ، والفلاتر.
 // التوثيق: docs/systems/editorial/MOBILE_EDITORIAL_API.md
+import type { EditorialPushTarget } from "./editorialSupervisorPush";
 
 import { z } from "zod";
 import { EDITORIAL_STATE_LABELS, type EditRequestOutcome } from "./editorialStates";
@@ -132,4 +133,10 @@ export interface MobileEditorialMe {
   /** لوحة المشرف: articles.publish. */
   canNews: boolean;
   twoFactorEnabled: boolean;
+  /** كاتب رأي (opinion.submit) — لبوابة «لوحة الكاتب» بدل أسماء الأدوار (12-07). */
+  canWrite?: boolean;
+  /** مكان إشعار «خبر جديد / طلب تعديل» للمحرر (canNews فقط). */
+  pushTarget?: EditorialPushTarget;
+  /** «مكتب سبق» مثبت ونشط على جهاز لهذا الحساب. */
+  hasDesk?: boolean;
 }

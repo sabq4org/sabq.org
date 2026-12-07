@@ -21,6 +21,7 @@ import retrofit2.Retrofit
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -39,7 +40,31 @@ data class EditorialMe(
     val name: String = "",
     val canReport: Boolean = false,
     val canNews: Boolean = false,
+    /** كاتب رأي (12-07). */
+    val canWrite: Boolean = false,
+    /** مكان إشعار «خبر جديد / طلب تعديل» للمحرر: auto | reader | desk | both. */
+    val pushTarget: String? = null,
+    val hasDesk: Boolean = false,
 )
+
+/** أين يصل إشعار «خبر جديد / طلب تعديل» للمحرر — مطابق shared/editorialSupervisorPush.ts وiOS. */
+enum class EditorialPushTarget(val wire: String, val title: String) {
+    Auto("auto", "تلقائي: مكتب سبق إن كان مثبتًا"),
+    Reader("reader", "تطبيق سبق"),
+    Desk("desk", "مكتب سبق"),
+    Both("both", "الاثنان"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): EditorialPushTarget = entries.firstOrNull { it.wire == raw } ?: Auto
+    }
+}
+
+@Serializable
+data class PushTargetBody(val target: String)
+
+@Serializable
+data class PushTargetResponse(val pushTarget: String? = null)
 
 // ── أخباري (المراسل) ────────────────────────────────────────────────
 
@@ -434,6 +459,9 @@ data class EditRequestReview(
 interface EditorialApi {
     @GET("api/v1/editorial/me")
     suspend fun me(): EditorialMe
+
+    @PUT("api/v1/editorial/push-target")
+    suspend fun setPushTarget(@Body body: PushTargetBody): PushTargetResponse
 
     @GET("api/v1/editorial/my-news")
     suspend fun myNews(@Query("filter") filter: String): MyNewsBoard
