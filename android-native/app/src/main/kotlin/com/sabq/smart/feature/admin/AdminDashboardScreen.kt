@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,9 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Email
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -49,6 +49,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.sabq.smart.feature.editorial.EditorialAdminSummary
 import com.sabq.smart.feature.editorial.EditorialApi
 import com.sabq.smart.feature.editorial.EditorialError
 import com.sabq.smart.feature.editorial.EditorialNewsBoard
@@ -85,6 +86,8 @@ data class AdminDashboardUiState(
     val error: EditorialError? = null,
     val counts: AdminCounts? = null,
     val queue: EditorialNewsBoard? = null,
+    val summary: EditorialAdminSummary? = null,
+    val holdsCount: Int = 0,
     val publishing: Set<String> = emptySet(),
     val notice: String? = null,
 )
@@ -107,6 +110,12 @@ class AdminDashboardViewModel @Inject constructor(
         viewModelScope.launch {
             // بلا مصادقة ثنائية أو صلاحية: تبقى اللوحة دون الملخّص.
             editorialCall { editorial.newsBoard("all") }.onSuccess { b -> _state.update { it.copy(queue = b) } }
+        }
+        viewModelScope.launch {
+            editorialCall { editorial.summary() }.onSuccess { s -> _state.update { it.copy(summary = s) } }
+        }
+        viewModelScope.launch {
+            editorialCall { editorial.holds() }.onSuccess { h -> _state.update { it.copy(holdsCount = h.pending.size) } }
         }
     }
 
@@ -210,9 +219,16 @@ fun AdminDashboardScreen(
     var pendingAction by remember { mutableStateOf<Pair<AdminWorkflowAction, AdminNewsItem>?>(null) }
     val colors = SabqTheme.colors
 
+    var hubTab by rememberSaveable { mutableStateOf(AdminHubTab.Home) }
+    val queueCount = state.queue?.counts?.all ?: 0
+    val inboxCount = state.summary?.inbox?.let { it.contactPending + it.ticketsOpen } ?: 0
+    val todayLine = remember { hubTodayLine() }
+
+    Box(Modifier.fillMaxSize().background(HubColors.canvas())) {
     SabqDetailScaffold(
-        title = "لوحة التحكم",
+        title = "",
         onBack = onBack,
+        modifier = Modifier.background(HubColors.canvas()),
         trailing = {
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(colors.surface).clickable { showNewChoice = true },
@@ -226,9 +242,7 @@ fun AdminDashboardScreen(
             }
         },
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            QueueSummary(state.queue, onOpenQueue)
-
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             state.notice?.let { notice ->
                 Text(
                     notice,
@@ -243,69 +257,105 @@ fun AdminDashboardScreen(
                 )
             }
 
-            StatusSegments(state.status, viewModel::select)
-
-            when {
-                state.loading && state.items.isEmpty() -> Box(Modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.primaryEnd)
+            when (hubTab) {
+                AdminHubTab.Home -> {
+                    HubHeader(todayLine, "لوحة التحكم")
+                    DecisionsCard(
+                        queueCount = queueCount,
+                        holdsCount = state.holdsCount,
+                        inboxCount = inboxCount,
+                        oldestAt = state.queue?.oldestAt,
+                        onQueue = { onOpenQueue("all") },
+                        onHolds = { onOpenQueue("all") },
+                        onInbox = { hubTab = AdminHubTab.Inbox },
+                    )
+                    HubLabel("اليوم")
+                    TodayCard(state.summary, state.counts?.scheduled, state.counts?.draft, state.queue?.counts?.editRequests ?: 0)
+                    HubLabel("الأقسام")
+                    SectionsCard(
+                        queueCount = queueCount,
+                        holdsCount = state.holdsCount,
+                        inboxCount = inboxCount,
+                        onQueue = { onOpenQueue("all") },
+                        onHolds = { onOpenQueue("all") },
+                        onArticles = { hubTab = AdminHubTab.Articles },
+                        onInbox = { hubTab = AdminHubTab.Inbox },
+                    )
                 }
-                state.error != null && state.items.isEmpty() -> EditorialStatusView(state.error, loading = false, onRetry = viewModel::load)
-                state.items.isEmpty() -> Text(
-                    "لا شيء في ${state.status.label} حاليًا",
-                    fontSize = 14.sp,
-                    color = colors.secondaryInk,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                )
-                else -> {
-                    EditorialSurface(padding = 0.dp) {
-                        Column(Modifier.padding(horizontal = 16.dp)) {
-                            state.items.forEachIndexed { index, item ->
-                                if (index > 0) HorizontalDivider(color = colors.outline)
-                                AdminNewsRow(
-                                    item = item,
-                                    publishing = item.id in state.publishing,
-                                    onPublish = { pendingPublish = item },
-                                    onAction = { action -> pendingAction = action to item },
-                                    onEdit = { onEditArticle(item.id) },
-                                )
+                AdminHubTab.Articles -> {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        HubHeader("كل الأقسام", "المقالات", Modifier.weight(1f))
+                        Box(
+                            Modifier
+                                .heightIn(min = 40.dp)
+                                .clip(CircleShape)
+                                .background(HubColors.selected)
+                                .clickable { showNewChoice = true }
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("+ خبر أو رأي", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        }
+                    }
+                    StatusSegments(state.status, viewModel::select)
+
+                    when {
+                        state.loading && state.items.isEmpty() -> Box(Modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = colors.primaryEnd)
+                        }
+                        state.error != null && state.items.isEmpty() -> EditorialStatusView(state.error, loading = false, onRetry = viewModel::load)
+                        state.items.isEmpty() -> Text(
+                            "لا شيء في ${state.status.label} حاليًا",
+                            fontSize = 14.sp,
+                            color = colors.secondaryInk,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                        )
+                        else -> {
+                            EditorialSurface(padding = 0.dp) {
+                                Column(Modifier.padding(horizontal = 16.dp)) {
+                                    state.items.forEachIndexed { index, item ->
+                                        if (index > 0) HorizontalDivider(color = colors.outline)
+                                        AdminNewsRow(
+                                            item = item,
+                                            publishing = item.id in state.publishing,
+                                            onPublish = { pendingPublish = item },
+                                            onAction = { action -> pendingAction = action to item },
+                                            onEdit = { onEditArticle(item.id) },
+                                        )
+                                    }
+                                }
+                            }
+                            if (AdminText.canLoadMore(state.items.size, state.total)) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(1.dp, colors.outline, RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !state.loadingMore) { viewModel.loadMore() }
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(if (state.loadingMore) "جارٍ الجلب…" else "جلب المزيد", color = colors.primaryEnd, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
-                    if (AdminText.canLoadMore(state.items.size, state.total)) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, colors.outline, RoundedCornerShape(12.dp))
-                                .clickable(enabled = !state.loadingMore) { viewModel.loadMore() }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(if (state.loadingMore) "جارٍ الجلب…" else "جلب المزيد", color = colors.primaryEnd, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                    Text(
+                        "المس أي مقال لفتحه في المحرر الكامل.",
+                        fontSize = 12.sp,
+                        color = colors.secondaryInk,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
                 }
-            }
-
-            SectionTitle("نظرة عامة")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CountTile("المسودات", state.counts?.draft, state.status == AdminArticleStatus.Draft, Modifier.weight(1f)) {
-                    viewModel.select(AdminArticleStatus.Draft)
-                }
-                CountTile("المجدولة", state.counts?.scheduled, state.status == AdminArticleStatus.Scheduled, Modifier.weight(1f)) {
-                    viewModel.select(AdminArticleStatus.Scheduled)
-                }
-            }
-
-            SectionTitle("صندوق الإدارة")
-            EditorialSurface(padding = 0.dp) {
-                Column(Modifier.padding(horizontal = 16.dp)) {
-                    ShortcutRow("رسائل التواصل", "عرض الرسائل الواردة والرد عليها", Icons.Outlined.Email, colors.primaryEnd, onOpenContactMessages)
-                    HorizontalDivider(color = colors.outline)
-                    ShortcutRow("استفسارات كتّاب الرأي", "متابعة المحادثات مع الكتّاب", Icons.Outlined.Forum, colors.primaryEnd, onOpenTickets)
+                AdminHubTab.Inbox -> {
+                    HubHeader("رسائل القراء والكتّاب", "صندوق الإدارة")
+                    InboxCard(state.summary, onOpenContactMessages, onOpenTickets)
                 }
             }
         }
+    }
+    HubTabBar(hubTab, { hubTab = it }, Modifier.align(Alignment.BottomCenter))
     }
 
     pendingPublish?.let { item ->
@@ -333,67 +383,6 @@ fun AdminDashboardScreen(
             onDismiss = { pendingAction = null },
             onSubmit = { reason -> viewModel.perform(action, item, reason).also { if (it == null) pendingAction = null } },
         )
-    }
-}
-
-@Composable
-private fun QueueSummary(board: EditorialNewsBoard?, onOpen: (String) -> Unit) {
-    val colors = SabqTheme.colors
-    if (board == null) {
-        EditorialSurface(padding = 0.dp) {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                ShortcutRow("بانتظار قرارك", "أخبار المراسلين وطلبات التعديل", Icons.Outlined.Inbox, colors.primaryEnd) { onOpen("all") }
-            }
-        }
-        return
-    }
-    val all = board.counts.all
-    val requests = board.counts.editRequests
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(colors.brandSky.copy(alpha = 0.12f))
-                .clickable { onOpen("all") }
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("$all", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = colors.ink)
-                    Text("بانتظار قرارك", fontSize = 15.sp, color = colors.secondaryInk, modifier = Modifier.padding(bottom = 4.dp))
-                }
-                Text(
-                    if (all == 0) "لا شيء ينتظر قرارك الآن" else "${all - requests} من المراسلين والبريد، و$requests طلب تعديل",
-                    fontSize = 12.sp,
-                    color = colors.secondaryInk,
-                )
-            }
-            if (all > 0 && board.oldestAt != null) {
-                Column(
-                    Modifier.clip(RoundedCornerShape(14.dp)).background(colors.surface.copy(alpha = 0.7f)).padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("أقدمها", fontSize = 11.sp, color = colors.secondaryInk)
-                    Text(EditorialText.relative(board.oldestAt), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
-                }
-            }
-        }
-        if (requests > 0) {
-            Text(
-                "$requests عليها طلب تعديل",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.gold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.gold.copy(alpha = 0.12f))
-                    .clickable { onOpen("edit_requests") }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-        }
     }
 }
 
@@ -526,28 +515,6 @@ private fun statusTint(status: AdminArticleStatus): Color = when (status) {
     AdminArticleStatus.Scheduled -> SabqTheme.colors.sky
     AdminArticleStatus.Published -> SabqTheme.colors.teal
     AdminArticleStatus.Archived -> SabqTheme.colors.coral
-}
-
-@Composable
-private fun SectionTitle(title: String) {
-    Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
-}
-
-@Composable
-private fun CountTile(title: String, value: Int?, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val colors = SabqTheme.colors
-    Column(
-        modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surface)
-            .border(if (selected) 1.5.dp else 0.5.dp, if (selected) colors.brandBlue else colors.outline, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(title, fontSize = 12.sp, color = colors.secondaryInk)
-        Text(value?.toString() ?: "—", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.ink)
-    }
 }
 
 @Composable
