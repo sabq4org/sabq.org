@@ -10,6 +10,9 @@ struct AgencyDetailView: View {
 
     @State private var detail: StaffPublisherDetail?
     @State private var error: String?
+    /// Admins only: what «إدارة الوكالة» and «تعديل» need.
+    @State private var manage: StaffPublisherManage?
+    @State private var editing = false
 
     var body: some View {
         ScrollView {
@@ -26,6 +29,19 @@ struct AgencyDetailView: View {
         .navigationTitle(detail?.agency.agencyName ?? "ملف وكالة")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            if model.canDecide, manage != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("تعديل") { editing = true }
+                }
+            }
+        }
+        .sheet(isPresented: $editing) {
+            if let manage {
+                AgencyEditSheet(agencyID: agencyID, profile: manage.profile)
+                    .environment(model)
+            }
+        }
         .task(id: model.dataVersion) { await load() }
     }
 
@@ -62,6 +78,10 @@ struct AgencyDetailView: View {
                          tone: agency.openRequests > 0 ? .warning : .neutral)
             }
 
+            if model.canDecide, let manage {
+                AgencyManageSection(agencyID: agencyID, manage: manage) { editing = true }
+            }
+
             infoGroup(agency)
 
             if !detail.campaigns.isEmpty {
@@ -89,6 +109,27 @@ struct AgencyDetailView: View {
                         articleRow(article)
                     }
                 }
+                Divider().overlay(DeskTheme.hairline)
+                NavigationLink(value: AgencyRoute.news(agencyID: agencyID, agencyName: agency.agencyName)) {
+                    HStack(spacing: 10) {
+                        Text("كل أخبار الوكالة")
+                            .deskText(DeskType.excerpt)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(DeskTheme.link)
+                        Spacer()
+                        if let total = detail.stats.totalArticles {
+                            Text(verbatim: "\(total)")
+                                .deskText(DeskType.meta)
+                                .monospacedDigit()
+                                .foregroundStyle(DeskTheme.textSecondary)
+                        }
+                        Image(systemName: "chevron.left").foregroundStyle(DeskTheme.textTertiary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(DeskLayout.pageMargin)
@@ -286,5 +327,8 @@ struct AgencyDetailView: View {
         } catch {
             if !model.handle(error) { self.error = PublishersModel.message(for: error) }
         }
+        guard model.canDecide else { return }
+        // The file still opens if this fails; the section simply stays hidden.
+        if let fresh = try? await model.client.publisherManage(id: agencyID) { manage = fresh }
     }
 }

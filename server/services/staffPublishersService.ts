@@ -46,6 +46,7 @@ import {
   requestArticleChanges,
 } from "./publisherPortalService";
 import { listPublisherApplications } from "./publisherApplicationService";
+import { publisherApplicationRef } from "@shared/publisherApplications";
 import { defaultRenewalStart } from "./publisherRenewalService";
 import { listPublisherEditors } from "./publisherOnBehalfService";
 import { invalidatePublishedContent } from "./contentInvalidation";
@@ -196,6 +197,7 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
     publisherReviewedBy: articles.publisherReviewedBy,
     publisherReviewedAt: articles.publisherReviewedAt,
     updatedAt: articles.updatedAt,
+    authorId: articles.authorId,
     agencyName: publishers.agencyName,
     agencyLogoUrl: publishers.logoUrl,
     agencyId: publishers.id,
@@ -258,7 +260,29 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
     ...r,
     publisherId: r.publisherId ?? r.agencyId,
   }));
-  return buildDecidedToday({ articles: articleRows, tweets: tweets as DecidedTweetRow[], since });
+  const items = buildDecidedToday({ articles: articleRows, tweets: tweets as DecidedTweetRow[], since });
+  // من أدخل كل مادة (كاتب الخبر أو منشئ التغريدة)، باستعلام واحد.
+  const enteredById = new Map<string, string>();
+  for (const a of articleRows) if (a.authorId) enteredById.set(`article:${a.id}`, a.authorId);
+  for (const t of tweets) if (t.createdByUserId) enteredById.set(`tweet:${t.id}`, t.createdByUserId);
+  const names = await loadPersonNames(items.map((i) => enteredById.get(i.id)));
+  return items.map((i) => ({ ...i, enteredBy: names.get(enteredById.get(i.id) ?? "") ?? null }));
+}
+
+/** أسماء المستخدمين (الاسم الأول والأخير فقط، بلا بريد). */
+export async function loadPersonNames(ids: Array<string | null | undefined>): Promise<Map<string, string>> {
+  const unique = Array.from(new Set(ids.filter((id): id is string => Boolean(id))));
+  if (!unique.length) return new Map();
+  const rows = await db
+    .select({ id: users.id, first: users.firstName, last: users.lastName })
+    .from(users)
+    .where(inArray(users.id, unique));
+  const out = new Map<string, string>();
+  for (const u of rows) {
+    const name = personName(u.first, u.last, null);
+    if (name) out.set(u.id, name);
+  }
+  return out;
 }
 
 function personName(first: string | null | undefined, last: string | null | undefined, fallback: string | null) {
@@ -275,7 +299,7 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
   monthStart.setUTCHours(0, 0, 0, 0);
   const since30 = new Date(Date.now() - 30 * 86_400_000);
 
-  const [rich, monthRow, avgRow, campaigns, editors, recent] = await Promise.all([
+  const [rich, monthRow, avgRow, campaigns, editors, recent, totalRow] = await Promise.all([
     loadAllRich(),
     db
       .select({ n: sql<number>`count(*)` })
@@ -309,6 +333,17 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
       )
       .orderBy(desc(articles.updatedAt))
       .limit(15),
+    // «كل أخبار الوكالة (N)»: نفس شرط أرشيف الأخبار (المسودة غير المرسلة لا تُحسب).
+    db
+      .select({ n: sql<number>`count(*)` })
+      .from(articles)
+      .where(
+        and(
+          agencyArticleCondition(publisherId),
+          sql`not (${articles.status} = 'draft' and ${articles.publisherStatus} is null)`,
+          sql`not (${articles.status} = 'archived' and ${articles.publisherStatus} is null and ${articles.publishedAt} is null)`,
+        ),
+      ),
   ]);
 
   const entry = rich.find((r) => r.id === publisherId);
@@ -326,6 +361,7 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
     stats: {
       publishedThisMonth: Number(monthRow[0]?.n) || 0,
       averageViews30d: avg === null || avg === undefined ? null : Math.round(Number(avg)),
+      totalArticles: Number(totalRow[0]?.n) || 0,
     },
     campaigns: campaigns
       .filter((c) => c.publisherId === publisherId)
@@ -495,11 +531,20 @@ export async function listStaffPublisherRequests(): Promise<{
     requests: withStart,
     applications: apps.applications.map((a) => ({
       id: a.id,
+      ref: publisherApplicationRef(a.id),
       agencyName: a.agencyName,
+      agencyNameEn: a.agencyNameEn ?? null,
       contactPerson: a.contactPerson,
+      contactPersonEn: a.contactPersonEn ?? null,
+      email: a.email ?? null,
+      phoneNumber: a.phoneNumber ?? null,
       logoUrl: a.logoUrl ?? null,
       commercialRegistration: a.commercialRegistration ?? null,
+      taxNumber: a.taxNumber ?? null,
       address: a.address ?? null,
+      loginFirstName: a.loginFirstName ?? null,
+      loginLastName: a.loginLastName ?? null,
+      loginEmail: a.loginEmail ?? null,
       loginEmailInUse: a.loginEmailInUse,
       status: a.status,
       createdAt: iso(a.createdAt) ?? new Date(0).toISOString(),

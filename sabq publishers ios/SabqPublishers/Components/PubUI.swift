@@ -336,6 +336,8 @@ struct NoteSheet: View {
     let actionTitle: String
     var minLength = 0
     var destructive = false
+    /// The action sits in the navigation bar (mockup 2026-12-07) instead of a big button.
+    var actionInToolbar = false
     let submit: (String) async -> String?
 
     @Environment(\.dismiss) private var dismiss
@@ -366,16 +368,18 @@ struct NoteSheet: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 if let error { PubErrorLine(message: error) }
-                Button {
-                    send()
-                } label: {
-                    HStack {
-                        if isBusy { ProgressView().tint(.white) }
-                        Text(actionTitle)
+                if !actionInToolbar {
+                    Button {
+                        send()
+                    } label: {
+                        HStack {
+                            if isBusy { ProgressView().tint(.white) }
+                            Text(actionTitle)
+                        }
                     }
+                    .buttonStyle(DeskPrimaryButtonStyle(destructive: destructive))
+                    .disabled(isBusy || trimmed.count < minLength)
                 }
-                .buttonStyle(DeskPrimaryButtonStyle(destructive: destructive))
-                .disabled(isBusy || trimmed.count < minLength)
                 Spacer()
             }
             .padding(DeskLayout.pageMargin)
@@ -385,6 +389,18 @@ struct NoteSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("إلغاء") { dismiss() }
+                }
+                if actionInToolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        if isBusy {
+                            ProgressView()
+                        } else {
+                            Button(actionTitle) { send() }
+                                .fontWeight(.semibold)
+                                .tint(destructive ? DeskTheme.danger : DeskTheme.link)
+                                .disabled(trimmed.count < max(minLength, 1))
+                        }
+                    }
                 }
             }
         }
@@ -476,5 +492,22 @@ struct ToastOverlay: ViewModifier {
             }
         }
         .animation(.spring(duration: 0.35), value: model.toast)
+    }
+}
+
+/// «أدخله: خالد»: who entered a story or tweet, on the far side of the status row.
+struct EnteredByLabel: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "person.fill")
+                .font(.system(size: 10, weight: .semibold))
+            Text(name)
+                .lineLimit(1)
+        }
+        .font(DeskFonts.app(size: 12, weight: .medium))
+        .foregroundStyle(DeskTheme.textSecondary)
+        .accessibilityLabel("أدخله \(name)")
     }
 }

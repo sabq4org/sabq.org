@@ -95,6 +95,8 @@ export interface StaffPublisherDecidedItem {
   at: string;
   /** ISO — موعد النشر المجدول. */
   scheduledFor: string | null;
+  /** من أدخل المادة: كاتب الخبر أو منشئ التغريدة (موظف الوكالة غالبًا). */
+  enteredBy?: string | null;
 }
 
 export type StaffPublisherDecidedOutcome =
@@ -139,6 +141,7 @@ export interface DecidedArticleRow {
   publisherReviewedBy: string | null;
   publisherReviewedAt: Date | null;
   updatedAt: Date | null;
+  authorId?: string | null;
 }
 
 export interface DecidedTweetRow {
@@ -307,6 +310,8 @@ export interface StaffPublisherDetail {
   stats: {
     publishedThisMonth: number;
     averageViews30d: number | null;
+    /** كل أخبار الوكالة في الأرشيف (المرسلة لسبق بأي حالة). */
+    totalArticles: number;
   };
   campaigns: Array<{ id: string; name: string; articleCount: number }>;
   editors: Array<{ id: string; name: string }>;
@@ -351,11 +356,21 @@ export interface StaffPublisherRequest {
 
 export interface StaffPublisherApplication {
   id: string;
+  /** PUB-XXXX: الرقم الذي يراه المتقدم في بريده. */
+  ref: string;
   agencyName: string;
+  agencyNameEn: string | null;
   contactPerson: string;
+  contactPersonEn: string | null;
+  email: string | null;
+  phoneNumber: string | null;
   logoUrl: string | null;
   commercialRegistration: string | null;
+  taxNumber: string | null;
   address: string | null;
+  loginFirstName: string | null;
+  loginLastName: string | null;
+  loginEmail: string | null;
   loginEmailInUse: boolean;
   status: string;
   createdAt: string;

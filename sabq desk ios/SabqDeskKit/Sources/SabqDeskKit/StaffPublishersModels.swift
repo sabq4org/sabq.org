@@ -121,6 +121,8 @@ public struct StaffPublisherDecidedItem: Codable, Sendable, Equatable, Identifia
     public var tone: String
     public var at: Date
     public var scheduledFor: Date?
+    /// Who entered it (story author or tweet creator). Missing on servers before 2026-12-07.
+    public var enteredBy: String?
 
     public init(id: String, kind: String, entityId: String, publisherId: String? = nil, agencyName: String,
                 agencyLogoUrl: String? = nil, title: String, outcome: String, statusLabel: String, tone: String,
@@ -257,6 +259,8 @@ public struct StaffPublisherDetail: Codable, Sendable, Equatable {
     public struct Stats: Codable, Sendable, Equatable {
         public var publishedThisMonth: Int
         public var averageViews30d: Int?
+        /// «كل أخبار الوكالة (N)». Optional so older payloads decode.
+        public var totalArticles: Int?
     }
 
     public struct Campaign: Codable, Sendable, Equatable, Identifiable {
@@ -345,16 +349,43 @@ public struct StaffPublisherRequest: Codable, Sendable, Equatable, Identifiable 
     public var canActivate: Bool { status == "accepted" }
 }
 
-public struct StaffPublisherApplication: Codable, Sendable, Equatable, Identifiable {
+public struct StaffPublisherApplication: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var id: String
+    /// PUB-XXXX, the number the applicant sees. The detail fields are optional
+    /// so a server before 2026-12-07 still decodes.
+    public var ref: String?
     public var agencyName: String
+    public var agencyNameEn: String?
     public var contactPerson: String
+    public var contactPersonEn: String?
+    public var email: String?
+    public var phoneNumber: String?
     public var logoUrl: String?
     public var commercialRegistration: String?
+    public var taxNumber: String?
     public var address: String?
+    public var loginFirstName: String?
+    public var loginLastName: String?
+    public var loginEmail: String?
     public var loginEmailInUse: Bool
     public var status: String
     public var createdAt: Date
+}
+
+/// Settings sent with «اقبل الوكالة» (same as the web dialog).
+public struct StaffPublisherApplicationApproval: Encodable, Sendable, Equatable {
+    /// YYYY-MM-DD, or nil for an open window.
+    public var publishingEndsAt: String?
+    public var autoPublish: Bool
+    public var isActive: Bool
+    public var notes: String?
+
+    public init(publishingEndsAt: String? = nil, autoPublish: Bool = false, isActive: Bool = true, notes: String? = nil) {
+        self.publishingEndsAt = publishingEndsAt
+        self.autoPublish = autoPublish
+        self.isActive = isActive
+        self.notes = notes
+    }
 }
 
 public struct StaffPublisherRequestsPage: Codable, Sendable, Equatable {
@@ -455,4 +486,181 @@ public struct StaffPublishersPushPrefs: Codable, Sendable, Equatable {
         self.tweets = tweets
         self.requests = requests
     }
+}
+
+
+// MARK: - Agency management (2026-12-07)
+
+/// Everything «إدارة الوكالة» edits; admins only.
+public struct StaffPublisherManage: Codable, Sendable, Equatable {
+    public struct Profile: Codable, Sendable, Equatable {
+        public var agencyName: String
+        public var agencyNameEn: String?
+        public var contactPerson: String?
+        public var contactPersonEn: String?
+        public var email: String?
+        public var phoneNumber: String?
+        public var commercialRegistration: String?
+        public var taxNumber: String?
+        public var address: String?
+        public var notes: String?
+        /// YYYY-MM-DD, nil = open window.
+        public var publishingEndsAt: String?
+        public var autoPublish: Bool
+        public var isActive: Bool
+        /// "off" | "approval" | "direct".
+        public var socialPublishMode: String
+    }
+
+    public struct CreditPackage: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var packageName: String
+        public var isUnlimited: Bool
+        public var totalCredits: Int
+        public var usedCredits: Int
+        public var remainingCredits: Int
+        public var period: String
+        public var startDate: Date?
+        public var expiryDate: Date?
+        public var isActive: Bool
+        public var price: Double?
+        public var notes: String?
+        /// "active" | "upcoming" | "exhausted" | "expired" | "disabled".
+        public var state: String
+    }
+
+    public struct Member: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var email: String?
+        public var isOwner: Bool
+    }
+
+    public struct Editor: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var role: String?
+        public var publishedThisMonth: Int
+    }
+
+    public var profile: Profile
+    public var credits: [CreditPackage]
+    public var members: [Member]
+    public var editors: [Editor]
+}
+
+/// A partial edit: only the non-nil keys are sent. Empty text clears a field.
+public struct StaffPublisherUpdate: Encodable, Sendable, Equatable {
+    public var agencyName: String?
+    public var agencyNameEn: String?
+    public var contactPerson: String?
+    public var contactPersonEn: String?
+    public var email: String?
+    public var phoneNumber: String?
+    public var commercialRegistration: String?
+    public var taxNumber: String?
+    public var address: String?
+    public var notes: String?
+    /// .some(nil) sends JSON null (open window); nil leaves it out.
+    public var publishingEndsAt: String??
+    public var autoPublish: Bool?
+    public var isActive: Bool?
+    public var socialPublishMode: String?
+
+    public init() {}
+
+    public var isEmpty: Bool { self == StaffPublisherUpdate() }
+
+    private enum CodingKeys: String, CodingKey {
+        case agencyName, agencyNameEn, contactPerson, contactPersonEn, email, phoneNumber
+        case commercialRegistration, taxNumber, address, notes, publishingEndsAt, autoPublish, isActive, socialPublishMode
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(agencyName, forKey: .agencyName)
+        try c.encodeIfPresent(agencyNameEn, forKey: .agencyNameEn)
+        try c.encodeIfPresent(contactPerson, forKey: .contactPerson)
+        try c.encodeIfPresent(contactPersonEn, forKey: .contactPersonEn)
+        try c.encodeIfPresent(email, forKey: .email)
+        try c.encodeIfPresent(phoneNumber, forKey: .phoneNumber)
+        try c.encodeIfPresent(commercialRegistration, forKey: .commercialRegistration)
+        try c.encodeIfPresent(taxNumber, forKey: .taxNumber)
+        try c.encodeIfPresent(address, forKey: .address)
+        try c.encodeIfPresent(notes, forKey: .notes)
+        if let ends = publishingEndsAt {
+            if let ends { try c.encode(ends, forKey: .publishingEndsAt) } else { try c.encodeNil(forKey: .publishingEndsAt) }
+        }
+        try c.encodeIfPresent(autoPublish, forKey: .autoPublish)
+        try c.encodeIfPresent(isActive, forKey: .isActive)
+        try c.encodeIfPresent(socialPublishMode, forKey: .socialPublishMode)
+    }
+}
+
+public struct StaffPublisherNewCredit: Encodable, Sendable, Equatable {
+    public var packageName: String
+    public var isUnlimited: Bool
+    public var totalCredits: Int
+    /// "monthly" | "quarterly" | "yearly" | "one-time".
+    public var period: String
+    /// YYYY-MM-DD.
+    public var startDate: String
+    public var expiryDate: String?
+    public var price: Double?
+    public var notes: String?
+
+    public init(packageName: String, isUnlimited: Bool, totalCredits: Int, period: String,
+                startDate: String, expiryDate: String?, price: Double?, notes: String?) {
+        self.packageName = packageName
+        self.isUnlimited = isUnlimited
+        self.totalCredits = totalCredits
+        self.period = period
+        self.startDate = startDate
+        self.expiryDate = expiryDate
+        self.price = price
+        self.notes = notes
+    }
+}
+
+public struct StaffPublisherEditorCandidate: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var role: String?
+    public var alreadyAdded: Bool
+}
+
+// MARK: - News archive (2026-12-07)
+
+public struct StaffPublisherNewsItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var publisherId: String
+    public var agencyName: String
+    public var agencyLogoUrl: String?
+    public var status: String
+    public var publisherStatus: String?
+    /// "published" | "scheduled" | "pending" | "returned" | "deleted" | "other".
+    public var bucket: String
+    public var statusLabel: String
+    /// "success" | "info" | "warning" | "danger" | "neutral".
+    public var tone: String
+    public var at: Date
+    public var views: Int
+    /// Who entered the story (its author, usually an agency employee).
+    public var enteredBy: String?
+}
+
+public struct StaffPublisherNewsPage: Codable, Sendable, Equatable {
+    public var items: [StaffPublisherNewsItem]
+    /// Count of every match; first page only.
+    public var total: Int?
+    public var nextCursor: String?
+}
+
+public enum StaffPublisherNewsFilter: String, CaseIterable, Sendable {
+    case all, published, scheduled, pending, returned, deleted
+}
+
+public enum StaffPublisherNewsPeriod: String, CaseIterable, Sendable {
+    case all, today, week, month
 }
