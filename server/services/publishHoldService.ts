@@ -165,7 +165,21 @@ async function withActorNames(rows: Array<typeof publishBannedWordHolds.$inferSe
       if (name) names.set(user.id, name);
     }
   }
-  return rows.map((row) => ({ ...serializeHold(row), actorName: row.actorId ? names.get(row.actorId) ?? null : null }));
+  // مقال الرأي لا يمر بمسار «مكتب سبق»: الواجهة تنشره بالنشر السريع المعتاد.
+  const opinionIds = new Set<string>();
+  const articleIds = Array.from(new Set(rows.map((row) => row.articleId)));
+  if (articleIds.length > 0) {
+    const found = await db
+      .select({ id: articles.id })
+      .from(articles)
+      .where(and(inArray(articles.id, articleIds), eq(articles.articleType, "opinion")));
+    for (const article of found) opinionIds.add(article.id);
+  }
+  return rows.map((row) => ({
+    ...serializeHold(row),
+    actorName: row.actorId ? names.get(row.actorId) ?? null : null,
+    isOpinion: opinionIds.has(row.articleId),
+  }));
 }
 
 /**
@@ -229,18 +243,34 @@ export async function decidePublishHold(
   const [hold] = await db.select().from(publishBannedWordHolds).where(eq(publishBannedWordHolds.id, id)).limit(1);
   if (!hold || hold.status !== "pending") throw new PublishHoldError(404, "الخبر لم يعد بانتظار القرار");
   if (hold.language !== "ar") throw new PublishHoldError(409, "افتح الخبر في المحرر لتقرر فيه");
+  if (action === "schedule" && !hold.requestedScheduledAt) throw new PublishHoldError(409, "لم يطلب المحرر موعدًا لهذا الخبر");
+  if (action !== "delete") {
+    const [article] = await db.select({ articleType: articles.articleType }).from(articles).where(eq(articles.id, hold.articleId)).limit(1);
+    if (article?.articleType === "opinion") {
+      // مسار «مكتب سبق» للأخبار فقط؛ مقال الرأي يُنشر بزر النشر السريع أو من المحرر.
+      throw new PublishHoldError(409, "مقال الرأي يُنشر من المحرر أو زر «نشر» في قائمة المقالات");
+    }
+  }
+
+  // يُحسم الحجز أولًا وذريًا: قراران متزامنان (نشر وإعادة مثلًا) لا ينفذ إلا أحدهما.
+  const decidedAt = new Date();
+  const [claimed] = await db
+    .update(publishBannedWordHolds)
+    .set({ status: action === "delete" ? "deleted" : "published", decidedBy: decider.id, decidedAt, updatedAt: decidedAt })
+    .where(and(eq(publishBannedWordHolds.id, id), eq(publishBannedWordHolds.status, "pending")))
+    .returning();
+  if (!claimed) throw new PublishHoldError(404, "الخبر لم يعد بانتظار القرار");
 
   const desk = await import("./staffNewsDeskService");
   try {
     if (action === "publish") {
       await desk.publishNewsFromDesk({ articleId: hold.articleId, actorId: decider.id, actorName: decider.name });
     } else if (action === "schedule") {
-      if (!hold.requestedScheduledAt) throw new PublishHoldError(409, "لم يطلب المحرر موعدًا لهذا الخبر");
       await desk.scheduleNewsFromDesk({
         articleId: hold.articleId,
         actorId: decider.id,
         actorName: decider.name,
-        scheduledAt: hold.requestedScheduledAt.toISOString(),
+        scheduledAt: hold.requestedScheduledAt!.toISOString(),
       });
     } else {
       const [archived] = await db
@@ -251,20 +281,19 @@ export async function decidePublishHold(
       if (!archived) throw new PublishHoldError(409, "تعذر حذف الخبر: لم يعد مسودة أو مفتوح عند زميل الآن");
     }
   } catch (error) {
+    // لم يتم القرار: يعود الحجز مفتوحًا كما كان.
+    await db
+      .update(publishBannedWordHolds)
+      .set({ status: "pending", decidedBy: null, decidedAt: null, updatedAt: new Date() })
+      .where(and(eq(publishBannedWordHolds.id, id), eq(publishBannedWordHolds.status, claimed.status), eq(publishBannedWordHolds.decidedBy, decider.id)));
     if (error instanceof desk.StaffNewsDeskError) throw new PublishHoldError(error.status, error.message);
     throw error;
   }
 
-  const [row] = await db
-    .update(publishBannedWordHolds)
-    .set({ status: action === "delete" ? "deleted" : "published", decidedBy: decider.id, decidedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(publishBannedWordHolds.id, id), eq(publishBannedWordHolds.status, "pending")))
-    .returning();
-  const settled = row ?? hold;
   if (hold.actorId && hold.actorId !== decider.id) {
     void notifyAuthorOfDecision({ userId: hold.actorId, articleId: hold.articleId, title: hold.articleTitle ?? "", action });
   }
-  return serializeHold(settled);
+  return serializeHold(claimed);
 }
 
 /** «أعده للمحرر»: يبقى مسودة، ويصل من طلب النشر تنبيه بالسبب. */

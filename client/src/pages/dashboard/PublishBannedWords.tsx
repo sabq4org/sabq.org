@@ -54,6 +54,8 @@ type HoldRow = {
   decidedAt: string | null;
   returnNote: string | null;
   actorName?: string | null;
+  /** مقال رأي: يُنشر بالنشر السريع المعتاد، لا بمسار «مكتب سبق» للأخبار. */
+  isOpinion?: boolean;
   createdAt: string;
 };
 type HoldsResponse = { pending: HoldRow[]; recent: HoldRow[] };
@@ -162,7 +164,9 @@ export default function PublishBannedWords() {
 
   const decideHoldMutation = useMutation({
     mutationFn: ({ hold, action }: { hold: HoldRow; action: HoldDecision }) =>
-      apiRequest(`/api/admin/publish-holds/${hold.id}/decide`, { method: "POST", body: JSON.stringify({ action }) }),
+      hold.isOpinion && action === "publish"
+        ? apiRequest(`/api/admin/articles/${hold.articleId}/publish`, { method: "POST" })
+        : apiRequest(`/api/admin/publish-holds/${hold.id}/decide`, { method: "POST", body: JSON.stringify({ action }) }),
     onSuccess: (_data, { action }) => {
       toast({ title: DECISION_TOASTS[action], description: "وصل المحرر تنبيه بقرارك." });
       setDeletingHold(null);
@@ -220,7 +224,7 @@ export default function PublishBannedWords() {
               ) : (
                 pendingHolds.map((hold, index) => {
                   const decidable = hold.language === "ar";
-                  const canApproveSchedule = decidable && Boolean(hold.requestedScheduledAt) && new Date(hold.requestedScheduledAt!).getTime() > Date.now();
+                  const canApproveSchedule = decidable && !hold.isOpinion && Boolean(hold.requestedScheduledAt) && new Date(hold.requestedScheduledAt!).getTime() > Date.now();
                   return (
                     <div
                       key={hold.id}
