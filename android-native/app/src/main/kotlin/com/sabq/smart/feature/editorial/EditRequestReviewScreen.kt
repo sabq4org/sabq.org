@@ -7,10 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -20,11 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,12 +33,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.sabq.smart.ui.components.SabqDetailScaffold
 import com.sabq.smart.ui.theme.SabqTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -135,50 +129,67 @@ fun EditRequestReviewScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showReject by remember { mutableStateOf(false) }
+    val review = state.review
 
-    Column(Modifier.fillMaxSize().background(SabqTheme.colors.background)) {
-        Box(Modifier.weight(1f)) {
-            SabqDetailScaffold(title = "طلب تعديل", onBack = onBack) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val review = state.review
-                    if (review == null) {
-                        EditorialStatusView(state.error, loading = state.error == null, onRetry = viewModel::load)
-                    } else {
-                        ReviewContent(review, state, viewModel)
-                    }
-                }
-            }
-        }
-        val review = state.review
-        if (review != null) {
-            EditorialBottomBar {
+    val statusLabel = when {
+        review == null -> null
+        state.doneMessage != null -> "أُغلق"
+        review.request.isPending -> "بانتظار قرارك"
+        review.request.status == "approved" -> "معتمد"
+        else -> "مغلق"
+    }
+    val statusTone = when {
+        review == null || state.doneMessage != null -> DashTone.Gray
+        review.request.isPending -> DashTone.Amber
+        review.request.status == "approved" -> DashTone.Green
+        else -> DashTone.Gray
+    }
+
+    EdScreen(
+        bottom = {
+            if (review != null) {
+                val total = review.knownFields.size
                 when {
-                    state.doneMessage != null -> EditorialDoneLine(state.doneMessage!!)
+                    state.doneMessage != null -> Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        EditorialDoneLine(state.doneMessage!!)
+                    }
                     review.request.isPending -> {
-                        state.actionError?.let {
-                            Text(it, modifier = Modifier.fillMaxWidth(), style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.coral))
+                        state.actionError?.let { EdErrorStrip(it) }
+                        if (total == 0) {
+                            EdBottomBar(
+                                meta = "ملاحظة بلا تعديل في الخبر. ارفضها واطلب من المراسل أن يعدّل الخبر نفسه.",
+                                primaryTitle = "ارفض مع سبب",
+                                primaryDisabled = state.busy,
+                                onPrimary = { showReject = true },
+                            )
+                        } else {
+                            EdBottomBar(
+                                ready = "${state.selected.size}/$total",
+                                meta = "المحدد فقط يُطبَّق",
+                                secondaryTitle = "ارفض",
+                                onSecondary = { if (!state.busy) showReject = true },
+                                primaryTitle = EditRequestReview.approveTitle(state.selected.size, total),
+                                primaryLoading = state.busy,
+                                primaryDisabled = state.selected.isEmpty(),
+                                onPrimary = viewModel::approve,
+                            )
                         }
-                        val total = review.knownFields.size
-                        EditorialActionButton(
-                            EditRequestReview.approveTitle(state.selected.size, total),
-                            busy = state.busy,
-                            enabled = state.selected.isNotEmpty() || total == 0,
-                            onClick = viewModel::approve,
-                        )
-                        EditorialActionButton(
-                            "ارفض مع سبب",
-                            modifier = Modifier.navigationBarsPadding(),
-                            style = EditorialButtonStyle.Secondary,
-                            enabled = !state.busy,
-                        ) { showReject = true }
                     }
                     else -> Text(
                         if (review.request.status == "approved") "اعتُمد هذا الطلب" else "أُغلق هذا الطلب",
-                        modifier = Modifier.navigationBarsPadding().heightIn(min = 50.dp).padding(top = 14.dp),
-                        style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+                        fontSize = 13.sp,
+                        color = Ed.muted(),
                     )
                 }
             }
+        },
+    ) {
+        EdHeaderCard(title = "استعراض طلب تعديل", status = statusLabel, tone = statusTone, onBack = onBack)
+        if (review == null) {
+            EditorialStatusView(state.error, loading = state.error == null, onRetry = viewModel::load)
+        } else {
+            ReviewContent(review, state, viewModel)
         }
     }
 
@@ -189,20 +200,13 @@ fun EditRequestReviewScreen(
             title = { Text("رفض الطلب") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("السبب يصل للمراسل مع الإشعار.", style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk))
-                    OutlinedTextField(
-                        value = reason,
-                        onValueChange = { reason = it },
-                        placeholder = { Text("سبب الرفض") },
-                        minLines = 3,
-                        maxLines = 8,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Text("السبب يصل للمراسل مع الإشعار.", fontSize = 13.sp, color = Ed.muted())
+                    EdWellField(reason, { reason = it }, "سبب الرفض", minLines = 3, maxLines = 8)
                 }
             },
             confirmButton = {
                 TextButton(enabled = reason.trim().length >= 3, onClick = { showReject = false; viewModel.reject(reason) }) {
-                    Text("ارفض الطلب", color = SabqTheme.colors.coral)
+                    Text("ارفض الطلب", color = DashTone.Red.fg())
                 }
             },
             dismissButton = { TextButton(onClick = { showReject = false }) { Text("إلغاء") } },
@@ -212,34 +216,43 @@ fun EditRequestReviewScreen(
 
 @Composable
 private fun ReviewContent(review: EditRequestReview, state: EditRequestReviewViewModel.UiState, viewModel: EditRequestReviewViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    EdCard {
         Text(
             listOf(
                 review.request.requesterName,
                 EditorialText.relative(review.request.createdAt),
                 if (review.article.status == "published") "على خبر منشور" else "على مسودة",
             ).filter { it.isNotBlank() }.joinToString(" · "),
-            style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
+            fontSize = 12.5.sp,
+            color = Ed.faint(),
         )
-        Text(review.article.title, style = SabqTheme.typography.sectionHeader.copy(color = SabqTheme.colors.ink))
-        review.request.note?.takeIf { it.isNotBlank() }?.let {
+        Text(review.article.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ed.ink())
+        if (review.request.urgent) {
             Text(
-                "«$it»",
-                style = SabqTheme.typography.excerpt.copy(color = SabqTheme.colors.ink),
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(SabqTheme.colors.softFill).padding(12.dp),
+                "عاجل",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = DashTone.Red.fg(),
+                modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(DashTone.Red.bg()).padding(horizontal = 10.dp, vertical = 3.dp),
             )
         }
-        if (review.request.urgent) {
-            Text("عاجل", style = SabqTheme.typography.metaSmall.copy(fontWeight = FontWeight.Bold, color = SabqTheme.colors.coral))
+        review.request.note?.takeIf { it.isNotBlank() }?.let {
+            EdFieldLabel("سبب المراسل")
+            Text(
+                "«$it»",
+                fontSize = 14.sp,
+                color = Ed.body(),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Ed.well()).padding(12.dp),
+            )
         }
     }
 
     val fields = review.knownFields
     if (fields.isNotEmpty()) {
-        EditorialSurface(padding = 0.dp) {
-            Column(Modifier.padding(horizontal = 16.dp)) {
+        EdCard(title = "التعديلات", trailing = if (review.request.isPending) "المس لاختيار ما يُطبَّق" else null) {
+            Column {
                 fields.forEachIndexed { index, field ->
-                    if (index > 0) HorizontalDivider(color = SabqTheme.colors.outline, thickness = 0.5.dp)
+                    if (index > 0) EdHairline()
                     FieldRow(field, review, field in state.selected) { viewModel.toggle(field) }
                 }
             }
@@ -247,29 +260,18 @@ private fun ReviewContent(review: EditRequestReview, state: EditRequestReviewVie
     }
 
     if (review.request.isPending && fields.isNotEmpty()) {
-        EditorialSurface(padding = 0.dp) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "أعد توليد الموجز والسيو",
-                    modifier = Modifier.weight(1f),
-                    style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink),
-                )
-                Switch(
-                    checked = state.regenerate,
-                    onCheckedChange = viewModel::setRegenerate,
-                    colors = SwitchDefaults.colors(checkedTrackColor = SabqTheme.colors.brandBlue),
-                )
-            }
+        EdCard(title = "عند الاعتماد") {
+            EdToggleRow("أعد توليد الموجز والسيو", state.regenerate, divider = false, onChange = viewModel::setRegenerate)
         }
     }
 
     if (review.hasMissingParagraphs) {
         Text(
             "بعض الفقرات تغيّرت في الخبر منذ الطلب، ولن تُطبَّق إلا من محرر الويب.",
-            style = SabqTheme.typography.meta.copy(color = EditorialWarning),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = DashTone.Amber.fg(),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(DashTone.Amber.bg()).padding(12.dp),
         )
     }
 }
@@ -283,11 +285,11 @@ private fun FieldRow(field: EditRequestField, review: EditRequestReview, selecte
         Icon(
             if (selected) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
             contentDescription = null,
-            tint = if (selected) SabqTheme.colors.brandBlue else SabqTheme.colors.outline,
+            tint = if (selected) Dash.blue else Ed.line(),
             modifier = Modifier.size(22.dp),
         )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(field.title, style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.secondaryInk))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(field.title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Ed.muted())
             FieldBody(field, review)
         }
     }
@@ -303,35 +305,45 @@ private fun FieldBody(field: EditRequestField, review: EditRequestReview) {
             review.contentEdits.forEach { edit ->
                 BeforeAfter(edit.before, edit.after.ifEmpty { "(حذف الفقرة)" })
                 if (!edit.found) {
-                    Text("الفقرة لم تعد موجودة في الخبر", style = SabqTheme.typography.metaSmall.copy(color = EditorialWarning))
+                    Text("الفقرة لم تعد موجودة في الخبر", fontSize = 12.sp, color = DashTone.Amber.fg())
                 }
             }
-            proposed.appendParagraph?.takeIf { it.isNotBlank() }?.let {
-                Text("فقرة جديدة: $it", style = SabqTheme.typography.excerpt.copy(color = EditorialSuccess))
-            }
+            proposed.appendParagraph?.takeIf { it.isNotBlank() }?.let { BeforeAfter(null, "فقرة جديدة: $it") }
         }
         EditRequestField.ImageUrl -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            EditorialThumbnail(EditorialText.https(review.article.imageUrl), 56.dp, dimmed = true)
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = SabqTheme.colors.tertiaryInk)
-            EditorialThumbnail(EditorialText.https(proposed.imageUrl), 56.dp)
+            EditorialThumbnail(EditorialText.https(review.article.imageUrl), 64.dp, dimmed = true)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Ed.faint())
+            EditorialThumbnail(EditorialText.https(proposed.imageUrl), 64.dp)
         }
         EditRequestField.AlbumImages -> Row(
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            proposed.albumAdd.orEmpty().forEach { EditorialThumbnail(EditorialText.https(it), 56.dp) }
+            proposed.albumAdd.orEmpty().forEach { EditorialThumbnail(EditorialText.https(it), 64.dp) }
         }
     }
 }
 
+/** قبل (أحمر مشطوب) وبعد (أخضر) كما في التصور. */
 @Composable
 private fun BeforeAfter(before: String?, after: String?) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         before?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = SabqTheme.typography.excerpt.copy(color = SabqTheme.colors.tertiaryInk, textDecoration = TextDecoration.LineThrough))
+            Text(
+                it,
+                fontSize = 14.sp,
+                color = DashTone.Red.fg(),
+                textDecoration = TextDecoration.LineThrough,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(DashTone.Red.bg()).padding(10.dp),
+            )
         }
         after?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = SabqTheme.typography.excerpt.copy(color = EditorialSuccess))
+            Text(
+                it,
+                fontSize = 14.sp,
+                color = DashTone.Green.fg(),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(DashTone.Green.bg()).padding(10.dp),
+            )
         }
     }
 }

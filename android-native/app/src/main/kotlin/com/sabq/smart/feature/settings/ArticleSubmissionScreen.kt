@@ -54,6 +54,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.sabq.smart.feature.editorial.*
 import com.sabq.smart.ui.components.SurfaceCard
 import com.sabq.smart.ui.theme.SabqTheme
 
@@ -139,21 +140,30 @@ fun ArticleSubmissionScreen(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SabqTheme.colors.background),
-    ) {
-        SheetTopBar(title = pageTitle, onClose = onBack)
+    val onSubmit: () -> Unit = {
+        if (kind == ArticleSubmissionKind.Opinion && scheduleState.schedule?.canChoose == true) {
+            dayGateShouldContinue = true
+            showDayGate = true
+        } else {
+            doSubmit()
+        }
+    }
+
+    if (state.success) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(top = 18.dp, bottom = 60.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+                .background(SabqTheme.colors.background),
         ) {
-            if (state.success) {
+            SheetTopBar(title = pageTitle, onClose = onBack)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 18.dp, bottom = 60.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
                 SuccessHero(tint = pageTint)
                 EncouragementCard(kind = kind)
                 Spacer(modifier = Modifier.size(8.dp))
@@ -161,76 +171,86 @@ fun ArticleSubmissionScreen(
                     title = "تمام",
                     onClick = onBack,
                 )
-            } else {
-                HeroHeader(
-                    icon = pageIcon,
-                    title = pageTitle,
-                    subtitle = pageSubtitle,
-                    tint = pageTint,
+            }
+        }
+    } else {
+        // «محرر بشكل الويب» (التصور المعتمد 12-07): نفس قطع محرر المدير العام،
+        // بلا أدوات الذكاء التي لا يحتاجها المراسل والكاتب.
+        val isOpinion = kind == ArticleSubmissionKind.Opinion
+        val words = content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        val checks = buildList {
+            add(EdCheck("title", "العنوان", title.trim().length >= 3))
+            add(EdCheck("body", if (isOpinion) "النص" else "المحتوى", content.trim().length >= 20))
+            if (!isOpinion) add(EdCheck("image", "الصور", images.isNotEmpty()))
+        }
+        val tip = when (checks.firstOrNull { !it.ok }?.id) {
+            "title" -> EdTip("ابدأ بالعنوان: سطر واضح يقول الخبر كله.")
+            "body" -> EdTip("اكتب التفاصيل: من، ماذا، متى، أين، ثم المصدر.")
+            "image" -> EdTip("الخبر بلا صور. الصورة الأولى تصير الصورة الرئيسية.", "أضف صورًا") { launchPicker() }
+            else -> EdTip(if (isOpinion) "المقالة جاهزة. أرسلها وسنراجعها للنشر." else "الخبر جاهز. أرسله ويراجعه مدير المحتوى قبل النشر.")
+        }
+        EdScreen(
+            bottom = {
+                EdBot(count = checks.count { !it.ok }, tip = tip)
+                state.errorMessage?.let { EdErrorStrip(it) }
+                EdBottomBar(
+                    ready = "جاهز ${checks.count { it.ok }}/${checks.size}",
+                    meta = if (state.isLoading) "جاري الإرسال..." else "$words كلمة",
+                    primaryTitle = if (isOpinion) "إرسال للمراجعة" else "إرسال الخبر",
+                    primaryLoading = state.isLoading,
+                    primaryDisabled = !isValid,
+                    onPrimary = onSubmit,
                 )
-                SurfaceCard(accent = pageTint) {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        // إشارة مبكرة من لحظة فتح الشاشة: الكتابة حرة،
-                        // لكن الإرسال يتطلب تحديد اليوم الأسبوعي
-                        if (kind == ArticleSubmissionKind.Opinion && scheduleState.schedule?.canChoose == true) {
-                            DayMissingNotice(onPickNow = {
-                                dayGateShouldContinue = false
-                                showDayGate = true
-                            })
-                        }
-                        state.errorMessage?.let { ErrorBanner(message = it) }
-
-                        FieldLabel(text = "العنوان", required = true)
-                        SubmissionTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            placeholder = if (kind == ArticleSubmissionKind.Opinion) "عنوان المقالة" else "عنوان الخبر",
-                            tint = pageTint,
-                            singleLine = false,
-                            minLines = 1,
-                            heavyText = true,
-                        )
-
-                        FieldLabel(text = "النص", required = true)
-                        SubmissionTextField(
-                            value = content,
-                            onValueChange = { content = it },
-                            placeholder = if (kind == ArticleSubmissionKind.Opinion)
-                                "اكتب نص المقالة هنا..."
-                            else
-                                "اكتب تفاصيل الخبر هنا...",
-                            tint = pageTint,
-                            singleLine = false,
-                            minLines = 6,
-                        )
-
-                        ImagesSection(
-                            kind = kind,
-                            images = images,
-                            maxImages = maxImages,
-                            tint = pageTint,
-                            onPick = launchPicker,
-                            onRemove = { index ->
-                                images = images.toMutableList().apply { removeAt(index) }
-                            },
-                        )
-
-                        SubmitButton(
-                            kind = kind,
-                            enabled = isValid,
-                            isLoading = state.isLoading,
-                            onClick = {
-                                if (kind == ArticleSubmissionKind.Opinion && scheduleState.schedule?.canChoose == true) {
-                                    dayGateShouldContinue = true
-                                    showDayGate = true
-                                } else {
-                                    doSubmit()
-                                }
-                            },
-                        )
-                    }
+            },
+        ) {
+            EdHeaderCard(title = pageTitle, close = true, onBack = onBack)
+            // إشارة مبكرة من لحظة فتح الشاشة: الكتابة حرة،
+            // لكن الإرسال يتطلب تحديد اليوم الأسبوعي
+            if (isOpinion && scheduleState.schedule?.canChoose == true) {
+                DayMissingNotice(onPickNow = {
+                    dayGateShouldContinue = false
+                    showDayGate = true
+                })
+            }
+            EdReadinessCard(checks, title = "قبل الإرسال")
+            EdCard {
+                EdFieldLabel(if (isOpinion) "عنوان المقالة" else "العنوان الرئيسي", "${title.length}/200")
+                EdTextArea(
+                    value = title,
+                    onValueChange = { title = it },
+                    placeholder = if (isOpinion) "عنوان المقالة" else "عنوان الخبر",
+                    size = 21, bold = true, maxLines = 6,
+                )
+            }
+            val imagesCard: @Composable () -> Unit = {
+                EdCard(
+                    title = if (isOpinion) "صورة المقالة (اختياري)" else "الصور",
+                    trailing = if (images.isEmpty()) null else "${images.size} من $maxImages",
+                ) {
+                    ImagesSection(
+                        kind = kind,
+                        images = images,
+                        maxImages = maxImages,
+                        tint = Dash.blue,
+                        onPick = launchPicker,
+                        onRemove = { index ->
+                            images = images.toMutableList().apply { removeAt(index) }
+                        },
+                    )
                 }
             }
+            if (!isOpinion) imagesCard()
+            EdCard(title = if (isOpinion) "نص المقالة" else "المحتوى", trailing = "$words كلمة") {
+                EdTextArea(
+                    value = content,
+                    onValueChange = { content = it },
+                    placeholder = if (isOpinion) "اكتب نص المقالة هنا..." else "اكتب تفاصيل الخبر هنا...",
+                    size = 16,
+                    minLines = 8,
+                    maxLines = Int.MAX_VALUE,
+                )
+            }
+            if (isOpinion) imagesCard()
         }
     }
 
@@ -454,25 +474,6 @@ private fun ImagesSection(
 ) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FieldLabel(
-                text = if (kind == ArticleSubmissionKind.Opinion)
-                    "صورة المقالة (اختياري)"
-                else
-                    "الصور (يمكن إضافة عدة صور)",
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            if (images.isNotEmpty()) {
-                Text(
-                    text = "${images.size} / $maxImages",
-                    style = SabqTheme.typography.metaSmall.copy(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SabqTheme.colors.tertiaryInk,
-                    ),
-                )
-            }
-        }
         if (images.isEmpty()) {
             ImagePickerPlaceholder(kind = kind, tint = tint, onClick = onPick)
         } else {
@@ -491,13 +492,13 @@ private fun ImagesSection(
 
 @Composable
 private fun ImagePickerPlaceholder(kind: ArticleSubmissionKind, tint: Color, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(SabqTheme.dimens.chipRadius)
+    val shape = RoundedCornerShape(16.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(tint.copy(alpha = 0.05f), shape)
-            .border(BorderStroke(1.dp, tint.copy(alpha = 0.30f)), shape)
+            .background(Ed.well(), shape)
+            .border(BorderStroke(1.5.dp, Ed.line()), shape)
             .clickable { onClick() }
             .padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
