@@ -84,7 +84,8 @@ describe("الكلمات المحظورة من النشر", () => {
 describe("حجز الخبر لرئيس التحرير وكلمات البوت", () => {
   it("رسالة الحجز تقول إنه حُفظ مسودة وتذكر الكلمة ورئيس التحرير", () => {
     const message = bannedWordHoldMessage([{ id: "w1", word: "نحو الرؤية", fields: [{ field: "title", count: 1 }] }]);
-    expect(message.startsWith("حُفظ الخبر مسودة ولم يُنشر.")).toBe(true);
+    expect(message.startsWith("الخبر موقوف عند رئيس التحرير.")).toBe(true);
+    expect(message).toContain("لا تحذفه ولا تعِد إرساله");
     expect(message).toContain("«نحو الرؤية»");
     expect(message).toContain("رئيس التحرير");
   });

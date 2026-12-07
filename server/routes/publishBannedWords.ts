@@ -19,6 +19,7 @@ import {
 import {
   PublishHoldError,
   canApprovePublishHolds,
+  decidePublishHold,
   listPublishHolds,
   publishHoldStatuses,
   returnPublishHold,
@@ -105,6 +106,16 @@ router.get(`${HOLDS}/status`, requireAuth, requireAnyPermission("articles.view",
 router.post(`${HOLDS}/:id/return`, requireAuth, requireApprover, async (req, res) => {
   try {
     res.json(await returnPublishHold(req.params.id, actorId(req)!, req.body?.note));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.post(`${HOLDS}/:id/decide`, requireAuth, requireApprover, async (req, res) => {
+  try {
+    const user = req.user as { id: string; firstName?: string | null; lastName?: string | null } | undefined;
+    const name = [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim() || "رئيس التحرير";
+    res.json(await decidePublishHold(req.params.id, { id: actorId(req)!, name }, req.body?.action));
   } catch (error) {
     sendError(res, error);
   }

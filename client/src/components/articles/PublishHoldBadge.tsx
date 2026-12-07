@@ -26,7 +26,7 @@ export function PublishHoldBadge({ hold, testId }: { hold?: PublishHoldSummary; 
         title={`ورد فيه: ${hold.words.join("، ")}`}
         data-testid={testId}
       >
-        بانتظار رئيس التحرير
+        موقوف عند رئيس التحرير
       </span>
     );
   }

@@ -12,7 +12,7 @@
  */
 import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
 import * as Sentry from "@sentry/node";
-import { articles, publishBannedWordHolds } from "@shared/schema";
+import { articles, publishBannedWordHolds, users } from "@shared/schema";
 import {
   BANNED_WORD_HOLD_PERMISSION,
   type BannedWordMatch,
@@ -21,6 +21,7 @@ import {
 } from "@shared/publishBannedWords";
 import { db } from "../db";
 import { getEffectiveUserPermissions } from "../rbac";
+import { articleLockAllowsWriter } from "./articleWriteVersion";
 
 export type HoldLanguage = "ar" | "en" | "ur";
 export type HoldSurface = import("./publishBannedWordsService").BannedWordSurface;
@@ -151,7 +152,35 @@ function serializeHold(row: typeof publishBannedWordHolds.$inferSelect) {
   };
 }
 
-export type PublishHoldView = ReturnType<typeof serializeHold>;
+export type PublishHoldView = ReturnType<typeof serializeHold> & { actorName?: string | null };
+
+/** اسم من طلب النشر، بدل دوره وحده («غير معروف» حين لا دور). */
+async function withActorNames(rows: Array<typeof publishBannedWordHolds.$inferSelect>): Promise<PublishHoldView[]> {
+  const ids = Array.from(new Set(rows.map((row) => row.actorId).filter((id): id is string => Boolean(id))));
+  const names = new Map<string, string>();
+  if (ids.length > 0) {
+    const found = await db.select({ id: users.id, firstName: users.firstName, lastName: users.lastName }).from(users).where(inArray(users.id, ids));
+    for (const user of found) {
+      const name = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
+      if (name) names.set(user.id, name);
+    }
+  }
+  // مقال الرأي لا يمر بمسار «مكتب سبق»: الواجهة تنشره بالنشر السريع المعتاد.
+  const opinionIds = new Set<string>();
+  const articleIds = Array.from(new Set(rows.map((row) => row.articleId)));
+  if (articleIds.length > 0) {
+    const found = await db
+      .select({ id: articles.id })
+      .from(articles)
+      .where(and(inArray(articles.id, articleIds), eq(articles.articleType, "opinion")));
+    for (const article of found) opinionIds.add(article.id);
+  }
+  return rows.map((row) => ({
+    ...serializeHold(row),
+    actorName: row.actorId ? names.get(row.actorId) ?? null : null,
+    isOpinion: opinionIds.has(row.articleId),
+  }));
+}
 
 /**
  * حجز مفتوح لخبر عربي لم يعد مسودة: نشره أو جدوله من يملك الاعتماد. يُغلق هنا
@@ -191,7 +220,80 @@ export async function listPublishHolds(): Promise<{ pending: PublishHoldView[]; 
       .orderBy(desc(publishBannedWordHolds.updatedAt))
       .limit(RECENT_DECISIONS),
   ]);
-  return { pending: (await settleDecidedHolds(pending)).map(serializeHold), recent: recent.map(serializeHold) };
+  return { pending: await withActorNames(await settleDecidedHolds(pending)), recent: recent.map(serializeHold) };
+}
+
+export type PublishHoldDecision = "publish" | "schedule" | "delete";
+
+/**
+ * قرار رئيس التحرير من «بانتظار قرارك» دون فتح المحرر:
+ * - publish: ينشر الآن بمسار «مكتب سبق» نفسه (القفل والنسخة والرصيد والكلمات، والمعتمِد مستثنى منها).
+ * - schedule: يعتمد الموعد الذي طلبه المحرر (يُرفض إن مضى، فيُنشر الآن بدله).
+ * - delete: ينقل الخبر إلى المؤرشف كالحذف في قائمة الأخبار (قابل للاسترجاع).
+ * يصل من طلب النشر تنبيه بالقرار.
+ */
+export async function decidePublishHold(
+  id: string,
+  decider: { id: string; name: string },
+  action: unknown,
+): Promise<PublishHoldView> {
+  if (action !== "publish" && action !== "schedule" && action !== "delete") {
+    throw new PublishHoldError(400, "حدّد القرار: نشر أو جدولة أو حذف");
+  }
+  const [hold] = await db.select().from(publishBannedWordHolds).where(eq(publishBannedWordHolds.id, id)).limit(1);
+  if (!hold || hold.status !== "pending") throw new PublishHoldError(404, "الخبر لم يعد بانتظار القرار");
+  if (hold.language !== "ar") throw new PublishHoldError(409, "افتح الخبر في المحرر لتقرر فيه");
+  if (action === "schedule" && !hold.requestedScheduledAt) throw new PublishHoldError(409, "لم يطلب المحرر موعدًا لهذا الخبر");
+  if (action !== "delete") {
+    const [article] = await db.select({ articleType: articles.articleType }).from(articles).where(eq(articles.id, hold.articleId)).limit(1);
+    if (article?.articleType === "opinion") {
+      // مسار «مكتب سبق» للأخبار فقط؛ مقال الرأي يُنشر بزر النشر السريع أو من المحرر.
+      throw new PublishHoldError(409, "مقال الرأي يُنشر من المحرر أو زر «نشر» في قائمة المقالات");
+    }
+  }
+
+  // يُحسم الحجز أولًا وذريًا: قراران متزامنان (نشر وإعادة مثلًا) لا ينفذ إلا أحدهما.
+  const decidedAt = new Date();
+  const [claimed] = await db
+    .update(publishBannedWordHolds)
+    .set({ status: action === "delete" ? "deleted" : "published", decidedBy: decider.id, decidedAt, updatedAt: decidedAt })
+    .where(and(eq(publishBannedWordHolds.id, id), eq(publishBannedWordHolds.status, "pending")))
+    .returning();
+  if (!claimed) throw new PublishHoldError(404, "الخبر لم يعد بانتظار القرار");
+
+  const desk = await import("./staffNewsDeskService");
+  try {
+    if (action === "publish") {
+      await desk.publishNewsFromDesk({ articleId: hold.articleId, actorId: decider.id, actorName: decider.name });
+    } else if (action === "schedule") {
+      await desk.scheduleNewsFromDesk({
+        articleId: hold.articleId,
+        actorId: decider.id,
+        actorName: decider.name,
+        scheduledAt: hold.requestedScheduledAt!.toISOString(),
+      });
+    } else {
+      const [archived] = await db
+        .update(articles)
+        .set({ status: "archived", reviewStatus: null, updatedAt: new Date() })
+        .where(and(eq(articles.id, hold.articleId), eq(articles.status, "draft"), articleLockAllowsWriter(decider.id)))
+        .returning({ id: articles.id });
+      if (!archived) throw new PublishHoldError(409, "تعذر حذف الخبر: لم يعد مسودة أو مفتوح عند زميل الآن");
+    }
+  } catch (error) {
+    // لم يتم القرار: يعود الحجز مفتوحًا كما كان.
+    await db
+      .update(publishBannedWordHolds)
+      .set({ status: "pending", decidedBy: null, decidedAt: null, updatedAt: new Date() })
+      .where(and(eq(publishBannedWordHolds.id, id), eq(publishBannedWordHolds.status, claimed.status), eq(publishBannedWordHolds.decidedBy, decider.id)));
+    if (error instanceof desk.StaffNewsDeskError) throw new PublishHoldError(error.status, error.message);
+    throw error;
+  }
+
+  if (hold.actorId && hold.actorId !== decider.id) {
+    void notifyAuthorOfDecision({ userId: hold.actorId, articleId: hold.articleId, title: hold.articleTitle ?? "", action });
+  }
+  return serializeHold(claimed);
 }
 
 /** «أعده للمحرر»: يبقى مسودة، ويصل من طلب النشر تنبيه بالسبب. */
@@ -322,6 +424,32 @@ async function notifyApproversOfHold(input: {
     }));
   } catch (error) {
     console.error("[publish-holds] تعذر تنبيه المعتمدين", error);
+  }
+}
+
+async function notifyAuthorOfDecision(input: {
+  userId: string;
+  articleId: string;
+  title: string;
+  action: PublishHoldDecision;
+}): Promise<void> {
+  const titles: Record<PublishHoldDecision, string> = {
+    publish: "نشر رئيس التحرير خبرك",
+    schedule: "اعتمد رئيس التحرير جدولة خبرك",
+    delete: "لن يُنشر خبرك، قرار رئيس التحرير",
+  };
+  try {
+    const { storage } = await import("../storage");
+    await storage.createNotification({
+      userId: input.userId,
+      type: "publish_hold_decided",
+      title: titles[input.action],
+      body: input.title.slice(0, 200),
+      deeplink: input.action === "delete" ? "/dashboard/articles" : `/dashboard/articles/${input.articleId}/edit`,
+      metadata: { articleId: input.articleId, decision: input.action },
+    });
+  } catch (error) {
+    console.error("[publish-holds] تعذر تنبيه المحرر", error);
   }
 }
 

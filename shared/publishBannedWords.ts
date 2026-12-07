@@ -162,14 +162,16 @@ export function bannedWordMessage(matches: BannedWordMatch[]): string {
  * رسالة الحجز: الخبر حُفظ مسودة ولا يُنشر إلا بموافقة رئيس التحرير (من يملك
  * BANNED_WORD_HOLD_PERMISSION). تظهر في اللوحة و«مكتب سبق» و«نشر سبق».
  */
+export const BANNED_WORD_HOLD_TITLE = "الخبر موقوف عند رئيس التحرير";
+
 export function bannedWordHoldMessage(matches: BannedWordMatch[]): string {
   if (matches.length === 0) return "";
   const names = matches.map((match) => `«${match.word}»`).join(" و");
   const subject = matches.length === 1 ? "هذا الاسم" : "هذه الأسماء";
-  return `حُفظ الخبر مسودة ولم يُنشر. ورد فيه ${names}، وما يرد فيه ${subject} لا يُنشر إلا بموافقة رئيس التحرير. أُبلغ رئيس التحرير، وسيصلك قراره.`;
+  return `${BANNED_WORD_HOLD_TITLE}. ورد فيه ${names}، وما يرد فيه ${subject} لا يُنشر إلا بقرار رئيس التحرير. الخبر محفوظ مسودة كما هو، فلا تحذفه ولا تعِد إرساله؛ وصل لرئيس التحرير وسيصلك تنبيه بقراره. إن أردت نشره الآن فاحذف ${subject} من الخبر واضغط «نشر» مرة أخرى.`;
 }
 
-export type PublishHoldStatus = "pending" | "returned" | "published" | "cleared";
+export type PublishHoldStatus = "pending" | "returned" | "published" | "cleared" | "deleted";
 
 /** حالة الحجز كما تقرؤها شاشة المحرر وقائمة المسودات. */
 export type PublishHoldSummary = {

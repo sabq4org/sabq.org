@@ -2395,7 +2395,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       
       if (publishHold) {
         queryClient.invalidateQueries({ queryKey: [`/api/admin/publish-holds/status?ids=${savedArticleId}`] });
-        toast({ title: "حُفظ مسودة بانتظار رئيس التحرير", description: "ورد في الخبر اسم لا يُنشر إلا بموافقته." });
+        toast({ title: "الخبر موقوف عند رئيس التحرير", description: "محفوظ كما هو. لا تحذفه، وسيصلك قراره." });
         // يبقى المحرر مفتوحًا على الخبر ليرى الرسالة ويعدّل إن شاء.
         if (isNewArticle && savedArticleId) navigate(`/dashboard/articles/${savedArticleId}/edit`, { replace: true });
         return;
