@@ -216,6 +216,48 @@ final class BookmarksStore {
         UserDefaults.standard.removeObject(forKey: articleCacheKey)
     }
 
+    /// مسح فعلي للمحفوظات محلياً ومن الخادم (للمستخدم المسجّل) حتى لا تعود
+    /// تلقائياً عند زيارة تبويب «محفوظاتي».
+    func clearIncludingServer() async {
+        var idsToDelete = bookmarkedIDs
+        await MainActor.run { clear() }
+
+        guard APIClient.shared.hasSession else { return }
+
+        struct ServerBookmarksIDs: Decodable {
+            let articleIds: [String]
+        }
+        if let remote = try? await APIClient.shared.get(ServerBookmarksIDs.self, path: "/bookmarks") {
+            idsToDelete.formUnion(remote.articleIds)
+        }
+
+        let ids = Array(idsToDelete)
+        guard !ids.isEmpty else { return }
+
+        // حذف متوازٍ محدود (6 طلبات بالتوازي) لعدم إرهاق الخادم ولإتمامه خلال ثوانٍ.
+        let maxConcurrent = 6
+        await withTaskGroup(of: Void.self) { group in
+            var index = 0
+            while index < min(maxConcurrent, ids.count) {
+                let id = ids[index]
+                group.addTask {
+                    try? await APIClient.shared.deleteRaw(path: "/bookmarks/\(id)")
+                }
+                index += 1
+            }
+            while await group.next() != nil {
+                if index < ids.count {
+                    let id = ids[index]
+                    group.addTask {
+                        try? await APIClient.shared.deleteRaw(path: "/bookmarks/\(id)")
+                    }
+                    index += 1
+                }
+            }
+        }
+        await MainActor.run { clear() }
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(bookmarkedIDs) {
             UserDefaults.standard.set(data, forKey: storageKey)
