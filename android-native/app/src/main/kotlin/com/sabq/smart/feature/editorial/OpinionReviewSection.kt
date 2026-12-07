@@ -68,7 +68,7 @@ import kotlinx.coroutines.launch
 // مقالات الرأي بانتظار التحرير (المرحلة ٥ب، 12-07) — مرآة iOS
 // `OpinionPendingSection` و`OpinionReviewView`. نفس تبويب «الرأي» في «مكتب سبق».
 
-/** «مقالات رأي بانتظارك». */
+/** شريحة «الرأي»: بطاقة لكل مقال، وزرها يفتح المراجعة. */
 @Composable
 internal fun OpinionPendingSection(
     items: List<EditorialOpinionPending>,
@@ -76,32 +76,26 @@ internal fun OpinionPendingSection(
     onChanged: () -> Unit,
 ) {
     var selected by remember { mutableStateOf<EditorialOpinionPending?>(null) }
-    EditorialSurface {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("مقالات رأي بانتظارك", style = SabqTheme.typography.sectionHeader.copy(color = SabqTheme.colors.ink))
-                Text("${items.size}", style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.brandBlue))
-            }
-            items.forEachIndexed { index, item ->
-                if (index > 0) HorizontalDivider(color = SabqTheme.colors.outline, thickness = 0.5.dp)
-                val article = item.article ?: return@forEachIndexed
-                Column(
-                    Modifier.fillMaxWidth().clickable { selected = item }.padding(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+    val visible = items.filter { it.article != null }
+    if (visible.isEmpty()) {
+        DashEmpty("لا مقالات رأي تنتظرك")
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            visible.forEach { item ->
+                val article = item.article ?: return@forEach
+                DashCard(
+                    pills = listOf(
+                        DashPillSpec("مقال رأي", DashTone.Indigo),
+                        DashPillSpec(if (item.isApproved) "معتمد، لم يُجدول" else "مسودة جديدة", DashTone.Blue),
+                    ),
+                    title = article.title,
+                    meta = listOfNotNull(
+                        item.writer.name,
+                        item.slotAt?.let { "موعده " + EditorialText.dayTime(it) },
+                        EditorialText.relative(article.submittedAt),
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
                 ) {
-                    Text(
-                        if (item.isApproved) "معتمد، لم يُجدول" else "مسودة جديدة",
-                        style = SabqTheme.typography.metaSmall.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.brandBlue),
-                    )
-                    Text(article.title, maxLines = 3, style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink))
-                    Text(
-                        listOfNotNull(
-                            item.writer.name,
-                            item.slotAt?.let { "موعده " + EditorialText.dayTime(it) },
-                            EditorialText.relative(article.submittedAt),
-                        ).filter { it.isNotBlank() }.joinToString(" · "),
-                        style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-                    )
+                    DashActionButton("افتح وقرّر") { selected = item }
                 }
             }
         }

@@ -47,6 +47,30 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.compose.foundation.layout.Spacer
+import com.sabq.smart.feature.editorial.Dash
+import com.sabq.smart.feature.editorial.DashActionButton
+import com.sabq.smart.feature.editorial.DashCard
+import com.sabq.smart.feature.editorial.DashChip
+import com.sabq.smart.feature.editorial.DashChipRow
+import com.sabq.smart.feature.editorial.DashEmpty
+import com.sabq.smart.feature.editorial.DashHeader
+import com.sabq.smart.feature.editorial.DashHero
+import com.sabq.smart.feature.editorial.DashLoading
+import com.sabq.smart.feature.editorial.DashMoreButton
+import com.sabq.smart.feature.editorial.DashNote
+import com.sabq.smart.feature.editorial.DashPillSpec
+import com.sabq.smart.feature.editorial.DashSettingsDivider
+import com.sabq.smart.feature.editorial.DashSettingsGroup
+import com.sabq.smart.feature.editorial.DashSettingsRow
+import com.sabq.smart.feature.editorial.DashTile
+import com.sabq.smart.feature.editorial.DashTone
+import com.sabq.smart.feature.editorial.EditorialQueueCard
+import com.sabq.smart.feature.editorial.OpinionPendingSection
+import com.sabq.smart.feature.editorial.PublishHoldsSection
+import com.sabq.smart.feature.editorial.PublishedNewsSection
+import com.sabq.smart.feature.editorial.PushTargetSettingsRow
+import com.sabq.smart.feature.editorial.SupervisorNewsViewModel
 import com.sabq.smart.feature.editorial.EditorialAdminSummary
 import com.sabq.smart.feature.editorial.EditorialApi
 import com.sabq.smart.feature.editorial.EditorialChipRow
@@ -197,40 +221,59 @@ class AdminDashboardViewModel @Inject constructor(
     fun clearNotice() = _state.update { it.copy(notice = null) }
 }
 
+/**
+ * «لوحة واحدة، قائمة واحدة» للمدير العام (التصور المعتمد 12-07) — مرآة iOS
+ * `AdminDashboardView`: رأس، «ما يخصك الآن» (القرارات، المحجوزة، الصندوق) مع
+ * أرقام اليوم، صف شرائح واحد، قائمة بطاقات واحدة، ثم «إعدادات اللوحة».
+ */
 @Composable
 fun AdminDashboardScreen(
     onBack: () -> Unit,
-    onOpenQueue: (filter: String) -> Unit,
+    onOpenDraft: (id: String) -> Unit,
+    onOpenEditRequest: (id: String) -> Unit,
     onOpenContactMessages: () -> Unit,
     onOpenTickets: () -> Unit,
     onNewNews: () -> Unit,
     onNewOpinion: () -> Unit = {},
     onEditArticle: (id: String) -> Unit = {},
+    onOpenArticle: (slug: String) -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
     viewModel: AdminDashboardViewModel = hiltViewModel(),
+    board: SupervisorNewsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val desk by board.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(viewModel) {
         viewModel.load()
+        board.load()
         onPauseOrDispose { }
     }
     var showNewChoice by remember { mutableStateOf(false) }
     var pendingPublish by remember { mutableStateOf<AdminNewsItem?>(null) }
     var pendingAction by remember { mutableStateOf<Pair<AdminWorkflowAction, AdminNewsItem>?>(null) }
+    var selection by rememberSaveable { mutableStateOf("queue") }
     val colors = SabqTheme.colors
 
-    var hubTab by rememberSaveable { mutableStateOf(AdminHubTab.Home) }
-    val queueCount = state.queue?.counts?.all ?: 0
-    val inboxCount = state.summary?.inbox?.let { it.contactPending + it.ticketsOpen } ?: 0
-    val todayLine = remember { hubTodayLine() }
+    val newsCount = desk.board.counts.all
+    val opinionCount = if (desk.me?.canOpinion?.view == true) desk.opinions?.size ?: 0 else 0
+    val queueCount = newsCount + opinionCount
+    val holdsCount = desk.holds?.pending?.size ?: state.holdsCount
+    val inbox = state.summary?.inbox
+    val inboxCount = inbox?.let { it.contactPending + it.ticketsOpen } ?: 0
 
-    Box(Modifier.fillMaxSize().background(HubColors.canvas())) {
+    fun select(id: String) {
+        selection = id
+        AdminArticleStatus.entries.firstOrNull { it.wire == id }?.let { status ->
+            if (status != AdminArticleStatus.Published) viewModel.select(status)
+        }
+    }
+
     SabqDetailScaffold(
         title = "",
         onBack = onBack,
-        modifier = Modifier.background(HubColors.canvas()),
+        modifier = Modifier.background(Dash.canvas()),
         trailing = {
-            // في «المقالات» زر «+ خبر أو رأي» في الرأس، فلا زر ثانٍ هنا.
-            if (hubTab != AdminHubTab.Articles) Box(
+            Box(
                 Modifier.size(40.dp).clip(CircleShape).background(colors.surface).clickable { showNewChoice = true },
                 contentAlignment = Alignment.Center,
             ) {
@@ -242,135 +285,97 @@ fun AdminDashboardScreen(
             }
         },
     ) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            state.notice?.let { notice ->
-                Text(
-                    notice,
-                    fontSize = 13.sp,
-                    color = colors.ink,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.paleFill)
-                        .clickable { viewModel.clearNotice() }
-                        .padding(12.dp),
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            DashHeader(Dash.eyebrow("المدير العام"))
+            state.notice?.let { notice -> DashNote(notice, DashTone.Blue, onClick = viewModel::clearNotice) }
+
+            val today = state.summary?.today
+            DashHero(
+                total = queueCount + holdsCount + inboxCount,
+                unit = "تنتظرك",
+                tiles = listOf(
+                    DashTile("queue", queueCount, "بانتظار قرارك"),
+                    DashTile("holds", holdsCount, "محجوزة"),
+                    DashTile("inbox", inboxCount, "الصندوق"),
+                ),
+                selected = selection.takeIf { it == "queue" || it == "holds" || it == "inbox" },
+                onSelect = ::select,
+                note = desk.board.oldestAt?.let { "أقدمها " + EditorialText.relative(it).removePrefix("منذ ") },
+                footer = listOf(
+                    "نُشر اليوم" to (today?.published?.toString() ?: "—"),
+                    "مجدول" to (state.counts?.scheduled ?: today?.scheduled)?.toString().orEmpty().ifBlank { "—" },
+                    "مسودة" to (state.counts?.draft ?: today?.drafts)?.toString().orEmpty().ifBlank { "—" },
+                ),
+            )
+
+            val chips = listOf(
+                DashChip("queue", "بانتظار قرارك", queueCount),
+                DashChip("holds", "محجوزة", holdsCount),
+                DashChip("inbox", "الصندوق", inboxCount),
+                DashChip(AdminArticleStatus.Draft.wire, "مسودات", state.counts?.draft),
+                DashChip(AdminArticleStatus.Scheduled.wire, "مجدولة", state.counts?.scheduled),
+                DashChip(AdminArticleStatus.Published.wire, "منشورة", null),
+                DashChip(AdminArticleStatus.Archived.wire, "مؤرشفة", null),
+            )
+            DashChipRow(chips, selection, ::select)
+
+            when (selection) {
+                "queue" -> AdminQueueList(desk, board, onOpenDraft, onOpenEditRequest)
+                "holds" -> PublishHoldsSection(desk.holds, desk.holdBusyId, desk.holdError, board::decideHold, board::returnHold)
+                "inbox" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DashCard(
+                        pills = listOf(DashPillSpec("رسائل القراء", DashTone.Blue)),
+                        title = "رسائل التواصل",
+                        meta = inbox?.let { "${it.contactPending} بانتظار الرد" } ?: "",
+                    ) { DashActionButton("افتح", onClick = onOpenContactMessages) }
+                    DashCard(
+                        pills = listOf(DashPillSpec("الكتّاب", DashTone.Indigo)),
+                        title = "استفسارات الكتّاب",
+                        meta = inbox?.let { "${it.ticketsOpen} مفتوحة" } ?: "",
+                    ) { DashActionButton("افتح", onClick = onOpenTickets) }
+                }
+                AdminArticleStatus.Published.wire -> PublishedNewsSection(
+                    board = desk.published,
+                    loadError = desk.publishedError,
+                    busyId = desk.publishedBusyId,
+                    actionError = desk.publishedActionError,
+                    onRetry = board::load,
+                    onToggle = board::togglePublished,
+                    onOpen = { item -> onOpenArticle(item.slug.ifBlank { item.id }) },
+                )
+                else -> AdminArticlesList(
+                    state = state,
+                    onRetry = viewModel::load,
+                    onLoadMore = viewModel::loadMore,
+                    onPublish = { pendingPublish = it },
+                    onAction = { action, item -> pendingAction = action to item },
+                    onEdit = onEditArticle,
                 )
             }
 
-            when (hubTab) {
-                AdminHubTab.Home -> {
-                    HubHeader(todayLine, "لوحة التحكم")
-                    DecisionsCard(
-                        queueCount = queueCount,
-                        holdsCount = state.holdsCount,
-                        inboxCount = inboxCount,
-                        oldestAt = state.queue?.oldestAt,
-                        onQueue = { onOpenQueue("all") },
-                        onHolds = { onOpenQueue("all") },
-                        onInbox = { hubTab = AdminHubTab.Inbox },
-                    )
-                    HubLabel("اليوم")
-                    TodayCard(state.summary, state.counts?.scheduled, state.counts?.draft, state.queue?.counts?.editRequests ?: 0)
-                    HubLabel("الأقسام")
-                    SectionsCard(
-                        queueCount = queueCount,
-                        holdsCount = state.holdsCount,
-                        onQueue = { onOpenQueue("all") },
-                        onHolds = { onOpenQueue("all") },
-                    )
+            DashSettingsGroup {
+                desk.me?.takeIf { it.canNews }?.let { me ->
+                    PushTargetSettingsRow(me, desk.pushTargetSaving, board::setPushTarget)
+                    DashSettingsDivider()
                 }
-                AdminHubTab.Articles -> {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        HubHeader("كل الأقسام", "المقالات", Modifier.weight(1f))
-                        Box(
-                            Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(CircleShape)
-                                .background(HubColors.selected)
-                                .clickable { showNewChoice = true }
-                                .padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("+ خبر أو رأي", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                        }
-                    }
-                    EditorialChipRow(
-                        options = AdminArticleStatus.entries,
-                        selected = state.status,
-                        title = { it.label },
-                        count = { status ->
-                            when (status) {
-                                AdminArticleStatus.Draft -> state.counts?.draft
-                                AdminArticleStatus.Scheduled -> state.counts?.scheduled
-                                else -> null
-                            }
-                        },
-                        onSelect = viewModel::select,
-                    )
-
-                    when {
-                        state.loading && state.items.isEmpty() -> Box(Modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = colors.primaryEnd)
-                        }
-                        state.error != null && state.items.isEmpty() -> EditorialStatusView(state.error, loading = false, onRetry = viewModel::load)
-                        state.items.isEmpty() -> Text(
-                            "لا شيء في ${state.status.label} حاليًا",
-                            fontSize = 14.sp,
-                            color = colors.secondaryInk,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                        )
-                        else -> {
-                            EditorialSurface(padding = 0.dp) {
-                                Column(Modifier.padding(horizontal = 16.dp)) {
-                                    state.items.forEachIndexed { index, item ->
-                                        if (index > 0) HorizontalDivider(color = colors.outline)
-                                        AdminCompactRow(
-                                            item = item,
-                                            publishing = item.id in state.publishing,
-                                            onPublish = { pendingPublish = item },
-                                            onAction = { action -> pendingAction = action to item },
-                                            onEdit = { onEditArticle(item.id) },
-                                        )
-                                    }
-                                }
-                            }
-                            if (AdminText.canLoadMore(state.items.size, state.total)) {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .border(1.dp, colors.outline, RoundedCornerShape(12.dp))
-                                        .clickable(enabled = !state.loadingMore) { viewModel.loadMore() }
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(if (state.loadingMore) "جارٍ الجلب…" else "جلب المزيد", color = colors.primaryEnd, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-                AdminHubTab.Inbox -> {
-                    HubHeader("رسائل القراء والكتّاب", "صندوق الإدارة")
-                    InboxCard(state.summary, onOpenContactMessages, onOpenTickets)
-                }
+                DashSettingsRow("كل إشعاراتك", "افتح", onClick = onOpenNotifications)
             }
+            desk.pushTargetError?.let { DashNote(it, DashTone.Red) }
         }
-    }
-    HubTabBar(hubTab, { hubTab = it }, Modifier.align(Alignment.BottomCenter))
     }
 
     pendingPublish?.let { item ->
         val schedule = AdminScheduleText.of(item)
+        val noun = if (item.isOpinion) "المقال" else "الخبر"
         AlertDialog(
             onDismissRequest = { pendingPublish = null },
             title = { Text("تأكيد النشر الآن") },
             text = {
                 Text(
                     if (schedule != null && schedule.detail.isNotBlank()) {
-                        "سيُنشر المقال فورًا. موعده المعروض: ${schedule.detail}. للجدولة في موعد آخر، افتح تعديل المقال."
+                        "سيُنشر $noun فورًا. موعده المعروض: ${schedule.detail}. للجدولة في موعد آخر، افتحه في المحرر."
                     } else {
-                        "سيُنشر المقال فورًا. للجدولة في موعد لاحق، افتح تعديل المقال."
+                        "سيُنشر $noun فورًا. للجدولة في موعد لاحق، افتحه في المحرر."
                     },
                 )
             },
@@ -388,85 +393,99 @@ fun AdminDashboardScreen(
     }
 }
 
+/** «بانتظار قرارك» للمدير العام: أخبار وطلبات تعديل ثم مقالات الرأي، في قائمة واحدة. */
 @Composable
-private fun AdminCompactRow(
+private fun AdminQueueList(
+    desk: SupervisorNewsViewModel.UiState,
+    board: SupervisorNewsViewModel,
+    onOpenDraft: (String) -> Unit,
+    onOpenEditRequest: (String) -> Unit,
+) {
+    val items = desk.board.visibleItems
+    val opinions = desk.opinions.orEmpty().filter { it.article != null }
+    val me = desk.me
+    when {
+        desk.boardFilter == null && desk.error == null -> DashLoading()
+        items.isEmpty() && opinions.isEmpty() -> {
+            desk.error?.let { DashNote(it.message, DashTone.Red, onClick = board::load) }
+            DashEmpty("لا شيء ينتظر قرارك الآن")
+        }
+        else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items.forEach { item -> EditorialQueueCard(item, onOpenDraft, onOpenEditRequest) }
+            if (opinions.isNotEmpty() && me != null) {
+                OpinionPendingSection(opinions, me.canOpinion, onChanged = board::refreshOpinions)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminArticlesList(
+    state: AdminDashboardUiState,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
+    onPublish: (AdminNewsItem) -> Unit,
+    onAction: (AdminWorkflowAction, AdminNewsItem) -> Unit,
+    onEdit: (String) -> Unit,
+) {
+    when {
+        state.loading && state.items.isEmpty() -> DashLoading()
+        state.error != null && state.items.isEmpty() -> EditorialStatusView(state.error, loading = false, onRetry = onRetry)
+        state.items.isEmpty() -> DashEmpty("لا شيء في ${state.status.label} حاليًا")
+        else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            state.items.forEach { item ->
+                AdminItemCard(
+                    item = item,
+                    publishing = item.id in state.publishing,
+                    onPublish = { onPublish(item) },
+                    onAction = { action -> onAction(action, item) },
+                    onEdit = { onEdit(item.id) },
+                )
+            }
+            if (AdminText.canLoadMore(state.items.size, state.total)) {
+                DashActionButton(if (state.loadingMore) "جارٍ الجلب…" else "جلب المزيد", soft = true, busy = state.loadingMore, onClick = onLoadMore)
+            }
+        }
+    }
+}
+
+/** بطاقة مقال في شرائح الحالات — نفس بطاقة البند: «افتح» ظاهر، والباقي تحت ⋯. */
+@Composable
+private fun AdminItemCard(
     item: AdminNewsItem,
     publishing: Boolean,
     onPublish: () -> Unit,
     onAction: (AdminWorkflowAction) -> Unit,
-    onEdit: () -> Unit = {},
+    onEdit: () -> Unit,
 ) {
-    // سطر واحد لكل مقال كما في iOS AdminCompactRow: العنوان يفتح المحرر، والأوامر كلها تحت ⋯.
     val colors = SabqTheme.colors
-    var menu by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Column(
-            Modifier.weight(1f).clickable(onClickLabel = "تحرير", onClick = onEdit),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                item.title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.ink,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val (label, at) = AdminText.timestamp(item)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    if (item.isOpinion) "رأي" else "خبر",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (item.isOpinion) HubColors.indigoInk() else colors.primaryEnd,
-                )
-                Text(
-                    "· ${item.author.ifBlank { "—" }} · $label ${EditorialText.dayTime(at)}",
-                    fontSize = 12.sp,
-                    color = colors.secondaryInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            val schedule = AdminScheduleText.of(item)
-            if (item.awaitingRevision) {
-                Text("بانتظار تعديل الكاتب", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = HubColors.holdInk())
-            } else if (schedule != null && (item.state == AdminArticleStatus.Scheduled || schedule.overdue)) {
-                Text(
-                    "${schedule.title} ${schedule.detail}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (schedule.overdue) HubColors.holdInk() else colors.primaryEnd,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+    val schedule = AdminScheduleText.of(item)
+    val pills = buildList {
+        add(if (item.isOpinion) DashPillSpec("رأي", DashTone.Indigo) else DashPillSpec("خبر", DashTone.Blue))
+        when {
+            item.awaitingRevision -> add(DashPillSpec("بانتظار تعديل الكاتب", DashTone.Amber))
+            schedule != null && schedule.overdue -> add(DashPillSpec(schedule.title, DashTone.Red))
+            schedule != null && item.state == AdminArticleStatus.Scheduled -> add(DashPillSpec("مجدول ${schedule.detail}", DashTone.Blue))
+            else -> add(DashPillSpec(item.state.badge, if (item.state == AdminArticleStatus.Published) DashTone.Green else DashTone.Gray))
         }
-        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-            if (publishing) {
-                CircularProgressIndicator(color = colors.primaryEnd, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-            } else {
-                Box(
-                    Modifier.size(34.dp).clip(CircleShape).background(HubColors.canvas()).clickable { menu = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.MoreHoriz, contentDescription = "إجراءات", tint = colors.secondaryInk, modifier = Modifier.size(18.dp))
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (AdminText.canPublish(item)) {
-                        DropdownMenuItem(text = { Text("نشر الآن", color = colors.ink) }, onClick = { menu = false; onPublish() })
-                    }
-                    AdminWorkflowAction.available(item.state).forEach { action ->
-                        DropdownMenuItem(
-                            text = { Text(action.title, color = if (action.destructive) colors.coral else colors.ink) },
-                            onClick = { menu = false; onAction(action) },
-                        )
-                    }
-                }
+    }
+    val (label, at) = AdminText.timestamp(item)
+    DashCard(
+        pills = pills,
+        title = item.title,
+        meta = listOf(item.author.ifBlank { "—" }, "$label ${EditorialText.dayTime(at)}").joinToString(" · "),
+    ) {
+        DashActionButton("افتح", soft = true, onClick = onEdit)
+        Spacer(Modifier.weight(1f))
+        DashMoreButton(busy = publishing) { close ->
+            if (AdminText.canPublish(item)) {
+                DropdownMenuItem(text = { Text("نشر الآن", color = colors.ink) }, onClick = { close(); onPublish() })
+            }
+            AdminWorkflowAction.available(item.state).forEach { action ->
+                DropdownMenuItem(
+                    text = { Text(action.title, color = if (action.destructive) colors.coral else colors.ink) },
+                    onClick = { close(); onAction(action) },
+                )
             }
         }
     }
