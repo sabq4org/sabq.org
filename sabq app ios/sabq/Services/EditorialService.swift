@@ -133,6 +133,22 @@ nonisolated struct EditorialPublishHold: Decodable, Identifiable, Equatable {
     var wantsSchedule: Bool { requestedStatus == "scheduled" && requestedScheduledAt != nil }
 }
 
+/// أرقام لوحة «المشرف العام» (/editorial/summary). الصندوق للمشرف العام فقط.
+nonisolated struct EditorialAdminSummary: Decodable {
+    struct Today: Decodable {
+        let published: Int
+        let scheduled: Int
+        let drafts: Int
+        let editRequests: Int
+    }
+    struct Inbox: Decodable {
+        let contactPending: Int
+        let ticketsOpen: Int
+    }
+    let today: Today
+    let inbox: Inbox?
+}
+
 nonisolated struct EditorialHoldsBoard: Decodable {
     let canApprove: Bool
     let pending: [EditorialPublishHold]
@@ -956,6 +972,10 @@ nonisolated enum EditorialAPI {
     }
 
     // أدوات المدير (المرحلة ٥)
+    static func summary() async throws -> EditorialAdminSummary {
+        try await send(EditorialAdminSummary.self, path: "/summary")
+    }
+
     static func holds() async throws -> EditorialHoldsBoard {
         try await send(EditorialHoldsBoard.self, path: "/holds")
     }

@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// «بانتظار قرارك» — لوحة المشرف في تطبيق «سبق»: أخبار المراسلين والبريد
-/// وطلبات التعديل التي تنتظر قرارًا، بنفس ترتيب الويب و«مكتب سبق».
-/// المصدر: GET /api/v1/editorial/news (articles.publish).
+/// لوحة مدير المحتوى في تطبيق «سبق» بشكل «لوحة واحدة، قائمة واحدة» (التصور
+/// المعتمد 12-07): «ما يخصك الآن» أرقامها هي التنقل، ثم شرائح وقائمة واحدة،
+/// ثم «إعدادات اللوحة». المصدر: GET /api/v1/editorial/news (articles.publish)
+/// ومعها /holds و/opinion/pending و/published حسب الصلاحية.
 struct SupervisorNewsView: View {
     @Environment(AuthStore.self) private var authStore
-    private var showsFullDashboard: Bool { authStore.currentUser?.isPlatformAdmin == true }
+    private var isPlatformAdmin: Bool { authStore.currentUser?.isPlatformAdmin == true }
 
     @State private var board = EditorialNewsBoard()
     @State private var filter: EditorialNewsFilter
@@ -18,92 +19,60 @@ struct SupervisorNewsView: View {
     /// المحرر بلا دور مراسل أو كاتب: هذه لوحته الوحيدة، فالإنشاء هنا.
     @State private var showNewChoice = false
     @State private var submissionKind: ArticleSubmissionKind?
-    /// مكان إشعار «خبر جديد / طلب تعديل» (12-07): اختيار كل محرر.
     @State private var me: EditorialMe?
-    @State private var pushTargetSaving = false
-    @State private var pushTargetError: String?
-    /// يزيد مع كل تحديث ناجح ليعيد تحميل «أخبار محجوزة» و«المنشور» (المرحلة ٥).
+    /// يزيد مع كل تحديث ناجح ليعيد تحميل الأقسام.
     @State private var refreshTick = 0
+    /// الشريحة المختارة: news.<فلتر> أو opinion أو holds أو published.
+    @State private var selection: String
+    @State private var holdsCount = 0
+    @State private var opinionCount = 0
 
     private var sectionsKey: String { "\(authStore.currentUser?.id ?? "")|\(refreshTick)" }
 
     init(initialFilter: EditorialNewsFilter = .all) {
         _filter = State(initialValue: initialFilter)
+        _selection = State(initialValue: "news.\(initialFilter.rawValue)")
     }
+
+    private var canNews: Bool { me?.canNews == true }
+    private var canOpinion: Bool { me?.canOpinion.view == true }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: SabqLayout.space16) {
-                VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                    Text(EditorialText.todayLine())
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                    // للإدارة الكاملة هذه صفحة فرعية من «لوحة التحكم»؛ للمحرر هي لوحته.
-                    Text(showsFullDashboard ? "بانتظار قرارك" : "لوحة التحكم")
-                        .font(SabqType.pageTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                }
-
-                if me?.canNews == true {
-                    // ما ينتظر رئيس التحرير أولًا: أخبار طُلب نشرها وفيها كلمة محظورة.
-                    PublishHoldsSection(reloadKey: sectionsKey)
-                }
-
-                if boardFilter == nil || error?.keepsVisibleContent == false {
-                    EditorialStatusView(error: error, loading: error == nil) { Task { await load() } }
-                } else {
-                    summary
-                    chips
-                    if let error, boardFilter == filter {
-                        // فشل التحديث: تبقى القائمة الحالية ومعها السبب.
-                        Text(error.localizedDescription)
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.warning)
+            VStack(alignment: .leading, spacing: 12) {
+                DashHeader(eyebrow: Dash.eyebrow(isPlatformAdmin ? "المدير العام" : "مدير المحتوى"))
+                    .padding(.bottom, 2)
+                DashHero(
+                    total: board.counts.all + opinionCount + holdsCount,
+                    unit: board.counts.all + opinionCount + holdsCount == 1 ? "قرار" : "قرارات",
+                    note: board.oldestAt.map { "أقدمها " + EditorialText.relative($0) },
+                    tiles: tiles,
+                    selected: selection,
+                    onSelect: select
+                )
+                DashChipRow(chips: chips, selected: selection, onSelect: select)
+                list
+                DashSettingsGroup {
+                    if canNews {
+                        DashPushTargetRow(me: $me)
+                        Divider().overlay(Dash.hairline)
                     }
-                    if boardFilter != filter {
-                        // فلتر جديد قيد التحميل: لا نعرض قائمة فلتر آخر تحته.
-                        EditorialStatusView(error: error, loading: error == nil) { Task { await load() } }
-                    } else if board.items.isEmpty {
-                        Text("لا شيء ينتظر قرارك الآن.")
-                            .sabqText(SabqType.excerpt)
-                            .foregroundStyle(SabqTheme.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, SabqLayout.space32)
-                    } else {
-                        LazyVStack(spacing: 0) {
-                            ForEach(board.items) { item in
-                                if item.id != board.items.first?.id {
-                                    Divider().overlay(SabqTheme.separator)
-                                }
-                                row(item)
-                            }
-                        }
-                        .padding(.horizontal, SabqLayout.cardInset)
-                        .sabqNewsSurface()
+                    NavigationLink(value: ReaderInboxRoute()) {
+                        DashSettingsRow(title: "كل إشعاراتك", value: "افتح")
                     }
-
-                }
-
-                if let me, me.canOpinion.view {
-                    // مقالات الرأي بانتظار التحرير (المرحلة ٥ب)، كتبويب «الرأي» في «مكتب سبق».
-                    OpinionPendingSection(caps: me.canOpinion, reloadKey: sectionsKey)
-                }
-
-                if let me, me.canNews {
-                    PublishedNewsSection(reloadKey: sectionsKey)
-                    pushTargetRow(me)
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, SabqLayout.pageMargin)
-            .padding(.top, SabqLayout.space8)
-            .padding(.bottom, 64)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 40)
+            .frame(maxWidth: SabqLayout.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
-        .background(SabqTheme.background)
-        .refreshable { await load() }
-        .sabqRTL()
-        .navigationBarTitleDisplayMode(.inline)
+        .dashPage()
+        .refreshable { await reloadAll() }
         .toolbar {
-            if !showsFullDashboard {
+            if !isPlatformAdmin {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showNewChoice = true } label: {
                         Image(systemName: "plus")
@@ -123,187 +92,97 @@ struct SupervisorNewsView: View {
         }
         // يُلغى طلب الفلتر (أو الحساب) السابق تلقائيًا عند تبديله.
         .task(id: "\(filter.rawValue)|\(authStore.currentUser?.id ?? "")") { await load() }
-        .task(id: authStore.currentUser?.id ?? "") { me = try? await EditorialAPI.me() }
-    }
-
-    /// «تصلني إشعارات الأخبار الجديدة على»: تلقائي (مكتب سبق إن كان مثبتًا)، تطبيق سبق، مكتب سبق، الاثنان.
-    private func pushTargetRow(_ me: EditorialMe) -> some View {
-        let current = me.pushTarget ?? .auto
-        return VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            Text("إشعارات الأخبار الجديدة وطلبات التعديل")
-                .sabqText(SabqType.metaEmphasis)
-                .foregroundStyle(SabqTheme.textSecondary)
-            Menu {
-                Picker("تصلني على", selection: Binding(
-                    get: { current },
-                    set: { next in Task { await savePushTarget(next) } }
-                )) {
-                    ForEach(EditorialPushTarget.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-            } label: {
-                HStack {
-                    Text("تصلني على")
-                        .sabqText(SabqType.rowTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                    Spacer()
-                    if pushTargetSaving {
-                        ProgressView()
-                    } else {
-                        Text(current.title)
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.primary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(SabqFonts.app(size: 12, weight: .semibold))
-                            .foregroundStyle(SabqTheme.primary)
-                    }
-                }
-                .frame(minHeight: 44)
-            }
-            .disabled(pushTargetSaving)
-            Text(me.hasDesk ? "«مكتب سبق» مثبت على جهازك." : "«مكتب سبق» غير مثبت، فتصلك هنا في الوضع التلقائي.")
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.textSecondary)
-            if let pushTargetError {
-                Text(pushTargetError)
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.warning)
-            }
-        }
-        .editorialGroup()
-    }
-
-    private func savePushTarget(_ target: EditorialPushTarget) async {
-        guard me?.pushTarget != target else { return }
-        pushTargetSaving = true
-        pushTargetError = nil
-        defer { pushTargetSaving = false }
-        do {
-            let saved = try await EditorialAPI.setPushTarget(target)
-            me?.pushTarget = saved
-        } catch {
-            pushTargetError = error.localizedDescription
+        .task(id: authStore.currentUser?.id ?? "") {
+            me = try? await EditorialAPI.me()
+            await loadSideCounts()
         }
     }
 
-    private var summary: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                Text("\(board.counts.all) بانتظار قرارك")
-                    .sabqText(SabqType.leadTitle)
-                    .foregroundStyle(SabqTheme.textPrimary)
-                if !board.breakdown.isEmpty {
-                    Text(board.breakdown)
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                }
-            }
-            Spacer()
-            if let oldest = board.oldestAt {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("أقدمها")
-                        .sabqText(SabqType.timestamp)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                    Text(EditorialText.relative(oldest))
-                        .sabqText(SabqType.metaEmphasis)
-                        .foregroundStyle(SabqTheme.primary)
-                }
-            }
-        }
-        .editorialGroup()
+    // MARK: الخانات والشرائح
+
+    private var tiles: [DashTile] {
+        var out = [DashTile(id: "news.all", count: board.counts.all, label: "أخبار وطلبات")]
+        if canOpinion { out.append(DashTile(id: "opinion", count: opinionCount, label: "الرأي")) }
+        if canNews { out.append(DashTile(id: "holds", count: holdsCount, label: "محجوزة")) }
+        return out
     }
 
-    private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: SabqLayout.space8) {
-                ForEach(EditorialNewsFilter.allCases) { option in
-                    EditorialChip(title: option.title, count: board.counts.count(for: option), selected: filter == option) {
-                        guard filter != option else { return }
-                        filter = option
-                    }
-                }
-            }
+    private var chips: [DashChip] {
+        var out = [
+            DashChip(id: "news.all", title: "بانتظار قرارك", count: board.counts.all),
+            DashChip(id: "news.reporters", title: "مراسلون", count: board.counts.reporters),
+            DashChip(id: "news.edit_requests", title: "طلبات تعديل", count: board.counts.editRequests),
+        ]
+        if board.counts.email > 0 || filter == .email {
+            out.append(DashChip(id: "news.email", title: "البريد", count: board.counts.email))
+        }
+        if canOpinion { out.append(DashChip(id: "opinion", title: "الرأي", count: opinionCount)) }
+        if canNews {
+            out.append(DashChip(id: "holds", title: "محجوزة", count: holdsCount))
+            out.append(DashChip(id: "published", title: "منشورة", count: nil))
+        }
+        return out
+    }
+
+    private func select(_ id: String) {
+        withAnimation(.snappy(duration: 0.2)) { selection = id }
+        if id.hasPrefix("news."), let next = EditorialNewsFilter(rawValue: String(id.dropFirst(5))), next != filter {
+            filter = next
+        }
+    }
+
+    // MARK: القائمة
+
+    @ViewBuilder
+    private var list: some View {
+        switch selection {
+        case "opinion":
+            if let me { OpinionPendingSection(caps: me.canOpinion, reloadKey: sectionsKey, showsEmpty: true) { opinionCount = $0 } }
+        case "holds":
+            PublishHoldsSection(reloadKey: sectionsKey, showsEmpty: true) { holdsCount = $0 }
+        case "published":
+            PublishedNewsSection(reloadKey: sectionsKey)
+        default:
+            newsList
         }
     }
 
     @ViewBuilder
-    private func row(_ item: EditorialNewsItem) -> some View {
-        switch item {
-        case .draft(let draft):
-            NavigationLink(value: SupervisorNewsPreviewRoute(id: draft.id)) {
-                HStack(alignment: .top, spacing: SabqLayout.space12) {
-                    VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                        if draft.isBreaking {
-                            Text("عاجل من المراسل")
-                                .sabqText(SabqType.tag)
-                                .foregroundStyle(SabqTheme.breaking)
-                        }
-                        Text([EditorialText.relative(draft.submittedAt), draft.categoryName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.textSecondary)
-                        Text(draft.title)
-                            .sabqText(SabqType.rowTitle)
-                            .foregroundStyle(SabqTheme.textPrimary)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text([draft.reporterName, draft.channel.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.textSecondary)
-                        if let lockedBy = draft.lockedBy {
-                            Label("مفتوح الآن عند \(lockedBy)", systemImage: "lock")
-                                .sabqText(SabqType.meta)
-                                .foregroundStyle(SabqTheme.warning)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if draft.thumbnailURL != nil {
-                        ZStack(alignment: .bottomTrailing) {
-                            EditorialThumbnail(url: draft.thumbnailURL, size: 64)
-                            if draft.albumCount > 0 {
-                                Text("+\(draft.albumCount)")
-                                    .sabqText(SabqType.timestamp)
-                                    .foregroundStyle(Color.white)
-                                    .padding(.horizontal, 5)
-                                    .background(Capsule().fill(Color.black.opacity(0.55)))
-                                    .padding(4)
-                            }
-                        }
+    private var newsList: some View {
+        if boardFilter == nil || error?.keepsVisibleContent == false || boardFilter != filter {
+            EditorialStatusView(error: error, loading: error == nil) { Task { await load() } }
+        } else {
+            if let error {
+                // فشل التحديث: تبقى القائمة الحالية ومعها السبب.
+                DashNote(text: error.localizedDescription, tone: .red)
+            }
+            if board.items.isEmpty {
+                DashEmpty(text: "لا شيء ينتظر قرارك الآن")
+            } else {
+                LazyVStack(spacing: 10) {
+                    ForEach(board.items) { item in
+                        EditorialQueueCard(item: item)
                     }
                 }
-                .padding(.vertical, SabqLayout.space12)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-        case .editRequest(let request):
-            NavigationLink(value: EditRequestReviewRoute(id: request.id)) {
-                VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                    Text(request.title)
-                        .sabqText(SabqType.rowTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text([request.requesterName, request.onWhat, EditorialText.relative(request.submittedAt)]
-                        .filter { !$0.isEmpty }.joined(separator: " · "))
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                    // نفس ملصق الويب: نابض، وأحمر إن كان عاجلًا.
-                    EditRequestBadge(outcome: .pending, detail: request.label ?? "", urgent: request.urgent)
-                    Text(EditorialStates.reviewRequest)
-                        .sabqText(SabqType.button)
-                        .foregroundStyle(SabqTheme.onAction)
-                        .padding(.horizontal, SabqLayout.space16)
-                        .frame(minHeight: 40)
-                        .background(Capsule().fill(SabqTheme.actionFill))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, SabqLayout.space12)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        case .unknown:
-            EmptyView()
         }
+    }
+
+    // MARK: التحميل
+
+    private func reloadAll() async {
+        await load()
+        await loadSideCounts()
+    }
+
+    /// عدد «محجوزة» و«الرأي» للخانات، ولو لم تُختر شريحتهما.
+    private func loadSideCounts() async {
+        let generation = EditorialAccountScope.generation
+        let h = canNews ? (try? await EditorialAPI.holds()) : nil
+        let o = canOpinion ? (try? await EditorialAPI.opinionPending()) : nil
+        guard generation == EditorialAccountScope.generation else { return }
+        if let h { holdsCount = h.pending.count }
+        if let o { opinionCount = o.count }
     }
 
     private func load() async {

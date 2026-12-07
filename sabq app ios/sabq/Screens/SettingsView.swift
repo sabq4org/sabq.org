@@ -1,6 +1,5 @@
 import SwiftUI
 import PhotosUI
-
 import UIKit
 
 struct SettingsView: View {
@@ -18,14 +17,14 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(BookmarksStore.self) private var bookmarksStore
     @Environment(AuthStore.self) private var authStore
-    /// Pending-revision count drives the "مقالات تنتظر التعديل" card
-    /// visibility inside `submissionCards(for:)`.
     @Environment(ArticleRevisionsStore.self) private var revisionsStore
     @Environment(FollowedKeywordsStore.self) private var followedKeywords
+
     @AppStorage("appAppearance") private var appearanceRaw: String = AppAppearance.system.rawValue
     @AppStorage("articleFontSize") private var textSize: Double = Double(SabqType.articleBody.size)
     @AppStorage("homeCardStyle") private var cardStyleRaw: String = "classic"
     @AppStorage("sabq.analytics.consent") private var analyticsConsent = false
+
     @State private var showLogin = false
     @State private var showRoleDebug = false
     @State private var roleDebugMessage = ""
@@ -41,37 +40,36 @@ struct SettingsView: View {
     @State private var showClearDataConfirm = false
     @State private var showLogoutConfirm = false
     @State private var didClearData = false
+    @State private var isClearingData = false
     /// عدد ما ينتظر قرار المشرف، للشارة على مدخل «لوحة التحكم». فشله يخفي الشارة فقط.
     @State private var pendingDecisions: Int?
     /// قدرات الحساب من الخادم (/editorial/me، 12-07): تفتح اللوحة الصحيحة لأدوار
     /// مخصصة لا تعرفها قائمة الأسماء. غيابها (قارئ أو فشل) = أسماء الأدوار وحدها.
     @State private var editorialMe: EditorialMe?
-    /// Live observable so the toggle reflects the current state +
-    /// reacts to changes from elsewhere (e.g. scenePhase recompute
-    /// when the user opens the app at the start of the window).
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            // «الاتجاه الثاني» (تجربة 2026-12-05): صفحة بيضاء مفتوحة، الأقسام
-            // تفصلها خطوط شعرية وتسمية رمادية صغيرة، بلا صناديق.
-            VStack(alignment: .leading, spacing: 0) {
-                profileSection
+            VStack(alignment: .leading, spacing: 20) {
+                profileHeroSection
+
                 if authStore.isLoggedIn, let user = authStore.currentUser {
                     editorialAndAdminSection(for: user)
                 }
-                quickIndexSection
-                displaySection
-                notificationsSection
-                browsingExperienceSection
-                analyticsPrivacySection
+
+                mySpaceSection
+                displayAndReadingSection
+                notificationsAndBrowsingSection
+                securityAndPrivacySection
                 aboutSection
+
                 if authStore.isLoggedIn {
                     accountActionsSection
                 }
+
                 appInfoSection
             }
-            .padding(.horizontal, 20)
-            .padding(.top, SabqLayout.space8)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
             .padding(.bottom, SabqLayout.tabBarClearance)
             .frame(maxWidth: SabqLayout.readingWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
@@ -80,31 +78,33 @@ struct SettingsView: View {
         .sabqAutoHideTabBar()
         .navigationTitle("حسابي")
         .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(V2.canvas, for: .navigationBar)
-        .background(V2.canvas)
+        .toolbar {
+            if authStore.isLoggedIn {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showEditProfile = true } label: {
+                        Label("تعديل", systemImage: "square.and.pencil")
+                            .font(SabqFonts.app(size: 14, weight: .semibold))
+                            .foregroundStyle(SabqTheme.primary)
+                    }
+                    .accessibilityLabel("تعديل الملف الشخصي")
+                }
+            }
+        }
+        .toolbarBackground(SabqTheme.background, for: .navigationBar)
+        .background(SabqTheme.background)
         .task(id: authStore.currentUser?.id) { await loadPendingDecisions() }
         .sabqRTL()
         .sabqScreen("More")
-        .sheet(isPresented: $showLogin) {
-            LoginSheet()
-        }
+        .sheet(isPresented: $showLogin) { LoginSheet() }
         .alert("بيانات الدور المستلمة", isPresented: $showRoleDebug) {
-            Button("نسخ") {
-                UIPasteboard.general.string = roleDebugMessage
-            }
+            Button("نسخ") { UIPasteboard.general.string = roleDebugMessage }
             Button("إغلاق", role: .cancel) { }
         } message: {
             Text(roleDebugMessage)
         }
-        .sheet(isPresented: $showContact) {
-            ContactSheet()
-        }
-        .sheet(isPresented: $showNewsletter) {
-            NewsletterSheet()
-        }
-        .sheet(isPresented: $showEditProfile) {
-            EditProfileSheet()
-        }
+        .sheet(isPresented: $showContact) { ContactSheet() }
+        .sheet(isPresented: $showNewsletter) { NewsletterSheet() }
+        .sheet(isPresented: $showEditProfile) { EditProfileSheet() }
         .sheet(isPresented: $showInterestsPicker) {
             InterestsPickerSheet(
                 allCategories: interestsCategories,
@@ -113,28 +113,20 @@ struct SettingsView: View {
             .environment(authStore)
         }
         .task {
-            // Warm the shared cache so the interests sheet opens
-            // instantly when the OAuth-completion banner is tapped.
             await InterestsCategoryCache.shared.loadIfStale()
             interestsCategories = InterestsCategoryCache.shared.get()
         }
-        .sheet(isPresented: $showChangePassword) {
-            ChangePasswordSheet()
-        }
-        .sheet(isPresented: $showDeleteAccount) {
-            DeleteAccountSheet()
-        }
-        .sheet(isPresented: $showForgotPassword) {
-            ForgotPasswordSheet()
-        }
-        .sheet(item: $submissionKind) { kind in
-            ArticleSubmissionView(kind: kind)
-        }
-        .alert("مسح البيانات المحلية؟", isPresented: $showClearDataConfirm) {
-            Button("مسح", role: .destructive) { clearLocalData() }
+        .sheet(isPresented: $showChangePassword) { ChangePasswordSheet() }
+        .sheet(isPresented: $showDeleteAccount) { DeleteAccountSheet() }
+        .sheet(isPresented: $showForgotPassword) { ForgotPasswordSheet() }
+        .sheet(item: $submissionKind) { kind in ArticleSubmissionView(kind: kind) }
+        .alert("مسح البيانات والمحفوظات؟", isPresented: $showClearDataConfirm) {
+            Button("مسح", role: .destructive) {
+                Task { await clearLocalData() }
+            }
             Button("إلغاء", role: .cancel) { }
         } message: {
-            Text("سيتم حذف المقالات المحفوظة، عمليات البحث الأخيرة، والكلمات المتابعة من هذا الجهاز. لن يتأثر حسابك ولن يتم تسجيل خروجك.")
+            Text("سيتم حذف المقالات المحفوظة، عمليات البحث الأخيرة، والكلمات المتابعة بشكل فعلي. لن يتأثر تسجيل دخولك.")
         }
         .alert("تم المسح", isPresented: $didClearData) {
             Button("حسناً", role: .cancel) { }
@@ -151,386 +143,278 @@ struct SettingsView: View {
         }
     }
 
-    /// Clears bookmarks, recent searches, followed keywords, and the
-    /// in-memory image cache. Does NOT touch auth, reading preferences,
-    /// or dark mode — those are explicit user settings that aren't
-    /// considered "data" for this control.
-    private func clearLocalData() {
-        // Drop in-memory state on the live stores too — clearing only
-        // UserDefaults left the Observable bookmarks/followed lists
-        // populated until the next launch, so the user saw "nothing
-        // changed" right after tapping the button.
-        bookmarksStore.clear()
-        followedKeywords.clear()
+    private func clearLocalData() async {
+        guard !isClearingData else { return }
+        isClearingData = true
+        defer { isClearingData = false }
+
         UserDefaults.standard.removeObject(forKey: "sabq_recent_searches")
         ImageCache.clear()
         URLCache.shared.removeAllCachedResponses()
+
+        await bookmarksStore.clearIncludingServer()
+        await followedKeywords.clearIncludingServer()
         didClearData = true
     }
 
-    // MARK: - Profile / Auth
+    // MARK: - 1. Profile Hero (Soft Bento)
 
-    /// الهوية مفتوحة بلا صندوق، ثم شريط النقاط والبطاقة الصحفية، ويفصلهما خط شعري.
-    private var profileSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            profileHeaderBlock
-                .padding(.bottom, 18)
-            V2Rule()
-
-            if authStore.isLoggedIn {
-                memberQuickCards
-                    .padding(.vertical, 16)
-                V2Rule()
+    private var profileHeroSection: some View {
+        Group {
+            if authStore.isLoggedIn, let user = authStore.currentUser {
+                loggedInHeroCard(user: user)
+            } else {
+                guestHeroCard
             }
         }
     }
 
-    private var memberQuickCards: some View {
+    /// محتوى بطاقة الهوية للمستخدم المسجّل، بنوع مُمحى لمنع عمق شجرة الأنواع في Debug.
+    private func loggedInHeroCard(user: APIUser) -> AnyView {
+        AnyView(
+            AccountHeroSurface {
+                VStack(alignment: .leading, spacing: 14) {
+                    profileIdentity(user: user)
+
+                    if let bio = user.bio, !bio.isEmpty {
+                        Text(bio)
+                            .font(SabqFonts.app(size: 13.5, weight: .regular))
+                            .foregroundStyle(SabqTheme.textSecondary)
+                            .lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if user.emailVerified == false {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(SabqFonts.app(size: 13, weight: .semibold))
+                            Text("لم يتم تأكيد البريد الإلكتروني بعد")
+                                .font(SabqFonts.app(size: 12.5, weight: .semibold))
+                        }
+                        .foregroundStyle(SabqTheme.warning)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(SabqTheme.warning.opacity(0.10))
+                        )
+                    }
+
+                    profileCompletionNudge(user: user)
+
+                    memberBentoRow
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func profileCompletionNudge(user: APIUser) -> some View {
+        let needsBasics = !user.hasMinimumBasicProfile
+        let needsInterests = !user.hasAtLeastOneInterest
+        if needsBasics || needsInterests {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(SabqFonts.app(size: 14, weight: .semibold))
+                        .foregroundStyle(SabqTheme.primary)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("أكمل بياناتك")
+                            .font(SabqFonts.app(size: 14, weight: .bold))
+                            .foregroundStyle(SabqTheme.textPrimary)
+                        Text(completionBannerHint(needsBasics: needsBasics, needsInterests: needsInterests))
+                            .font(SabqFonts.app(size: 12, weight: .regular))
+                            .foregroundStyle(SabqTheme.textSecondary)
+                            .lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                HStack(spacing: 8) {
+                    if needsBasics {
+                        Button { showEditProfile = true } label: {
+                            completionButtonLabel(title: "البيانات الشخصية", icon: "person.text.rectangle", filled: true)
+                        }
+                        .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
+                    }
+                    if needsInterests {
+                        Button {
+                            if interestsCategories.isEmpty {
+                                interestsCategories = InterestsCategoryCache.shared.get()
+                            }
+                            showInterestsPicker = true
+                        } label: {
+                            completionButtonLabel(title: "اهتماماتك", icon: "slider.horizontal.3", filled: !needsBasics)
+                        }
+                        .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
+                    }
+                }
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(SabqTheme.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(AccountPalette.cardBorder, lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    private var memberBentoRow: some View {
         HStack(alignment: .top, spacing: 10) {
             NavigationLink(value: LoyaltyAccountRoute()) {
-                memberQuickCard(
+                MemberMiniCard(
                     title: "نقاطي والمكافآت",
                     subtitle: "تابع مستواك واستبدل نقاطك",
-                    icon: "star",
-                    accent: true,
-                    walletPill: false
+                    icon: "star.fill",
+                    iconBg: AccountPalette.amberBg,
+                    iconFg: AccountPalette.amberFg,
+                    trailingPill: nil
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
 
             NavigationLink(value: PressCardRoute()) {
-                memberQuickCard(
+                MemberMiniCard(
                     title: "بطاقتي الصحفية",
-                    subtitle: "أضف بطاقتك إلى Apple Wallet",
-                    icon: "creditcard",
-                    accent: false,
-                    walletPill: true
+                    subtitle: "أضفها إلى Apple Wallet",
+                    icon: "creditcard.fill",
+                    iconBg: AccountPalette.brandBg,
+                    iconFg: SabqTheme.primary,
+                    trailingPill: "Wallet"
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func memberQuickCard(title: String, subtitle: String, icon: String, accent: Bool, walletPill: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image(systemName: icon)
-                    .font(V2.font(17, .medium))
-                    .foregroundStyle(V2.blue)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
-                if walletPill {
-                    Text("Wallet")
-                        .font(V2.font(11, .semibold))
-                        .foregroundStyle(V2.inkSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(V2.canvas))
-                        .overlay(Capsule().stroke(V2.hairline, lineWidth: 1))
-                } else {
-                    Image(systemName: "chevron.forward")
-                        .font(V2.font(12, .semibold))
-                        .foregroundStyle(V2.blue)
-                        .accessibilityHidden(true)
-                }
-            }
-            Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(V2.font(15, .semibold))
-                    .foregroundStyle(V2.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Text(subtitle)
-                    .font(V2.font(12))
-                    .foregroundStyle(V2.inkSecondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 13)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(shape.fill(accent ? V2.tint : V2.canvas))
-        .overlay(shape.stroke(accent ? V2.tintBorder : V2.hairline, lineWidth: 1))
-        .contentShape(shape)
-    }
-
-    private var profileHeaderBlock: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space16) {
-            if authStore.isLoggedIn, let user = authStore.currentUser {
-                loggedInHeader(user: user)
-            } else {
-                guestIdentity
-                .onTapGesture { showLogin = true }
-
-                Button { showLogin = true } label: {
-                    HStack(spacing: SabqLayout.space8) {
-                        Image(systemName: "arrow.forward.circle.fill")
-                            .font(SabqType.button.font)
-                        Text("تسجيل الدخول")
-                            .sabqText(SabqType.button)
-                    }
-                    .foregroundStyle(SabqTheme.onAction)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: SabqLayout.controlHeight)
-                    .background(SabqTheme.actionFill, in: RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("يفتح شاشة تسجيل الدخول")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// محتوى رأس الحساب للمستخدم المسجّل، بنوع مُمحى: شجرة الأنواع المتداخلة
-    /// هنا كانت تستنفد مكدس الخيط في نسخ Debug فيقفل التطبيق عند فتح «حسابي».
-    private func loggedInHeader(user: APIUser) -> AnyView {
-        AnyView(VStack(alignment: .leading, spacing: 14) {
-                Group {
-                    if dynamicTypeSize.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: SabqLayout.space12) {
-                            profileIdentity(user: user)
+    private var guestHeroCard: some View {
+        AccountHeroSurface {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 14) {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [SabqTheme.brandSky, SabqTheme.actionFill],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 56, height: 56)
+                        .overlay {
+                            Image(systemName: "person.fill")
+                                .font(SabqFonts.app(size: 24, weight: .semibold))
+                                .foregroundStyle(.white)
                         }
-                    } else {
-                        profileIdentity(user: user)
-                    }
-                }
+                        .accessibilityHidden(true)
 
-                if let bio = user.bio, !bio.isEmpty {
-                    Text(bio)
-                        .sabqText(SabqType.excerpt)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                        .lineLimit(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                if user.emailVerified == false {
-                    HStack(spacing: SabqLayout.space8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(SabqType.meta.font)
-                        Text("لم يتم تأكيد البريد الإلكتروني بعد")
-                            .sabqText(SabqType.metaEmphasis)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("أهلاً بك في سبق")
+                            .font(SabqFonts.app(size: 19, weight: .bold))
+                            .foregroundStyle(SabqTheme.textPrimary)
+                        Text("سجّل دخولك لحفظ أخبارك، متابعة اهتماماتك، والاستفادة من نقاطك وبطاقتك الصحفية.")
+                            .font(SabqFonts.app(size: 13, weight: .regular))
+                            .foregroundStyle(SabqTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .foregroundStyle(SabqTheme.warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                // Profile-completion nudge — computed live from the
-                // user's actual fields so the banner stays accurate
-                // even for legacy accounts whose stale
-                // `isProfileComplete` flag was wrong. Each CTA is
-                // gated independently: missing city/gender shows
-                // البيانات الشخصية, empty interests shows اهتماماتك,
-                // and the whole banner collapses once both are done.
-                let needsBasics = !user.hasMinimumBasicProfile
-                let needsInterests = !user.hasAtLeastOneInterest
-                if needsBasics || needsInterests {
-                    VStack(alignment: .leading, spacing: SabqLayout.space12) {
-                        HStack(alignment: .top, spacing: SabqLayout.space8) {
-                            Image(systemName: "sparkles")
-                                .font(SabqType.rowTitle.font)
-                                .foregroundStyle(SabqTheme.primary)
-                                .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                                Text("أكمل بياناتك")
-                                    .sabqText(SabqType.rowTitle)
-                                    .foregroundStyle(SabqTheme.textPrimary)
-                                Text(completionBannerHint(needsBasics: needsBasics, needsInterests: needsInterests))
-                                    .sabqText(SabqType.meta)
-                                    .foregroundStyle(SabqTheme.textSecondary)
-                                    .lineLimit(2)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-
-                        HStack(spacing: SabqLayout.space8) {
-                            if needsBasics {
-                                Button { showEditProfile = true } label: {
-                                    completionButtonLabel(
-                                        title: "البيانات الشخصية",
-                                        icon: "person.text.rectangle",
-                                        filled: true
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            if needsInterests {
-                                Button {
-                                    // Refresh categories on tap in case the
-                                    // initial .task hasn't completed yet
-                                    // (cold start, slow network).
-                                    if interestsCategories.isEmpty {
-                                        interestsCategories = InterestsCategoryCache.shared.get()
-                                    }
-                                    showInterestsPicker = true
-                                } label: {
-                                    completionButtonLabel(
-                                        title: "اهتماماتك",
-                                        icon: "slider.horizontal.3",
-                                        filled: !needsBasics
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                Button { showLogin = true } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.forward.circle.fill")
+                            .font(SabqFonts.app(size: 16, weight: .semibold))
+                        Text("تسجيل الدخول")
+                            .font(SabqFonts.app(size: 15, weight: .bold))
                     }
-                    .padding(SabqLayout.space12)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 48)
                     .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(V2.subtle)
+                        LinearGradient(
+                            colors: [AccountPalette.heroBlueBright, SabqTheme.actionFill],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                     )
                 }
-
-                HStack(spacing: SabqLayout.space8) {
-                    Button { showEditProfile = true } label: {
-                        V2OutlinePill(title: "تعديل الملف الشخصي", systemImage: "square.and.pencil")
-                    }
-                    .buttonStyle(.plain)
-
-                    Button { showChangePassword = true } label: {
-                        V2OutlinePill(title: "كلمة المرور", systemImage: "lock")
-                    }
-                    .buttonStyle(.plain)
-                }
-        })
-    }
-
-    /// Primary (filled) or secondary (outlined) button label used by the
-    /// profile-completion nudge.
-    private func completionButtonLabel(title: String, icon: String, filled: Bool) -> some View {
-        HStack(spacing: SabqLayout.space8) {
-            Image(systemName: icon)
-                .font(SabqType.meta.font)
-            Text(title)
-                .sabqText(SabqType.button)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-        }
-        .foregroundStyle(filled ? SabqTheme.onAction : SabqTheme.primary)
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: SabqLayout.touchTarget)
-        .padding(.horizontal, SabqLayout.space8)
-        .background(
-            RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                .fill(filled ? SabqTheme.actionFill : SabqTheme.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                .stroke(filled ? Color.clear : SabqTheme.outline, lineWidth: 1)
-        )
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private var guestIdentity: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: SabqLayout.space12) {
-                    guestAvatar
-                    guestCopy
-                }
-            } else {
-                HStack(alignment: .center, spacing: SabqLayout.space12) {
-                    guestAvatar
-                    guestCopy
-                }
+                .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
+                .accessibilityHint("يفتح شاشة تسجيل الدخول")
             }
         }
-    }
-
-    private var guestAvatar: some View {
-        Circle()
-            .fill(SabqTheme.surfaceMuted)
-            .frame(width: 56, height: 56)
-            .overlay {
-                Image(systemName: "person.fill")
-                    .font(SabqFonts.app(size: 22, weight: .semibold))
-                    .foregroundStyle(SabqTheme.textSecondary)
-            }
-            .accessibilityHidden(true)
-    }
-
-    private var guestCopy: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space4) {
-            Text("حسابك في سبق")
-                .sabqText(SabqType.sectionHeading)
-                .foregroundStyle(SabqTheme.textPrimary)
-            Text("احفظ أخبارك وتابع اهتماماتك عبر أجهزتك.")
-                .sabqText(SabqType.excerpt)
-                .foregroundStyle(SabqTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
     private func profileIdentity(user: APIUser) -> some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: SabqLayout.space12) {
-                    profileAvatar(user: user, size: 60)
-                    profileDetails(user: user)
-                }
-            } else {
-                HStack(alignment: .center, spacing: 14) {
-                    profileAvatar(user: user, size: 60)
-                    profileDetails(user: user)
-                }
-            }
+        let content = Group {
+            profileAvatar(user: user, size: 62)
+            profileDetails(user: user)
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 12) { content }
+        } else {
+            HStack(alignment: .center, spacing: 14) { content }
         }
     }
 
     @ViewBuilder
     private func profileDetails(user: APIUser) -> some View {
         let inNewsroom = user.isWriter || user.isReporter || user.isAdminLike || !(user.department ?? "").isEmpty
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(user.displayName)
-                    .font(V2.font(22, .bold))
-                    .foregroundStyle(V2.ink)
+                    .font(SabqFonts.app(size: 20, weight: .bold))
+                    .foregroundStyle(SabqTheme.textPrimary)
                     .lineLimit(2)
                     .minimumScaleFactor(0.85)
 
                 if user.isVerified {
                     Image(systemName: "checkmark.seal.fill")
-                        .font(V2.font(15, .semibold))
-                        .foregroundStyle(V2.blue)
+                        .font(SabqFonts.app(size: 15, weight: .semibold))
+                        .foregroundStyle(AccountPalette.heroBlueBright)
                         .accessibilityLabel("حساب موثّق")
                 }
+            }
 
-                Spacer(minLength: 0)
+            if let email = user.email, !email.isEmpty {
+                Text(email)
+                    .font(SabqFonts.app(size: 12.5, weight: .regular))
+                    .foregroundStyle(SabqTheme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
 
+            HStack(spacing: 6) {
                 roleBadge(user: user)
-            }
-
-            HStack(spacing: 8) {
-                if let email = user.email, !email.isEmpty {
-                    Text(email)
-                        .font(V2.font(13))
-                        .foregroundStyle(V2.inkMuted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
                 if inNewsroom {
-                    Circle().fill(V2.inkSubtle).frame(width: 3, height: 3).accessibilityHidden(true)
                     Text("هيئة التحرير")
-                        .font(V2.font(13))
-                        .foregroundStyle(V2.inkMuted)
-                        .lineLimit(1)
-                        .fixedSize()
+                        .font(SabqFonts.app(size: 11.5, weight: .medium))
+                        .foregroundStyle(SabqTheme.textSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(Capsule(style: .continuous).fill(SabqTheme.chipFill))
                 }
             }
+            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func roleBadge(user: APIUser) -> some View {
-        V2OutlineBadge(text: user.localizedRole)
+        Text(user.localizedRole)
+            .font(SabqFonts.app(size: 11.5, weight: .bold))
+            .foregroundStyle(SabqTheme.primary)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(Capsule(style: .continuous).fill(AccountPalette.brandBg))
             .contentShape(Rectangle())
             #if DEBUG
             .onLongPressGesture(minimumDuration: 0.6) {
@@ -542,14 +426,28 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func profileAvatar(user: APIUser, size: CGFloat) -> some View {
-        if let avatarURL = user.avatar, let url = URL(string: avatarURL) {
-            CachedAsyncImage(url: url, contentMode: .fill) {
-                profileInitial(user: user, size: size)
+        ZStack {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [SabqTheme.brandSky, SabqTheme.actionFill],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: size, height: size)
+
+            Group {
+                if let avatarURL = user.avatar, let url = URL(string: avatarURL) {
+                    CachedAsyncImage(url: url, contentMode: .fill) {
+                        profileInitial(user: user, size: size - 5)
+                    }
+                    .frame(width: size - 5, height: size - 5)
+                    .clipShape(Circle())
+                } else {
+                    profileInitial(user: user, size: size - 5)
+                }
             }
-            .frame(width: size, height: size)
-            .clipShape(Circle())
-        } else {
-            profileInitial(user: user, size: size)
         }
     }
 
@@ -564,11 +462,28 @@ struct SettingsView: View {
             }
     }
 
-    // MARK: - Editorial & Admin Section
+    private func completionButtonLabel(title: String, icon: String, filled: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(SabqFonts.app(size: 13, weight: .semibold))
+            Text(title)
+                .font(SabqFonts.app(size: 13.5, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .foregroundStyle(filled ? Color.white : SabqTheme.primary)
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 40)
+        .padding(.horizontal, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(filled ? SabqTheme.actionFill : AccountPalette.brandBg)
+        )
+        .contentShape(Rectangle())
+    }
 
-    /// مدخل واحد لكل دور (نموذج 2026-10-31): لوحة التحكم للإدارة، و«أخباري»
-    /// للمراسل، و«لوحة الكاتب» لكاتب الرأي. إرسال خبر أو مقال، وما ينتظر
-    /// التعديل، والإشعارات التحريرية صارت داخل كل لوحة كما في الويب.
+    // MARK: - 2. Editorial & Admin Section
+
     @ViewBuilder
     private func editorialAndAdminSection(for user: APIUser) -> some View {
         let me = editorialMe?.userId == user.id ? editorialMe : nil
@@ -579,110 +494,86 @@ struct SettingsView: View {
         let waiting = revisionsStore.count
 
         if supervisorVisible || reporterVisible || writerVisible {
-            SettingsSection(title: "عملي في سبق") {
+            VStack(alignment: .leading, spacing: 10) {
+                AccountSectionHeader(title: "عملي في سبق")
+
                 if supervisorVisible {
                     if user.isPlatformAdmin {
                         NavigationLink(value: AdminDashboardRoute()) {
-                            workFeaturedRow(
+                            WorkGradientBanner(
                                 title: "لوحة التحكم",
-                                subtitle: "ما ينتظر قرارك، والأخبار، والمؤشرات"
+                                subtitle: "ما ينتظر قرارك، والأخبار، والمؤشرات",
+                                pendingCount: pendingDecisions
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
                     } else {
                         NavigationLink(value: SupervisorNewsRoute()) {
-                            workFeaturedRow(
+                            WorkGradientBanner(
                                 title: "لوحة التحكم",
-                                subtitle: "أخبار المراسلين وطلبات التعديل بانتظار قرارك"
+                                subtitle: "أخبار المراسلين وطلبات التعديل بانتظار قرارك",
+                                pendingCount: pendingDecisions
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
                     }
                 }
 
-                if reporterVisible {
-                    NavigationLink(value: MyNewsRoute()) {
-                        submissionCardContent(
-                            title: "أخباري",
-                            subtitle: "ما يحتاج تعديلك، وحالة أخبارك، وخبر جديد",
-                            icon: "newspaper",
-                            tint: SabqTheme.primary,
-                            badgeCount: writerVisible ? nil : waiting
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
+                if reporterVisible || writerVisible {
+                    AccountGroupCard {
+                        if reporterVisible {
+                            NavigationLink(value: MyNewsRoute()) {
+                                AccountRow(
+                                    title: "أخباري",
+                                    subtitle: "ما يحتاج تعديلك، وحالة أخبارك، وخبر جديد",
+                                    icon: "newspaper.fill",
+                                    iconBg: AccountPalette.brandBg,
+                                    iconFg: SabqTheme.primary,
+                                    badgeText: (writerVisible ? nil : waiting).flatMap { $0 > 0 ? "\($0)" : nil }
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
 
-                if writerVisible {
-                    if reporterVisible { SettingsRowDivider() }
-                    NavigationLink(value: ContributorDashboardRoute()) {
-                        submissionCardContent(
-                            title: "لوحة الكاتب",
-                            subtitle: "خطوتك التالية، ومقالاتي، وأدائي",
-                            icon: "square.and.pencil",
-                            tint: SabqTheme.primary,
-                            badgeCount: waiting
-                        )
+                        if reporterVisible && writerVisible {
+                            AccountRowDivider()
+                        }
+
+                        if writerVisible {
+                            NavigationLink(value: ContributorDashboardRoute()) {
+                                AccountRow(
+                                    title: "لوحة الكاتب",
+                                    subtitle: "خطوتك التالية، ومقالاتي، وأدائي",
+                                    icon: "square.and.pencil",
+                                    iconBg: AccountPalette.indigoBg,
+                                    iconFg: AccountPalette.indigoFg,
+                                    badgeText: waiting > 0 ? "\(waiting)" : nil
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
 
         if user.isPlatformAdmin {
-            SettingsSection(title: "معاينات") {
-                NavigationLink(value: SabqPlusRoute()) {
-                    submissionCardContent(
-                        title: "سبق بلس (معاينة)",
-                        subtitle: "محاكاة الاستبدال عبر ولاء ون",
-                        icon: "plus.diamond",
-                        tint: SabqTheme.primary
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    /// المدخل المميَّز للوحة التحكم: سطح رمادي خفيف، أيقونة على مربع أزرق،
-    /// وشارة «N بانتظارك» حين يُعرف العدد.
-    private func workFeaturedRow(title: String, subtitle: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return HStack(alignment: .center, spacing: 11) {
-            Image(systemName: "square.grid.2x2")
-                .font(V2.font(16, .semibold))
-                .foregroundStyle(Color.white)
-                .frame(width: 36, height: 36)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(V2.blue))
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(V2.font(16, .semibold))
-                        .foregroundStyle(V2.ink)
-                    if let pendingDecisions, pendingDecisions > 0 {
-                        V2OutlineBadge(text: "\(pendingDecisions) بانتظارك")
+            VStack(alignment: .leading, spacing: 10) {
+                AccountSectionHeader(title: "معاينات")
+                AccountGroupCard {
+                    NavigationLink(value: SabqPlusRoute()) {
+                        AccountRow(
+                            title: "سبق بلس (معاينة)",
+                            subtitle: "محاكاة الاستبدال عبر ولاء ون",
+                            icon: "plus.diamond.fill",
+                            iconBg: AccountPalette.amberBg,
+                            iconFg: AccountPalette.amberFg
+                        )
                     }
+                    .buttonStyle(.plain)
                 }
-                Text(subtitle)
-                    .font(V2.font(12.5))
-                    .foregroundStyle(V2.inkSecondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Image(systemName: "chevron.forward")
-                .font(V2.font(13, .semibold))
-                .foregroundStyle(V2.blue)
-                .accessibilityHidden(true)
         }
-        .padding(14)
-        .background(shape.fill(V2.subtle))
-        .overlay(shape.stroke(V2.hairline, lineWidth: 1))
-        .contentShape(shape)
-        .padding(.vertical, 4)
     }
 
     private func loadPendingDecisions() async {
@@ -708,101 +599,13 @@ struct SettingsView: View {
         pendingDecisions = board?.counts.all
     }
 
-    /// Visual shell for a submission-style row — reusable inside Button or
-    /// NavigationLink wrappers without nesting tap handlers.
-    /// `badgeCount` paints a small numeric chip beside the title for
-    /// queue-style rows (e.g. pending revisions).
-    private func submissionCardContent(
-        title: String,
-        subtitle: String,
-        icon: String,
-        tint: Color,
-        badgeCount: Int? = nil
-    ) -> some View {
-        HStack(alignment: .center, spacing: SabqLayout.space12) {
-            SettingsRowIcon(systemImage: icon, tint: tint)
+    // MARK: - 3. My Space (3-column Soft Bento)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: SabqLayout.space8) {
-                    Text(title)
-                        .font(V2.font(15, .medium))
-                        .foregroundStyle(V2.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let badgeCount, badgeCount > 0 {
-                        V2OutlineBadge(text: "\(badgeCount)")
-                    }
-                }
-                Text(subtitle)
-                    .font(V2.font(12.5))
-                    .foregroundStyle(V2.inkMuted)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                    .multilineTextAlignment(.leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var mySpaceSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AccountSectionHeader(title: "مساحتي")
 
-            SettingsChevron()
-        }
-        .padding(.vertical, SabqLayout.space12)
-        .frame(maxWidth: .infinity, minHeight: SabqLayout.touchTarget, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    private func submissionCard(
-        title: String,
-        subtitle: String,
-        icon: String,
-        tint: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            submissionCardContent(title: title, subtitle: subtitle, icon: icon, tint: tint)
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// تسجيل الخروج وحذف الحساب زرّان في آخر الصفحة.
-    private var accountActionsSection: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        return VStack(spacing: 8) {
-            Button { showLogoutConfirm = true } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(V2.font(14, .medium))
-                        .accessibilityHidden(true)
-                    Text("تسجيل الخروج").font(V2.font(15, .medium))
-                }
-                .foregroundStyle(V2.ink)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .background(shape.fill(V2.subtle))
-                .overlay(shape.stroke(V2.hairline, lineWidth: 1))
-                .contentShape(shape)
-            }
-            .buttonStyle(.plain)
-
-            Button { showDeleteAccount = true } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "trash")
-                        .font(V2.font(14, .medium))
-                        .accessibilityHidden(true)
-                    Text("حذف الحساب").font(V2.font(15, .medium))
-                }
-                .foregroundStyle(V2.urgent)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .background(shape.fill(V2.urgentFill))
-                .contentShape(shape)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("حذف نهائي لحسابك وكل بياناتك من سبق")
-        }
-        .padding(.top, 20)
-    }
-
-    // MARK: - Quick index
-
-    /// ثلاثة مداخل متجاورة: اهتماماتي، كلماتي، عقل سبق.
-    private var quickIndexSection: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
                 if authStore.isLoggedIn {
                     Button {
                         if interestsCategories.isEmpty {
@@ -810,438 +613,830 @@ struct SettingsView: View {
                         }
                         showInterestsPicker = true
                     } label: {
-                        indexTile(title: "اهتماماتي", subtitle: interestsShortSubtitle, icon: "tag")
+                        SpaceBentoTile(
+                            title: "اهتماماتي",
+                            subtitle: interestsShortSubtitle,
+                            icon: "tag.fill",
+                            iconBg: AccountPalette.skyBg,
+                            iconFg: AccountPalette.skyFg
+                        )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
                 }
 
                 NavigationLink(value: MyKeywordsRoute()) {
-                    indexTile(
+                    SpaceBentoTile(
                         title: "كلماتي",
                         subtitle: followedKeywords.followed.isEmpty
                             ? "تابع كلمة"
-                            : "تتابع \(followedKeywords.followed.count.formatted()) كلمة",
-                        icon: "number"
+                            : "\(followedKeywords.followed.count.formatted()) كلمة",
+                        icon: "number",
+                        iconBg: AccountPalette.emeraldBg,
+                        iconFg: AccountPalette.emeraldFg
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
 
                 NavigationLink(value: SabqAIRoute()) {
-                    indexTile(title: "عقل سبق", subtitle: "منظومة الذكاء", icon: "sparkles")
+                    SpaceBentoTile(
+                        title: "عقل سبق",
+                        subtitle: "منظومة الذكاء",
+                        icon: "sparkles",
+                        iconBg: AccountPalette.purpleBg,
+                        iconFg: AccountPalette.purpleFg
+                    )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 14)
-            V2Rule()
         }
-    }
-
-    private func indexTile(title: String, subtitle: String, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: icon)
-                .font(V2.font(17, .medium))
-                .foregroundStyle(V2.blue)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(V2.font(14, .semibold))
-                .foregroundStyle(V2.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            Text(subtitle)
-                .font(V2.font(11.5))
-                .foregroundStyle(V2.inkMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(V2.subtle))
-        .contentShape(Rectangle())
     }
 
     private var interestsShortSubtitle: String {
         let count = authStore.currentUser?.interests.count ?? 0
         switch count {
         case 0: return "اختر أقسامك"
-        case 1: return "تتابع قسمًا واحدًا"
-        case 2: return "تتابع قسمين"
-        case 3...10: return "تتابع \(count) أقسام"
-        default: return "تتابع \(count) قسمًا"
+        case 1: return "قسم واحد"
+        case 2: return "قسمان"
+        case 3...10: return "\(count) أقسام"
+        default: return "\(count) قسماً"
         }
     }
 
-    /// Sub-headline copy for the profile-completion banner. Tailored to
-    /// exactly which gate the user is missing so the message stays honest
-    /// — "اختر اهتماماتك" reads weird if they've already picked some, and
-    /// the generic "نقدّم لك تجربة أذكى" is fine for the mixed case.
     private func completionBannerHint(needsBasics: Bool, needsInterests: Bool) -> String {
         switch (needsBasics, needsInterests) {
-        case (true, true):
-            return "ساعدنا نقدّم لك تجربة شخصية أذكى"
-        case (true, false):
-            return "أكمل بياناتك الشخصية لتجربة أدق"
-        case (false, true):
-            return "اختر اهتماماتك لنرشّح لك ما يهمّك"
-        case (false, false):
-            return ""
+        case (true, true): return "ساعدنا نقدّم لك تجربة شخصية أذكى"
+        case (true, false): return "أكمل بياناتك الشخصية لتجربة أدق"
+        case (false, true): return "اختر اهتماماتك لنرشّح لك ما يهمّك"
+        case (false, false): return ""
         }
     }
 
-    // MARK: - Display
+    // MARK: - 4. Display & Reading (with Live Font Preview)
 
-    /// إعدادات الإشعارات وتنبيهات المباريات للمسجّل، والنشرة البريدية للجميع.
-    /// تنبيهات المباريات تصل من فارا وحده؛ الصف يوجّه إليه.
-    private var notificationsSection: some View {
-        SettingsSection(title: "التنبيهات") {
-            if authStore.isLoggedIn {
-                NavigationLink(value: ReaderNotificationSettingsRoute()) {
-                    settingsRow(
-                        title: "إعدادات الإشعارات",
-                        subtitle: "الملخص اليومي والتوصيات وأوقات الهدوء",
-                        icon: "bell"
+    private var displayAndReadingSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AccountSectionHeader(title: "العرض والقراءة")
+
+            AccountGroupCard {
+                // المظهر
+                HStack(spacing: 12) {
+                    AccountIconBadge(systemImage: "sun.max.fill", bg: AccountPalette.amberBg, fg: AccountPalette.amberFg)
+                    Text("المظهر")
+                        .font(SabqFonts.app(size: 14.5, weight: .semibold))
+                        .foregroundStyle(SabqTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    AccountSegmentedControl(
+                        accessibilityTitle: "المظهر",
+                        selection: $appearanceRaw,
+                        options: [
+                            (AppAppearance.system.rawValue, "تلقائي"),
+                            (AppAppearance.light.rawValue, "فاتح"),
+                            (AppAppearance.dark.rawValue, "داكن")
+                        ]
                     )
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
 
-                SettingsRowDivider()
+                AccountRowDivider()
 
-                NavigationLink(destination: WCMatchEventNotificationsView()) {
-                    settingsRow(
-                        title: "تنبيهات المباريات",
-                        subtitle: "تصلك من تطبيق فارا حتى لا تتكرر",
-                        icon: "soccerball"
+                // نمط البطاقة
+                HStack(spacing: 12) {
+                    AccountIconBadge(systemImage: "rectangle.grid.1x2.fill", bg: AccountPalette.brandBg, fg: SabqTheme.primary)
+                    Text("نمط البطاقة")
+                        .font(SabqFonts.app(size: 14.5, weight: .semibold))
+                        .foregroundStyle(SabqTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    AccountSegmentedControl(
+                        accessibilityTitle: "نمط البطاقة",
+                        selection: $cardStyleRaw,
+                        options: [("classic", "كلاسيكي"), ("spacious", "موسّع")]
                     )
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
 
-                SettingsRowDivider()
-            }
+                AccountRowDivider()
 
-            Button { showNewsletter = true } label: {
-                settingsRow(
-                    title: "النشرة البريدية",
-                    subtitle: "اشترك في ملخص الأخبار اليومي",
-                    icon: "envelope"
-                )
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var browsingExperienceSection: some View {
-        SettingsSection(title: "تجربة التصفح", subtitle: "تحكّم بكثافة الواجهة") {
-            let lite = LiteModeManager.shared
-
-            VStack(alignment: .leading, spacing: SabqLayout.space12) {
-                settingLabel(title: "وضع التصفح", subtitle: lite.browsingMode.arabicSubtitle)
-
-                SabqSegmentedPicker(
-                    "وضع التصفح",
-                    selection: Bindable(lite).browsingMode,
-                    options: SabqBrowsingMode.allCases.map { ($0, $0.arabicLabel) },
-                    onSurface: true
-                )
-            }
-            .padding(.vertical, SabqLayout.space12)
-        }
-    }
-
-    private var analyticsPrivacySection: some View {
-        SettingsSection(title: "الخصوصية والبيانات", subtitle: "تحكم في إرسال بيانات الاستخدام لتحسين التطبيق.") {
-            Toggle(isOn: Binding(
-                get: { analyticsConsent },
-                set: {
-                    analyticsConsent = $0
-                    SabqAnalytics.setAnalyticsConsent($0)
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("تحليلات الاستخدام")
-                        .font(V2.font(15, .medium))
-                        .foregroundStyle(V2.ink)
-                    Text("تساعدنا على تحسين الأخبار، ويمكنك سحب الاختيار في أي وقت.")
-                        .font(V2.font(12.5))
-                        .foregroundStyle(V2.inkMuted)
-                }
-            }
-            .tint(V2.blue)
-            .padding(.vertical, SabqLayout.space12)
-            .frame(minHeight: SabqLayout.touchTarget)
-
-            if authStore.isLoggedIn {
-                SettingsRowDivider()
-
-                NavigationLink(destination: BlockedUsersView()) {
-                    settingsRow(
-                        title: "المستخدمون المحظورون",
-                        subtitle: "من حظرتهم لا تظهر لك تعليقاتهم",
-                        icon: "hand.raised"
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-
-            SettingsRowDivider()
-
-            Button { showClearDataConfirm = true } label: {
-                settingsRow(
-                    title: "مسح البيانات المحلية",
-                    subtitle: "المحفوظات وعمليات البحث والكلمات على هذا الجهاز فقط",
-                    icon: "tray.2"
-                )
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var displaySection: some View {
-        SettingsSection(title: "العرض") {
-            displayRow(title: "المظهر", icon: "sun.max") {
-                Menu {
-                    Picker("المظهر", selection: $appearanceRaw) {
-                        ForEach(AppAppearance.allCases, id: \.rawValue) { option in
-                            Text(option.arabicLabel).tag(option.rawValue)
+                // حجم الخط مع معاينة فورية
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        AccountIconBadge(systemImage: "textformat.size", bg: AccountPalette.indigoBg, fg: AccountPalette.indigoFg)
+                        Text("حجم خط الأخبار")
+                            .font(SabqFonts.app(size: 14.5, weight: .semibold))
+                            .foregroundStyle(SabqTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        HStack(spacing: 6) {
+                            AccountStepButton(label: "أ-", accessibilityTitle: "تصغير خط المقالات") {
+                                textSize = max(14, textSize - 1)
+                            }
+                            Text("\(Int(textSize))")
+                                .font(SabqFonts.app(size: 13.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(SabqTheme.primary)
+                                .frame(minWidth: 26)
+                                .accessibilityLabel("حجم خط المقالات \(Int(textSize)) نقطة")
+                            AccountStepButton(label: "أ+", accessibilityTitle: "تكبير خط المقالات") {
+                                textSize = min(24, textSize + 1)
+                            }
                         }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(AppAppearance(rawValue: appearanceRaw)?.arabicLabel ?? "")
-                            .font(V2.font(13, .medium))
-                            .foregroundStyle(V2.inkSecondary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(V2.font(11, .semibold))
-                            .foregroundStyle(V2.inkSubtle)
-                    }
-                    .frame(minHeight: SabqLayout.touchTarget)
-                    .contentShape(Rectangle())
+
+                    Text("عاجل: المملكة تطلق مبادرة تقنية جديدة لتعزيز الابتكار الرقمي.")
+                        .font(SabqFonts.app(size: CGFloat(min(22, max(13, textSize - 1))), weight: .medium))
+                        .foregroundStyle(SabqTheme.textPrimary)
+                        .lineSpacing(4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(SabqTheme.background)
+                        )
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: textSize)
                 }
-                .accessibilityLabel("المظهر")
-            }
-
-            SettingsRowDivider()
-
-            displayRow(title: "نمط البطاقة", icon: "rectangle.grid.1x2") {
-                V2Segmented(
-                    accessibilityTitle: "نمط البطاقة",
-                    selection: $cardStyleRaw,
-                    options: [("classic", "كلاسيكي"), ("spacious", "موسّع")]
-                )
-            }
-
-            SettingsRowDivider()
-
-            displayRow(title: "حجم الخط", icon: "textformat.size") {
-                HStack(spacing: 0) {
-                    V2StepButton(label: "أ-", accessibilityTitle: "تصغير خط المقالات") {
-                        textSize = max(14, textSize - 1)
-                    }
-                    Text("\(Int(textSize))")
-                        .font(V2.font(13, .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(V2.inkSecondary)
-                        .frame(minWidth: 26)
-                        .accessibilityLabel("حجم خط المقالات \(Int(textSize)) نقطة")
-                    V2StepButton(label: "أ+", accessibilityTitle: "تكبير خط المقالات") {
-                        textSize = min(24, textSize + 1)
-                    }
-                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
             }
         }
     }
 
-    /// صف إعداد بعنوان وأيقونة يمينًا وعنصر التحكم يسارًا.
-    private func displayRow<Control: View>(title: String, icon: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack(spacing: 10) {
-            SettingsRowIcon(systemImage: icon, tint: SabqTheme.primary)
-            Text(title)
-                .font(V2.font(15, .medium))
-                .foregroundStyle(V2.ink)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            control()
+    // MARK: - 5. Notifications & Browsing Experience
+
+    private var notificationsAndBrowsingSection: some View {
+        let lite = LiteModeManager.shared
+        return VStack(alignment: .leading, spacing: 10) {
+            AccountSectionHeader(title: "التنبيهات والتجربة")
+
+            AccountGroupCard {
+                if authStore.isLoggedIn {
+                    NavigationLink(value: ReaderNotificationSettingsRoute()) {
+                        AccountRow(
+                            title: "إعدادات الإشعارات",
+                            subtitle: "الملخص اليومي والتوصيات وأوقات الهدوء",
+                            icon: "bell.fill",
+                            iconBg: AccountPalette.roseBg,
+                            iconFg: AccountPalette.roseFg
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    AccountRowDivider()
+
+                    NavigationLink(destination: WCMatchEventNotificationsView()) {
+                        AccountRow(
+                            title: "تنبيهات المباريات",
+                            subtitle: "تصلك من تطبيق فارا حتى لا تتكرر",
+                            icon: "soccerball",
+                            iconBg: AccountPalette.emeraldBg,
+                            iconFg: AccountPalette.emeraldFg
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    AccountRowDivider()
+                }
+
+                Button { showNewsletter = true } label: {
+                    AccountRow(
+                        title: "النشرة البريدية",
+                        subtitle: "اشترك في ملخص الأخبار اليومي",
+                        icon: "envelope.fill",
+                        iconBg: AccountPalette.skyBg,
+                        iconFg: AccountPalette.skyFg
+                    )
+                }
+                .buttonStyle(.plain)
+
+                AccountRowDivider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        AccountIconBadge(systemImage: "slider.horizontal.3", bg: AccountPalette.tealBg, fg: AccountPalette.tealFg)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("وضع التصفح")
+                                .font(SabqFonts.app(size: 14.5, weight: .semibold))
+                                .foregroundStyle(SabqTheme.textPrimary)
+                            Text(lite.browsingMode.arabicSubtitle)
+                                .font(SabqFonts.app(size: 12, weight: .regular))
+                                .foregroundStyle(SabqTheme.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    SabqSegmentedPicker(
+                        "وضع التصفح",
+                        selection: Bindable(lite).browsingMode,
+                        options: SabqBrowsingMode.allCases.map { ($0, $0.arabicLabel) },
+                        onSurface: true
+                    )
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
         }
-        .padding(.vertical, 6)
-        .frame(minHeight: 52)
     }
 
-    // MARK: - About
+    // MARK: - 6. Security & Privacy
+
+    private var securityAndPrivacySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AccountSectionHeader(title: "الأمان والخصوصية")
+
+            AccountGroupCard {
+                if authStore.isLoggedIn {
+                    Button { showChangePassword = true } label: {
+                        AccountRow(
+                            title: "كلمة المرور",
+                            subtitle: "تحديث كلمة المرور الخاصة بحسابك",
+                            icon: "lock.fill",
+                            iconBg: AccountPalette.indigoBg,
+                            iconFg: AccountPalette.indigoFg
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    AccountRowDivider()
+
+                    NavigationLink(destination: BlockedUsersView()) {
+                        AccountRow(
+                            title: "المستخدمون المحظورون",
+                            subtitle: "من حظرتهم لا تظهر لك تعليقاتهم",
+                            icon: "hand.raised.fill",
+                            iconBg: AccountPalette.amberBg,
+                            iconFg: AccountPalette.amberFg
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    AccountRowDivider()
+                }
+
+                HStack(spacing: 12) {
+                    AccountIconBadge(systemImage: "shield.lefthalf.filled", bg: AccountPalette.tealBg, fg: AccountPalette.tealFg)
+                    Toggle(isOn: Binding(
+                        get: { analyticsConsent },
+                        set: {
+                            analyticsConsent = $0
+                            SabqAnalytics.setAnalyticsConsent($0)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("تحليلات الاستخدام")
+                                .font(SabqFonts.app(size: 14.5, weight: .semibold))
+                                .foregroundStyle(SabqTheme.textPrimary)
+                            Text("تساعدنا على تحسين الأخبار، ويمكنك إيقافها في أي وقت.")
+                                .font(SabqFonts.app(size: 12, weight: .regular))
+                                .foregroundStyle(SabqTheme.textSecondary)
+                        }
+                    }
+                    .tint(SabqTheme.primary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(minHeight: 56)
+
+                AccountRowDivider()
+
+                Button { showClearDataConfirm = true } label: {
+                    AccountRow(
+                        title: isClearingData ? "جارٍ مسح البيانات…" : "مسح البيانات المحلية",
+                        subtitle: "المحفوظات وعمليات البحث والكلمات وذاكرة الصور",
+                        icon: "tray.2.fill",
+                        iconBg: AccountPalette.slateBg,
+                        iconFg: AccountPalette.slateFg
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(isClearingData)
+            }
+        }
+    }
+
+    // MARK: - 7. About
 
     private var aboutSection: some View {
-        SettingsSection(title: "عن سبق") {
-            Button { showContact = true } label: {
-                settingsRow(title: "راسلنا", subtitle: nil, icon: "envelope.open")
+        VStack(alignment: .leading, spacing: 10) {
+            AccountSectionHeader(title: "عن سبق")
+
+            AccountGroupCard {
+                Button { showContact = true } label: {
+                    AccountRow(
+                        title: "راسلنا",
+                        subtitle: nil,
+                        icon: "envelope.open.fill",
+                        iconBg: AccountPalette.skyBg,
+                        iconFg: AccountPalette.skyFg
+                    )
+                }
+                .buttonStyle(.plain)
+
+                AccountRowDivider()
+
+                Link(destination: URL(string: "https://x.com/sabqorg")!) {
+                    AccountRow(
+                        title: "تابعنا على إكس",
+                        subtitle: "@sabqorg",
+                        icon: "at",
+                        iconBg: AccountPalette.slateBg,
+                        iconFg: AccountPalette.slateFg,
+                        external: true
+                    )
+                }
+                .buttonStyle(.plain)
+
+                AccountRowDivider()
+
+                Link(destination: URL(string: URLConstants.webOrigin)!) {
+                    AccountRow(
+                        title: "اقرأ أكثر على موقعنا",
+                        subtitle: "sabq.org",
+                        icon: "globe",
+                        iconBg: AccountPalette.brandBg,
+                        iconFg: SabqTheme.primary,
+                        external: true
+                    )
+                }
+                .buttonStyle(.plain)
+
+                AccountRowDivider()
+
+                NavigationLink(destination: TermsOfUseView()) {
+                    AccountRow(
+                        title: "شروط الاستخدام",
+                        subtitle: nil,
+                        icon: "doc.text.fill",
+                        iconBg: AccountPalette.slateBg,
+                        iconFg: AccountPalette.slateFg
+                    )
+                }
+                .buttonStyle(.plain)
+
+                AccountRowDivider()
+
+                NavigationLink(destination: PrivacyPolicyView()) {
+                    AccountRow(
+                        title: "خصوصيتك أولاً",
+                        subtitle: nil,
+                        icon: "checkmark.shield.fill",
+                        iconBg: AccountPalette.emeraldBg,
+                        iconFg: AccountPalette.emeraldFg
+                    )
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-
-            SettingsRowDivider()
-
-            Link(destination: URL(string: "https://x.com/sabqorg")!) {
-                settingsRow(title: "تابعنا على إكس", subtitle: "@sabqorg", icon: "at", external: true)
-            }
-            .buttonStyle(.plain)
-
-            SettingsRowDivider()
-
-            Link(destination: URL(string: URLConstants.webOrigin)!) {
-                settingsRow(title: "اقرأ أكثر على موقعنا", subtitle: "sabq.org", icon: "globe", external: true)
-            }
-            .buttonStyle(.plain)
-
-            SettingsRowDivider()
-
-            NavigationLink(destination: TermsOfUseView()) {
-                settingsRow(title: "شروط الاستخدام", subtitle: nil, icon: "doc.text")
-            }
-            .buttonStyle(.plain)
-
-            SettingsRowDivider()
-
-            NavigationLink(destination: PrivacyPolicyView()) {
-                settingsRow(title: "خصوصيتك أولاً", subtitle: nil, icon: "shield.lefthalf.filled")
-            }
-            .buttonStyle(.plain)
         }
     }
 
-    // MARK: - App Info
+    // MARK: - 8. Account Actions
+
+    private var accountActionsSection: some View {
+        HStack(spacing: 10) {
+            Button { showLogoutConfirm = true } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(SabqFonts.app(size: 14, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text("تسجيل الخروج")
+                        .font(SabqFonts.app(size: 14.5, weight: .bold))
+                }
+                .foregroundStyle(SabqTheme.textPrimary)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(SabqTheme.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(AccountPalette.cardBorder, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
+
+            Button { showDeleteAccount = true } label: {
+                Text("حذف الحساب")
+                    .font(SabqFonts.app(size: 13.5, weight: .semibold))
+                    .foregroundStyle(AccountPalette.roseFg)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(AccountPalette.roseBg)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(AccountTapStyle(reduceMotion: reduceMotion))
+            .accessibilityHint("حذف نهائي لحسابك وكل بياناتك من سبق")
+        }
+        .padding(.top, 4)
+    }
+
+    // MARK: - 9. App Info
 
     private var appInfoSection: some View {
-        VStack(spacing: SabqLayout.space16) {
-            SabqBrandLogo(height: 56)
+        VStack(spacing: 10) {
+            SabqBrandLogo(height: 44)
+                .opacity(0.9)
 
-            // Reads CFBundleShortVersionString + CFBundleVersion from the
-            // bundle's Info.plist so the displayed version always matches
-            // what's actually shipping — no more hard-coded "1.0.0".
             Text(Self.versionLabel)
-                .sabqText(SabqType.meta)
+                .font(SabqFonts.app(size: 12, weight: .medium))
                 .foregroundStyle(SabqTheme.textTertiary)
 
             Text("صنع بكل حب في السعودية 🇸🇦")
-                .sabqText(SabqType.meta)
+                .font(SabqFonts.app(size: 12, weight: .regular))
                 .foregroundStyle(SabqTheme.textSecondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, SabqLayout.space32)
-        .padding(.bottom, SabqLayout.space24)
-    }
-
-    // MARK: - Helpers
-
-    private func settingLabel(title: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(V2.font(15, .medium))
-                .foregroundStyle(V2.ink)
-            Text(subtitle)
-                .font(V2.font(12.5))
-                .foregroundStyle(V2.inkMuted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func settingsRow(title: String, subtitle: String?, icon: String, external: Bool = false) -> some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                    settingsRowContent(title: title, subtitle: subtitle, icon: icon, external: external)
-                }
-            } else {
-                HStack(alignment: .center, spacing: 10) {
-                    settingsRowContent(title: title, subtitle: subtitle, icon: icon, external: external)
-                }
-            }
-        }
-        .padding(.vertical, 12)
-        .frame(minHeight: SabqLayout.touchTarget, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private func settingsRowContent(title: String, subtitle: String?, icon: String, external: Bool) -> some View {
-        SettingsRowIcon(systemImage: icon, tint: SabqTheme.primary)
-
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(V2.font(15, .medium))
-                .foregroundStyle(V2.ink)
-
-            if let subtitle {
-                Text(subtitle)
-                    .font(V2.font(12.5))
-                    .foregroundStyle(V2.inkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        if external {
-            Image(systemName: "arrow.up.forward")
-                .font(V2.font(12, .semibold))
-                .foregroundStyle(V2.inkSubtle)
-                .accessibilityHidden(true)
-        } else {
-            SettingsChevron()
-        }
+        .padding(.top, 12)
+        .padding(.bottom, 16)
     }
 }
 
-// MARK: - Grouped-row building blocks
+// MARK: - Soft Editorial Bento Palette & Components
 
-/// قسم مفتوح: تسمية رمادية صغيرة، ثم صفوف بخطوط شعرية، وخط تحت القسم كله.
-private struct SettingsSection<Content: View>: View {
-    var title: String?
+private enum AccountPalette {
+    static let heroBlueBright = SabqTheme.adaptive(0x1E9BE6, 0x3AA9EE)
+    static let heroStart = SabqTheme.adaptive(0xEBF6FF, 0x162638)
+    static let heroEnd = SabqTheme.adaptive(0xFFFFFF, 0x141E29)
+    static let cardBorder = SabqTheme.adaptive(0xE6EEF6, 0x22303E)
+    static let rowDivider = SabqTheme.adaptive(0xEDF2F7, 0x1F2C39)
+
+    static let brandBg = SabqTheme.adaptive(0xE8F4FD, 0x152B3F)
+    static let skyBg = SabqTheme.adaptive(0xE6F5FE, 0x122A3B)
+    static let skyFg = SabqTheme.adaptive(0x0284C7, 0x38BDF8)
+    static let amberBg = SabqTheme.adaptive(0xFEF4E2, 0x2F2515)
+    static let amberFg = SabqTheme.adaptive(0xD97706, 0xFBBF24)
+    static let emeraldBg = SabqTheme.adaptive(0xE6F7F0, 0x122B24)
+    static let emeraldFg = SabqTheme.adaptive(0x059669, 0x34D399)
+    static let purpleBg = SabqTheme.adaptive(0xF1ECFE, 0x241D38)
+    static let purpleFg = SabqTheme.adaptive(0x7C3AED, 0xA78BFA)
+    static let indigoBg = SabqTheme.adaptive(0xECEFFE, 0x1C2138)
+    static let indigoFg = SabqTheme.adaptive(0x4F46E5, 0x818CF8)
+    static let tealBg = SabqTheme.adaptive(0xE6F7F5, 0x122B2A)
+    static let tealFg = SabqTheme.adaptive(0x0D9488, 0x2DD4BF)
+    static let roseBg = SabqTheme.adaptive(0xFDECEF, 0x351820)
+    static let roseFg = SabqTheme.adaptive(0xE11D48, 0xFB7185)
+    static let slateBg = SabqTheme.adaptive(0xEEF2F6, 0x1E2936)
+    static let slateFg = SabqTheme.adaptive(0x475569, 0x94A3B8)
+    static let walletPillBg = SabqTheme.adaptive(0x142230, 0x0B121A)
+}
+
+/// ظل خفيف وناعم جدًا يحافظ على نقاء البطاقات بدون ثقل بصري.
+private struct SoftElevationModifier: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content.shadow(
+            color: scheme == .dark
+                ? Color.black.opacity(0.14)
+                : Color(red: 27 / 255, green: 43 / 255, blue: 58 / 255).opacity(0.025),
+            radius: scheme == .dark ? 6 : 4,
+            x: 0,
+            y: 1
+        )
+    }
+}
+
+private struct AccountHeroSurface<Content: View>: View {
     @ViewBuilder var content: Content
 
-    init(title: String? = nil, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        content
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                shape.fill(
+                    LinearGradient(
+                        colors: [AccountPalette.heroStart, AccountPalette.heroEnd],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            )
+            .overlay(shape.stroke(AccountPalette.cardBorder, lineWidth: 1))
+            .modifier(SoftElevationModifier())
     }
+}
+
+private struct AccountGroupCard<Content: View>: View {
+    @ViewBuilder var content: Content
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
-            if let title {
-                V2Eyebrow(title: title)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                content
-            }
+            content
         }
-        .padding(.top, 18)
-        .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { V2Rule() }
+        .background(shape.fill(SabqTheme.surface))
+        .overlay(shape.stroke(AccountPalette.cardBorder, lineWidth: 1))
+        .modifier(SoftElevationModifier())
     }
 }
 
-/// خط شعري ناعم بين صفوف القسم.
-private struct SettingsRowDivider: View {
+private struct AccountSectionHeader: View {
+    let title: String
+
     var body: some View {
-        V2Rule(soft: true)
+        Text(title)
+            .font(SabqFonts.app(size: 12.5, weight: .bold))
+            .foregroundStyle(SabqTheme.textSecondary)
+            .padding(.horizontal, 6)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// أيقونة خطية بلا مربع ملوّن.
-private struct SettingsRowIcon: View {
+private struct AccountIconBadge: View {
     let systemImage: String
-    let tint: Color
+    let bg: Color
+    let fg: Color
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(V2.font(16, .regular))
-            .foregroundStyle(V2.inkSecondary)
-            .frame(width: 26, height: 26)
+            .font(SabqFonts.app(size: 14.5, weight: .semibold))
+            .foregroundStyle(fg)
+            .frame(width: 32, height: 32)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(bg))
             .accessibilityHidden(true)
     }
 }
 
-private struct SettingsChevron: View {
+private struct MemberMiniCard: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let iconBg: Color
+    let iconFg: Color
+    let trailingPill: String?
+
     var body: some View {
-        Image(systemName: "chevron.forward")
-            .font(V2.font(12, .semibold))
-            .foregroundStyle(V2.inkSubtle)
-            .frame(height: 24)
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                AccountIconBadge(systemImage: icon, bg: iconBg, fg: iconFg)
+                Spacer(minLength: 0)
+                if let trailingPill {
+                    Text(trailingPill)
+                        .font(SabqFonts.app(size: 10.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule(style: .continuous).fill(AccountPalette.walletPillBg))
+                } else {
+                    Image(systemName: "chevron.forward")
+                        .font(SabqFonts.app(size: 11.5, weight: .semibold))
+                        .foregroundStyle(SabqTheme.textTertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(SabqFonts.app(size: 14, weight: .bold))
+                    .foregroundStyle(SabqTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Text(subtitle)
+                    .font(SabqFonts.app(size: 11.5, weight: .regular))
+                    .foregroundStyle(SabqTheme.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(shape.fill(SabqTheme.surface))
+        .overlay(shape.stroke(AccountPalette.cardBorder, lineWidth: 1))
+        .contentShape(shape)
+    }
+}
+
+private struct WorkGradientBanner: View {
+    let title: String
+    let subtitle: String
+    let pendingCount: Int?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "square.grid.2x2.fill")
+                .font(SabqFonts.app(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 42, height: 42)
+                .background(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(Color.white.opacity(0.18))
+                )
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(SabqFonts.app(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                    if let pendingCount, pendingCount > 0 {
+                        Text("\(pendingCount) بانتظارك")
+                            .font(SabqFonts.app(size: 11, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(SabqTheme.actionFill)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(Capsule(style: .continuous).fill(.white))
+                    }
+                }
+                Text(subtitle)
+                    .font(SabqFonts.app(size: 12, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.86))
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "chevron.forward")
+                .font(SabqFonts.app(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.85))
+                .accessibilityHidden(true)
+        }
+        .padding(15)
+        .background(
+            shape.fill(
+                LinearGradient(
+                    colors: [Color(red: 11/255, green: 95/255, blue: 165/255), AccountPalette.heroBlueBright],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        )
+        .modifier(SoftElevationModifier())
+        .contentShape(shape)
+    }
+}
+
+private struct SpaceBentoTile: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let iconBg: Color
+    let iconFg: Color
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        VStack(alignment: .leading, spacing: 8) {
+            AccountIconBadge(systemImage: icon, bg: iconBg, fg: iconFg)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(SabqFonts.app(size: 13.5, weight: .bold))
+                    .foregroundStyle(SabqTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Text(subtitle)
+                    .font(SabqFonts.app(size: 11.5, weight: .regular))
+                    .foregroundStyle(SabqTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(shape.fill(SabqTheme.surface))
+        .overlay(shape.stroke(AccountPalette.cardBorder, lineWidth: 1))
+        .modifier(SoftElevationModifier())
+        .contentShape(shape)
+    }
+}
+
+private struct AccountRow: View {
+    let title: String
+    let subtitle: String?
+    let icon: String
+    let iconBg: Color
+    let iconFg: Color
+    var badgeText: String? = nil
+    var external: Bool = false
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            AccountIconBadge(systemImage: icon, bg: iconBg, fg: iconFg)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(SabqFonts.app(size: 14.5, weight: .semibold))
+                        .foregroundStyle(SabqTheme.textPrimary)
+                    if let badgeText {
+                        Text(badgeText)
+                            .font(SabqFonts.app(size: 11, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(SabqTheme.primary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Capsule(style: .continuous).fill(AccountPalette.brandBg))
+                    }
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(SabqFonts.app(size: 12, weight: .regular))
+                        .foregroundStyle(SabqTheme.textSecondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: external ? "arrow.up.forward" : "chevron.forward")
+                .font(SabqFonts.app(size: 12, weight: .semibold))
+                .foregroundStyle(SabqTheme.textTertiary.opacity(0.65))
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(minHeight: 54, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct AccountRowDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(AccountPalette.rowDivider)
+            .frame(height: 1)
+            .padding(.leading, 58)
+            .padding(.trailing, 14)
             .accessibilityHidden(true)
+    }
+}
+
+private struct AccountSegmentedControl: View {
+    let accessibilityTitle: String
+    @Binding var selection: String
+    let options: [(value: String, label: String)]
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { index in
+                let option = options[index]
+                let isActive = option.value == selection
+                Button { selection = option.value } label: {
+                    Text(option.label)
+                        .font(SabqFonts.app(size: 12, weight: isActive ? .bold : .medium))
+                        .foregroundStyle(isActive ? SabqTheme.textPrimary : SabqTheme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 30)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isActive ? SabqTheme.surface : Color.clear)
+                                .shadow(color: isActive ? Color.black.opacity(0.05) : .clear, radius: 2, y: 1)
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isActive ? [.isSelected] : [])
+            }
+        }
+        .padding(3)
+        .background(Capsule(style: .continuous).fill(SabqTheme.background))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityTitle)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: selection)
+    }
+}
+
+private struct AccountStepButton: View {
+    let label: String
+    let accessibilityTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(SabqFonts.app(size: 13, weight: .bold))
+                .foregroundStyle(SabqTheme.textPrimary)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(SabqTheme.background))
+                .overlay(Circle().stroke(AccountPalette.cardBorder, lineWidth: 1))
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityTitle)
+    }
+}
+
+private struct AccountTapStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1.0)
+            .opacity(configuration.isPressed ? 0.90 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }

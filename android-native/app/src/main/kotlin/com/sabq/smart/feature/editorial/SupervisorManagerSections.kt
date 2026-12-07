@@ -1,23 +1,11 @@
 package com.sabq.smart.feature.editorial
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,20 +15,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sabq.smart.ui.theme.SabqTheme
 
-// أدوات المدير في لوحة المحرر (المرحلة ٥ من لوحات الأدوار، 12-07) — مرآة iOS
-// `SupervisorManagerSections.swift`: «أخبار محجوزة» و«المنشور».
+// أدوات المدير في «لوحة واحدة، قائمة واحدة» (التصور المعتمد 12-07) — مرآة iOS
+// `SupervisorManagerSections.swift`: شريحتا «محجوزة» و«منشورة» ببطاقة البند الموحدة.
 
-/** «أخبار محجوزة»: يقرر فيها من يملك الاعتماد؛ غيره يرى الخبر وسببه فقط. */
+/** شريحة «محجوزة»: يقرر فيها من يملك الاعتماد؛ غيره يرى الخبر وسببه فقط. */
 @Composable
 internal fun PublishHoldsSection(
-    board: EditorialHoldsBoard,
+    board: EditorialHoldsBoard?,
     busyId: String?,
     error: String?,
     onDecide: (EditorialPublishHold, EditorialHoldDecision) -> Unit,
@@ -48,20 +33,16 @@ internal fun PublishHoldsSection(
 ) {
     var returning by remember { mutableStateOf<EditorialPublishHold?>(null) }
     var deleting by remember { mutableStateOf<EditorialPublishHold?>(null) }
-    EditorialSurface {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("أخبار محجوزة", style = SabqTheme.typography.sectionHeader.copy(color = SabqTheme.colors.ink))
-                Text("${board.pending.size}", style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = EditorialWarning))
+    when {
+        board == null -> DashLoading()
+        board.pending.isEmpty() -> DashEmpty("لا أخبار محجوزة", "يُحجز الخبر هنا إن طُلب نشره وفيه كلمة محظورة.")
+        else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!board.canApprove) {
+                DashNote("تنتظر قرار رئيس التحرير.", DashTone.Gray)
             }
-            Text(
-                if (board.canApprove) "طُلب نشرها وفيها كلمة محظورة، فتنتظر قرارك." else "طُلب نشرها وفيها كلمة محظورة، وتنتظر قرار رئيس التحرير.",
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-            )
-            if (error != null) Text(error, style = SabqTheme.typography.meta.copy(color = EditorialWarning))
-            board.pending.forEachIndexed { index, hold ->
-                if (index > 0) HorizontalDivider(color = SabqTheme.colors.outline, thickness = 0.5.dp)
-                HoldRow(
+            if (error != null) DashNote(error, DashTone.Red)
+            board.pending.forEach { hold ->
+                HoldCard(
                     hold = hold,
                     canApprove = board.canApprove,
                     busy = busyId == hold.id,
@@ -104,7 +85,7 @@ internal fun PublishHoldsSection(
 }
 
 @Composable
-private fun HoldRow(
+private fun HoldCard(
     hold: EditorialPublishHold,
     canApprove: Boolean,
     busy: Boolean,
@@ -112,63 +93,56 @@ private fun HoldRow(
     onAskReturn: () -> Unit,
     onAskDelete: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            hold.articleTitle?.takeIf { it.isNotBlank() } ?: "خبر بلا عنوان",
-            maxLines = 3,
-            style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink),
-        )
-        Text(
-            "الكلمة: " + hold.words.joinToString("، "),
-            style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = EditorialWarning),
-        )
-        Text(
-            listOfNotNull(
-                hold.actorName ?: hold.actorLabel,
-                if (hold.wantsSchedule) "طلب جدولته " + EditorialText.dayTime(hold.requestedScheduledAt) else "طلب نشره",
-                EditorialText.relative(hold.createdAt),
-            ).filter { it.isNotBlank() }.joinToString(" · "),
-            style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-        )
-        if (!canApprove) return@Column
+    val pills = buildList {
+        add(DashPillSpec("كلمة محظورة", DashTone.Red))
+        if (hold.wantsSchedule) add(DashPillSpec("طلب جدولة", DashTone.Blue))
+        if (hold.isOpinion == true) add(DashPillSpec("مقال رأي", DashTone.Indigo))
+    }
+    DashCard(
+        pills = pills,
+        title = hold.articleTitle?.takeIf { it.isNotBlank() } ?: "خبر بلا عنوان",
+        meta = listOfNotNull(
+            hold.actorName ?: hold.actorLabel,
+            if (hold.wantsSchedule) "موعده " + EditorialText.dayTime(hold.requestedScheduledAt) else "طلب نشره",
+            EditorialText.relative(hold.createdAt),
+        ).filter { it.isNotBlank() }.joinToString(" · "),
+        extra = { DashNote("الكلمة: " + hold.words.joinToString("، "), DashTone.Red) },
+    ) {
         when {
-            busy -> Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-            }
-            hold.canDecideHere -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onDecide(if (hold.wantsSchedule) EditorialHoldDecision.Schedule else EditorialHoldDecision.Publish) }) {
-                    Text(if (hold.wantsSchedule) "اعتمد الموعد" else "انشر الآن")
-                }
-                var open by remember { mutableStateOf(false) }
-                Box {
-                    TextButton(onClick = { open = true }) { Text("قرار آخر") }
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        if (hold.wantsSchedule) {
-                            DropdownMenuItem(text = { Text("انشر الآن") }, onClick = { open = false; onDecide(EditorialHoldDecision.Publish) })
-                        }
-                        DropdownMenuItem(text = { Text("أعده للمحرر") }, onClick = { open = false; onAskReturn() })
-                        DropdownMenuItem(
-                            text = { Text("احذف الخبر", color = SabqTheme.colors.breaking) },
-                            onClick = { open = false; onAskDelete() },
-                        )
+            !canApprove -> Unit
+            hold.canDecideHere -> {
+                DashActionButton(
+                    if (hold.wantsSchedule) "اعتمد الموعد" else "انشر رغم الكلمة",
+                    busy = busy,
+                ) { onDecide(if (hold.wantsSchedule) EditorialHoldDecision.Schedule else EditorialHoldDecision.Publish) }
+                Spacer(Modifier.weight(1f))
+                DashMoreButton(busy = busy) { close ->
+                    if (hold.wantsSchedule) {
+                        DropdownMenuItem(text = { Text("انشر الآن") }, onClick = { close(); onDecide(EditorialHoldDecision.Publish) })
                     }
+                    DropdownMenuItem(text = { Text("أعده للمحرر") }, onClick = { close(); onAskReturn() })
+                    DropdownMenuItem(
+                        text = { Text("احذف الخبر", color = SabqTheme.colors.breaking) },
+                        onClick = { close(); onAskDelete() },
+                    )
                 }
             }
-            else -> Row(verticalAlignment = Alignment.CenterVertically) {
+            else -> {
                 Text(
-                    if (hold.isOpinion == true) "مقال رأي: انشره من المحرر على الويب." else "افتحه في المحرر على الويب لتقرر فيه.",
-                    modifier = Modifier.weight(1f),
-                    style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
+                    if (hold.isOpinion == true) "انشره من المحرر على الويب." else "قرّر فيه من المحرر على الويب.",
+                    modifier = Modifier.weight(1f).padding(end = 4.dp),
+                    color = SabqTheme.colors.secondaryInk,
+                    style = SabqTheme.typography.meta,
                 )
-                TextButton(onClick = onAskReturn) { Text("أعده") }
+                DashActionButton("أعده", soft = true, busy = busy, onClick = onAskReturn)
             }
         }
     }
 }
 
-private const val PUBLISHED_COLLAPSED = 6
+private const val PUBLISHED_COLLAPSED = 10
 
-/** «المنشور خلال ٤٨ ساعة» مع عاجل / مميز / إخفاء من الرئيسية حسب الصلاحية. */
+/** شريحة «منشورة» (آخر ٤٨ ساعة): «عرض» ظاهر، وعاجل / مميز / إخفاء تحت ⋯ حسب الصلاحية. */
 @Composable
 internal fun PublishedNewsSection(
     board: EditorialPublishedBoard?,
@@ -177,101 +151,70 @@ internal fun PublishedNewsSection(
     actionError: String?,
     onRetry: () -> Unit,
     onToggle: (EditorialPublishedItem, EditorialPublishedAction) -> Unit,
+    onOpen: ((EditorialPublishedItem) -> Unit)? = null,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    EditorialSurface {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("المنشور خلال ٤٨ ساعة", style = SabqTheme.typography.sectionHeader.copy(color = SabqTheme.colors.ink))
-            when {
-                board == null && loadError != null -> Text(
-                    "$loadError · أعد المحاولة",
-                    modifier = Modifier.heightIn(min = 44.dp).clickable(onClick = onRetry),
-                    style = SabqTheme.typography.meta.copy(color = EditorialWarning),
-                )
-                board == null -> Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                }
-                board.items.isEmpty() -> Text(
-                    "لا أخبار منشورة في آخر ٤٨ ساعة.",
-                    style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-                )
-                else -> {
-                    if (actionError != null) Text(actionError, style = SabqTheme.typography.meta.copy(color = EditorialWarning))
-                    val actions = board.knownActions
-                    val visible = if (expanded) board.items else board.items.take(PUBLISHED_COLLAPSED)
-                    visible.forEachIndexed { index, item ->
-                        if (index > 0) HorizontalDivider(color = SabqTheme.colors.outline, thickness = 0.5.dp)
-                        PublishedRow(item, actions, busy = busyId == item.id) { onToggle(item, it) }
-                    }
-                    if (board.items.size > PUBLISHED_COLLAPSED) {
-                        TextButton(onClick = { expanded = !expanded }) {
-                            Text(if (expanded) "أقل" else "عرض الكل (${board.items.size})")
-                        }
-                    }
-                }
+    when {
+        board == null && loadError != null -> DashNote("$loadError · اضغط لإعادة المحاولة", DashTone.Red, onClick = onRetry)
+        board == null -> DashLoading()
+        board.items.isEmpty() -> DashEmpty("لا أخبار منشورة في آخر ٤٨ ساعة")
+        else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (actionError != null) DashNote(actionError, DashTone.Red)
+            val actions = board.knownActions
+            val visible = if (expanded) board.items else board.items.take(PUBLISHED_COLLAPSED)
+            visible.forEach { item ->
+                PublishedCard(item, actions, busy = busyId == item.id, onOpen = onOpen) { onToggle(item, it) }
+            }
+            if (board.items.size > PUBLISHED_COLLAPSED) {
+                DashActionButton(if (expanded) "أقل" else "عرض الكل (${board.items.size})", soft = true) { expanded = !expanded }
             }
         }
     }
 }
 
 @Composable
-private fun PublishedRow(
+private fun PublishedCard(
     item: EditorialPublishedItem,
     actions: List<EditorialPublishedAction>,
     busy: Boolean,
+    onOpen: ((EditorialPublishedItem) -> Unit)?,
     onToggle: (EditorialPublishedAction) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (item.isBreaking) Badge("عاجل", SabqTheme.colors.breaking)
-                if (item.isFeatured) Badge("مميز", SabqTheme.colors.brandBlue)
-                if (item.hideFromHomepage) Badge("مخفي من الرئيسية", SabqTheme.colors.secondaryInk)
-            }
-            Text(item.title, maxLines = 3, style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink))
-            Text(
-                listOfNotNull(EditorialText.relative(item.publishedAt), item.categoryName, item.byline)
-                    .filter { it.isNotBlank() }.joinToString(" · "),
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-            )
-        }
-        when {
-            busy -> Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-            }
-            actions.isNotEmpty() -> {
-                var open by remember { mutableStateOf(false) }
-                Box {
-                    Box(Modifier.size(44.dp).clickable { open = true }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "إجراءات الخبر", tint = SabqTheme.colors.brandBlue)
-                    }
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        if (EditorialPublishedAction.ToggleBreaking in actions) {
-                            DropdownMenuItem(
-                                text = { Text(if (item.isBreaking) "ألغِ العاجل" else "اجعله العاجل") },
-                                onClick = { open = false; onToggle(EditorialPublishedAction.ToggleBreaking) },
-                            )
-                        }
-                        if (EditorialPublishedAction.ToggleFeatured in actions) {
-                            DropdownMenuItem(
-                                text = { Text(if (item.isFeatured) "ألغِ التمييز" else "ميّزه") },
-                                onClick = { open = false; onToggle(EditorialPublishedAction.ToggleFeatured) },
-                            )
-                        }
-                        if (EditorialPublishedAction.ToggleHidden in actions) {
-                            DropdownMenuItem(
-                                text = { Text(if (item.hideFromHomepage) "أظهره في الرئيسية" else "أخفه من الرئيسية") },
-                                onClick = { open = false; onToggle(EditorialPublishedAction.ToggleHidden) },
-                            )
-                        }
-                    }
+    val pills = buildList {
+        add(DashPillSpec("منشور", DashTone.Green))
+        if (item.isBreaking) add(DashPillSpec("عاجل", DashTone.Red))
+        if (item.isFeatured) add(DashPillSpec("مميز", DashTone.Blue))
+        if (item.hideFromHomepage) add(DashPillSpec("مخفي", DashTone.Gray))
+    }
+    DashCard(
+        pills = pills,
+        title = item.title,
+        meta = listOfNotNull(EditorialText.relative(item.publishedAt), item.categoryName, item.byline)
+            .filter { it.isNotBlank() }.joinToString(" · "),
+    ) {
+        if (onOpen != null) DashActionButton("عرض", soft = true) { onOpen(item) }
+        Spacer(Modifier.weight(1f))
+        if (actions.isNotEmpty()) {
+            DashMoreButton(busy = busy) { close ->
+                if (EditorialPublishedAction.ToggleBreaking in actions) {
+                    DropdownMenuItem(
+                        text = { Text(if (item.isBreaking) "ألغِ العاجل" else "اجعله العاجل") },
+                        onClick = { close(); onToggle(EditorialPublishedAction.ToggleBreaking) },
+                    )
+                }
+                if (EditorialPublishedAction.ToggleFeatured in actions) {
+                    DropdownMenuItem(
+                        text = { Text(if (item.isFeatured) "ألغِ التمييز" else "ميّزه") },
+                        onClick = { close(); onToggle(EditorialPublishedAction.ToggleFeatured) },
+                    )
+                }
+                if (EditorialPublishedAction.ToggleHidden in actions) {
+                    DropdownMenuItem(
+                        text = { Text(if (item.hideFromHomepage) "أظهره في الرئيسية" else "أخفه من الرئيسية") },
+                        onClick = { close(); onToggle(EditorialPublishedAction.ToggleHidden) },
+                    )
                 }
             }
         }
     }
-}
-
-@Composable
-private fun Badge(text: String, color: Color) {
-    Text(text, style = SabqTheme.typography.metaSmall.copy(fontWeight = FontWeight.SemiBold, color = color))
 }

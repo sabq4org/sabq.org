@@ -132,3 +132,44 @@ export async function applyPublishedAction(input: {
   memoryCache.delete("lite-feed");
   return { before: toItem(existing), after: toItem(updated) };
 }
+
+/**
+ * أرقام «اليوم» للوحة المشرف العام في تطبيق «سبق» (تصوّر 12-07): ما نُشر
+ * اليوم بتوقيت الرياض، والمجدول، والمسودات، وطلبات التعديل المفتوحة. وصندوق
+ * الإدارة (رسائل تواصل جديدة، استفسارات كتّاب مفتوحة) لمسؤول المنصة فقط.
+ * مخبأة ٣٠ ثانية لأنها تُطلب مع كل فتح للوحة.
+ */
+export interface MobileAdminSummary {
+  today: { published: number; scheduled: number; drafts: number; editRequests: number };
+  inbox: { contactPending: number; ticketsOpen: number } | null;
+}
+
+export async function getAdminSummary(includeInbox: boolean): Promise<MobileAdminSummary> {
+  const cacheKey = `mobile:editorial:admin-summary:${includeInbox ? "inbox" : "plain"}`;
+  const cached = memoryCache.get<MobileAdminSummary>(cacheKey);
+  if (cached) return cached;
+  const { riyadhDayRange } = await import("../utils/riyadhDay");
+  const { contactMessages, opinionTickets, articleEditRequests } = await import("@shared/schema");
+  const { sql } = await import("drizzle-orm");
+  const { start } = riyadhDayRange();
+  const count = sql<number>`count(*)::int`;
+  const [published, scheduled, drafts, editRequests, contact, tickets] = await Promise.all([
+    db.select({ c: count }).from(articles).where(and(eq(articles.status, "published"), gte(articles.publishedAt, start))),
+    db.select({ c: count }).from(articles).where(eq(articles.status, "scheduled")),
+    db.select({ c: count }).from(articles).where(eq(articles.status, "draft")),
+    db.select({ c: count }).from(articleEditRequests).where(eq(articleEditRequests.status, "pending")),
+    includeInbox ? db.select({ c: count }).from(contactMessages).where(eq(contactMessages.status, "pending")) : Promise.resolve([{ c: 0 }]),
+    includeInbox ? db.select({ c: count }).from(opinionTickets).where(eq(opinionTickets.status, "open")) : Promise.resolve([{ c: 0 }]),
+  ]);
+  const summary: MobileAdminSummary = {
+    today: {
+      published: published[0]?.c ?? 0,
+      scheduled: scheduled[0]?.c ?? 0,
+      drafts: drafts[0]?.c ?? 0,
+      editRequests: editRequests[0]?.c ?? 0,
+    },
+    inbox: includeInbox ? { contactPending: contact[0]?.c ?? 0, ticketsOpen: tickets[0]?.c ?? 0 } : null,
+  };
+  memoryCache.set(cacheKey, summary, 30_000);
+  return summary;
+}

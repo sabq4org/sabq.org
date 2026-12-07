@@ -190,8 +190,10 @@ final class AdminDashboardViewModel: ObservableObject {
 
 // MARK: - Dashboard view
 
-/// Streamlined newsroom dashboard for platform admins. Reachable from the
-/// profile screen and pushed onto the shared `NavigationStack`.
+/// لوحة المدير العام بشكل «لوحة واحدة، قائمة واحدة» (التصور المعتمد 12-07،
+/// https://claude.ai/artifact/WuN3LBWeD8Yz9uWzhH8ZyH): لا شريط سفلي ولا قائمة
+/// أقسام ولا صفحات فرعية. «ما يخصك الآن» أرقامها تختار الشريحة، وتحتها قائمة
+/// واحدة بنفس البطاقة لكل شيء، ثم «إعدادات اللوحة».
 struct AdminDashboardView: View {
     @StateObject private var vm = AdminDashboardViewModel()
     @State private var pendingAction: AdminWorkflowAction?
@@ -199,43 +201,62 @@ struct AdminDashboardView: View {
     @State private var pendingPublish: AdminNewsItem?
     /// Drives the push into the editor in "new article" mode ("news"/"opinion").
     @State private var newArticleType: String?
-    /// ما ينتظر القرار (/editorial/news): الملخّص أعلى اللوحة، وملصق طلب
-    /// التعديل على صف الخبر كما في «الأخبار والمقالات» على الويب. فشله لا يوقف اللوحة.
+    /// ما ينتظر القرار (/editorial/news). فشله لا يوقف اللوحة.
     @State private var queue: EditorialNewsBoard?
+    @State private var summary: EditorialAdminSummary?
+    @State private var holdsCount = 0
+    @State private var opinionCount = 0
+    @State private var me: EditorialMe?
+    @State private var selection = "queue"
+    @State private var refreshTick = 0
+
+    private var queueCount: Int { (queue?.counts.all ?? 0) + opinionCount }
+    private var inboxCount: Int {
+        guard let inbox = summary?.inbox else { return 0 }
+        return inbox.contactPending + inbox.ticketsOpen
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            // «الاتجاه الثاني» (تجربة 2026-12-05): رقم «بانتظار قرارك» كبير تحت
-            // خط أسود رفيع، ثم نظرة عامة، فالتبويبات والأخبار بخطوط شعرية.
-            VStack(alignment: .leading, spacing: 0) {
-                decisionHero
-                    .padding(.bottom, 16)
-                metricsSection
-                    .padding(.bottom, 20)
-                V2StatusTabs(selected: vm.selectedStatus) { status in
-                    Task { await vm.select(status) }
+            VStack(alignment: .leading, spacing: 12) {
+                DashHeader(eyebrow: Dash.eyebrow("المدير العام"))
+                    .padding(.bottom, 2)
+                DashHero(
+                    total: queueCount + holdsCount + inboxCount,
+                    unit: queueCount + holdsCount + inboxCount == 1 ? "قرار" : "قرارات",
+                    note: queue?.oldestAt.map { "أقدمها " + EditorialText.relative($0) },
+                    tiles: [
+                        DashTile(id: "queue", count: queueCount, label: "بانتظار قرارك"),
+                        DashTile(id: "holds", count: holdsCount, label: "محجوزة"),
+                        DashTile(id: "inbox", count: inboxCount, label: "الصندوق"),
+                    ],
+                    selected: selection,
+                    footer: todayFooter,
+                    onSelect: select
+                )
+                DashChipRow(chips: chips, selected: selection, onSelect: select)
+                list
+                if me?.canNews == true {
+                    DashSettingsGroup {
+                        DashPushTargetRow(me: $me)
+                    }
                 }
-                listSection
-                    .padding(.bottom, 22)
-                inboxSection
             }
-            .padding(.horizontal, 20)
-            .padding(.top, SabqLayout.space8)
-            .padding(.bottom, SabqLayout.tabBarClearance)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 40)
+            .frame(maxWidth: SabqLayout.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .sabqNavigationEdge()
-        .sabqAutoHideTabBar()
-        .background(V2.canvas)
-        .sabqRTL()
-        .navigationTitle("لوحة التحكم")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(V2.canvas, for: .navigationBar)
+        .dashPage()
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { showNewArticleChoice = true } label: {
                     Image(systemName: "plus")
                         .font(SabqFonts.app(size: 17, weight: .semibold))
                 }
+                .accessibilityLabel("إضافة خبر أو مقال رأي")
             }
         }
         .confirmationDialog("نوع المحتوى", isPresented: $showNewArticleChoice, titleVisibility: .visible) {
@@ -279,19 +300,127 @@ struct AdminDashboardView: View {
             }
         }
         .task {
+            me = try? await EditorialAPI.me()
             Task { await loadQueue() }
+            Task { await loadHubNumbers() }
             await vm.load()
         }
         .refreshable {
+            refreshTick += 1
             Task { await loadQueue() }
+            Task { await loadHubNumbers() }
             await vm.load()
         }
         .sabqScreen("AdminDashboard")
     }
 
-    // MARK: بانتظار قرارك (نفس ملخّص الويب و«مكتب سبق»)
+    // MARK: الشرائح
 
-    /// طلبات التعديل المفتوحة لكل خبر، للملصق النابض على صفه.
+    private var chips: [DashChip] {
+        [
+            DashChip(id: "queue", title: "بانتظار قرارك", count: queueCount),
+            DashChip(id: "holds", title: "محجوزة", count: holdsCount),
+            DashChip(id: "inbox", title: "الصندوق", count: inboxCount),
+            DashChip(id: AdminArticleStatus.draft.rawValue, title: "مسودات", count: vm.counts?.draft),
+            DashChip(id: AdminArticleStatus.scheduled.rawValue, title: "مجدولة", count: vm.counts?.scheduled),
+            DashChip(id: "published", title: "منشورة", count: nil),
+            DashChip(id: AdminArticleStatus.archived.rawValue, title: "مؤرشفة", count: nil),
+        ]
+    }
+
+    private var todayFooter: [(String, String)] {
+        let today = summary?.today
+        return [
+            ("نُشر اليوم", today.map { "\($0.published)" } ?? "—"),
+            ("مجدول", today.map { "\($0.scheduled)" } ?? vm.counts.map { "\($0.scheduled)" } ?? "—"),
+            ("مسودة", today.map { "\($0.drafts)" } ?? vm.counts.map { "\($0.draft)" } ?? "—"),
+        ]
+    }
+
+    private func select(_ id: String) {
+        withAnimation(.snappy(duration: 0.2)) { selection = id }
+        if let status = AdminArticleStatus(rawValue: id), status != vm.selectedStatus {
+            Task { await vm.select(status) }
+        }
+    }
+
+    // MARK: القائمة
+
+    private var sectionsKey: String { "admin|\(refreshTick)" }
+
+    @ViewBuilder
+    private var list: some View {
+        switch selection {
+        case "queue":
+            queueList
+        case "holds":
+            PublishHoldsSection(reloadKey: sectionsKey, showsEmpty: true) { holdsCount = $0 }
+        case "inbox":
+            inboxList
+        case "published":
+            PublishedNewsSection(reloadKey: sectionsKey)
+        default:
+            articlesList
+        }
+    }
+
+    @ViewBuilder
+    private var queueList: some View {
+        let items = queue?.items ?? []
+        if queue == nil {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+        } else {
+            if !items.isEmpty {
+                LazyVStack(spacing: 10) {
+                    ForEach(items) { item in EditorialQueueCard(item: item) }
+                }
+            }
+            if let me, me.canOpinion.view {
+                OpinionPendingSection(caps: me.canOpinion, reloadKey: sectionsKey) { opinionCount = $0 }
+            }
+            if items.isEmpty && opinionCount == 0 {
+                DashEmpty(text: "لا شيء ينتظر قرارك الآن")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var inboxList: some View {
+        let contact = summary?.inbox?.contactPending ?? 0
+        let tickets = summary?.inbox?.ticketsOpen ?? 0
+        LazyVStack(spacing: 10) {
+            DashCard(
+                pills: Self.inboxPills("رسائل القراء", .blue, contact > 0 ? "\(contact) لم تُقرأ" : nil),
+                title: "رسائل التواصل",
+                meta: contact > 0 ? "\(contact) بانتظار القراءة والرد" : "لا رسائل جديدة"
+            ) {
+                NavigationLink(value: AdminContactMessagesRoute()) {
+                    DashActionLabel(title: "افتح الرسائل", soft: contact == 0)
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+            }
+            DashCard(
+                pills: Self.inboxPills("كتّاب الرأي", .indigo, tickets > 0 ? "\(tickets) مفتوحة" : nil),
+                title: "استفسارات كتّاب الرأي",
+                meta: tickets > 0 ? "\(tickets) بانتظار ردك" : "لا استفسارات مفتوحة"
+            ) {
+                NavigationLink(value: AdminOpinionTicketsRoute()) {
+                    DashActionLabel(title: "افتح الاستفسارات", soft: tickets == 0)
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private static func inboxPills(_ kind: String, _ tone: Dash.Tone, _ waiting: String?) -> [(String, Dash.Tone)] {
+        var out: [(String, Dash.Tone)] = [(kind, tone)]
+        if let waiting { out.append((waiting, .amber)) }
+        return out
+    }
+
+    /// طلبات التعديل المفتوحة لكل خبر، لملاحظتها في بطاقته.
     private var openRequests: [String: [EditorialNewsEditRequest]] {
         var map: [String: [EditorialNewsEditRequest]] = [:]
         for item in queue?.items ?? [] {
@@ -300,311 +429,68 @@ struct AdminDashboardView: View {
         return map
     }
 
+    @ViewBuilder
+    private var articlesList: some View {
+        // خطأ إجراء (نشر، أرشفة، إعادة…) والقائمة ظاهرة: كان يُبتلع بصمت.
+        if let error = vm.error, !vm.items.isEmpty {
+            Button { vm.error = nil } label: { DashNote(text: error + " · إغلاق", tone: .red) }
+                .buttonStyle(.plain)
+        }
+        if let error = vm.error, vm.items.isEmpty {
+            ErrorStateView(message: error) { Task { await vm.load() } }
+                .frame(maxWidth: .infinity, minHeight: 220)
+        } else if vm.isLoading && vm.items.isEmpty {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+        } else if vm.items.isEmpty {
+            DashEmpty(text: "لا شيء في \(vm.selectedStatus.label) الآن")
+        } else {
+            LazyVStack(spacing: 10) {
+                ForEach(vm.items) { item in
+                    let requests = openRequests[item.id] ?? []
+                    AdminItemCard(
+                        item: item,
+                        isPublishing: vm.publishingIds.contains(item.id),
+                        onPublish: { pendingPublish = item },
+                        onRequestRevision: { pendingAction = .requestRevision(item) },
+                        onArchive: { pendingAction = .archive(item) },
+                        onPermanentDelete: { pendingAction = .permanentDelete(item) },
+                        openRequest: requests.first(where: \.urgent) ?? requests.first,
+                        openRequestCount: requests.count
+                    )
+                }
+            }
+            if vm.canLoadMore {
+                Button { Task { await vm.loadMore() } } label: {
+                    DashActionLabel(title: vm.isLoadingMore ? "جارٍ الجلب…" : "جلب المزيد", soft: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.isLoadingMore)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    // MARK: التحميل
+
     private func loadQueue() async {
         // بلا مصادقة ثنائية أو صلاحية: تبقى اللوحة كما كانت دون الملخّص.
         let generation = EditorialAccountScope.generation
         let fresh = try? await EditorialAPI.newsBoard(filter: .all)
         // ملخّص حساب سابق لا يظهر للحالي.
         guard generation == EditorialAccountScope.generation else { return }
-        queue = fresh
+        queue = fresh ?? queue ?? EditorialNewsBoard()
     }
 
-    /// الرقم الكبير لما ينتظر القرار. بلا ملخّص (مثل مصادقة ثنائية غير مفعّلة)
-    /// يبقى المدخل، وصفحة القائمة تشرح السبب ورابط التفعيل.
-    private var decisionHero: some View {
-        let board = queue
-        let requests = openRequests.values.flatMap { $0 }
-        let urgent = requests.filter(\.urgent).count
-        let total = board?.counts.all ?? 0
-        let editRequests = board?.counts.editRequests ?? 0
-        let subtitle: String = {
-            guard let board else { return "أخبار المراسلين وطلبات التعديل" }
-            if board.counts.all == 0 { return "لا شيء ينتظر قرارك الآن" }
-            return "\(board.counts.all - board.counts.editRequests) من المراسلين والبريد، و\(board.counts.editRequests) طلب تعديل"
-        }()
-
-        return VStack(alignment: .leading, spacing: 0) {
-            Rectangle().fill(V2.ink).frame(height: 2).accessibilityHidden(true)
-
-            NavigationLink(value: SupervisorNewsRoute()) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("بانتظار قرارك")
-                                .font(V2.font(16, .semibold))
-                                .foregroundStyle(V2.ink)
-                            Text(subtitle)
-                                .font(V2.font(13))
-                                .foregroundStyle(V2.inkMuted)
-                                .multilineTextAlignment(.leading)
-                        }
-                        Spacer(minLength: 0)
-                        if urgent > 0 {
-                            Text("\(urgent) عاجل")
-                                .font(V2.font(12.5, .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(V2.urgent)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Capsule(style: .continuous).fill(V2.urgentFill))
-                        }
-                    }
-
-                    HStack(alignment: .lastTextBaseline) {
-                        if board != nil {
-                            Text("\(total)")
-                                .font(V2.font(60, .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(V2.ink)
-                                .contentTransition(.numericText())
-                        }
-                        Spacer(minLength: 0)
-                        VStack(alignment: .trailing, spacing: 2) {
-                            if let oldest = board?.oldestAt, total > 0 {
-                                Text("أقدمها \(EditorialText.relative(oldest))")
-                                    .font(V2.font(12))
-                                    .foregroundStyle(V2.inkMuted)
-                            }
-                            HStack(spacing: 4) {
-                                Text("افتح القائمة")
-                                    .font(V2.font(14, .medium))
-                                Image(systemName: "chevron.forward")
-                                    .font(V2.font(12, .semibold))
-                                    .accessibilityHidden(true)
-                            }
-                            .foregroundStyle(V2.blueInk)
-                        }
-                    }
-                }
-                .padding(.top, 18)
-                .padding(.bottom, 18)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if editRequests > 0 {
-                NavigationLink(value: SupervisorNewsRoute(filter: .editRequests)) {
-                    EditRequestBadge(outcome: .pending, detail: "", urgent: urgent > 0, count: editRequests, title: "عليها طلب تعديل")
-                }
-                .buttonStyle(.plain)
-                .padding(.bottom, 14)
-            }
-
-            V2Rule()
-        }
-    }
-
-    // MARK: Admin inbox shortcuts
-
-    /// Operational queues deliberately sit above the article workflow: they
-    /// are time-sensitive communications, while drafts can wait for the next
-    /// editorial session. Both destinations remain protected server-side by
-    /// the mobile platform-admin Bearer check.
-    private var inboxSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            V2Rule()
-            V2Eyebrow(title: "صندوق الإدارة")
-                .padding(.top, 16)
-
-            NavigationLink(value: AdminContactMessagesRoute()) {
-                adminShortcut(
-                    title: "رسائل التواصل",
-                    subtitle: "عرض الرسائل الواردة والرد عليها",
-                    icon: "envelope"
-                )
-            }
-            .buttonStyle(.plain)
-
-            V2Rule(soft: true)
-
-            NavigationLink(value: AdminOpinionTicketsRoute()) {
-                adminShortcut(
-                    title: "استفسارات كتّاب الرأي",
-                    subtitle: "متابعة المحادثات مع الكتّاب",
-                    icon: "text.bubble"
-                )
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func adminShortcut(title: String, subtitle: String, icon: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(V2.font(16))
-                .foregroundStyle(V2.inkSecondary)
-                .frame(width: 26, height: 26)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(V2.font(15, .medium))
-                    .foregroundStyle(V2.ink)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(V2.font(12.5))
-                    .foregroundStyle(V2.inkMuted)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.forward")
-                .font(V2.font(12, .semibold))
-                .foregroundStyle(V2.inkSubtle)
-                .accessibilityHidden(true)
-        }
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: SabqLayout.touchTarget, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    // MARK: Metrics strip
-
-    @ViewBuilder
-    private var metricsSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            V2Eyebrow(title: "نظرة عامة")
-            HStack(spacing: 12) {
-                if let counts = vm.counts {
-                    overviewCell(title: "المسودات", value: counts.draft, status: .draft)
-                    overviewCell(title: "المجدولة", value: counts.scheduled, status: .scheduled)
-                } else {
-                    SkeletonBox(height: 54, radius: 14)
-                    SkeletonBox(height: 54, radius: 14)
-                }
-            }
-        }
-    }
-
-    private func overviewCell(title: String, value: Int, status: AdminArticleStatus) -> some View {
-        let isActive = vm.selectedStatus == status
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return Button { Task { await vm.select(status) } } label: {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .font(V2.font(14, .medium))
-                    .foregroundStyle(V2.inkSecondary)
-                Spacer(minLength: 4)
-                Text("\(value)")
-                    .font(V2.font(26, .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(V2.ink)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
-            .background(shape.fill(isActive ? V2.tint : V2.subtle))
-            .overlay(shape.stroke(isActive ? V2.tintBorder : Color.clear, lineWidth: 1))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isActive ? [.isSelected] : [])
-    }
-
-    // MARK: News list
-
-    @ViewBuilder
-    private var listSection: some View {
-        // خطأ إجراء (نشر، أرشفة، إعادة للمراسل…) والقائمة ظاهرة: كان يُبتلع بصمت.
-        if let error = vm.error, !vm.items.isEmpty {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(SabqTheme.danger)
-                    .accessibilityHidden(true)
-                Text(error)
-                    .font(V2.font(14, .semibold))
-                    .foregroundStyle(SabqTheme.danger)
-                Spacer(minLength: 0)
-                Button("إغلاق") { vm.error = nil }
-                    .font(V2.font(13, .semibold))
-            }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(SabqTheme.danger.opacity(0.08)))
-            .padding(.bottom, 8)
-        }
-        if let error = vm.error, vm.items.isEmpty {
-            ErrorStateView(message: error) { Task { await vm.load() } }
-                .frame(maxWidth: .infinity, minHeight: 240)
-        } else if vm.isLoading && vm.items.isEmpty {
-            VStack(spacing: 0) {
-                ForEach(0..<4, id: \.self) { index in
-                    if index > 0 { V2Rule(soft: true) }
-                    AdminNewsRowSkeleton()
-                }
-            }
-        } else if vm.items.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "tray")
-                    .font(V2.font(22))
-                    .foregroundStyle(V2.inkSubtle)
-                    .accessibilityHidden(true)
-                Text("لا توجد أخبار")
-                    .font(V2.font(15, .semibold))
-                    .foregroundStyle(V2.inkSecondary)
-                Text("لا شيء في \(vm.selectedStatus.label) حاليًا")
-                    .font(V2.font(13))
-                    .foregroundStyle(V2.inkMuted)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(V2.hairline, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-            )
-            .padding(.top, 14)
-        } else {
-            VStack(spacing: SabqLayout.space12) {
-                LazyVStack(spacing: 0) {
-                    ForEach(vm.items) { item in
-                        if item.id != vm.items.first?.id {
-                            V2Rule(soft: true)
-                        }
-                        VStack(alignment: .leading, spacing: 0) {
-                            AdminNewsRow(
-                                item: item,
-                                isPublishing: vm.publishingIds.contains(item.id),
-                                onPublish: { pendingPublish = item },
-                                onRequestRevision: { pendingAction = .requestRevision(item) },
-                                onArchive: { pendingAction = .archive(item) },
-                                onPermanentDelete: { pendingAction = .permanentDelete(item) }
-                            )
-                            if let requests = openRequests[item.id], let first = requests.first(where: \.urgent) ?? requests.first {
-                                NavigationLink(value: EditRequestReviewRoute(id: first.id)) {
-                                    EditRequestBadge(outcome: .pending, detail: first.label ?? "", urgent: first.urgent, count: requests.count)
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.bottom, SabqLayout.space12)
-                            }
-                        }
-                    }
-                }
-
-                if vm.canLoadMore {
-                    loadMoreButton
-                }
-            }
-        }
-    }
-
-    private var loadMoreButton: some View {
-        Button {
-            Task { await vm.loadMore() }
-        } label: {
-            HStack(spacing: SabqLayout.space8) {
-                if vm.isLoadingMore {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.down")
-                        .font(SabqType.button.font)
-                }
-                Text(vm.isLoadingMore ? "جارٍ الجلب…" : "جلب المزيد")
-                    .sabqText(SabqType.button)
-            }
-            .foregroundStyle(V2.blueInk)
-            .frame(maxWidth: .infinity, minHeight: SabqLayout.controlHeight)
-            .overlay(Capsule(style: .continuous).stroke(V2.hairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .disabled(vm.isLoadingMore)
+    private func loadHubNumbers() async {
+        let generation = EditorialAccountScope.generation
+        async let freshSummary = try? EditorialAPI.summary()
+        async let freshHolds = try? EditorialAPI.holds()
+        async let freshOpinions = try? EditorialAPI.opinionPending()
+        let (s, h, o) = await (freshSummary, freshHolds, freshOpinions)
+        guard generation == EditorialAccountScope.generation else { return }
+        summary = s ?? summary
+        if let h { holdsCount = h.pending.count }
+        if let o { opinionCount = o.count }
     }
 }
 

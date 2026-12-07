@@ -347,6 +347,18 @@ router.post("/holds/:id/return", auth, holdApprover, requireId("id"), writeLimit
   }
 });
 
+// أرقام «اليوم» وصندوق الإدارة للوحة المشرف (تصوّر 12-07). الصندوق لمسؤول المنصة وحده.
+const PLATFORM_ADMIN_ROLES = new Set(["admin", "system_admin", "system.admin", "superadmin"]);
+router.get("/summary", auth, newsEditor, async (req: EditorialRequest, res) => {
+  try {
+    const ctx = req.staffAuth!;
+    const isPlatformAdmin = [...ctx.roles, ctx.user.role ?? ""].some((r) => PLATFORM_ADMIN_ROLES.has(r));
+    res.json(await (await manager()).getAdminSummary(isPlatformAdmin));
+  } catch (error) {
+    sendServiceError(res, error, "summary failed");
+  }
+});
+
 // «المنشور»: آخر ٤٨ ساعة، مع عاجل / مميز / إخفاء من الرئيسية حسب صلاحية المستخدم.
 router.get("/published", auth, newsEditor, async (req: EditorialRequest, res) => {
   try {

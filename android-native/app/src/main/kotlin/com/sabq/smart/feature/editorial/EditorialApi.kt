@@ -128,6 +128,19 @@ data class EditorialPublishHold(
     val wantsSchedule: Boolean get() = requestedStatus == "scheduled" && requestedScheduledAt != null
 }
 
+/** أرقام لوحة «المشرف العام» (/editorial/summary). الصندوق للمشرف العام فقط. */
+@Serializable
+data class EditorialAdminSummary(
+    val today: Today = Today(),
+    val inbox: Inbox? = null,
+) {
+    @Serializable
+    data class Today(val published: Int = 0, val scheduled: Int = 0, val drafts: Int = 0, val editRequests: Int = 0)
+
+    @Serializable
+    data class Inbox(val contactPending: Int = 0, val ticketsOpen: Int = 0)
+}
+
 @Serializable
 data class EditorialHoldsBoard(
     val canApprove: Boolean = false,
@@ -644,6 +657,9 @@ interface EditorialApi {
     suspend fun rejectEditRequest(@Path("id") id: String, @Body body: ReasonBody): EditorialOk
 
     // أدوات المدير (المرحلة ٥)
+    @GET("api/v1/editorial/summary")
+    suspend fun summary(): EditorialAdminSummary
+
     @GET("api/v1/editorial/holds")
     suspend fun holds(): EditorialHoldsBoard
 

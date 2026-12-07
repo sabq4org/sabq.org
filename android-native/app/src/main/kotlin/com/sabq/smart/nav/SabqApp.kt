@@ -618,12 +618,17 @@ fun SabqApp(
                         onOpenEditRequest = { id -> navController.navigate(SabqRoutes.editRequestReview(id)) },
                         onNewNews = { navController.navigate(SabqRoutes.SubmitNews) },
                         onNewOpinion = { navController.navigate(SabqRoutes.SubmitOpinion) },
+                        onOpenNotifications = { navController.navigate(SabqRoutes.ReaderInbox) },
+                        onOpenArticle = { slug -> navController.navigate(SabqRoutes.articleDetail(slug)) },
                     )
                 }
                 composable(SabqRoutes.AdminDashboard) {
                     com.sabq.smart.feature.admin.AdminDashboardScreen(
                         onBack = { navController.popBackStack() },
-                        onOpenQueue = { filter -> navController.navigate(SabqRoutes.supervisorNews(filter)) },
+                        onOpenDraft = { id -> navController.navigate(SabqRoutes.supervisorNewsPreview(id)) },
+                        onOpenEditRequest = { id -> navController.navigate(SabqRoutes.editRequestReview(id)) },
+                        onOpenArticle = { slug -> navController.navigate(SabqRoutes.articleDetail(slug)) },
+                        onOpenNotifications = { navController.navigate(SabqRoutes.ReaderInbox) },
                         onOpenContactMessages = { navController.navigate(SabqRoutes.AdminContactMessages) },
                         onOpenTickets = { navController.navigate(SabqRoutes.AdminTickets) },
                         onNewNews = { navController.navigate(SabqRoutes.adminNewArticle("news")) },
