@@ -23,7 +23,7 @@
 | `POST /edit-requests/:id/cancel` | المراسل أو كاتب الرأي | إلغاء طلبه المفتوح |
 
 > **قرار الطلب في «إشعاراتي التحريرية» (2026-10-31):** الاعتماد أو الرفض يظهر أيضًا في `GET /api/v1/notifications` بنوع `edit_request_approved` أو `edit_request_rejected` (السبب في `reviewerNote`)، ورابط `sabq://article/<slug>?editRequest=<id>` أو `sabq://draft/<articleId>?editRequest=<id>`، مع دفع APNs بنوع `editorial.edit_request_*` حسب تفضيل `revisionEnabled`. أشكال الاستجابة لم تتغير، والطلب الثاني المتزامن يرجع `409 EDIT_REQUEST_PENDING` كالمعتاد. التطبيق يعرض النوعين الجديدين بالأيقونة الافتراضية إلى أن يُضافا إلى `EditorialNotificationsView`.
-| `GET /news`, `/news/categories`, `/news/:id`, `POST /news/:id/publish\|schedule\|return`, `GET /news/edit-requests/:id`, `POST …/approve\|reject` | المشرف (`articles.publish`) | نفس مسارات «الأخبار» في «مكتب سبق» حرفيًا (`registerStaffNewsRoutes` في `server/routes/staffNewsDesk.ts`)، الشكل في [`STAFF_APP_API.md`](./STAFF_APP_API.md) |
+| `GET /news`, `/news/categories`, `/news/:id`, `POST /news/:id/publish\|schedule\|return\|quick-edit`, `GET /news/edit-requests/:id`, `POST …/approve\|reject` | المشرف (`articles.publish`) | نفس مسارات «الأخبار» في «مكتب سبق» حرفيًا (`registerStaffNewsRoutes` في `server/routes/staffNewsDesk.ts`)، الشكل في [`STAFF_APP_API.md`](./STAFF_APP_API.md). `quick-edit` (12-07): `{ title?, subtitle?, isBreaking?, isFeatured?, hideFromHomepage?, expectedUpdatedAt }` قبل القرار فقط، يعيد `{ article }` بالقيم الجديدة و`updatedAt`؛ 409 عند قفل أو تغيّر النسخة |
 
 ## التطبيق (iOS)
 

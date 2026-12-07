@@ -1,9 +1,10 @@
 import PhotosUI
 import SwiftUI
 
-/// «طلب تعديل» من المراسل على خبره: ملاحظة، عنوان مقترح، تعديل فقرات،
-/// صور للألبوم، استبدال الصورة البارزة، وعاجل. نفس الطلب الذي يظهر على الويب
-/// و«مكتب سبق»، ولا يتغير شيء في الخبر حتى يعتمده المحرر.
+/// «طلب تعديل» من المراسل على خبره (أعيد تصميمه 12-07): المراسل يعدّل الخبر
+/// نفسه — العنوان والفرعي والفقرات (تعديل/حذف/إضافة) والصورة البارزة ووصفها
+/// وصور إضافية أسفل الخبر — ثم يختار سبب التعديل. الملاحظة للسبب والمصدر فقط،
+/// لا تعليمات للإدارة. لا يتغير شيء في الخبر حتى يعتمده المحرر.
 struct EditRequestComposeView: View {
     let articleId: String
     let articleTitle: String
@@ -15,6 +16,11 @@ struct EditRequestComposeView: View {
     @State private var loadError: EditorialError?
     @State private var note = ""
     @State private var proposedTitle = ""
+    @State private var proposedSubtitle = ""
+    @State private var heroCaption = ""
+    /// فقرات طلب المراسل حذفها (تُرسل `after` فارغًا).
+    @State private var deletedParagraphs: Set<Int> = []
+    @State private var reasons: Set<String> = []
     /// Paragraph index → replacement text.
     @State private var paragraphEdits: [Int: String] = [:]
     @State private var openParagraph: Int?
@@ -50,14 +56,36 @@ struct EditRequestComposeView: View {
     private static let albumLimit = 10
     private static let albumUploadWidth = 3
 
+    /// تعديل فعلي في الخبر؛ الملاحظة وحدها لا تكفي (الخادم يرفضها منذ 12-07).
     private var hasProposal: Bool {
-        !note.trimmed.isEmpty
-            || (titleChanged)
-            || !paragraphEdits.isEmpty
+        titleChanged
+            || subtitleChanged
+            || !changedParagraphEdits.isEmpty
+            || !deletedParagraphs.isEmpty
             || !appendParagraph.trimmed.isEmpty
             || !album.uploadedURLs.isEmpty
             || heroURL != nil
     }
+
+    private var subtitleChanged: Bool {
+        let t = proposedSubtitle.trimmed
+        return !t.isEmpty && t != (context?.article.subtitle ?? "").trimmed
+    }
+
+    /// فقرات فُتحت وتغيّر نصها فعلًا (لا مجرد لمسها).
+    private var changedParagraphEdits: [Int: String] {
+        guard let paragraphs = context?.paragraphs else { return [:] }
+        return paragraphEdits.filter { index, after in
+            paragraphs.indices.contains(index) && !deletedParagraphs.contains(index) && after.trimmed != paragraphs[index]
+        }
+    }
+
+    /// النص يبدو تعليمات للإدارة («عدّلوا…») بدل تعديل الخبر نفسه.
+    private var noteLooksLikeInstructions: Bool {
+        EditRequestNoteHint.looksLikeInstructions(note)
+    }
+
+    private static let reasonChoices = ["تصحيح رقم أو اسم", "معلومة جديدة", "خطأ لغوي", "صورة أوضح"]
 
     private var titleChanged: Bool {
         let t = proposedTitle.trimmed
@@ -143,25 +171,32 @@ struct EditRequestComposeView: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: SabqLayout.space16) {
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                label("ما الذي تريد تعديله؟")
-                TextField("مثال: عدد دور النشر تغيّر بعد إعلان الهيئة", text: $note, axis: .vertical)
-                    .lineLimit(3...6)
-                    .sabqText(SabqType.excerpt)
-                    .modifier(SabqInputSurface())
-            }
+            Label("عدّل الخبر نفسه: المس أي جزء عليه ✎ وغيّره كما تريده أن يُنشر.", systemImage: "hand.tap")
+                .sabqText(SabqType.meta)
+                .foregroundStyle(SabqTheme.primary)
+                .padding(SabqLayout.space12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous).fill(SabqTheme.primary.opacity(0.08)))
 
             VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                label("العنوان المقترح")
+                label("✎ العنوان")
                 TextField("العنوان", text: $proposedTitle, axis: .vertical)
                     .lineLimit(1...3)
                     .sabqText(SabqType.rowTitle)
                     .modifier(SabqInputSurface())
             }
 
+            VStack(alignment: .leading, spacing: SabqLayout.space8) {
+                label("✎ العنوان الفرعي")
+                TextField("اختياري", text: $proposedSubtitle, axis: .vertical)
+                    .lineLimit(1...3)
+                    .sabqText(SabqType.excerpt)
+                    .modifier(SabqInputSurface())
+            }
+
             if let paragraphs = context?.paragraphs, !paragraphs.isEmpty {
                 VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                    label("تعديل فقرة · اختر الفقرة ثم اكتب البديل")
+                    label("✎ النص · المس الفقرة لتعديلها أو حذفها")
                     VStack(spacing: 0) {
                         ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
                             if index > 0 { Divider().overlay(SabqTheme.separator) }
@@ -174,52 +209,17 @@ struct EditRequestComposeView: View {
             }
 
             VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                label("فقرة جديدة في آخر النص (اختياري)")
+                label("＋ فقرة جديدة في آخر النص")
                 TextField("أضف معلومة جديدة", text: $appendParagraph, axis: .vertical)
                     .lineLimit(2...6)
                     .sabqText(SabqType.excerpt)
                     .modifier(SabqInputSurface())
             }
 
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                label("صور للألبوم · \(album.slots.count) من \(Self.albumLimit)")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: SabqLayout.space8) {
-                        // الصور الموجودة في الخبر الآن (للعلم فقط)، ثم الجديدة.
-                        ForEach(context?.article.albumImages ?? [], id: \.self) { url in
-                            CachedAsyncImage(url: URL(string: url), contentMode: .fill, maxPixelSize: 200) {
-                                SabqTheme.surfaceMuted
-                            }
-                            .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous))
-                            .opacity(0.75)
-                            .accessibilityLabel("صورة موجودة في الخبر")
-                        }
-                        ForEach(album.slots) { slot in
-                            albumThumbnail(slot)
-                        }
-                        if album.slots.count < Self.albumLimit {
-                            PhotosPicker(selection: $albumItems,
-                                         maxSelectionCount: Self.albumLimit - album.slots.count,
-                                         matching: .images) {
-                                Image(systemName: "plus")
-                                    .font(SabqFonts.app(size: 20, weight: .semibold))
-                                    .foregroundStyle(SabqTheme.primary)
-                                    .frame(width: 64, height: 64)
-                                    .background(RoundedRectangle(cornerRadius: SabqRadius.small).fill(SabqTheme.surfaceMuted))
-                            }
-                            .accessibilityLabel("أضف صورًا للألبوم")
-                            // دفعة واحدة في كل مرة يبقي التوازي عند حدّه.
-                            .disabled(album.uploadingCount > 0)
-                        }
-                    }
-                }
-            }
-
             VStack(spacing: 0) {
                 PhotosPicker(selection: $heroItem, matching: .images) {
                     HStack {
-                        Text("استبدال الصورة البارزة")
+                        Text("✎ استبدال الصورة البارزة")
                             .sabqText(SabqType.rowTitle)
                             .foregroundStyle(SabqTheme.textPrimary)
                         Spacer()
@@ -251,18 +251,97 @@ struct EditRequestComposeView: View {
                     .frame(maxWidth: .infinity, minHeight: SabqLayout.touchTarget, alignment: .leading)
                     .buttonStyle(.plain)
                 }
-                Divider().overlay(SabqTheme.separator)
-                Toggle(isOn: $urgent) {
-                    Text("عاجل")
-                        .sabqText(SabqType.rowTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
+                if heroURL != nil {
+                    TextField("وصف الصورة (يظهر تحتها)", text: $heroCaption)
+                        .sabqText(SabqType.excerpt)
+                        .modifier(SabqInputSurface())
+                        .padding(.bottom, SabqLayout.space8)
                 }
-                .tint(SabqTheme.actionFill)
-                .frame(minHeight: 48)
             }
             .padding(.horizontal, SabqLayout.cardInset)
             .sabqNewsSurface()
+
+            VStack(alignment: .leading, spacing: SabqLayout.space8) {
+                label("＋ صور إضافية أسفل الخبر · \(album.slots.count) من \(Self.albumLimit)")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: SabqLayout.space8) {
+                        // الصور الموجودة في الخبر الآن (للعلم فقط)، ثم الجديدة.
+                        ForEach(context?.article.albumImages ?? [], id: \.self) { url in
+                            CachedAsyncImage(url: URL(string: url), contentMode: .fill, maxPixelSize: 200) {
+                                SabqTheme.surfaceMuted
+                            }
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous))
+                            .opacity(0.75)
+                            .accessibilityLabel("صورة موجودة في الخبر")
+                        }
+                        ForEach(album.slots) { slot in
+                            albumThumbnail(slot)
+                        }
+                        if album.slots.count < Self.albumLimit {
+                            PhotosPicker(selection: $albumItems,
+                                         maxSelectionCount: Self.albumLimit - album.slots.count,
+                                         matching: .images) {
+                                Image(systemName: "plus")
+                                    .font(SabqFonts.app(size: 20, weight: .semibold))
+                                    .foregroundStyle(SabqTheme.primary)
+                                    .frame(width: 64, height: 64)
+                                    .background(RoundedRectangle(cornerRadius: SabqRadius.small).fill(SabqTheme.surfaceMuted))
+                            }
+                            .accessibilityLabel("أضف صورًا أسفل الخبر")
+                            // دفعة واحدة في كل مرة يبقي التوازي عند حدّه.
+                            .disabled(album.uploadingCount > 0)
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: SabqLayout.space8) {
+                label("لماذا التعديل؟")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: SabqLayout.space8) {
+                        ForEach(Self.reasonChoices, id: \.self) { reason in
+                            reasonChip(reason)
+                        }
+                    }
+                }
+                TextField("المصدر أو السبب (اختياري)", text: $note, axis: .vertical)
+                    .lineLimit(2...4)
+                    .sabqText(SabqType.excerpt)
+                    .modifier(SabqInputSurface())
+                if noteLooksLikeInstructions {
+                    Text("لا تكتب تعليمات للإدارة. عدّل العنوان أو الفقرة أو الصورة بنفسك في الأعلى، واكتب هنا السبب أو المصدر فقط.")
+                        .sabqText(SabqType.meta)
+                        .foregroundStyle(SabqTheme.warning)
+                }
+            }
+
+            Toggle(isOn: $urgent) {
+                Text("عاجل")
+                    .sabqText(SabqType.rowTitle)
+                    .foregroundStyle(SabqTheme.textPrimary)
+            }
+            .tint(SabqTheme.actionFill)
+            .frame(minHeight: 48)
+            .padding(.horizontal, SabqLayout.cardInset)
+            .sabqNewsSurface()
         }
+    }
+
+    private func reasonChip(_ reason: String) -> some View {
+        let on = reasons.contains(reason)
+        return Button {
+            if on { reasons.remove(reason) } else { reasons.insert(reason) }
+        } label: {
+            Text(reason)
+                .sabqText(SabqType.metaEmphasis)
+                .foregroundStyle(on ? Color.white : SabqTheme.textPrimary)
+                .padding(.horizontal, SabqLayout.space12)
+                .frame(minHeight: 34)
+                .background(Capsule().fill(on ? SabqTheme.actionFill : SabqTheme.surfaceMuted))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func albumThumbnail(_ slot: AlbumUploadSlot) -> some View {
@@ -326,14 +405,15 @@ struct EditRequestComposeView: View {
                 }
             } label: {
                 HStack(alignment: .top, spacing: SabqLayout.space8) {
-                    Image(systemName: paragraphEdits[index].map { $0.trimmed != text } == true ? "checkmark.circle.fill" : "circle")
+                    Image(systemName: deletedParagraphs.contains(index) ? "trash.circle.fill"
+                          : paragraphEdits[index].map { $0.trimmed != text } == true ? "checkmark.circle.fill" : "pencil.circle")
                         .foregroundStyle(SabqTheme.primary)
                         .accessibilityHidden(true)
                     Text(text)
                         .sabqText(SabqType.excerpt)
                         .foregroundStyle(paragraphEdits[index] != nil && paragraphEdits[index]?.trimmed != text
                                          ? SabqTheme.textTertiary : SabqTheme.textPrimary)
-                        .strikethrough(paragraphEdits[index] != nil && paragraphEdits[index]?.trimmed != text)
+                        .strikethrough(deletedParagraphs.contains(index) || (paragraphEdits[index] != nil && paragraphEdits[index]?.trimmed != text))
                         .lineLimit(openParagraph == index ? nil : 3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -341,14 +421,28 @@ struct EditRequestComposeView: View {
             .buttonStyle(.plain)
 
             if openParagraph == index {
-                TextField("البديل", text: Binding(
-                    get: { paragraphEdits[index] ?? text },
-                    set: { paragraphEdits[index] = $0 }
-                ), axis: .vertical)
-                .lineLimit(2...10)
-                .sabqText(SabqType.excerpt)
-                .foregroundStyle(SabqTheme.success)
-                .modifier(SabqInputSurface())
+                if deletedParagraphs.contains(index) {
+                    Button("تراجع عن الحذف") { deletedParagraphs.remove(index) }
+                        .sabqText(SabqType.metaEmphasis)
+                        .foregroundStyle(SabqTheme.primary)
+                        .buttonStyle(.plain)
+                } else {
+                    TextField("البديل", text: Binding(
+                        get: { paragraphEdits[index] ?? text },
+                        set: { paragraphEdits[index] = $0 }
+                    ), axis: .vertical)
+                    .lineLimit(2...10)
+                    .sabqText(SabqType.excerpt)
+                    .foregroundStyle(SabqTheme.success)
+                    .modifier(SabqInputSurface())
+                    Button("احذف هذه الفقرة") {
+                        deletedParagraphs.insert(index)
+                        paragraphEdits[index] = nil
+                    }
+                    .sabqText(SabqType.metaEmphasis)
+                    .foregroundStyle(SabqTheme.danger)
+                    .buttonStyle(.plain)
+                }
             }
         }
         .padding(.vertical, SabqLayout.space12)
@@ -367,6 +461,7 @@ struct EditRequestComposeView: View {
             let ctx = try await EditorialAPI.editRequestContext(articleId: articleId)
             context = ctx
             if proposedTitle.isEmpty { proposedTitle = ctx.article.title }
+            if proposedSubtitle.isEmpty { proposedSubtitle = ctx.article.subtitle ?? "" }
             loadError = nil
         } catch let e as EditorialError {
             loadError = e
@@ -453,22 +548,28 @@ struct EditRequestComposeView: View {
         sendError = nil
         defer { sending = false }
 
-        let edits = paragraphEdits.sorted { $0.key < $1.key }.compactMap { index, after -> EditRequestDraft.ContentEdit? in
-            guard context.paragraphs.indices.contains(index) else { return nil }
-            let before = context.paragraphs[index]
-            let next = after.trimmed
-            return next == before ? nil : EditRequestDraft.ContentEdit(before: before, after: next)
+        var edits = changedParagraphEdits.sorted { $0.key < $1.key }.map { index, after in
+            EditRequestDraft.ContentEdit(before: context.paragraphs[index], after: after.trimmed)
         }
+        // الحذف: `after` فارغ.
+        for index in deletedParagraphs.sorted() where context.paragraphs.indices.contains(index) {
+            edits.append(EditRequestDraft.ContentEdit(before: context.paragraphs[index], after: ""))
+        }
+        let reasonLine = Self.reasonChoices.filter { reasons.contains($0) }.joined(separator: "، ")
+        let fullNote = [reasonLine, note.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")
+        let caption = heroCaption.trimmed
         let append = appendParagraph.trimmed
         let draft = EditRequestDraft(
             articleId: context.article.id,
             urgent: urgent,
-            note: note.trimmed,
+            note: fullNote,
             proposed: .init(
                 title: titleChanged ? proposedTitle.trimmed : nil,
+                subtitle: subtitleChanged ? proposedSubtitle.trimmed : nil,
                 contentEdits: edits.isEmpty ? nil : edits,
                 appendParagraph: append.isEmpty ? nil : append,
                 imageUrl: heroURL,
+                imageAlt: heroURL != nil && !caption.isEmpty ? caption : nil,
                 albumAdd: albumURLs.isEmpty ? nil : albumURLs
             )
         )
@@ -483,6 +584,16 @@ struct EditRequestComposeView: View {
 
 private extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// تنبيه «لا تكتب تعليمات للإدارة» (منطق خالص قابل للاختبار، مطابق للويب وأندرويد).
+nonisolated enum EditRequestNoteHint {
+    private static let pattern = "(عدّ?لوا|غيّ?روا|احذفوا|[أا]ضيفوا|بدّ?لوا|(يرجى|الرجاء|نرجو) (تعديل|تغيير|حذف|إضافة))"
+
+    static func looksLikeInstructions(_ note: String) -> Bool {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        return regex.firstMatch(in: note, range: NSRange(note.startIndex..., in: note)) != nil
+    }
 }
 
 // MARK: - رفع الألبوم (منطق خالص قابل للاختبار)

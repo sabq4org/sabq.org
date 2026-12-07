@@ -105,8 +105,12 @@ class EditRequestComposeViewModel @Inject constructor(
         val loadError: EditorialError? = null,
         val note: String = "",
         val proposedTitle: String = "",
+        val proposedSubtitle: String = "",
         val paragraphEdits: Map<Int, String> = emptyMap(),
         val openParagraph: Int? = null,
+        val deletedParagraphs: Set<Int> = emptySet(),
+        val reasons: Set<String> = emptySet(),
+        val heroCaption: String = "",
         val appendParagraph: String = "",
         val album: List<AlbumSlot> = emptyList(),
         val heroUri: Uri? = null,
@@ -132,6 +136,12 @@ class EditRequestComposeViewModel @Inject constructor(
             return t.isNotEmpty() && t != (context?.article?.title ?: fallback)
         }
 
+        /** إفراغ العنوان الفرعي ليس تعديلًا مدعومًا (الخادم يسقط القيمة الفارغة)، مثل iOS. */
+        fun subtitleChanged(): Boolean {
+            val t = proposedSubtitle.trim()
+            return t.isNotEmpty() && t != (context?.article?.subtitle ?: "").trim()
+        }
+
         /** فقرة فُتحت ولم تتغيّر لا تُحسب تعديلًا (كان زر الإرسال يتفعّل بلمسها فقط). */
         val hasParagraphChange: Boolean
             get() = paragraphEdits.any { (index, after) ->
@@ -144,7 +154,7 @@ class EditRequestComposeViewModel @Inject constructor(
          * (الخادم يرفض الملاحظة وحدها منذ 12-07).
          */
         fun hasProposal(fallback: String): Boolean =
-            titleChanged(fallback) || hasParagraphChange ||
+            titleChanged(fallback) || subtitleChanged() || hasParagraphChange || deletedParagraphs.isNotEmpty() ||
                 appendParagraph.isNotBlank() || album.any { it.url != null } || heroUrl != null
     }
 
@@ -168,6 +178,7 @@ class EditRequestComposeViewModel @Inject constructor(
                             context = ctx,
                             loadError = null,
                             proposedTitle = it.proposedTitle.ifEmpty { ctx.article.title },
+                            proposedSubtitle = it.proposedSubtitle.ifEmpty { ctx.article.subtitle.orEmpty() },
                         )
                     }
                 }
@@ -177,6 +188,20 @@ class EditRequestComposeViewModel @Inject constructor(
 
     fun setNote(v: String) = _state.update { it.copy(note = v) }
     fun setTitle(v: String) = _state.update { it.copy(proposedTitle = v) }
+    fun setSubtitle(v: String) = _state.update { it.copy(proposedSubtitle = v) }
+    fun setHeroCaption(v: String) = _state.update { it.copy(heroCaption = v) }
+    fun toggleReason(r: String) = _state.update { it.copy(reasons = if (r in it.reasons) it.reasons - r else it.reasons + r) }
+
+    /** حذف فقرة كاملة (`after` فارغ في الطلب)؛ اللمس مرة أخرى يتراجع. */
+    fun toggleDeleteParagraph(index: Int) = _state.update {
+        if (index in it.deletedParagraphs) it.copy(deletedParagraphs = it.deletedParagraphs - index)
+        else it.copy(
+            deletedParagraphs = it.deletedParagraphs + index,
+            paragraphEdits = it.paragraphEdits - index,
+            openParagraph = if (it.openParagraph == index) null else it.openParagraph,
+        )
+    }
+
     fun setAppend(v: String) = _state.update { it.copy(appendParagraph = v) }
     fun setUrgent(v: Boolean) = _state.update { it.copy(urgent = v) }
 
@@ -253,21 +278,31 @@ class EditRequestComposeViewModel @Inject constructor(
         val ctx = s.context ?: return
         if (s.uploadingLabel != null || s.hasFailedImages || s.sending) return
         val edits = s.paragraphEdits.toSortedMap().mapNotNull { (index, after) ->
+            if (index in s.deletedParagraphs) return@mapNotNull null
             val before = ctx.paragraphs.getOrNull(index) ?: return@mapNotNull null
             val next = after.trim()
+            // نص فارغ = حذف الفقرة (`after` فارغ)، كما في iOS والويب.
             if (next == before) null else EditRequestContentEditBody(before = before, after = next)
+        } + s.deletedParagraphs.sorted().mapNotNull { index ->
+            ctx.paragraphs.getOrNull(index)?.let { EditRequestContentEditBody(before = it, after = "") }
         }
+        // السبب = الشارات المختارة + الملاحظة الحرة.
+        val reasonLine = EditRequestNoteHint.REASONS.filter { it in s.reasons }.joinToString("، ")
+        val fullNote = listOf(reasonLine, s.note.trim()).filter { it.isNotEmpty() }.joinToString(" — ")
+        val caption = s.heroCaption.trim()
         val albumUrls = s.album.mapNotNull { it.url }
         val append = s.appendParagraph.trim()
         val body = EditRequestDraftBody(
             articleId = ctx.article.id,
             urgent = s.urgent,
-            note = s.note.trim(),
+            note = fullNote,
             proposed = EditRequestProposedBody(
                 title = if (s.titleChanged(articleTitle)) s.proposedTitle.trim() else null,
+                subtitle = if (s.subtitleChanged()) s.proposedSubtitle.trim() else null,
                 contentEdits = edits.ifEmpty { null },
                 appendParagraph = append.ifEmpty { null },
                 imageUrl = s.heroUrl,
+                imageAlt = if (s.heroUrl != null) caption.ifEmpty { null } else null,
                 albumAdd = albumUrls.ifEmpty { null },
             ),
         )
@@ -352,7 +387,7 @@ fun EditRequestComposeScreen(
                 state.sendError?.let {
                     Text(it, modifier = Modifier.fillMaxWidth(), style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.coral))
                 }
-                if (state.note.isNotBlank() && !state.hasProposal(viewModel.articleTitle)) {
+                if ((state.note.isNotBlank() || state.reasons.isNotEmpty()) && !state.hasProposal(viewModel.articleTitle)) {
                     Text(
                         "عدّل في الخبر نفسه: العنوان أو الفقرة أو الصورة. الملاحظة لسبب التعديل فقط",
                         modifier = Modifier.fillMaxWidth(),
@@ -408,19 +443,25 @@ private fun Form(
     onPickHero: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FieldLabel("ما الذي تريد تعديله؟")
-            EditorialTextField(state.note, viewModel::setNote, "مثال: عدد دور النشر تغيّر بعد إعلان الهيئة", minLines = 3)
+        EditorialSurface {
+            Text(
+                "عدّل في الخبر نفسه: اضغط ✎ على العنوان أو أي فقرة أو الصورة واكتب النص الصحيح. لا يتغير شيء حتى يعتمده المحرر.",
+                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
+            )
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FieldLabel("العنوان المقترح")
+            FieldLabel("✎ العنوان")
             EditorialTextField(state.proposedTitle, viewModel::setTitle, "العنوان", maxLines = 3)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FieldLabel("✎ العنوان الفرعي")
+            EditorialTextField(state.proposedSubtitle, viewModel::setSubtitle, "اختياري", maxLines = 3)
         }
 
         val paragraphs = state.context?.paragraphs.orEmpty()
         if (paragraphs.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FieldLabel("تعديل فقرة · اختر الفقرة ثم اكتب البديل")
+                FieldLabel("✎ نص الخبر · المس الفقرة لتعدّلها أو تحذفها")
                 EditorialSurface(padding = 0.dp) {
                     Column(Modifier.padding(horizontal = 16.dp)) {
                         paragraphs.forEachIndexed { index, text ->
@@ -433,12 +474,12 @@ private fun Form(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FieldLabel("فقرة جديدة في آخر النص (اختياري)")
+            FieldLabel("＋ فقرة جديدة في آخر الخبر (اختياري)")
             EditorialTextField(state.appendParagraph, viewModel::setAppend, "أضف معلومة جديدة", minLines = 2)
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FieldLabel("صور للألبوم · ${state.album.size} من ${EditRequestComposeViewModel.ALBUM_LIMIT}")
+            FieldLabel("＋ صور إضافية أسفل الخبر · ${state.album.size} من ${EditRequestComposeViewModel.ALBUM_LIMIT}")
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -468,7 +509,7 @@ private fun Form(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "استبدال الصورة البارزة",
+                        "✎ استبدال الصورة البارزة",
                         modifier = Modifier.weight(1f),
                         style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink),
                     )
@@ -494,6 +535,11 @@ private fun Form(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClick = viewModel::dismissHeroFailure).padding(vertical = 12.dp),
                     )
                 }
+                if (state.heroUri != null && !state.heroFailed) {
+                    Box(Modifier.padding(bottom = 12.dp)) {
+                        EditorialTextField(state.heroCaption, viewModel::setHeroCaption, "وصف الصورة الجديدة (اختياري)", maxLines = 2)
+                    }
+                }
                 HorizontalDivider(color = SabqTheme.colors.outline, thickness = 0.5.dp)
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("عاجل", modifier = Modifier.weight(1f), style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink))
@@ -505,17 +551,53 @@ private fun Form(
                 }
             }
         }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FieldLabel("لماذا التعديل؟")
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                EditRequestNoteHint.REASONS.forEach { r ->
+                    ReasonChip(r, r in state.reasons) { viewModel.toggleReason(r) }
+                }
+            }
+            EditorialTextField(state.note, viewModel::setNote, "المصدر أو السبب (اختياري)", minLines = 2)
+            if (EditRequestNoteHint.looksLikeInstructions(state.note)) {
+                Text(EditRequestNoteHint.MESSAGE, style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.coral))
+            }
+        }
     }
+}
+
+@Composable
+private fun ReasonChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = SabqTheme.colors
+    Text(
+        label,
+        style = SabqTheme.typography.meta.copy(
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) colors.brandBlue else colors.secondaryInk,
+        ),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) colors.brandBlue.copy(alpha = 0.12f) else colors.surface)
+            .border(0.5.dp, if (selected) colors.brandBlue else colors.outline, RoundedCornerShape(50))
+            .heightIn(min = 36.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
 }
 
 @Composable
 private fun ParagraphRow(index: Int, text: String, state: EditRequestComposeViewModel.UiState, viewModel: EditRequestComposeViewModel) {
     val edit = state.paragraphEdits[index]
-    val changed = edit != null && edit.trim() != text
+    val deleted = index in state.deletedParagraphs
+    val changed = deleted || (edit != null && edit.trim() != text)
     val open = state.openParagraph == index
     Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable { viewModel.toggleParagraph(index, text) },
+            Modifier.fillMaxWidth().clickable(enabled = !deleted) { viewModel.toggleParagraph(index, text) },
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
@@ -534,7 +616,14 @@ private fun ParagraphRow(index: Int, text: String, state: EditRequestComposeView
                 ),
             )
         }
-        if (open) {
+        if (deleted) {
+            Text(
+                "ستُحذف هذه الفقرة · تراجع عن الحذف",
+                style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.brandBlue),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { viewModel.toggleDeleteParagraph(index) }.padding(vertical = 12.dp),
+            )
+        }
+        if (open && !deleted) {
             OutlinedTextField(
                 value = edit ?: text,
                 onValueChange = { viewModel.editParagraph(index, it) },
@@ -544,6 +633,11 @@ private fun ParagraphRow(index: Int, text: String, state: EditRequestComposeView
                 textStyle = SabqTheme.typography.excerpt.copy(color = EditorialSuccess),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                "احذف هذه الفقرة",
+                style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.coral),
+                modifier = Modifier.heightIn(min = 44.dp).clickable { viewModel.toggleDeleteParagraph(index) }.padding(vertical = 12.dp),
             )
         }
     }

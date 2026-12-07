@@ -27,6 +27,7 @@ import {
   type StaffNewsEditRequestItem,
   type StaffNewsFilter,
   type StaffNewsPreview,
+  type StaffNewsQuickEditInput,
 } from "@shared/staffNews";
 import { articleWriteConflict } from "./articleDerivedWrites";
 import { articleLockAllowsWriter, matchesArticleVersion, nextArticleVersion } from "./articleWriteVersion";
@@ -264,6 +265,8 @@ export async function getStaffNewsPreview(articleId: string, userId: string): Pr
     albumImages: Array.isArray(article.albumImages) ? article.albumImages : [],
     category: category[0] ? { id: category[0].id, name: category[0].name } : null,
     isBreaking: article.newsType === "breaking",
+    isFeatured: article.isFeatured === true,
+    hideFromHomepage: article.hideFromHomepage === true,
     channel,
     reporterName: channel === "email"
       ? senderName(article.sourceMetadata) ?? personName(person[0]?.firstName, person[0]?.lastName)
@@ -422,6 +425,86 @@ export async function publishNewsFromDesk(input: {
       url: `${SITE_ORIGIN}/article/${encodeURIComponent(slug)}`,
     },
     previous: { status: existing.status, reviewStatus: existing.reviewStatus ?? null },
+  };
+}
+
+/**
+ * تعديل المحرر السريع قبل القرار (12-07): لا يغيّر الحالة، فقط العنوان
+ * والعنوان الفرعي والشارات. نفس حراسة النسخة والقفل التي يمر بها النشر.
+ */
+export async function quickEditNewsFromDesk(input: {
+  articleId: string;
+  actorId: string;
+  changes: Omit<StaffNewsQuickEditInput, "expectedUpdatedAt">;
+  expectedUpdatedAt: string;
+}): Promise<{ article: StaffNewsQuickEditResult; previous: Record<string, unknown> }> {
+  const existing = await loadNewsArticle(input.articleId);
+  assertDecidable(existing);
+  const c = input.changes;
+  const patch: Record<string, unknown> = {};
+  const previous: Record<string, unknown> = {};
+  if (c.title !== undefined && c.title !== existing.title) {
+    patch.title = c.title;
+    previous.title = existing.title;
+  }
+  if (c.subtitle !== undefined && (c.subtitle || null) !== (existing.subtitle ?? null)) {
+    patch.subtitle = c.subtitle || null;
+    previous.subtitle = existing.subtitle ?? null;
+  }
+  if (c.isBreaking !== undefined && c.isBreaking !== (existing.newsType === "breaking")) {
+    patch.newsType = c.isBreaking ? "breaking" : "regular";
+    previous.newsType = existing.newsType;
+  }
+  if (c.isFeatured !== undefined && c.isFeatured !== existing.isFeatured) {
+    patch.isFeatured = c.isFeatured;
+    previous.isFeatured = existing.isFeatured;
+  }
+  if (c.hideFromHomepage !== undefined && c.hideFromHomepage !== existing.hideFromHomepage) {
+    patch.hideFromHomepage = c.hideFromHomepage;
+    previous.hideFromHomepage = existing.hideFromHomepage;
+  }
+  if (Object.keys(patch).length === 0) {
+    return { article: quickEditResult(existing), previous };
+  }
+  const [row] = await db
+    .update(articles)
+    .set({ ...patch, updatedAt: nextArticleVersion } as any)
+    .where(and(
+      eq(articles.id, existing.id),
+      notInArray(articles.status, ["published", "archived"]),
+      articleLockAllowsWriter(input.actorId),
+      versionGuard(input.expectedUpdatedAt),
+    ))
+    .returning();
+  if (!row) throw await writeConflict(existing.id, input.actorId);
+  logArticleEvent({
+    articleId: row.id,
+    eventType: "updated",
+    actorId: input.actorId,
+    summary: "تعديل سريع من التطبيق قبل النشر",
+  }).catch((err) => console.error("[staff-news] event log failed:", err));
+  return { article: quickEditResult(row as Article), previous };
+}
+
+export interface StaffNewsQuickEditResult {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  isBreaking: boolean;
+  isFeatured: boolean;
+  hideFromHomepage: boolean;
+  updatedAt: string | null;
+}
+
+function quickEditResult(article: Article): StaffNewsQuickEditResult {
+  return {
+    id: article.id,
+    title: article.title,
+    subtitle: article.subtitle ?? null,
+    isBreaking: article.newsType === "breaking",
+    isFeatured: article.isFeatured === true,
+    hideFromHomepage: article.hideFromHomepage === true,
+    updatedAt: iso(article.updatedAt),
   };
 }
 
