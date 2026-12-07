@@ -47,7 +47,63 @@ data class EditorialMe(
     val hasDesk: Boolean = false,
     /** يقرر في «الأخبار المحجوزة» (المرحلة ٥). */
     val canApproveHolds: Boolean = false,
+    /** مقالات الرأي بانتظار التحرير (المرحلة ٥ب). */
+    val canOpinion: EditorialOpinionCaps = EditorialOpinionCaps(),
 )
+
+/** قدرات تبويب «الرأي» في «مكتب سبق» — مطابق StaffCapabilities.canOpinion. */
+@Serializable
+data class EditorialOpinionCaps(
+    val view: Boolean = false,
+    val schedule: Boolean = false,
+    val publish: Boolean = false,
+    val returnToWriter: Boolean = false,
+)
+
+@Serializable
+data class EditorialOpinionWriter(val id: String = "", val name: String = "", val avatarUrl: String? = null)
+
+@Serializable
+data class EditorialOpinionArticle(
+    val id: String = "",
+    val title: String = "",
+    /** new_draft | in_prep */
+    val status: String = "new_draft",
+    val submittedAt: String? = null,
+)
+
+/** مقال رأي ينتظر التحرير — مطابق StaffOpinionItem. */
+@Serializable
+data class EditorialOpinionPending(
+    val writer: EditorialOpinionWriter = EditorialOpinionWriter(),
+    val slotAt: String? = null,
+    val article: EditorialOpinionArticle? = null,
+) {
+    val isApproved: Boolean get() = article?.status == "in_prep"
+}
+
+@Serializable
+data class EditorialOpinionPendingEnvelope(val items: List<EditorialOpinionPending> = emptyList())
+
+@Serializable
+data class EditorialOpinionCategory(val id: String = "", val name: String = "")
+
+@Serializable
+data class EditorialOpinionContent(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String? = null,
+    val status: String = "",
+    val content: String = "",
+    val excerpt: String? = null,
+    val imageUrl: String? = null,
+    val category: EditorialOpinionCategory? = null,
+    val publicUrl: String? = null,
+)
+
+/** `scheduledAt == null` = موعد الكاتب الثابت (`mode: fixed_slot`). */
+@Serializable
+data class OpinionScheduleBody(val mode: String? = null, val scheduledAt: String? = null)
 
 // ── أدوات المدير (المرحلة ٥، 12-07) ─────────────────────────────────
 
@@ -596,6 +652,21 @@ interface EditorialApi {
 
     @POST("api/v1/editorial/holds/{id}/return")
     suspend fun returnHold(@Path("id") id: String, @Body body: NoteBody): EditorialOk
+
+    @GET("api/v1/editorial/opinion/pending")
+    suspend fun opinionPending(): EditorialOpinionPendingEnvelope
+
+    @GET("api/v1/editorial/opinion/{id}/content")
+    suspend fun opinionContent(@Path("id") id: String): EditorialOpinionContent
+
+    @POST("api/v1/editorial/opinion/{id}/publish")
+    suspend fun publishOpinion(@Path("id") id: String): EditorialOk
+
+    @POST("api/v1/editorial/opinion/{id}/schedule")
+    suspend fun scheduleOpinion(@Path("id") id: String, @Body body: OpinionScheduleBody): EditorialOk
+
+    @POST("api/v1/editorial/opinion/{id}/return-to-writer")
+    suspend fun returnOpinion(@Path("id") id: String, @Body body: NoteBody): EditorialOk
 
     @GET("api/v1/editorial/published")
     suspend fun published(): EditorialPublishedBoard

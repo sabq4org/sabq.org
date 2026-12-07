@@ -27,6 +27,7 @@ import {
   type StaffAuthContext,
 } from "../services/staffAppService";
 import { registerStaffNewsRoutes } from "./staffNewsDesk";
+import { registerMobileOpinionRoutes } from "./mobileEditorialOpinion";
 
 // خدمة طلبات التعديل تحمّل عميل OpenAI؛ تُحمَّل عند الطلب فقط.
 const editRequests = () => import("../services/articleEditRequestsService");
@@ -148,6 +149,7 @@ router.get("/me", auth, async (req: EditorialRequest, res) => {
     canNews: ctx.capabilities.canNews,
     twoFactorEnabled: Boolean(ctx.user.twoFactorEnabled),
     canWrite: ctx.capabilities.canWrite,
+    canOpinion: ctx.capabilities.canOpinion,
   };
   if (ctx.capabilities.canNews) {
     try {
@@ -375,5 +377,7 @@ router.post("/published/:id/action", auth, newsEditor, requireId("id"), writeLim
 });
 
 registerStaffNewsRoutes(router, { requireStaffAuth: auth, sendError, audit });
+// مقالات الرأي بانتظار التحرير (المرحلة ٥ب): خدمات تبويب «الرأي» في «مكتب سبق».
+registerMobileOpinionRoutes(router, { auth, writeLimiter, sendError, audit });
 
 export default router;

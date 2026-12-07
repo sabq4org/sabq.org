@@ -141,6 +141,8 @@ export interface MobileEditorialMe {
   hasDesk?: boolean;
   /** يقرر في «الأخبار المحجوزة» (رئيس التحرير ومن مُنح الصلاحية). */
   canApproveHolds?: boolean;
+  /** مقالات الرأي بانتظار التحرير (قدرات تبويب «الرأي» في «مكتب سبق»). */
+  canOpinion?: { view: boolean; schedule: boolean; publish: boolean; returnToWriter: boolean };
 }
 
 // ── أدوات المدير في تطبيق «سبق» (المرحلة ٥، 12-07) ─────────────────────

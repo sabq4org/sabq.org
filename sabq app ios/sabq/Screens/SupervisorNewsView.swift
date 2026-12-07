@@ -84,6 +84,11 @@ struct SupervisorNewsView: View {
 
                 }
 
+                if let me, me.canOpinion.view {
+                    // مقالات الرأي بانتظار التحرير (المرحلة ٥ب)، كتبويب «الرأي» في «مكتب سبق».
+                    OpinionPendingSection(caps: me.canOpinion, reloadKey: sectionsKey)
+                }
+
                 if let me, me.canNews {
                     PublishedNewsSection(reloadKey: sectionsKey)
                     pushTargetRow(me)

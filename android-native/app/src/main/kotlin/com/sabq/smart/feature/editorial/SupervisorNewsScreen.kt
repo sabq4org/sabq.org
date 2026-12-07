@@ -110,6 +110,8 @@ class SupervisorNewsViewModel @Inject constructor(
         val publishedError: String? = null,
         val publishedBusyId: String? = null,
         val publishedActionError: String? = null,
+        /** مقالات الرأي بانتظار التحرير (المرحلة ٥ب). */
+        val opinions: List<EditorialOpinionPending>? = null,
     )
 
     private val _state = MutableStateFlow(UiState(filter = EditorialNewsFilter.fromWire(savedStateHandle.get<String>("filter"))))
@@ -132,6 +134,7 @@ class SupervisorNewsViewModel @Inject constructor(
             editorialCall { api.me() }.onSuccess { me ->
                 _state.update { it.copy(me = me) }
                 if (me.canNews) loadManagerSections()
+                if (me.canOpinion.view) loadOpinions()
             }
         }
     }
@@ -146,6 +149,14 @@ class SupervisorNewsViewModel @Inject constructor(
                     _state.update { s -> s.copy(pushTargetSaving = false, me = s.me?.copy(pushTarget = r.pushTarget ?: target.wire)) }
                 }
                 .onFailure { e -> _state.update { it.copy(pushTargetSaving = false, pushTargetError = e.editorialError().message) } }
+        }
+    }
+
+    /** الرأي مستقل عن صلاحية نشر الأخبار: يكفي canOpinion.view (كما في iOS). */
+    private fun loadOpinions() {
+        if (_state.value.me?.canOpinion?.view != true) return
+        viewModelScope.launch {
+            editorialCall { api.opinionPending() }.onSuccess { env -> _state.update { it.copy(opinions = env.items.filter { i -> i.article != null }) } }
         }
     }
 
@@ -182,6 +193,9 @@ class SupervisorNewsViewModel @Inject constructor(
             loadManagerSections()
         }
     }
+
+    /** بعد قرار في مقال رأي: يعيد تحميل القائمة. */
+    fun refreshOpinions() = loadOpinions()
 
     fun togglePublished(item: EditorialPublishedItem, action: EditorialPublishedAction) {
         if (_state.value.publishedBusyId != null) return
@@ -222,6 +236,7 @@ class SupervisorNewsViewModel @Inject constructor(
                 .onSuccess { board ->
                     _state.update { it.copy(board = board, boardFilter = filter, error = null) }
                     if (_state.value.me?.canNews == true) loadManagerSections()
+                    loadOpinions()
                 }
                 .onFailure { e -> _state.update { it.copy(error = e.editorialError()) } }
         }
@@ -305,6 +320,12 @@ fun SupervisorNewsScreen(
                             if (item.isDraft) DraftRow(item) { onOpenDraft(item.id) } else RequestRow(item) { onOpenEditRequest(item.id) }
                         }
                     }
+                }
+            }
+            state.me?.takeIf { it.canOpinion.view }?.let { me ->
+                // مقالات الرأي بانتظار التحرير (المرحلة ٥ب)، كتبويب «الرأي» في «مكتب سبق».
+                state.opinions?.takeIf { it.isNotEmpty() }?.let { items ->
+                    OpinionPendingSection(items, me.canOpinion, onChanged = viewModel::refreshOpinions)
                 }
             }
             state.me?.takeIf { it.canNews }?.let { me ->

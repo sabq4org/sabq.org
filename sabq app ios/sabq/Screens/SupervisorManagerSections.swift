@@ -290,3 +290,255 @@ struct PublishedNewsSection: View {
         }
     }
 }
+
+// MARK: - مقالات الرأي (المرحلة ٥ب)
+
+/// «مقالات رأي بانتظارك»: نفس تبويب «الرأي» في «مكتب سبق»، لما ينتظر التحرير فقط.
+struct OpinionPendingSection: View {
+    let caps: EditorialOpinionCaps
+    var reloadKey: String = ""
+    @State private var items: [EditorialOpinionPending]?
+    @State private var selected: EditorialOpinionPending?
+
+    var body: some View {
+        Group {
+            if let items, !items.isEmpty {
+                VStack(alignment: .leading, spacing: SabqLayout.space8) {
+                    HStack {
+                        Text("مقالات رأي بانتظارك")
+                            .sabqText(SabqType.leadTitle)
+                            .foregroundStyle(SabqTheme.textPrimary)
+                        Text("\(items.count)")
+                            .sabqText(SabqType.tag)
+                            .foregroundStyle(SabqTheme.primary)
+                    }
+                    VStack(spacing: 0) {
+                        ForEach(items) { item in
+                            if item.id != items.first?.id {
+                                Divider().overlay(SabqTheme.separator)
+                            }
+                            Button { selected = item } label: { row(item) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .editorialGroup()
+            }
+        }
+        .task(id: reloadKey) { await load() }
+        .sheet(item: $selected, onDismiss: { Task { await load() } }) { item in
+            NavigationStack { OpinionReviewView(item: item, caps: caps) }
+        }
+    }
+
+    private func row(_ item: EditorialOpinionPending) -> some View {
+        HStack(alignment: .top, spacing: SabqLayout.space8) {
+            VStack(alignment: .leading, spacing: SabqLayout.space4) {
+                Text(item.isApproved ? "معتمد، لم يُجدول" : "مسودة جديدة")
+                    .sabqText(SabqType.tag)
+                    .foregroundStyle(item.isApproved ? SabqTheme.success : SabqTheme.primary)
+                Text(item.article.title)
+                    .sabqText(SabqType.rowTitle)
+                    .foregroundStyle(SabqTheme.textPrimary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                Text([item.writer.name,
+                      item.slotAt.map { "موعده " + EditorialText.dayTime($0) },
+                      EditorialText.relative(item.article.submittedAt)]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .sabqText(SabqType.meta)
+                    .foregroundStyle(SabqTheme.textSecondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.left")
+                .font(SabqFonts.app(size: 13, weight: .semibold))
+                .foregroundStyle(SabqTheme.textTertiary)
+                .padding(.top, SabqLayout.space8)
+        }
+        .padding(.vertical, SabqLayout.space8)
+        .contentShape(Rectangle())
+    }
+
+    private func load() async {
+        guard caps.view else { items = []; return }
+        if let fresh = try? await EditorialAPI.opinionPending() { items = fresh }
+    }
+}
+
+/// استعراض مقال الرأي: انشر الآن، جدول في موعد الكاتب أو وقت آخر، أو أعده للكاتب.
+struct OpinionReviewView: View {
+    let item: EditorialOpinionPending
+    let caps: EditorialOpinionCaps
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var content: EditorialOpinionContent?
+    @State private var loadError: String?
+    @State private var busy = false
+    @State private var actionError: String?
+    @State private var confirmPublish = false
+    @State private var showCustomTime = false
+    @State private var customAt = Date().addingTimeInterval(3600)
+    @State private var showReturn = false
+    @State private var returnNote = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: SabqLayout.space16) {
+                if let content {
+                    VStack(alignment: .leading, spacing: SabqLayout.space8) {
+                        Text(item.writer.name)
+                            .sabqText(SabqType.metaEmphasis)
+                            .foregroundStyle(SabqTheme.primary)
+                        Text(content.title)
+                            .font(SabqType.pageTitle)
+                            .foregroundStyle(SabqTheme.textPrimary)
+                        if let subtitle = content.subtitle, !subtitle.isEmpty {
+                            Text(subtitle)
+                                .sabqText(SabqType.excerpt)
+                                .foregroundStyle(SabqTheme.textSecondary)
+                        }
+                    }
+                    if let url = EditorialURL.https(content.imageUrl) {
+                        AsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            SabqTheme.surfaceMuted
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 200)
+                        .clipShape(RoundedRectangle(cornerRadius: SabqRadius.small))
+                    }
+                    ForEach(Array(EditorialText.paragraphs(fromHTML: content.content).enumerated()), id: \.offset) { _, paragraph in
+                        Text(paragraph)
+                            .sabqText(SabqType.excerpt)
+                            .foregroundStyle(SabqTheme.textPrimary)
+                    }
+                } else if let loadError {
+                    Button(loadError + " · أعد المحاولة") { Task { await load() } }
+                        .foregroundStyle(SabqTheme.warning)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+                }
+            }
+            .padding(SabqLayout.pageMargin)
+            .padding(.bottom, 120)
+        }
+        .background(SabqTheme.background)
+        .safeAreaInset(edge: .bottom) { actionBar }
+        .sabqRTL()
+        .navigationTitle("مقال رأي")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("إغلاق") { dismiss() } }
+        }
+        .task { await load() }
+        .confirmationDialog("نشر المقال الآن؟", isPresented: $confirmPublish, titleVisibility: .visible) {
+            Button("انشر الآن") { Task { await run { try await EditorialAPI.publishOpinion(id: item.id) } } }
+            Button("إلغاء", role: .cancel) {}
+        }
+        .sheet(isPresented: $showCustomTime) {
+            NavigationStack {
+                Form {
+                    DatePicker("موعد النشر", selection: $customAt, in: Date().addingTimeInterval(300)...)
+                        .datePickerStyle(.graphical)
+                }
+                .navigationTitle("جدولة في وقت آخر")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("إلغاء") { showCustomTime = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("جدول") {
+                            showCustomTime = false
+                            let at = customAt
+                            Task { await run { try await EditorialAPI.scheduleOpinion(id: item.id, at: at) } }
+                        }
+                    }
+                }
+                .sabqRTL()
+            }
+            .presentationDetents([.large])
+        }
+        .alert("أعده للكاتب", isPresented: $showReturn) {
+            TextField("ملاحظتك للكاتب", text: $returnNote)
+            Button("أعده") {
+                let note = returnNote
+                Task { await run { try await EditorialAPI.returnOpinion(id: item.id, note: note) } }
+            }
+            .disabled(returnNote.trimmingCharacters(in: .whitespacesAndNewlines).count < 3)
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("تصل الملاحظة للكاتب، ويعدّل ثم يعيد الإرسال.")
+        }
+    }
+
+    @ViewBuilder
+    private var actionBar: some View {
+        if content != nil {
+            VStack(spacing: SabqLayout.space8) {
+                if let actionError {
+                    Text(actionError)
+                        .sabqText(SabqType.meta)
+                        .foregroundStyle(SabqTheme.warning)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if busy {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+                } else {
+                    HStack(spacing: SabqLayout.space8) {
+                        if caps.schedule {
+                            Button(item.slotAt != nil ? "جدول في موعد الكاتب" : "جدول") {
+                                if item.slotAt != nil {
+                                    Task { await run { try await EditorialAPI.scheduleOpinion(id: item.id, at: nil) } }
+                                } else {
+                                    showCustomTime = true
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .frame(minHeight: 44)
+                        }
+                        Menu {
+                            if caps.schedule && item.slotAt != nil {
+                                Button("جدول في وقت آخر") { showCustomTime = true }
+                            }
+                            if caps.publish {
+                                Button("انشر الآن") { confirmPublish = true }
+                            }
+                            if caps.returnToWriter {
+                                Button("أعده للكاتب") { returnNote = ""; showReturn = true }
+                            }
+                        } label: {
+                            Label("قرار آخر", systemImage: "ellipsis.circle")
+                                .frame(minHeight: 44)
+                        }
+                    }
+                    .font(SabqFonts.app(size: 15, weight: .semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, SabqLayout.pageMargin)
+            .padding(.vertical, SabqLayout.space8)
+            .background(SabqTheme.surface)
+        }
+    }
+
+    private func load() async {
+        do {
+            content = try await EditorialAPI.opinionContent(id: item.id)
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    private func run(_ action: @escaping () async throws -> Void) async {
+        busy = true
+        actionError = nil
+        defer { busy = false }
+        do {
+            try await action()
+            dismiss()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+}
