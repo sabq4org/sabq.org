@@ -463,7 +463,8 @@ struct WriterWorkspaceView: View {
     @Environment(AuthStore.self) private var authStore
     @StateObject private var vm = WriterWorkspaceViewModel()
     @State private var tab: WorkspaceTab = .today
-    @State private var showReviewSheet = false
+    /// شريحة «مقالاتي» المختارة (all | action | pending | scheduled | published | declined).
+    @State private var articlesFilter = "all"
     @State private var showNewOpinionSheet = false
     /// «طلب تعديل» على مقال منشور: نفس نموذج المراسل وقرار المحرر (2026-10-31).
     @State private var editRequestTarget: WriterTrackingArticle?
@@ -482,7 +483,6 @@ struct WriterWorkspaceView: View {
                 VStack(spacing: 0) {
                     writerHeaderBar
                     segmentBar
-                    Divider().overlay(SabqTheme.separator)
                     switch tab {
                     case .today: todaySegment
                     case .ideas: ideasSegment
@@ -494,16 +494,15 @@ struct WriterWorkspaceView: View {
                 PerformanceView()
             }
         }
-        .background(SabqTheme.background)
+        .background(isOpinionWriter ? Dash.canvas : SabqTheme.background)
         .sabqRTL()
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(SabqTheme.background, for: .navigationBar)
+        .toolbarBackground(isOpinionWriter ? Dash.canvas : SabqTheme.background, for: .navigationBar)
         .task {
             guard isOpinionWriter else { return }
             await vm.load()
         }
-        .sheet(isPresented: $showReviewSheet) { reviewSheet }
         .sheet(item: $editRequestTarget, onDismiss: { Task { await vm.load() } }) { article in
             EditRequestComposeView(
                 articleId: article.id,
@@ -530,9 +529,6 @@ struct WriterWorkspaceView: View {
         .navigationDestination(isPresented: $showRevisions) {
             ArticleRevisionsListView()
                 .duoContentInsets()
-        }
-        .onChange(of: vm.reviewResult != nil) { _, hasResult in
-            if hasResult { showReviewSheet = true }
         }
     }
 
@@ -628,56 +624,64 @@ struct WriterWorkspaceView: View {
 
     private var unreadCount: Int { vm.notifications?.unread ?? 0 }
 
+    /// مقطع واحد داخل كبسولة بيضاء (نفس شكل فترة «أدائي»).
     private var segmentBar: some View {
-        HStack(spacing: SabqLayout.space8) {
+        HStack(spacing: 4) {
             ForEach(WorkspaceTab.allCases, id: \.self) { item in
                 let isActive = tab == item
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { tab = item }
                 } label: {
-                    HStack(spacing: SabqLayout.space4) {
+                    HStack(spacing: 4) {
                         Text(item.rawValue)
-                            .sabqText(SabqType.metaEmphasis)
+                            .font(SabqFonts.app(size: 14, weight: isActive ? .semibold : .regular))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                         if item == .articles, unreadCount > 0 {
                             Text("\(min(unreadCount, 99))")
-                                .sabqText(SabqType.tag)
-                                .foregroundStyle(SabqTheme.background)
-                                .padding(.horizontal, SabqLayout.space4)
-                                .frame(minWidth: 18)
+                                .font(SabqFonts.app(size: 11, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 5)
+                                .frame(minWidth: 18, minHeight: 18)
                                 .background(Capsule().fill(SabqTheme.danger))
                         }
                     }
-                    .foregroundStyle(isActive ? SabqTheme.onAction : SabqTheme.textPrimary)
-                    .padding(.horizontal, SabqLayout.space8)
-                    .frame(maxWidth: .infinity, minHeight: SabqLayout.touchTarget)
-                    .background(
-                        Capsule().fill(isActive ? SabqTheme.actionFill : SabqTheme.surface)
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(isActive ? Color.clear : SabqTheme.separator, lineWidth: 0.75)
-                    )
+                    .foregroundStyle(isActive ? Color.white : SabqTheme.textPrimary)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .background(Capsule(style: .continuous).fill(isActive ? Dash.blue : Color.clear))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isActive ? [.isSelected] : [])
             }
         }
+        .padding(4)
+        .background(Capsule(style: .continuous).fill(SabqTheme.surface))
+        .shadow(color: Dash.shadow, radius: 4, x: 0, y: 1)
         .padding(.horizontal, SabqLayout.pageMargin)
-        .padding(.vertical, SabqLayout.space8)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     // MARK: - تبويب «اليوم»
 
+    /// «اليوم» بأقسام واضحة وبينها مسافة (طلبه 12-07: «الإعلانات جاية مع بعضها»):
+    /// الآن ← من الإدارة ← مكتبك ← هذا الشهر ← أفكار للكتابة ← أدوات (كل قسم بطاقة واحدة).
     private var todaySegment: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: SabqLayout.sectionGap) {
+            VStack(alignment: .leading, spacing: 26) {
                 if vm.isLoading {
-                    ProgressView().tint(SabqTheme.primary).frame(maxWidth: .infinity, minHeight: 200)
+                    ProgressView().tint(Dash.blue).frame(maxWidth: .infinity, minHeight: 200)
                 } else {
                     workspaceErrorRow
-                    if let step = vm.home?.nextStep {
-                        WriterNextStepCard(step: step) { performNextStep(step) }
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let step = vm.home?.nextStep {
+                            WriterNextStepCard(step: step) { performNextStep(step) }
+                        }
+                        if unreadCount > 0 { alertsCard }
+                        scheduleCard
+                        slotChangeRow
                     }
                     if let items = vm.home?.announcements, !items.isEmpty {
                         WriterAnnouncementsGroup(items: items) { item in
@@ -686,23 +690,37 @@ struct WriterWorkspaceView: View {
                             Task { await vm.voteAnnouncement(item, option: option) }
                         }
                     }
-                    scheduleCard
-                    WriterTicketsEntryRow()
-                    WriterVoiceLinkRow()
-                    notificationsStatusRow
-                    if unreadCount > 0 { alertsCard }
-                    monthlyBriefCard
                     deskCard
-                    readerPulseCard
-                    followUpCard
-                    calendarCard
+                    monthCard
+                    if vm.workspace?.followUp != nil || !(vm.workspace?.calendar ?? []).isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            followUpCard
+                            calendarCard
+                        }
+                    }
+                    todaySection("أدوات") {
+                        WriterTicketsEntryRow()
+                        WriterVoiceLinkRow()
+                    }
+                    notificationsStatusRow
                 }
             }
             .padding(.horizontal, SabqLayout.pageMargin)
-            .padding(.top, SabqLayout.space16)
-            .padding(.bottom, SabqLayout.tabBarClearance)
+            .padding(.top, 12)
+            .padding(.bottom, SabqLayout.tabBarClearance + 32)
         }
         .refreshable { await vm.load() }
+    }
+
+    private func todaySection(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(SabqFonts.app(size: 16, weight: .bold))
+                .foregroundStyle(SabqTheme.textPrimary)
+                .padding(.horizontal, 4)
+                .accessibilityAddTraits(.isHeader)
+            content()
+        }
     }
 
     /// فشل المكتب نفسه (أول تحميل أو تحديث). المحتوى السابق، إن وُجد، يبقى تحته.
@@ -818,16 +836,33 @@ struct WriterWorkspaceView: View {
         }
     }
 
-    private var monthlyBriefCard: some View {
-        workspaceCard(icon: "book", tint: SabqTheme.teal, title: "موجزك هذا الشهر") {
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                HStack(spacing: SabqLayout.space8) {
-                    metricTile(value: "\(vm.workspace?.monthlyBrief?.publishedCount ?? 0)", label: "مقال منشور")
-                    metricTile(value: (vm.workspace?.monthlyBrief?.views ?? 0).formatted(), label: "قراءة")
+    /// «هذا الشهر»: أربع خانات في بطاقة واحدة، ثم رسالة الشهر أو تعليق قارئ بارز.
+    private var monthCard: some View {
+        let brief = vm.workspace?.monthlyBrief
+        let pulse = vm.workspace?.readerPulse
+        return workspaceCard(icon: "chart.bar.fill", tint: Dash.blue, title: "هذا الشهر") {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                metricTile(value: "\(brief?.publishedCount ?? 0)", label: "مقال منشور", icon: "doc.text.fill", tone: .blue)
+                metricTile(value: (brief?.views ?? 0).formatted(.number.locale(Locale(identifier: "en_US"))), label: "قراءة", icon: "eye.fill", tone: .indigo)
+                metricTile(value: "\(pulse?.commentsCount ?? 0)", label: "تعليق حديث", icon: "text.bubble.fill", tone: .amber)
+                metricTile(value: "\(pulse?.positiveShare ?? 0)%", label: "نبض إيجابي", icon: "heart.fill", tone: .green)
+            }
+            if let highlight = pulse?.highlightedComment {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("«\(highlight.content)»")
+                        .font(SabqFonts.app(size: 14))
+                        .foregroundStyle(SabqTheme.textPrimary)
+                        .lineLimit(3)
+                    Text("حول: \(highlight.articleTitle)")
+                        .font(SabqFonts.app(size: 12))
+                        .foregroundStyle(SabqTheme.textTertiary)
+                        .lineLimit(1)
                 }
-                if let message = vm.workspace?.monthlyBrief?.message, !message.isEmpty {
-                    quoteText(message)
-                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Dash.canvas))
+            } else if let message = brief?.message, !message.isEmpty {
+                quoteText(message)
             }
         }
     }
@@ -862,33 +897,6 @@ struct WriterWorkspaceView: View {
                 }
             } else {
                 emptyHint(icon: "checkmark.circle", text: "مكتبك مرتب — لا مسودات أو ملاحظات تنتظر إجراءك.")
-            }
-        }
-    }
-
-    private var readerPulseCard: some View {
-        workspaceCard(icon: "person.2", tint: SabqTheme.success, title: "نبض قرائك") {
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                HStack(spacing: SabqLayout.space8) {
-                    metricTile(value: "\(vm.workspace?.readerPulse?.commentsCount ?? 0)", label: "تعليق حديث")
-                    metricTile(value: "\(vm.workspace?.readerPulse?.positiveShare ?? 0)%", label: "نبض إيجابي")
-                }
-                if let highlight = vm.workspace?.readerPulse?.highlightedComment {
-                    VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                        Text("«\(highlight.content)»")
-                            .sabqText(SabqType.excerpt)
-                            .foregroundStyle(SabqTheme.textPrimary)
-                            .lineLimit(3)
-                        Text("حول: \(highlight.articleTitle)")
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.textTertiary)
-                    }
-                    .padding(SabqLayout.space12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous).fill(SabqTheme.surfaceMuted))
-                } else if let message = vm.workspace?.readerPulse?.message {
-                    quoteText(message)
-                }
             }
         }
     }
@@ -1193,96 +1201,65 @@ struct WriterWorkspaceView: View {
             }
             .padding(.horizontal, SabqLayout.space16)
             .padding(.vertical, SabqLayout.space12)
-            .sabqBlockSurface()
+            .dashSurface()
         }
     }
 
+    /// «مقالاتي»: صف شرائح واحد بالأعداد (يصفّي القائمة) ثم البطاقات؛ بلا عدادات مكدسة.
     private var articlesSegment: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: SabqLayout.space24) {
+            VStack(alignment: .leading, spacing: 12) {
                 if vm.isLoading {
-                    ProgressView().tint(SabqTheme.primary).frame(maxWidth: .infinity, minHeight: 200)
+                    ProgressView().tint(Dash.blue).frame(maxWidth: .infinity, minHeight: 200)
                 } else {
                     workspaceErrorRow
-                    slotChangeRow
-                    trackingCountersRow
-                    if unreadCount > 0 { alertsCard }
-                    if vm.trackingCounts.action > 0 { needsChangesCallout }
+                    if !(vm.workspace?.tracking ?? []).isEmpty {
+                        DashChipRow(chips: articleChips, selected: articlesFilter) { id in
+                            withAnimation(.snappy(duration: 0.2)) { articlesFilter = id }
+                        }
+                    }
                     trackingList
                 }
             }
             .padding(.horizontal, SabqLayout.pageMargin)
-            .padding(.top, SabqLayout.space16)
-            .padding(.bottom, SabqLayout.tabBarClearance)
+            .padding(.top, 12)
+            .padding(.bottom, SabqLayout.tabBarClearance + 32)
         }
         .refreshable { await vm.load() }
     }
 
-    private var trackingCountersRow: some View {
-        let counts = vm.trackingCounts
-        return VStack(spacing: SabqLayout.space8) {
-            HStack(spacing: SabqLayout.space8) {
-                trackingCounter(label: EditorialStates.filterPending, value: counts.pending, tint: SabqTheme.primary)
-                trackingCounter(label: EditorialStates.filterNeedsChanges, value: counts.action, tint: SabqTheme.warning)
-                trackingCounter(label: EditorialStates.filterScheduled, value: counts.scheduled, tint: SabqTheme.teal)
-            }
-            HStack(spacing: SabqLayout.space8) {
-                trackingCounter(label: EditorialStates.notPublished, value: counts.declined, tint: SabqTheme.danger)
-                trackingCounter(label: EditorialStates.filterPublished, value: counts.published, tint: SabqTheme.success)
-            }
-        }
+    private var articleChips: [DashChip] {
+        let c = vm.trackingCounts
+        return [
+            DashChip(id: "all", title: "الكل", count: nil),
+            DashChip(id: "action", title: EditorialStates.filterNeedsChanges, count: c.action),
+            DashChip(id: "pending", title: EditorialStates.filterPending, count: c.pending),
+            DashChip(id: "scheduled", title: EditorialStates.filterScheduled, count: c.scheduled),
+            DashChip(id: "published", title: EditorialStates.filterPublished, count: c.published),
+            DashChip(id: "declined", title: EditorialStates.notPublished, count: c.declined),
+        ]
     }
 
-    private func trackingCounter(label: String, value: Int, tint: Color) -> some View {
-        VStack(spacing: SabqLayout.space4) {
-            Text("\(value)")
-                .sabqText(SabqType.sectionHeading)
-                .foregroundStyle(tint)
-                .monospacedDigit()
-            Text(label)
-                .sabqText(SabqType.tag)
-                .foregroundStyle(SabqTheme.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+    private func matchesFilter(_ a: WriterTrackingArticle) -> Bool {
+        switch articlesFilter {
+        case "action": return a.reviewStatus == "needs_changes"
+        case "pending": return a.reviewStatus == "pending_review"
+        case "scheduled": return a.status == "scheduled"
+        case "published": return a.status == "published"
+        case "declined": return a.reviewStatus == "rejected" || a.status == "archived" || a.status == "rejected"
+        default: return true
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, SabqLayout.space12)
-        .sabqBlockSurface()
-        .accessibilityElement(children: .combine)
-    }
-
-    private var needsChangesCallout: some View {
-        NavigationLink(value: ArticleRevisionsRoute()) {
-            HStack(spacing: SabqLayout.space12) {
-                Image(systemName: "pencil.and.list.clipboard")
-                    .font(SabqFonts.app(size: 16, weight: .semibold))
-                    .foregroundStyle(SabqTheme.warning)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                    Text("مقالات تحتاج تعديلك (\(vm.trackingCounts.action))")
-                        .sabqText(SabqType.rowTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                    Text("ملاحظات التحرير جاهزة — اضغط للتعديل مباشرة.")
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.left")
-                    .font(SabqFonts.app(size: 12, weight: .semibold))
-                    .foregroundStyle(SabqTheme.textTertiary)
-            }
-            .padding(SabqLayout.space16)
-            .sabqBlockSurface()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
     private var trackingList: some View {
-        let tracking = vm.workspace?.tracking ?? []
-        if tracking.isEmpty {
-            emptyHint(icon: "square.and.pencil", text: "هنا تبدأ الحكاية — أرسل مقالك الأول من «إرسال مقال رأي».")
+        let all = vm.workspace?.tracking ?? []
+        let tracking = all.filter(matchesFilter)
+        if all.isEmpty {
+            DashEmpty(text: "هنا تبدأ الحكاية", detail: "أرسل مقالك الأول من «إضافة مقال».")
+                .dashSurface()
+        } else if tracking.isEmpty {
+            DashEmpty(text: "لا مقالات في هذه الشريحة").dashSurface()
         } else {
             // نفس بطاقة لوحات التحرير: شارة، العنوان، التاريخ، زر أزرق واحد والباقي تحت ⋯.
             VStack(spacing: 10) {
@@ -1294,7 +1271,7 @@ struct WriterWorkspaceView: View {
     }
 
     private enum TrackingAction: Hashable {
-        case revise, social, editRequest, extras, review
+        case revise, social, editRequest, extras
     }
 
     /// أفعال البطاقة بالترتيب؛ الأول هو الزر الأزرق، والباقي تحت ⋯.
@@ -1306,7 +1283,6 @@ struct WriterWorkspaceView: View {
             list.append(.social)
         }
         if article.reviewStatus != "rejected" && article.status != "archived" { list.append(.extras) }
-        list.append(.review)
         return list
     }
 
@@ -1316,8 +1292,6 @@ struct WriterWorkspaceView: View {
         case .social: return "اقتراح منشور X"
         case .editRequest: return EditorialStates.requestEdit
         case .extras: return "جملة المقال والتصويت"
-        case .review:
-            return vm.reviewLoading && vm.reviewTitle == article.title ? "جارٍ القراءة…" : "قارئ سبق الأول"
         }
     }
 
@@ -1326,7 +1300,6 @@ struct WriterWorkspaceView: View {
         case .revise, .editRequest: return "pencil"
         case .social: return "paperplane"
         case .extras: return "quote.opening"
-        case .review: return "brain.head.profile"
         }
     }
 
@@ -1336,7 +1309,6 @@ struct WriterWorkspaceView: View {
         case .social: socialTarget = article
         case .editRequest: editRequestTarget = article
         case .extras: extrasTarget = article
-        case .review: Task { await vm.review(article: article) }
         }
     }
 
@@ -1358,7 +1330,8 @@ struct WriterWorkspaceView: View {
         let rest = Array(actions.dropFirst())
         return DashCard(
             pills: [(info.label, pillTone(info.tint, label: info.label))],
-            title: article.title,
+            // بعض العناوين تصل بسطر فارغ في أولها، فيظهر فراغ فوق العنوان.
+            title: article.title.trimmingCharacters(in: .whitespacesAndNewlines),
             meta: trackingDateLine(article) ?? "",
             extra: {
                 if let notes = article.reviewNotes, !notes.isEmpty,
@@ -1369,7 +1342,7 @@ struct WriterWorkspaceView: View {
             actions: {
                 if let primary {
                     // زر أزرق ممتلئ للفعل المطلوب منك (تعديل/طلب تعديل/منشور X)، وناعم للباقي.
-                    let soft = primary == .extras || primary == .review
+                    let soft = primary == .extras
                     if primary == .revise {
                         NavigationLink(value: ArticleRevisionsRoute()) {
                             DashActionLabel(title: actionTitle(primary, article: article))
@@ -1380,7 +1353,6 @@ struct WriterWorkspaceView: View {
                             DashActionLabel(title: actionTitle(primary, article: article), soft: soft)
                         }
                         .buttonStyle(.plain)
-                        .disabled(primary == .review && vm.reviewLoading)
                     }
                 }
                 Spacer(minLength: 0)
@@ -1390,7 +1362,6 @@ struct WriterWorkspaceView: View {
                             Button { perform(action, article: article) } label: {
                                 Label(actionTitle(action, article: article), systemImage: actionIcon(action))
                             }
-                            .disabled(action == .review && vm.reviewLoading)
                         }
                     } label: {
                         DashMoreLabel()
@@ -1426,90 +1397,6 @@ struct WriterWorkspaceView: View {
         return nil
     }
 
-    // MARK: - قارئ سبق الأول (Sheet)
-
-    private var reviewSheet: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: SabqLayout.space16) {
-                HStack(alignment: .top, spacing: SabqLayout.space12) {
-                    Image(systemName: "brain.head.profile")
-                        .font(SabqFonts.app(size: 20, weight: .semibold))
-                        .foregroundStyle(SabqTheme.primary)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                        Text("قارئ سبق الأول")
-                            .sabqText(SabqType.sectionHeading)
-                            .foregroundStyle(SabqTheme.textPrimary)
-                            .accessibilityAddTraits(.isHeader)
-                        Text(vm.reviewTitle)
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.textSecondary)
-                            .lineLimit(2)
-                    }
-                }
-                if let result = vm.reviewResult {
-                    if let score = result.overallScore {
-                        HStack(spacing: SabqLayout.space12) {
-                            Text("\(score)")
-                                .sabqText(SabqType.articleTitle)
-                                .foregroundStyle(scoreTint(score))
-                                .monospacedDigit()
-                            Text("من 100 — الملاحظات اقتراحات اختيارية، وأنت صاحب النص النهائي.")
-                                .sabqText(SabqType.meta)
-                                .foregroundStyle(SabqTheme.textSecondary)
-                        }
-                    }
-                    if let summary = result.summary, !summary.isEmpty {
-                        quoteText(summary, onPage: true)
-                    }
-                    VStack(spacing: 0) {
-                        ForEach(result.checks) { check in
-                            if check.id != result.checks.first?.id {
-                                Divider().overlay(SabqTheme.separator)
-                            }
-                            HStack(alignment: .top, spacing: SabqLayout.space8) {
-                                Text("\(check.score)")
-                                    .sabqText(SabqType.rowTitle)
-                                    .foregroundStyle(scoreTint(check.score))
-                                    .monospacedDigit()
-                                    .frame(width: 32, alignment: .center)
-                                VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                                    Text(check.label)
-                                        .sabqText(SabqType.metaEmphasis)
-                                        .foregroundStyle(SabqTheme.textPrimary)
-                                    Text(check.note)
-                                        .sabqText(SabqType.meta)
-                                        .foregroundStyle(SabqTheme.textSecondary)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.vertical, SabqLayout.space12)
-                        }
-                    }
-                    .padding(.horizontal, SabqLayout.space12)
-                    .sabqNewsSurface()
-                    bulletBlock(title: "عناوين مقترحة", items: result.headlineSuggestions, icon: "textformat")
-                    bulletBlock(title: "نقاط قوة", items: result.strengths, icon: "hand.thumbsup")
-                    bulletBlock(title: "ادّعاءات تحتاج توثيقًا", items: result.sourceFlags + result.sensitiveClaims, icon: "exclamationmark.triangle")
-                }
-            }
-            .padding(SabqLayout.pageMargin)
-            .padding(.top, SabqLayout.space8)
-        }
-        .background(SabqTheme.background)
-        .sabqRTL()
-        .presentationDetents([.medium, .large])
-        .onDisappear { vm.reviewResult = nil }
-    }
-
-    private func scoreTint(_ score: Int) -> Color {
-        score >= 70 ? SabqTheme.success : score >= 50 ? SabqTheme.warning : SabqTheme.danger
-    }
-
-    // MARK: - لبنات مشتركة
-
-    /// بلوك أبيض على خلفية التطبيق الرمادية: عنوان بأيقونة بسيطة ثم المحتوى؛
-    /// التعبئات الهادئة داخله (المؤشرات، الاقتباسات) تتمايز عن السطح الأبيض.
     private func workspaceCard(icon: String, tint: Color, title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: SabqLayout.space12) {
             HStack(spacing: SabqLayout.space8) {
@@ -1518,7 +1405,7 @@ struct WriterWorkspaceView: View {
                     .foregroundStyle(tint)
                     .accessibilityHidden(true)
                 Text(title)
-                    .sabqText(SabqType.sectionHeading)
+                    .font(SabqFonts.app(size: 15, weight: .semibold))
                     .foregroundStyle(SabqTheme.textPrimary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -1526,23 +1413,33 @@ struct WriterWorkspaceView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(SabqLayout.cardInset)
-        .sabqBlockSurface()
+        .padding(14)
+        .dashSurface()
     }
 
-    private func metricTile(value: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space4) {
-            Text(value)
-                .sabqText(SabqType.sectionHeading)
-                .foregroundStyle(SabqTheme.textPrimary)
-                .monospacedDigit()
-            Text(label)
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.textSecondary)
+    private func metricTile(value: String, label: String, icon: String, tone: Dash.Tone) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(SabqFonts.app(size: 13, weight: .semibold))
+                .foregroundStyle(tone.fg)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(tone.bg))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(value)
+                    .font(SabqFonts.app(size: 18, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(SabqTheme.textPrimary)
+                Text(label)
+                    .font(SabqFonts.app(size: 12))
+                    .foregroundStyle(SabqTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
         }
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(SabqLayout.space12)
-        .background(RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous).fill(SabqTheme.surfaceMuted))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Dash.canvas))
         .accessibilityElement(children: .combine)
     }
 
