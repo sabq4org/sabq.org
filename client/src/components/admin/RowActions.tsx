@@ -35,6 +35,8 @@ interface RowActionsProps {
   onRequestRevision?: () => void;
   /** يفتح نافذة «النشر على X» في الصفحة الأم (SocialPublishDialog). */
   onSocialPublish?: () => void;
+  /** «نشر» من القائمة لمسودة جاهزة: يفتح نافذة التأكيد في الصفحة الأم. */
+  onPublishDraft?: () => void;
   canEdit?: boolean;
   canDelete?: boolean;
   canFeature?: boolean;
@@ -127,6 +129,7 @@ export function RowActions({
   onDelete,
   onRequestRevision,
   onSocialPublish,
+  onPublishDraft,
   canEdit = true,
   canDelete = true,
   canFeature = true,
@@ -371,6 +374,18 @@ export function RowActions({
           <Send className="h-4 w-4" />
         </WireBtn>
       )}
+      {status === "draft" && canPublish && onPublishDraft && (
+        <button
+          type="button"
+          onClick={onPublishDraft}
+          disabled={isLoading}
+          className="no-min-touch-size inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1E9BE6] px-3.5 text-[13px] font-semibold text-white hover:bg-[#178ad0] disabled:opacity-60"
+          data-testid={`button-action-publish-draft-${articleId}`}
+        >
+          <Send className="h-3.5 w-3.5" aria-hidden="true" />
+          نشر
+        </button>
+      )}
       {isReadyToPublish && canEdit && (
         <WireBtn
           onClick={() => void handleRevertToDraft()}
@@ -492,6 +507,16 @@ export function RowActions({
             onClick={handlePublish}
             disabled={isLoading}
             data-testid={`button-action-publish-${articleId}`}
+            title="نشر"
+          >
+            <Send className="w-4 h-4" />
+          </ActionBtn>
+        )}
+        {status === "draft" && canPublish && onPublishDraft && (
+          <ActionBtn
+            onClick={onPublishDraft}
+            disabled={isLoading}
+            data-testid={`button-action-publish-draft-${articleId}`}
             title="نشر"
           >
             <Send className="w-4 h-4" />

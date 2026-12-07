@@ -1186,6 +1186,7 @@ export default function ArticlesManagement() {
 
   // State for dialogs and filters
   const [deletingArticle, setDeletingArticle] = useState<Article | null>(null);
+  const [quickPublishing, setQuickPublishing] = useState<Article | null>(null);
   const [revisionArticle, setRevisionArticle] = useState<Article | null>(null);
   const [socialPublishArticle, setSocialPublishArticle] = useState<Article | null>(null);
   const [notifyArticle, setNotifyArticle] = useState<Article | null>(null);
@@ -1328,6 +1329,22 @@ export default function ArticlesManagement() {
     [canViewArticles, articlesData?.articles],
   );
   const publishHolds = usePublishHoldMap(rawArticles);
+  const canApproveHeld = !!user && hasAnyPermission(user, "articles.approve_held");
+  // «نشر» من القائمة: مسودة خبر عربية لمن يملك النشر. المحجوزة لرئيس التحرير
+  // يراها بزر النشر صاحب الاعتماد فقط؛ غيره يرى الشارة.
+  const canQuickPublishDraft = (article: Article) =>
+    !!canPublishArticle &&
+    article.status === "draft" &&
+    article.articleType !== "opinion" &&
+    !draftLockBlocksUser(article, user?.id) &&
+    (publishHolds[article.id]?.status !== "pending" || canApproveHeld);
+  const missingForPublish = (article: Article): string[] => {
+    const missing: string[] = [];
+    if (!article.title?.trim()) missing.push("العنوان");
+    if (!article.category?.id) missing.push("التصنيف");
+    if (article.articleType === "news" && !article.imageUrl && !article.thumbnailUrl) missing.push("الصورة البارزة");
+    return missing;
+  };
   const archivers = useArchiverMap(rawArticles);
 
   const sourceCounts = useMemo(() => {
@@ -1405,6 +1422,7 @@ export default function ArticlesManagement() {
           : undefined
       }
       onSocialPublish={() => setSocialPublishArticle(article)}
+      onPublishDraft={canQuickPublishDraft(article) ? () => setQuickPublishing(article) : undefined}
       canEdit={canEditArticle(article)}
       canDelete={!!(canDeleteArticle || canArchiveArticle)}
       canFeature={!!canFeatureArticle}
@@ -2621,10 +2639,10 @@ export default function ArticlesManagement() {
                         </Button>
                       )}
 
-                      {canPublishArticle && article.status === BOT_DRAFT_READY_STATUS && (
+                      {canPublishArticle && (article.status === BOT_DRAFT_READY_STATUS || canQuickPublishDraft(article)) && (
                         <Button
                           size="sm"
-                          onClick={() => publishMutation.mutate(article.id)}
+                          onClick={() => (article.status === "draft" ? setQuickPublishing(article) : publishMutation.mutate(article.id))}
                           disabled={publishMutation.isPending}
                           className="h-9 font-medium text-xs sm:text-sm"
                           data-testid={`button-publish-mobile-${article.id}`}
@@ -2867,6 +2885,57 @@ export default function ArticlesManagement() {
           </div>
         </div>
       )}
+
+      {/* «نشر» من القائمة: تأكيد، أو النواقص مع «افتح في المحرر». النشر نفسه
+          بمسار النشر السريع (الصلاحية، القفل، الكلمات المحظورة). */}
+      <AlertDialog open={!!quickPublishing} onOpenChange={(open) => !open && setQuickPublishing(null)}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>نشر «{quickPublishing?.title || "المادة"}» الآن؟</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-1 text-sm">
+                {quickPublishing && missingForPublish(quickPublishing).length === 0 ? (
+                  <p className="text-[#55667A]">✓ العنوان والصورة والتصنيف مكتملة.</p>
+                ) : (
+                  <>
+                    <p className="font-semibold text-[#BF3038]">ينقصها قبل النشر:</p>
+                    <ul className="list-inside list-disc text-[#1B2B3A]">
+                      {quickPublishing && missingForPublish(quickPublishing).map((item) => <li key={item}>{item}</li>)}
+                    </ul>
+                  </>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>تراجع</AlertDialogCancel>
+            {quickPublishing && missingForPublish(quickPublishing).length === 0 ? (
+              <AlertDialogAction
+                disabled={publishMutation.isPending}
+                onClick={() => {
+                  const article = quickPublishing;
+                  setQuickPublishing(null);
+                  if (article) publishMutation.mutate(article.id);
+                }}
+                data-testid="button-confirm-quick-publish"
+              >
+                انشر الآن
+              </AlertDialogAction>
+            ) : (
+              <AlertDialogAction
+                onClick={() => {
+                  const article = quickPublishing;
+                  setQuickPublishing(null);
+                  if (article) handleEdit(article);
+                }}
+                data-testid="button-quick-publish-open-editor"
+              >
+                افتح في المحرر
+              </AlertDialogAction>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Archive Confirmation Dialog — captures the reason that's pushed
           back to the author/reporter as a notification body. */}
