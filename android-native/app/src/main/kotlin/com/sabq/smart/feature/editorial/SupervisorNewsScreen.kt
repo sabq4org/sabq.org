@@ -110,6 +110,8 @@ class SupervisorNewsViewModel @Inject constructor(
         val publishedError: String? = null,
         val publishedBusyId: String? = null,
         val publishedActionError: String? = null,
+        /** مقالات الرأي بانتظار التحرير (المرحلة ٥ب). */
+        val opinions: List<EditorialOpinionPending>? = null,
     )
 
     private val _state = MutableStateFlow(UiState(filter = EditorialNewsFilter.fromWire(savedStateHandle.get<String>("filter"))))
@@ -150,6 +152,11 @@ class SupervisorNewsViewModel @Inject constructor(
     }
 
     private fun loadManagerSections() {
+        if (_state.value.me?.canOpinion?.view == true) {
+            viewModelScope.launch {
+                editorialCall { api.opinionPending() }.onSuccess { env -> _state.update { it.copy(opinions = env.items.filter { i -> i.article != null }) } }
+            }
+        }
         viewModelScope.launch {
             // القسم اختياري: الفشل يُبقي آخر نسخة ناجحة.
             editorialCall { api.holds() }.onSuccess { b -> _state.update { it.copy(holds = b) } }
@@ -182,6 +189,9 @@ class SupervisorNewsViewModel @Inject constructor(
             loadManagerSections()
         }
     }
+
+    /** بعد قرار في مقال رأي: يعيد تحميل القائمة. */
+    fun refreshOpinions() = loadManagerSections()
 
     fun togglePublished(item: EditorialPublishedItem, action: EditorialPublishedAction) {
         if (_state.value.publishedBusyId != null) return
@@ -305,6 +315,12 @@ fun SupervisorNewsScreen(
                             if (item.isDraft) DraftRow(item) { onOpenDraft(item.id) } else RequestRow(item) { onOpenEditRequest(item.id) }
                         }
                     }
+                }
+            }
+            state.me?.takeIf { it.canOpinion.view }?.let { me ->
+                // مقالات الرأي بانتظار التحرير (المرحلة ٥ب)، كتبويب «الرأي» في «مكتب سبق».
+                state.opinions?.takeIf { it.isNotEmpty() }?.let { items ->
+                    OpinionPendingSection(items, me.canOpinion, onChanged = viewModel::refreshOpinions)
                 }
             }
             state.me?.takeIf { it.canNews }?.let { me ->

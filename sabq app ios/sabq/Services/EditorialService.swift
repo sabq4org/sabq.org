@@ -39,8 +39,10 @@ nonisolated struct EditorialMe: Decodable, Equatable {
     var hasDesk: Bool = false
     /// يقرر في «الأخبار المحجوزة» (المرحلة ٥).
     var canApproveHolds: Bool = false
+    /// مقالات الرأي بانتظار التحرير (المرحلة ٥ب).
+    var canOpinion: EditorialOpinionCaps = .none
 
-    private enum CodingKeys: String, CodingKey { case userId, name, canReport, canNews, canWrite, pushTarget, hasDesk, canApproveHolds }
+    private enum CodingKeys: String, CodingKey { case userId, name, canReport, canNews, canWrite, pushTarget, hasDesk, canApproveHolds, canOpinion }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -52,7 +54,61 @@ nonisolated struct EditorialMe: Decodable, Equatable {
         pushTarget = try? c.decodeIfPresent(EditorialPushTarget.self, forKey: .pushTarget)
         hasDesk = try c.decodeIfPresent(Bool.self, forKey: .hasDesk) ?? false
         canApproveHolds = try c.decodeIfPresent(Bool.self, forKey: .canApproveHolds) ?? false
+        canOpinion = (try? c.decodeIfPresent(EditorialOpinionCaps.self, forKey: .canOpinion)) ?? .none
     }
+}
+
+/// قدرات تبويب «الرأي» في «مكتب سبق» — مطابق StaffCapabilities.canOpinion.
+nonisolated struct EditorialOpinionCaps: Decodable, Equatable {
+    var view = false
+    var schedule = false
+    var publish = false
+    var returnToWriter = false
+    static let none = EditorialOpinionCaps()
+
+    private enum CodingKeys: String, CodingKey { case view, schedule, publish, returnToWriter }
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        view = try c.decodeIfPresent(Bool.self, forKey: .view) ?? false
+        schedule = try c.decodeIfPresent(Bool.self, forKey: .schedule) ?? false
+        publish = try c.decodeIfPresent(Bool.self, forKey: .publish) ?? false
+        returnToWriter = try c.decodeIfPresent(Bool.self, forKey: .returnToWriter) ?? false
+    }
+}
+
+/// مقال رأي ينتظر التحرير — مطابق StaffOpinionItem (المقال غير فارغ هنا).
+nonisolated struct EditorialOpinionPending: Decodable, Identifiable, Equatable {
+    struct Writer: Decodable, Equatable {
+        let id: String
+        let name: String
+        let avatarUrl: String?
+    }
+    struct Article: Decodable, Equatable {
+        let id: String
+        let title: String
+        /// new_draft | in_prep
+        let status: String
+        let submittedAt: Date?
+    }
+    let writer: Writer
+    let slotAt: Date?
+    let article: Article
+    var id: String { article.id }
+    var isApproved: Bool { article.status == "in_prep" }
+}
+
+nonisolated struct EditorialOpinionContent: Decodable, Equatable {
+    struct Category: Decodable, Equatable { let id: String; let name: String }
+    let id: String
+    let title: String
+    let subtitle: String?
+    let status: String
+    let content: String
+    let excerpt: String?
+    let imageUrl: String?
+    let category: Category?
+    let publicUrl: String?
 }
 
 // MARK: - أدوات المدير (المرحلة ٥، 12-07)
@@ -919,6 +975,42 @@ nonisolated enum EditorialAPI {
     }
 
     private struct ToggleEnvelope: Decodable { let item: EditorialPublishedToggle }
+
+    private struct OpinionPendingEnvelope: Decodable { let items: [EditorialOpinionPending] }
+
+    static func opinionPending() async throws -> [EditorialOpinionPending] {
+        try await send(OpinionPendingEnvelope.self, path: "/opinion/pending").items
+    }
+
+    static func opinionContent(id: String) async throws -> EditorialOpinionContent {
+        try await send(EditorialOpinionContent.self, path: "/opinion/\(id)/content")
+    }
+
+    static func publishOpinion(id: String) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/opinion/\(id)/publish")
+    }
+
+    private struct OpinionScheduleBody: Encodable {
+        var mode: String?
+        var scheduledAt: String?
+    }
+
+    /// `at == nil` = موعد الكاتب الثابت.
+    static func scheduleOpinion(id: String, at date: Date?) async throws {
+        var body = OpinionScheduleBody()
+        if let date {
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime]
+            body.scheduledAt = iso.string(from: date)
+        } else {
+            body.mode = "fixed_slot"
+        }
+        _ = try await send(OK.self, method: "POST", path: "/opinion/\(id)/schedule", body: body)
+    }
+
+    static func returnOpinion(id: String, note: String) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/opinion/\(id)/return-to-writer", body: NoteBody(note: note))
+    }
 
     static func togglePublished(id: String, _ action: EditorialPublishedAction) async throws -> EditorialPublishedToggle {
         try await send(ToggleEnvelope.self, method: "POST", path: "/published/\(id)/action", body: ActionBody(action: action.rawValue)).item
