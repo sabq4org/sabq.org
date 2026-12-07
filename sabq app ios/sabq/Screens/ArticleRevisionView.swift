@@ -67,12 +67,16 @@ struct ArticleRevisionView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: SabqLayout.space24) {
+            VStack(alignment: .leading, spacing: 12) {
+                EdHeaderCard(
+                    title: isOpinion ? "إعادة إرسال المقال" : "إعادة إرسال الخبر",
+                    status: screenState == .form || screenState == .submitting ? "يحتاج تعديلك" : nil,
+                    tone: .amber
+                ) { dismiss() }
                 switch screenState {
                 case .loading:
                     loadingState
                 case .form, .submitting:
-                    headerHero
                     if let draft, !draft.reviewNotes.isEmpty {
                         revisionNoteBanner(draft.reviewNotes)
                     }
@@ -85,20 +89,20 @@ struct ArticleRevisionView: View {
                     backButton
                 }
             }
-            .padding(.horizontal, SabqLayout.pageMargin)
-            .padding(.top, SabqLayout.space16)
-            .padding(.bottom, 64)
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
         }
-        .background(SabqTheme.background)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if screenState == .form || screenState == .submitting {
+                bottomBar
+            }
+        }
+        .background(Dash.canvas.ignoresSafeArea())
         .sabqRTL()
         .scrollDismissesKeyboard(.interactively)
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("تعديل المقال")
-                    .sabqText(SabqType.rowTitle)
-                    .foregroundStyle(SabqTheme.textPrimary)
-            }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("تم") { sabqDismissKeyboard() }
@@ -146,20 +150,6 @@ struct ArticleRevisionView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 80)
-    }
-
-    private var headerHero: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space4) {
-            Text(isOpinion ? "إعادة إرسال المقال" : "إعادة إرسال الخبر")
-                .sabqText(SabqType.leadTitle)
-                .foregroundStyle(SabqTheme.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-            Text("راجع ملاحظة فريق التحرير ثم أعد الإرسال")
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.textSecondary)
-                .multilineTextAlignment(.leading)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: Revision-note banner
@@ -214,15 +204,15 @@ struct ArticleRevisionView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(SabqLayout.space16)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sabqBlockSurface()
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Dash.Tone.amber.bg))
     }
 
     // MARK: Form
 
     private var formCard: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space16) {
+        VStack(alignment: .leading, spacing: 12) {
             if let errorMessage {
                 errorBanner(errorMessage)
             }
@@ -230,40 +220,53 @@ struct ArticleRevisionView: View {
                 conflictActions
             }
 
-            fieldLabel("العنوان", required: true)
-            TextField("عنوان المقال", text: $title, axis: .vertical)
-                .lineLimit(1...3)
-                .sabqText(SabqType.rowTitle)
-                .foregroundStyle(SabqTheme.textPrimary)
-                .submitLabel(.next)
-                // .leading في بيئة RTL = اليمين — يضع المؤشر يمين الحقل الفارغ
-                .multilineTextAlignment(.leading)
-                .modifier(SabqInputSurface())
+            EdCard {
+                EdFieldLabel(text: isOpinion ? "عنوان المقال" : "العنوان الرئيسي", counter: "\(title.count)/200")
+                TextField("", text: $title,
+                          prompt: Text(isOpinion ? "عنوان المقال" : "عنوان الخبر").foregroundStyle(Ed.placeholder),
+                          axis: .vertical)
+                    .lineLimit(1...5)
+                    .font(SabqFonts.app(size: 21, weight: .bold))
+                    .foregroundStyle(Ed.ink)
+                    .lineSpacing(6)
+                    .submitLabel(.next)
+                    // .leading في بيئة RTL = اليمين — يضع المؤشر يمين الحقل الفارغ
+                    .multilineTextAlignment(.leading)
+            }
 
-            fieldLabel("النص", required: true)
-            ZStack(alignment: .topLeading) {
+            EdCard(title: isOpinion ? "نص المقال" : "المحتوى", trailing: "\(wordCount) كلمة") {
                 SabqRichTextEditor(
                     text: $bodyText,
                     minHeight: 220,
-                    font: SabqType.excerpt.uiFont,
-                    textColor: UIColor(SabqTheme.textPrimary),
-                    tintColor: UIColor(SabqTheme.primary),
+                    font: SabqFonts.uiApp(size: 15.5),
+                    textColor: UIColor(Ed.ink),
+                    tintColor: UIColor(Dash.blue),
                     onEditingChanged: { editing in isBodyEditing = editing }
                 )
-                .padding(SabqLayout.space8)
+                .padding(.horizontal, 4)
             }
-            .background(
-                RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                    .fill(SabqTheme.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                    .stroke(isBodyEditing ? SabqTheme.primary : SabqTheme.outline, lineWidth: 1)
-            )
 
-            heroImageSection
-            submitButton
+            EdCard(title: isOpinion ? "صورة المقال (اختياري)" : "الصور") {
+                heroImageSection
+            }
         }
+    }
+
+    private var wordCount: Int {
+        bodyText.split(whereSeparator: { $0.isWhitespace }).count
+    }
+
+    private var bottomBar: some View {
+        let ready = [title.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3,
+                     bodyText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 20].filter { $0 }.count
+        return EdBottomBar(
+            ready: "جاهز \(ready)/2",
+            meta: "\(wordCount) كلمة",
+            primaryTitle: "إرسال التعديل",
+            primaryLoading: screenState == .submitting,
+            primaryDisabled: !isFormValid,
+            onPrimary: { Task { await resubmit() } }
+        )
     }
 
     private func fieldLabel(_ text: String, required: Bool = false) -> some View {
@@ -283,8 +286,6 @@ struct ArticleRevisionView: View {
 
     private var heroImageSection: some View {
         VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            fieldLabel(isOpinion ? "صورة المقال (اختياري)" : "الصور")
-
             // Existing image (only shown until replaced)
             if !images.replacedHero, let urlStr = existingHeroURL, let url = URL(string: urlStr) {
                 ZStack(alignment: .topTrailing) {
@@ -353,44 +354,16 @@ struct ArticleRevisionView: View {
                             .sabqText(SabqType.meta)
                             .foregroundStyle(SabqTheme.textSecondary)
                     }
-                    .frame(height: 104)
+                    .frame(height: 130)
                     .frame(maxWidth: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                            .fill(SabqTheme.surface)
-                    )
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Ed.well))
                     .overlay(
-                        RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                            .strokeBorder(SabqTheme.outline, style: StrokeStyle(lineWidth: 1, dash: [6]))
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Ed.line, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     )
                 }
             }
         }
-    }
-
-    // MARK: Submit
-
-    private var submitButton: some View {
-        let enabled = isFormValid && screenState != .submitting
-        return Button {
-            Task { await resubmit() }
-        } label: {
-            HStack(spacing: SabqLayout.space8) {
-                if screenState == .submitting {
-                    ProgressView().tint(SabqTheme.onAction)
-                }
-                Text("إرسال التعديل")
-                    .sabqText(SabqType.button)
-            }
-            .foregroundStyle(enabled || screenState == .submitting ? SabqTheme.onAction : SabqTheme.disabledInk)
-            .frame(maxWidth: .infinity, minHeight: SabqLayout.controlHeight)
-            .background(
-                enabled || screenState == .submitting ? SabqTheme.actionFill : SabqTheme.disabledFill,
-                in: RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(!isFormValid || screenState == .submitting)
     }
 
     /// مسار التعارض: انسخ النص قبل أي تحميل، ثم اعرض النسخة الحالية

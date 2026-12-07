@@ -172,13 +172,15 @@ struct EdHeaderCard<Menu: View>: View {
     var status: String?
     var tone: Dash.Tone = .gray
     var savedText: String?
+    /// «chevron.backward» للشاشات المدفوعة، و«xmark» للنوافذ المنبثقة.
+    var backIcon = "chevron.backward"
     let onBack: () -> Void
     @ViewBuilder var menu: Menu
 
     var body: some View {
         HStack(spacing: 10) {
             Button(action: onBack) {
-                Image(systemName: "chevron.backward")
+                Image(systemName: backIcon)
                     .font(SabqFonts.app(size: 16, weight: .semibold))
                     .foregroundStyle(Ed.ink)
                     .frame(width: 40, height: 40)
@@ -187,7 +189,7 @@ struct EdHeaderCard<Menu: View>: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("رجوع")
+            .accessibilityLabel(backIcon == "xmark" ? "إغلاق" : "رجوع")
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
@@ -211,23 +213,33 @@ struct EdHeaderCard<Menu: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            SwiftUI.Menu {
-                menu
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(SabqFonts.app(size: 16, weight: .semibold))
-                    .foregroundStyle(Ed.ink)
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(Ed.well))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
+            if Menu.self != EmptyView.self {
+                SwiftUI.Menu {
+                    menu
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(SabqFonts.app(size: 16, weight: .semibold))
+                        .foregroundStyle(Ed.ink)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(Ed.well))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("خيارات أخرى")
             }
-            .accessibilityLabel("خيارات أخرى")
         }
         .padding(.vertical, 10).padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Ed.card))
         .shadow(color: Dash.shadow, radius: 3, y: 1)
+    }
+}
+
+extension EdHeaderCard where Menu == EmptyView {
+    init(title: String, status: String? = nil, tone: Dash.Tone = .gray, savedText: String? = nil,
+         backIcon: String = "chevron.backward", onBack: @escaping () -> Void) {
+        self.init(title: title, status: status, tone: tone, savedText: savedText,
+                  backIcon: backIcon, onBack: onBack) { EmptyView() }
     }
 }
 
