@@ -160,14 +160,16 @@ struct PerformanceView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: SabqLayout.space16 + 2) {
+            // ترتيب ثابت (طلبه 12-07): الفترة، المشاهدات، التفاعل، حالة المقالات،
+            // الأكثر قراءة، النشاط، تعليق القرّاء. سطح واحد بنفس شكل لوحات التحرير.
+            VStack(alignment: .leading, spacing: 22) {
                 if !embedded { header }
                 periodPicker
                 if let data = vm.data {
                     hero(data)
                     engagementRow(data)
-                    topArticlesSection(data)
                     statusSection(data)
+                    topArticlesSection(data)
                     activitySection(data)
                     if let comment = data.featuredComment { commentSection(comment) }
                     if !embedded && data.role != "writer" {
@@ -186,11 +188,12 @@ struct PerformanceView: View {
                     skeleton
                 }
             }
-            .padding(.horizontal, SabqLayout.pageMargin + 4)
-            .padding(.top, SabqLayout.space8)
-            .padding(.bottom, SabqLayout.tabBarClearance)
+            .padding(.horizontal, SabqLayout.pageMargin)
+            .padding(.top, embedded ? 14 : SabqLayout.space8)
+            // الشريط السفلي العائم يغطي آخر بطاقة؛ مسافة إضافية تكفي لظهورها كاملة.
+            .padding(.bottom, SabqLayout.tabBarClearance + 32)
         }
-        .background(SabqTheme.background)
+        .background(Dash.canvas)
         .sabqRTL()
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -233,26 +236,32 @@ struct PerformanceView: View {
         }
     }
 
+    /// مقطع واحد بثلاث خانات متساوية داخل كبسولة بيضاء (بلا ظلال تُقصّ تحت الشريط).
     private var periodPicker: some View {
-        HStack(spacing: SabqLayout.space8) {
-            ForEach(PerformancePeriod.allCases) { period in
-                let selected = vm.period == period
-                Button {
-                    guard !selected else { return }
-                    vm.select(period)
-                } label: {
-                    Text(period.title)
-                        .sabqText(selected ? SabqType.metaEmphasis : SabqType.meta)
-                        .foregroundStyle(selected ? SabqTheme.onAction : SabqTheme.textPrimary)
-                        .padding(.horizontal, 18)
-                        .frame(minHeight: 40)
-                        .background(Capsule().fill(selected ? SabqTheme.actionFill : SabqTheme.surface))
-                        .shadow(color: selected ? SabqTheme.primary.opacity(0.3) : SabqTheme.shadow, radius: selected ? 7 : 4, y: 3)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(PerformancePeriod.allCases) { period in
+                    let selected = vm.period == period
+                    Button {
+                        guard !selected else { return }
+                        vm.select(period)
+                    } label: {
+                        Text(period.title)
+                            .font(SabqFonts.app(size: 13, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.white : SabqTheme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(Capsule(style: .continuous).fill(selected ? Dash.blue : Color.clear))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Spacer(minLength: 0)
+            .padding(4)
+            .background(Capsule(style: .continuous).fill(SabqTheme.surface))
+            .shadow(color: Dash.shadow, radius: 4, x: 0, y: 1)
             if embedded { freshness }
         }
     }
@@ -304,9 +313,9 @@ struct PerformanceView: View {
         .padding(20)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(LinearGradient(colors: [heroStart, heroEnd], startPoint: .topTrailing, endPoint: .bottomLeading))
+                .fill(LinearGradient(colors: [Dash.heroStart, Dash.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing))
         )
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.9), lineWidth: 1))
     }
 
     private func publishedLine(_ data: ContributorPerformance) -> String {
@@ -323,35 +332,39 @@ struct PerformanceView: View {
 
     // MARK: Engagement
 
+    /// أربع خانات (2×2): أيقونة بلون هادئ، الرقم، ثم اسمه.
     private func engagementRow(_ data: ContributorPerformance) -> some View {
-        HStack(spacing: 0) {
-            engagementCell(data.likes, "إعجاب")
-            divider
-            engagementCell(data.comments, "تعليق")
-            divider
-            engagementCell(data.bookmarks, "حفظ")
-            divider
-            engagementCell(data.newFollowers, vm.period == .all ? "متابع" : "متابع جديد")
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+            engagementCell(data.likes, "إعجاب", icon: "heart.fill", tone: .red)
+            engagementCell(data.comments, "تعليق", icon: "text.bubble.fill", tone: .blue)
+            engagementCell(data.bookmarks, "حفظ", icon: "bookmark.fill", tone: .amber)
+            engagementCell(data.newFollowers, vm.period == .all ? "متابع" : "متابع جديد", icon: "person.fill.badge.plus", tone: .green)
         }
-        .padding(.vertical, 14)
-        .background(surface)
     }
 
-    private var divider: some View {
-        Rectangle().fill(hairline).frame(width: 1, height: 36)
-    }
-
-    private func engagementCell(_ value: Int, _ label: String) -> some View {
-        VStack(spacing: 4) {
-            Text("\(value)")
-                .font(SabqFonts.app(size: 20, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(SabqTheme.textPrimary)
-            Text(label)
-                .sabqText(SabqType.tag)
-                .foregroundStyle(SabqTheme.textSecondary)
+    private func engagementCell(_ value: Int, _ label: String, icon: String, tone: Dash.Tone) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(SabqFonts.app(size: 14, weight: .semibold))
+                .foregroundStyle(tone.fg)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(tone.bg))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(value.formatted(.number.locale(Locale(identifier: "en_US"))))
+                    .font(SabqFonts.app(size: 20, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(value == 0 ? SabqTheme.textTertiary : SabqTheme.textPrimary)
+                Text(label)
+                    .font(SabqFonts.app(size: 12))
+                    .foregroundStyle(SabqTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dashSurface()
         .accessibilityElement(children: .combine)
     }
 
@@ -422,19 +435,22 @@ struct PerformanceView: View {
 
     // MARK: Status
 
+    /// شريط مكدس واحد، ثم صف لكل حالة (ما فيه عدد أولًا، والصفر باهت).
     private func statusSection(_ data: ContributorPerformance) -> some View {
         let c = data.statusCounts
-        let parts: [StatusPart] = [
+        let all: [StatusPart] = [
             StatusPart(title: EditorialStates.filterPublished, count: c.published, color: SabqTheme.success),
             StatusPart(title: EditorialStates.filterPending, count: c.pending, color: SabqTheme.primary),
             StatusPart(title: EditorialStates.filterNeedsChanges, count: c.needsChanges, color: SabqTheme.warning),
             StatusPart(title: EditorialStates.filterScheduled, count: c.scheduled, color: SabqTheme.teal),
             StatusPart(title: EditorialStates.filterDraft, count: c.draft, color: neutralBar),
         ]
-        let total = max(parts.reduce(0) { $0 + $1.count }, 1)
+        let parts = all.filter { $0.count > 0 } + all.filter { $0.count == 0 }
+        let sum = all.reduce(0) { $0 + $1.count }
+        let total = max(sum, 1)
         return VStack(alignment: .leading, spacing: 10) {
-            sectionTitle(data.role == "writer" ? "مقالاتي الآن" : "أخباري الآن")
-            VStack(alignment: .leading, spacing: 14) {
+            sectionTitle(data.role == "writer" ? "مقالاتي الآن" : "أخباري الآن", trailing: "\(sum) إجمالًا")
+            VStack(spacing: 0) {
                 GeometryReader { proxy in
                     HStack(spacing: 3) {
                         ForEach(parts.filter { $0.count > 0 }) { part in
@@ -442,29 +458,36 @@ struct PerformanceView: View {
                                 .fill(part.color)
                                 .frame(width: max(8, (proxy.size.width - 12) * CGFloat(part.count) / CGFloat(total)))
                         }
+                        if sum == 0 { Capsule().fill(hairline) }
                     }
                 }
-                .frame(height: 12)
+                .frame(height: 10)
+                .padding(.horizontal, 14)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
                 .accessibilityHidden(true)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible())], alignment: .leading, spacing: 10) {
-                    ForEach(parts) { part in
-                        HStack(spacing: 8) {
-                            Circle().fill(part.color).frame(width: 9, height: 9)
-                            Text(part.title)
-                                .sabqText(SabqType.excerpt)
-                                .foregroundStyle(SabqTheme.textPrimary)
-                            Spacer(minLength: 4)
-                            Text("\(part.count)")
-                                .font(SabqFonts.app(size: 15, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(SabqTheme.textPrimary)
-                        }
-                        .accessibilityElement(children: .combine)
+                ForEach(parts) { part in
+                    HStack(spacing: 10) {
+                        Circle().fill(part.count == 0 ? hairline : part.color).frame(width: 10, height: 10)
+                        Text(part.title)
+                            .font(SabqFonts.app(size: 14))
+                            .foregroundStyle(part.count == 0 ? SabqTheme.textTertiary : SabqTheme.textPrimary)
+                        Spacer(minLength: 4)
+                        Text("\(part.count)")
+                            .font(SabqFonts.app(size: 15, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(part.count == 0 ? SabqTheme.textTertiary : SabqTheme.textPrimary)
                     }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .overlay(alignment: .top) {
+                        if part.id != parts.first?.id { Rectangle().fill(hairline).frame(height: 1).padding(.horizontal, 14) }
+                    }
+                    .accessibilityElement(children: .combine)
                 }
             }
-            .padding(16)
-            .background(surface)
+            .padding(.bottom, 4)
+            .dashSurface()
         }
     }
 
@@ -557,16 +580,27 @@ struct PerformanceView: View {
     // MARK: Helpers
 
     private var surface: some View {
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
             .fill(SabqTheme.surface)
-            .shadow(color: SabqTheme.shadow, radius: 10, y: 3)
+            .shadow(color: Dash.shadow, radius: 5, x: 0, y: 2)
     }
 
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(SabqFonts.app(size: 18, weight: .bold))
-            .foregroundStyle(SabqTheme.textPrimary)
-            .accessibilityAddTraits(.isHeader)
+    /// عنوان القسم: 16 عريض، ومعلومة صغيرة رمادية على الطرف الآخر إن وُجدت.
+    private func sectionTitle(_ text: String, trailing: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(text)
+                .font(SabqFonts.app(size: 16, weight: .bold))
+                .foregroundStyle(SabqTheme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing)
+                    .font(SabqFonts.app(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(SabqTheme.textSecondary)
+            }
+        }
+        .padding(.horizontal, 4)
     }
 
     private static let dayParser: DateFormatter = {

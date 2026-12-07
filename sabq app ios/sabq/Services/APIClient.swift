@@ -1993,6 +1993,8 @@ nonisolated struct ArticleDraftPayload: Decodable {
     let id: String
     let title: String
     let body: String
+    /// النص المنسّق كما هو مخزن (معقّم) — يفتحه المحرر المنسّق بتنسيقه.
+    let bodyHtml: String?
     let excerpt: String
     let imageURL: String?
     let albumImages: [String]?
@@ -2009,7 +2011,7 @@ nonisolated struct ArticleDraftPayload: Decodable {
     let updatedAt: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, excerpt
+        case id, title, body, bodyHtml, excerpt
         case imageURL = "imageUrl"
         case albumImages, kind, reviewNotes, requestedAt, reviewStatus, status, updatedAt
     }

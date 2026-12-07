@@ -357,8 +357,6 @@ struct AdminDashboardView: View {
             PublishHoldsSection(reloadKey: sectionsKey, showsEmpty: true) { holdsCount = $0 }
         case "inbox":
             inboxList
-        case "published":
-            PublishedNewsSection(reloadKey: sectionsKey)
         default:
             articlesList
         }

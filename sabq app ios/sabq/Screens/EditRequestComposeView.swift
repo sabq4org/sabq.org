@@ -92,18 +92,31 @@ struct EditRequestComposeView: View {
         return !t.isEmpty && t != (context?.article.title ?? articleTitle)
     }
 
+    /// عدد التعديلات الفعلية في الطلب (يظهر في الشريط السفلي).
+    private var changeCount: Int {
+        var n = changedParagraphEdits.count + deletedParagraphs.count
+        if titleChanged { n += 1 }
+        if subtitleChanged { n += 1 }
+        if !appendParagraph.trimmed.isEmpty { n += 1 }
+        if heroURL != nil { n += 1 }
+        if !album.uploadedURLs.isEmpty { n += 1 }
+        return n
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: SabqLayout.space16) {
-                    VStack(alignment: .leading, spacing: SabqLayout.space4) {
+                VStack(alignment: .leading, spacing: 12) {
+                    EdHeaderCard(title: "طلب تعديل", status: stateLabel, tone: .green, backIcon: "xmark") { dismiss() }
+
+                    EdCard {
                         Text(context?.article.title ?? articleTitle)
-                            .sabqText(SabqType.leadTitle)
-                            .foregroundStyle(SabqTheme.textPrimary)
+                            .font(SabqFonts.app(size: 16, weight: .bold))
+                            .foregroundStyle(Ed.ink)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("\(stateLabel) · لن يتغير شيء حتى يعتمده المحرر")
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.textSecondary)
+                        Text("لن يتغير شيء في الخبر حتى يعتمده المحرر، وتصلك النتيجة بإشعار.")
+                            .font(SabqFonts.app(size: 12.5))
+                            .foregroundStyle(Ed.muted)
                     }
 
                     if let loadError {
@@ -111,55 +124,44 @@ struct EditRequestComposeView: View {
                     } else if context == nil {
                         EditorialStatusView(error: nil, loading: true) {}
                     } else if context?.pendingRequestId != nil {
-                        Text("لديك طلب قيد المراجعة على هذه المادة. انتظر قرار المحرر، أو ألغِه أولًا لإرسال طلب جديد.")
-                            .sabqText(SabqType.excerpt)
-                            .foregroundStyle(SabqTheme.textSecondary)
-                            .editorialGroup()
+                        EdCard {
+                            Text("لديك طلب قيد المراجعة على هذه المادة. انتظر قرار المحرر، أو ألغِه أولًا لإرسال طلب جديد.")
+                                .font(SabqFonts.app(size: 14))
+                                .foregroundStyle(Ed.muted)
+                        }
                     } else {
                         form
                     }
                 }
-                .padding(.horizontal, SabqLayout.pageMargin)
-                .padding(.top, SabqLayout.space8)
-                .padding(.bottom, 140)
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
+                .padding(.bottom, 24)
             }
-            .background(SabqTheme.background)
-            .safeAreaInset(edge: .bottom) {
+            .scrollDismissesKeyboard(.interactively)
+            .background(Dash.canvas.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 if context != nil && context?.pendingRequestId == nil && loadError == nil {
-                    VStack(spacing: SabqLayout.space8) {
-                        if hasFailedImages {
-                            Text("صورة لم تُرفع. أعد المحاولة بلمسها أو احذفها قبل الإرسال.")
-                                .sabqText(SabqType.meta)
-                                .foregroundStyle(SabqTheme.danger)
+                    VStack(spacing: 0) {
+                        if hasFailedImages || sendError != nil {
+                            Text(sendError ?? "صورة لم تُرفع. أعد المحاولة بلمسها أو احذفها قبل الإرسال.")
+                                .font(SabqFonts.app(size: 12.5, weight: .semibold))
+                                .foregroundStyle(Dash.Tone.red.fg)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(Dash.Tone.red.bg)
                         }
-                        if let sendError {
-                            Text(sendError)
-                                .sabqText(SabqType.meta)
-                                .foregroundStyle(SabqTheme.danger)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        EditorialActionButton(title: uploading ?? "أرسل الطلب", busy: sending || uploading != nil,
-                                              enabled: hasProposal && !hasFailedImages) {
-                            Task { await send() }
-                        }
-                        Text("نفس الطلب الذي يظهر على الويب، وتصلك نتيجته بإشعار")
-                            .sabqText(SabqType.timestamp)
-                            .foregroundStyle(SabqTheme.textSecondary)
+                        EdBottomBar(
+                            ready: changeCount > 0 ? "\(changeCount) تعديل" : nil,
+                            meta: uploading ?? (hasProposal ? "يراجعه المحرر قبل النشر" : "عدّل الخبر أولًا"),
+                            primaryTitle: "أرسل الطلب",
+                            primaryLoading: sending || uploading != nil,
+                            primaryDisabled: !(hasProposal && !hasFailedImages),
+                            onPrimary: { Task { await send() } }
+                        )
                     }
-                    .padding(.horizontal, SabqLayout.pageMargin)
-                    .padding(.top, SabqLayout.space12)
-                    .padding(.bottom, SabqLayout.space8)
-                    .background(SabqTheme.surface.shadow(color: SabqTheme.shadow, radius: 12, y: -4))
                 }
             }
-            .navigationTitle("طلب تعديل")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("إلغاء") { dismiss() }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .sabqRTL()
             .task { await load() }
             .onChange(of: albumItems) { _, items in Task { await uploadAlbum(items) } }
@@ -170,108 +172,78 @@ struct EditRequestComposeView: View {
     // MARK: - Form
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space16) {
+        VStack(alignment: .leading, spacing: 12) {
             Label("عدّل الخبر نفسه: المس أي جزء عليه ✎ وغيّره كما تريده أن يُنشر.", systemImage: "hand.tap")
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.primary)
-                .padding(SabqLayout.space12)
+                .font(SabqFonts.app(size: 13, weight: .semibold))
+                .foregroundStyle(Dash.link)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous).fill(SabqTheme.primary.opacity(0.08)))
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Dash.blueSoft))
 
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                label("✎ العنوان")
-                TextField("العنوان", text: $proposedTitle, axis: .vertical)
-                    .lineLimit(1...3)
-                    .sabqText(SabqType.rowTitle)
-                    .modifier(SabqInputSurface())
+            EdCard {
+                EdFieldLabel(text: "✎ العنوان", counter: "\(proposedTitle.count)/200")
+                EdTextArea(placeholder: "العنوان", text: $proposedTitle, size: 20, weight: .bold, color: Ed.ink, lines: 1...5)
+                EdHairline().padding(.vertical, 2)
+                EdFieldLabel(text: "✎ العنوان الفرعي", counter: "\(proposedSubtitle.count)/120")
+                EdTextArea(placeholder: "اختياري", text: $proposedSubtitle, lines: 1...4)
             }
 
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                label("✎ العنوان الفرعي")
-                TextField("اختياري", text: $proposedSubtitle, axis: .vertical)
-                    .lineLimit(1...3)
-                    .sabqText(SabqType.excerpt)
-                    .modifier(SabqInputSurface())
-            }
-
-            if let paragraphs = context?.paragraphs, !paragraphs.isEmpty {
-                VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                    label("✎ النص · المس الفقرة لتعديلها أو حذفها")
+            EdCard(title: "✎ النص", trailing: "المس الفقرة لتعديلها أو حذفها") {
+                if let paragraphs = context?.paragraphs, !paragraphs.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
-                            if index > 0 { Divider().overlay(SabqTheme.separator) }
+                            if index > 0 { EdHairline() }
                             paragraphRow(index: index, text: paragraph)
                         }
                     }
-                    .padding(.horizontal, SabqLayout.cardInset)
-                    .sabqNewsSurface()
                 }
+                EdFieldLabel(text: "＋ فقرة جديدة في آخر النص")
+                EdWellField(placeholder: "أضف معلومة جديدة", text: $appendParagraph, lines: 2...6)
             }
 
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                label("＋ فقرة جديدة في آخر النص")
-                TextField("أضف معلومة جديدة", text: $appendParagraph, axis: .vertical)
-                    .lineLimit(2...6)
-                    .sabqText(SabqType.excerpt)
-                    .modifier(SabqInputSurface())
-            }
-
-            VStack(spacing: 0) {
+            EdCard(title: "الصور") {
                 PhotosPicker(selection: $heroItem, matching: .images) {
                     HStack {
                         Text("✎ استبدال الصورة البارزة")
-                            .sabqText(SabqType.rowTitle)
-                            .foregroundStyle(SabqTheme.textPrimary)
+                            .font(SabqFonts.app(size: 14.5, weight: .semibold))
+                            .foregroundStyle(Ed.ink)
                         Spacer()
                         if heroFailed {
                             Text("تعذر الرفع — اختر مجددًا")
-                                .sabqText(SabqType.meta)
-                                .foregroundStyle(SabqTheme.danger)
+                                .font(SabqFonts.app(size: 12.5))
+                                .foregroundStyle(Dash.Tone.red.fg)
                         } else if let heroPreview {
                             Image(uiImage: heroPreview)
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: 44, height: 44)
-                                .clipShape(RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         } else {
-                            Text("اختر")
-                                .sabqText(SabqType.meta)
-                                .foregroundStyle(SabqTheme.textSecondary)
+                            EdPill(title: "اختر", systemImage: "photo", style: .soft)
                         }
                     }
                     .frame(minHeight: 48)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 if heroFailed {
-                    Button("تجاهل الصورة البارزة") {
-                        heroFailed = false
-                    }
-                    .sabqText(SabqType.metaEmphasis)
-                    .foregroundStyle(SabqTheme.primary)
-                    .frame(maxWidth: .infinity, minHeight: SabqLayout.touchTarget, alignment: .leading)
-                    .buttonStyle(.plain)
+                    Button { heroFailed = false } label: { EdPill(title: "تجاهل الصورة البارزة") }
+                        .buttonStyle(.plain)
                 }
                 if heroURL != nil {
-                    TextField("وصف الصورة (يظهر تحتها)", text: $heroCaption)
-                        .sabqText(SabqType.excerpt)
-                        .modifier(SabqInputSurface())
-                        .padding(.bottom, SabqLayout.space8)
+                    EdWellField(placeholder: "وصف الصورة (يظهر تحتها)", text: $heroCaption)
                 }
-            }
-            .padding(.horizontal, SabqLayout.cardInset)
-            .sabqNewsSurface()
-
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                label("＋ صور إضافية أسفل الخبر · \(album.slots.count) من \(Self.albumLimit)")
+                EdHairline()
+                EdFieldLabel(text: "＋ صور إضافية أسفل الخبر", counter: "\(album.slots.count)/\(Self.albumLimit)")
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: SabqLayout.space8) {
+                    HStack(spacing: 8) {
                         // الصور الموجودة في الخبر الآن (للعلم فقط)، ثم الجديدة.
                         ForEach(context?.article.albumImages ?? [], id: \.self) { url in
                             CachedAsyncImage(url: URL(string: url), contentMode: .fill, maxPixelSize: 200) {
-                                SabqTheme.surfaceMuted
+                                Ed.well
                             }
                             .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .opacity(0.75)
                             .accessibilityLabel("صورة موجودة في الخبر")
                         }
@@ -284,9 +256,13 @@ struct EditRequestComposeView: View {
                                          matching: .images) {
                                 Image(systemName: "plus")
                                     .font(SabqFonts.app(size: 20, weight: .semibold))
-                                    .foregroundStyle(SabqTheme.primary)
+                                    .foregroundStyle(Dash.blue)
                                     .frame(width: 64, height: 64)
-                                    .background(RoundedRectangle(cornerRadius: SabqRadius.small).fill(SabqTheme.surfaceMuted))
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ed.well))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(Ed.line, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                                    )
                             }
                             .accessibilityLabel("أضف صورًا أسفل الخبر")
                             // دفعة واحدة في كل مرة يبقي التوازي عند حدّه.
@@ -296,35 +272,24 @@ struct EditRequestComposeView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                label("لماذا التعديل؟")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: SabqLayout.space8) {
-                        ForEach(Self.reasonChoices, id: \.self) { reason in
-                            reasonChip(reason)
-                        }
+            EdCard(title: "لماذا التعديل؟") {
+                EdPillRow {
+                    ForEach(Self.reasonChoices, id: \.self) { reason in
+                        reasonChip(reason)
                     }
                 }
-                TextField("المصدر أو السبب (اختياري)", text: $note, axis: .vertical)
-                    .lineLimit(2...4)
-                    .sabqText(SabqType.excerpt)
-                    .modifier(SabqInputSurface())
+                EdWellField(placeholder: "المصدر أو السبب (اختياري)", text: $note, lines: 2...4)
                 if noteLooksLikeInstructions {
                     Text("لا تكتب تعليمات للإدارة. عدّل العنوان أو الفقرة أو الصورة بنفسك في الأعلى، واكتب هنا السبب أو المصدر فقط.")
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.warning)
+                        .font(SabqFonts.app(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Dash.Tone.amber.fg)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Dash.Tone.amber.bg))
                 }
+                EdHairline()
+                EdToggleRow(title: "عاجل", isOn: $urgent, divider: false)
             }
-
-            Toggle(isOn: $urgent) {
-                Text("عاجل")
-                    .sabqText(SabqType.rowTitle)
-                    .foregroundStyle(SabqTheme.textPrimary)
-            }
-            .tint(SabqTheme.actionFill)
-            .frame(minHeight: 48)
-            .padding(.horizontal, SabqLayout.cardInset)
-            .sabqNewsSurface()
         }
     }
 
@@ -333,12 +298,7 @@ struct EditRequestComposeView: View {
         return Button {
             if on { reasons.remove(reason) } else { reasons.insert(reason) }
         } label: {
-            Text(reason)
-                .sabqText(SabqType.metaEmphasis)
-                .foregroundStyle(on ? Color.white : SabqTheme.textPrimary)
-                .padding(.horizontal, SabqLayout.space12)
-                .frame(minHeight: 34)
-                .background(Capsule().fill(on ? SabqTheme.actionFill : SabqTheme.surfaceMuted))
+            EdPill(title: reason, systemImage: on ? "checkmark" : nil, style: on ? .blue : .outline)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -427,14 +387,10 @@ struct EditRequestComposeView: View {
                         .foregroundStyle(SabqTheme.primary)
                         .buttonStyle(.plain)
                 } else {
-                    TextField("البديل", text: Binding(
+                    EdWellField(placeholder: "البديل", text: Binding(
                         get: { paragraphEdits[index] ?? text },
                         set: { paragraphEdits[index] = $0 }
-                    ), axis: .vertical)
-                    .lineLimit(2...10)
-                    .sabqText(SabqType.excerpt)
-                    .foregroundStyle(SabqTheme.success)
-                    .modifier(SabqInputSurface())
+                    ), lines: 2...10)
                     Button("احذف هذه الفقرة") {
                         deletedParagraphs.insert(index)
                         paragraphEdits[index] = nil

@@ -2904,6 +2904,7 @@ import { getApprovedCommentTree } from "../services/mobileCommentTreeService";
 import { getLiveArticleViews } from "../services/articleViewCounterService";
 import { getMobileAuthorPage } from "../services/mobileAuthorPageService";
 import { formatArticleForMobile } from "../services/mobileArticleFormat";
+import { sanitizeArticleHtml } from "../utils/sanitizeHtml";
 
 function getCached(key: string) {
   return sharedMemoryCache.get(key);
@@ -4451,9 +4452,8 @@ router.post("/newsletter/unsubscribe", async (req: Request, res: Response) => {
 function toMobileArticleHTML(raw: string): string {
   const text = raw.trim();
   if (!text) return "";
-
   if (/<(p|div|h[1-6]|ul|ol|li|blockquote|br)\b/i.test(text)) {
-    return text;
+    return sanitizeArticleHtml(text); // محرر التطبيق المنسّق يرسل HTML: يُعقَّم (DOMPurify)
   }
 
   const escapeHTML = (s: string) =>
@@ -4943,7 +4943,7 @@ router.get("/articles/:id/draft", async (req: Request, res: Response) => {
         // Convert stored block HTML back to a plain-text body that
         // matches the textarea the submission form uses. The
         // resubmit endpoint will re-wrap it via toMobileArticleHTML.
-        body: htmlToPlain(article.content || ""),
+        body: htmlToPlain(article.content || ""), bodyHtml: sanitizeArticleHtml(article.content || ""),
         excerpt: article.excerpt || "",
         imageUrl: article.imageUrl,
         albumImages: article.albumImages || [],

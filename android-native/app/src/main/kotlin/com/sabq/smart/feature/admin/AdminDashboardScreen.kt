@@ -68,7 +68,6 @@ import com.sabq.smart.feature.editorial.DashTone
 import com.sabq.smart.feature.editorial.EditorialQueueCard
 import com.sabq.smart.feature.editorial.OpinionPendingSection
 import com.sabq.smart.feature.editorial.PublishHoldsSection
-import com.sabq.smart.feature.editorial.PublishedNewsSection
 import com.sabq.smart.feature.editorial.PushTargetSettingsRow
 import com.sabq.smart.feature.editorial.SupervisorNewsViewModel
 import com.sabq.smart.feature.editorial.EditorialAdminSummary
@@ -263,9 +262,7 @@ fun AdminDashboardScreen(
 
     fun select(id: String) {
         selection = id
-        AdminArticleStatus.entries.firstOrNull { it.wire == id }?.let { status ->
-            if (status != AdminArticleStatus.Published) viewModel.select(status)
-        }
+        AdminArticleStatus.entries.firstOrNull { it.wire == id }?.let(viewModel::select)
     }
 
     SabqDetailScaffold(
@@ -334,15 +331,6 @@ fun AdminDashboardScreen(
                         meta = inbox?.let { "${it.ticketsOpen} مفتوحة" } ?: "",
                     ) { DashActionButton("افتح", onClick = onOpenTickets) }
                 }
-                AdminArticleStatus.Published.wire -> PublishedNewsSection(
-                    board = desk.published,
-                    loadError = desk.publishedError,
-                    busyId = desk.publishedBusyId,
-                    actionError = desk.publishedActionError,
-                    onRetry = board::load,
-                    onToggle = board::togglePublished,
-                    onOpen = { item -> onOpenArticle(item.slug.ifBlank { item.id }) },
-                )
                 else -> AdminArticlesList(
                     state = state,
                     onRetry = viewModel::load,
@@ -475,7 +463,7 @@ private fun AdminItemCard(
         title = item.title,
         meta = listOf(item.author.ifBlank { "—" }, "$label ${EditorialText.dayTime(at)}").joinToString(" · "),
     ) {
-        DashActionButton("افتح", soft = true, onClick = onEdit)
+        DashActionButton("تعديل", onClick = onEdit)
         Spacer(Modifier.weight(1f))
         DashMoreButton(busy = publishing) { close ->
             if (AdminText.canPublish(item)) {
