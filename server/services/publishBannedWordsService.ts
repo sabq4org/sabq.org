@@ -7,7 +7,7 @@
  */
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import * as Sentry from "@sentry/node";
-import { articles, publishBannedWordBlocks, publishBannedWords, users } from "@shared/schema";
+import { articles, publishBannedWordBlocks, publishBannedWordHolds, publishBannedWords, users } from "@shared/schema";
 import {
   BANNED_WORD_CODE,
   BANNED_WORD_HOLD_PERMISSION,
@@ -249,6 +249,20 @@ export async function holdScheduledArticleIfBanned(article: {
       actorLabel,
       surface: "schedule",
     });
+    // openPublishHold يبتلع أخطاءه: إن لم يوجد حجز مفتوح بعده نعيد الجدولة
+    // حتى لا يبقى الخبر مسودة بلا قرار ولا تنبيه (يفشل مفتوحًا فيُنشر).
+    const [pending] = await db
+      .select({ id: publishBannedWordHolds.id })
+      .from(publishBannedWordHolds)
+      .where(and(eq(publishBannedWordHolds.articleId, article.id), eq(publishBannedWordHolds.status, "pending")))
+      .limit(1);
+    if (!pending) {
+      await db
+        .update(articles)
+        .set({ status: "scheduled" })
+        .where(and(eq(articles.id, article.id), eq(articles.status, "draft")));
+      return false;
+    }
     await recordBlocks({
       matches,
       articleId: article.id,
