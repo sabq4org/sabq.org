@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
@@ -59,32 +60,34 @@ internal val EditorialWarning = Color(0xFFD98A00)
 internal val EditorialSuccess = Color(0xFF1F9D55)
 
 @Composable
-internal fun EditorialChip(title: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+internal fun EditorialChip(title: String, count: Int?, selected: Boolean, onClick: () -> Unit) {
+    // شريحة التصور 12-07، واحدة في كل اللوحات: المختارة أزرق سبق بنص أبيض وتوهج، والباقي أبيض بظل خفيف.
     val shape = CircleShape
+    val glow = if (selected) Color(0x4D1E9BE6) else Color(0x141B2B3A)
     Row(
         modifier = Modifier
-            .heightIn(min = 36.dp)
+            .heightIn(min = 38.dp)
+            .shadow(if (selected) 8.dp else 3.dp, shape, ambientColor = glow, spotColor = glow)
             .clip(shape)
-            .background(if (selected) SabqTheme.colors.brandBlue else SabqTheme.colors.surface, shape)
-            .border(BorderStroke(1.dp, if (selected) Color.Transparent else SabqTheme.colors.outline), shape)
+            .background(if (selected) Color(0xFF1E9BE6) else SabqTheme.colors.surface, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        val ink = if (selected) Color.White else SabqTheme.colors.ink
-        Text(title, style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = ink))
-        Text(
-            "$count",
-            style = SabqTheme.typography.metaSmall.copy(fontWeight = FontWeight.Bold, color = ink.copy(alpha = 0.8f)),
-        )
+        val ink = if (selected) Color.White else SabqTheme.colors.secondaryInk
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+        if (count != null) {
+            Text("$count", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ink.copy(alpha = 0.8f))
+        }
     }
 }
 
 @Composable
-internal fun <T> EditorialChipRow(options: List<T>, selected: T, title: (T) -> String, count: (T) -> Int, onSelect: (T) -> Unit) {
+internal fun <T> EditorialChipRow(options: List<T>, selected: T, title: (T) -> String, count: (T) -> Int?, onSelect: (T) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        // حشوة رأسية حتى لا يُقص الظل.
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         options.forEach { option ->

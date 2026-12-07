@@ -17,9 +17,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.HorizontalDivider
@@ -114,6 +114,22 @@ internal fun DecisionsCard(
     val colors = SabqTheme.colors
     val total = queueCount + holdsCount + inboxCount
     val shape = RoundedCornerShape(22.dp)
+    if (total == 0) {
+        // لا كرت فارغ برقم صفر (ملاحظته 12-07): سطر واحد هادئ.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Brush.linearGradient(listOf(HubColors.heroStart(), HubColors.lavender())))
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = HubColors.selected, modifier = Modifier.size(22.dp))
+            Text("لا شيء ينتظر قرارك الآن", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
+        }
+        return
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -132,14 +148,10 @@ internal fun DecisionsCard(
                 Text("أقدمها ${EditorialText.relative(oldestAt)}", fontSize = 12.sp, color = colors.secondaryInk, modifier = Modifier.padding(bottom = 8.dp))
             }
         }
-        if (total == 0) {
-            Text("لا شيء ينتظرك الآن.", fontSize = 13.sp, color = colors.secondaryInk)
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (queueCount > 0) DecisionChip("$queueCount بانتظار قرارك", colors.ink, onQueue)
-                if (holdsCount > 0) DecisionChip("$holdsCount محجوز", HubColors.holdInk(), onHolds)
-                if (inboxCount > 0) DecisionChip("$inboxCount ${if (inboxCount == 1) "رسالة" else "رسائل"}", colors.ink, onInbox)
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (queueCount > 0) DecisionChip("$queueCount بانتظار قرارك", colors.ink, onQueue)
+            if (holdsCount > 0) DecisionChip("$holdsCount محجوز", HubColors.holdInk(), onHolds)
+            if (inboxCount > 0) DecisionChip("$inboxCount ${if (inboxCount == 1) "رسالة" else "رسائل"}", colors.ink, onInbox)
         }
     }
 }
@@ -214,17 +226,14 @@ internal fun HubSectionRow(icon: ImageVector, title: String, detail: String, bad
 }
 
 @Composable
-internal fun SectionsCard(queueCount: Int, holdsCount: Int, inboxCount: Int, onQueue: () -> Unit, onHolds: () -> Unit, onArticles: () -> Unit, onInbox: () -> Unit) {
+internal fun SectionsCard(queueCount: Int, holdsCount: Int, onQueue: () -> Unit, onHolds: () -> Unit) {
+    // «المقالات» و«صندوق الإدارة» في الشريط السفلي، فلا تتكرر هنا (ملاحظته 12-07 «متاهة»).
     val rule = SabqTheme.colors.outline
     HubCard {
         Column {
             HubSectionRow(Icons.Filled.Schedule, "بانتظار قرارك", "أخبار المراسلين، طلبات التعديل، الرأي", queueCount, HubColors.amberInk(), HubColors.amberSoft(), onQueue)
             HorizontalDivider(color = rule)
             HubSectionRow(Icons.Filled.Pause, "أخبار محجوزة", "كلمة محظورة · قرار رئيس التحرير", holdsCount, HubColors.holdInk(), HubColors.holdSoft(), onHolds)
-            HorizontalDivider(color = rule)
-            HubSectionRow(Icons.Filled.Menu, "كل المقالات", "مسودات، مجدولة، منشورة، مؤرشفة", 0, HubColors.blueInk(), HubColors.blueSoft(), onArticles)
-            HorizontalDivider(color = rule)
-            HubSectionRow(Icons.Filled.Email, "صندوق الإدارة", "رسائل التواصل واستفسارات الكتّاب", inboxCount, HubColors.indigoInk(), HubColors.lavender(), onInbox)
         }
     }
 }

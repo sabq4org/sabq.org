@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,7 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -51,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.sabq.smart.feature.editorial.EditorialAdminSummary
 import com.sabq.smart.feature.editorial.EditorialApi
+import com.sabq.smart.feature.editorial.EditorialChipRow
 import com.sabq.smart.feature.editorial.EditorialError
 import com.sabq.smart.feature.editorial.EditorialNewsBoard
 import com.sabq.smart.feature.editorial.EditorialStatusView
@@ -230,7 +229,8 @@ fun AdminDashboardScreen(
         onBack = onBack,
         modifier = Modifier.background(HubColors.canvas()),
         trailing = {
-            Box(
+            // في «المقالات» زر «+ خبر أو رأي» في الرأس، فلا زر ثانٍ هنا.
+            if (hubTab != AdminHubTab.Articles) Box(
                 Modifier.size(40.dp).clip(CircleShape).background(colors.surface).clickable { showNewChoice = true },
                 contentAlignment = Alignment.Center,
             ) {
@@ -275,11 +275,8 @@ fun AdminDashboardScreen(
                     SectionsCard(
                         queueCount = queueCount,
                         holdsCount = state.holdsCount,
-                        inboxCount = inboxCount,
                         onQueue = { onOpenQueue("all") },
                         onHolds = { onOpenQueue("all") },
-                        onArticles = { hubTab = AdminHubTab.Articles },
-                        onInbox = { hubTab = AdminHubTab.Inbox },
                     )
                 }
                 AdminHubTab.Articles -> {
@@ -297,7 +294,19 @@ fun AdminDashboardScreen(
                             Text("+ خبر أو رأي", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         }
                     }
-                    StatusSegments(state.status, viewModel::select)
+                    EditorialChipRow(
+                        options = AdminArticleStatus.entries,
+                        selected = state.status,
+                        title = { it.label },
+                        count = { status ->
+                            when (status) {
+                                AdminArticleStatus.Draft -> state.counts?.draft
+                                AdminArticleStatus.Scheduled -> state.counts?.scheduled
+                                else -> null
+                            }
+                        },
+                        onSelect = viewModel::select,
+                    )
 
                     when {
                         state.loading && state.items.isEmpty() -> Box(Modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
@@ -315,7 +324,7 @@ fun AdminDashboardScreen(
                                 Column(Modifier.padding(horizontal = 16.dp)) {
                                     state.items.forEachIndexed { index, item ->
                                         if (index > 0) HorizontalDivider(color = colors.outline)
-                                        AdminNewsRow(
+                                        AdminCompactRow(
                                             item = item,
                                             publishing = item.id in state.publishing,
                                             onPublish = { pendingPublish = item },
@@ -340,13 +349,6 @@ fun AdminDashboardScreen(
                             }
                         }
                     }
-                    Text(
-                        "المس أي مقال لفتحه في المحرر الكامل.",
-                        fontSize = 12.sp,
-                        color = colors.secondaryInk,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center,
-                    )
                 }
                 AdminHubTab.Inbox -> {
                     HubHeader("رسائل القراء والكتّاب", "صندوق الإدارة")
@@ -387,105 +389,77 @@ fun AdminDashboardScreen(
 }
 
 @Composable
-private fun StatusSegments(selected: AdminArticleStatus, onSelect: (AdminArticleStatus) -> Unit) {
-    val colors = SabqTheme.colors
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.paleFill).padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        AdminArticleStatus.entries.forEach { status ->
-            val active = status == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (active) colors.brandBlue else colors.paleFill)
-                    .clickable { onSelect(status) }
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    status.label,
-                    fontSize = 13.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) Color.White else colors.secondaryInk,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AdminNewsRow(
+private fun AdminCompactRow(
     item: AdminNewsItem,
     publishing: Boolean,
     onPublish: () -> Unit,
     onAction: (AdminWorkflowAction) -> Unit,
     onEdit: () -> Unit = {},
 ) {
+    // سطر واحد لكل مقال كما في iOS AdminCompactRow: العنوان يفتح المحرر، والأوامر كلها تحت ⋯.
     val colors = SabqTheme.colors
     var menu by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(
+            Modifier.weight(1f).clickable(onClickLabel = "تحرير", onClick = onEdit),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(
-                item.state.badge,
-                fontSize = 11.sp,
+                item.title,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = statusTint(item.state),
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(statusTint(item.state).copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 2.dp),
+                color = colors.ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.weight(1f))
             val (label, at) = AdminText.timestamp(item)
-            Text("$label ${EditorialText.dayTime(at)}", fontSize = 12.sp, color = colors.tertiaryInk, maxLines = 1)
-        }
-        // لمس العنوان يفتح المحرر الكامل (المرحلة ٥ج)، كما في iOS.
-        Text(
-            item.title,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.ink,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "تحرير", onClick = onEdit),
-        )
-
-        if (item.awaitingRevision) {
-            Cue(title = "بانتظار تعديل الكاتب", detail = item.reviewNotes, tint = colors.gold)
-        }
-        AdminScheduleText.of(item)?.let { s ->
-            Cue(title = s.title, detail = s.detail, tint = if (s.overdue) colors.coral else colors.primaryEnd)
-        }
-        if (item.excerpt.isNotBlank()) {
-            Text(item.excerpt, fontSize = 13.sp, color = colors.secondaryInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        Text("${item.author.ifBlank { "—" }} · ${item.views} مشاهدة", fontSize = 12.sp, color = colors.secondaryInk)
-
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (AdminText.canPublish(item)) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.leaf.copy(alpha = 0.12f))
-                        .clickable(enabled = !publishing, onClick = onPublish)
-                        .heightIn(min = 40.dp)
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (publishing) CircularProgressIndicator(color = colors.leaf, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                    Text(if (publishing) "جارٍ النشر" else "نشر الآن", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.leaf)
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    if (item.isOpinion) "رأي" else "خبر",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (item.isOpinion) HubColors.indigoInk() else colors.primaryEnd,
+                )
+                Text(
+                    "· ${item.author.ifBlank { "—" }} · $label ${EditorialText.dayTime(at)}",
+                    fontSize = 12.sp,
+                    color = colors.secondaryInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Spacer(Modifier.weight(1f))
-            Box {
+            val schedule = AdminScheduleText.of(item)
+            if (item.awaitingRevision) {
+                Text("بانتظار تعديل الكاتب", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = HubColors.holdInk())
+            } else if (schedule != null && (item.state == AdminArticleStatus.Scheduled || schedule.overdue)) {
+                Text(
+                    "${schedule.title} ${schedule.detail}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (schedule.overdue) HubColors.holdInk() else colors.primaryEnd,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            if (publishing) {
+                CircularProgressIndicator(color = colors.primaryEnd, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            } else {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).clickable { menu = true },
+                    Modifier.size(34.dp).clip(CircleShape).background(HubColors.canvas()).clickable { menu = true },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "إجراءات", tint = colors.secondaryInk)
+                    Icon(Icons.Filled.MoreHoriz, contentDescription = "إجراءات", tint = colors.secondaryInk, modifier = Modifier.size(18.dp))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (AdminText.canPublish(item)) {
+                        DropdownMenuItem(text = { Text("نشر الآن", color = colors.ink) }, onClick = { menu = false; onPublish() })
+                    }
                     AdminWorkflowAction.available(item.state).forEach { action ->
                         DropdownMenuItem(
                             text = { Text(action.title, color = if (action.destructive) colors.coral else colors.ink) },
@@ -496,25 +470,6 @@ private fun AdminNewsRow(
             }
         }
     }
-}
-
-@Composable
-private fun Cue(title: String, detail: String?, tint: Color) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.10f)).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = tint)
-        if (!detail.isNullOrBlank()) Text(detail, fontSize = 12.sp, color = SabqTheme.colors.ink)
-    }
-}
-
-@Composable
-private fun statusTint(status: AdminArticleStatus): Color = when (status) {
-    AdminArticleStatus.Draft -> SabqTheme.colors.gold
-    AdminArticleStatus.Scheduled -> SabqTheme.colors.sky
-    AdminArticleStatus.Published -> SabqTheme.colors.teal
-    AdminArticleStatus.Archived -> SabqTheme.colors.coral
 }
 
 @Composable

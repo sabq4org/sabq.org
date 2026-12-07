@@ -272,7 +272,8 @@ fun SupervisorNewsScreen(
     // تبويبات مدير المحتوى (التصور 12-07): 0 بانتظار قرارك، 1 المنشور، 2 الإشعارات.
     var tab by rememberSaveable { mutableStateOf(0) }
     val showQueue = isPlatformAdmin || tab == 0
-    val showPublished = isPlatformAdmin || tab == 1
+    // الإدارة الكاملة ترى المنشور في «المقالات ← منشورة»، فلا يتكرر هنا.
+    val showPublished = !isPlatformAdmin && tab == 1
 
     Box(Modifier.fillMaxSize()) {
     SabqDetailScaffold(
@@ -369,14 +370,6 @@ fun SupervisorNewsScreen(
             }
             if (isPlatformAdmin) {
                 state.me?.takeIf { it.canNews }?.let { me ->
-                    PublishedNewsSection(
-                        board = state.published,
-                        loadError = state.publishedError,
-                        busyId = state.publishedBusyId,
-                        actionError = state.publishedActionError,
-                        onRetry = viewModel::load,
-                        onToggle = viewModel::togglePublished,
-                    )
                     PushTargetRow(me, state.pushTargetSaving, state.pushTargetError, viewModel::setPushTarget)
                 }
             }
