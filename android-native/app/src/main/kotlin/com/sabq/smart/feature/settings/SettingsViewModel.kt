@@ -29,7 +29,24 @@ class SettingsViewModel @Inject constructor(
     private val followedKeywords: FollowedKeywordsStore,
     private val recentSearches: RecentSearchesStore,
     @ApplicationContext private val appContext: Context,
+    private val editorialApi: com.sabq.smart.feature.editorial.EditorialApi,
 ) : ViewModel() {
+
+    /** قدرات الحساب من الخادم (/editorial/me، 12-07): تفتح اللوحة الصحيحة لأدوار
+     *  مخصصة لا تعرفها قائمة الأسماء. null = قارئ أو فشل، فتبقى أسماء الأدوار وحدها. */
+    private val _editorialMe = MutableStateFlow<com.sabq.smart.feature.editorial.EditorialMe?>(null)
+    val editorialMe: StateFlow<com.sabq.smart.feature.editorial.EditorialMe?> = _editorialMe.asStateFlow()
+
+    fun refreshEditorialMe(user: com.sabq.smart.data.User?) {
+        if (user == null || !user.mayHaveEditorialAccess) {
+            _editorialMe.value = null
+            return
+        }
+        viewModelScope.launch {
+            val me = com.sabq.smart.feature.editorial.editorialCall { editorialApi.me() }.getOrNull()
+            _editorialMe.value = me?.takeIf { it.userId == user.id }
+        }
+    }
 
     /** State for the "مسح البيانات المحلية" flow — mirrors iOS's two
      *  `@State` flags (`showClearDataConfirm` + `didClearData`), plus an

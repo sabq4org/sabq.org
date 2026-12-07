@@ -18,6 +18,10 @@ struct SupervisorNewsView: View {
     /// المحرر بلا دور مراسل أو كاتب: هذه لوحته الوحيدة، فالإنشاء هنا.
     @State private var showNewChoice = false
     @State private var submissionKind: ArticleSubmissionKind?
+    /// مكان إشعار «خبر جديد / طلب تعديل» (12-07): اختيار كل محرر.
+    @State private var me: EditorialMe?
+    @State private var pushTargetSaving = false
+    @State private var pushTargetError: String?
 
     init(initialFilter: EditorialNewsFilter = .all) {
         _filter = State(initialValue: initialFilter)
@@ -70,6 +74,10 @@ struct SupervisorNewsView: View {
                     }
 
                 }
+
+                if let me, me.canNews {
+                    pushTargetRow(me)
+                }
             }
             .padding(.horizontal, SabqLayout.pageMargin)
             .padding(.top, SabqLayout.space8)
@@ -100,6 +108,68 @@ struct SupervisorNewsView: View {
         }
         // يُلغى طلب الفلتر (أو الحساب) السابق تلقائيًا عند تبديله.
         .task(id: "\(filter.rawValue)|\(authStore.currentUser?.id ?? "")") { await load() }
+        .task(id: authStore.currentUser?.id ?? "") { me = try? await EditorialAPI.me() }
+    }
+
+    /// «تصلني إشعارات الأخبار الجديدة على»: تلقائي (مكتب سبق إن كان مثبتًا)، تطبيق سبق، مكتب سبق، الاثنان.
+    private func pushTargetRow(_ me: EditorialMe) -> some View {
+        let current = me.pushTarget ?? .auto
+        return VStack(alignment: .leading, spacing: SabqLayout.space8) {
+            Text("إشعارات الأخبار الجديدة وطلبات التعديل")
+                .sabqText(SabqType.metaEmphasis)
+                .foregroundStyle(SabqTheme.textSecondary)
+            Menu {
+                Picker("تصلني على", selection: Binding(
+                    get: { current },
+                    set: { next in Task { await savePushTarget(next) } }
+                )) {
+                    ForEach(EditorialPushTarget.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+            } label: {
+                HStack {
+                    Text("تصلني على")
+                        .sabqText(SabqType.rowTitle)
+                        .foregroundStyle(SabqTheme.textPrimary)
+                    Spacer()
+                    if pushTargetSaving {
+                        ProgressView()
+                    } else {
+                        Text(current.title)
+                            .sabqText(SabqType.meta)
+                            .foregroundStyle(SabqTheme.primary)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(SabqFonts.app(size: 12, weight: .semibold))
+                            .foregroundStyle(SabqTheme.primary)
+                    }
+                }
+                .frame(minHeight: 44)
+            }
+            .disabled(pushTargetSaving)
+            Text(me.hasDesk ? "«مكتب سبق» مثبت على جهازك." : "«مكتب سبق» غير مثبت، فتصلك هنا في الوضع التلقائي.")
+                .sabqText(SabqType.meta)
+                .foregroundStyle(SabqTheme.textSecondary)
+            if let pushTargetError {
+                Text(pushTargetError)
+                    .sabqText(SabqType.meta)
+                    .foregroundStyle(SabqTheme.warning)
+            }
+        }
+        .editorialGroup()
+    }
+
+    private func savePushTarget(_ target: EditorialPushTarget) async {
+        guard me?.pushTarget != target else { return }
+        pushTargetSaving = true
+        pushTargetError = nil
+        defer { pushTargetSaving = false }
+        do {
+            let saved = try await EditorialAPI.setPushTarget(target)
+            me?.pushTarget = saved
+        } catch {
+            pushTargetError = error.localizedDescription
+        }
     }
 
     private var summary: some View {

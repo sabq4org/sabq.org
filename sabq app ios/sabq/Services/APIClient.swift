@@ -2096,6 +2096,13 @@ extension APIUser {
         allRoleKeys.contains { APIUser.platformAdminRoleIdentifiers.contains($0) }
     }
 
+    /// أي دور غير «قارئ»: يستحق سؤال الخادم عن قدراته التحريرية (/editorial/me)
+    /// حتى تظهر اللوحة لأدوار مخصصة لا تعرفها القوائم أعلاه (12-07).
+    var mayHaveEditorialAccess: Bool {
+        let readerKeys: Set<String> = ["reader", "user", "member", "subscriber", "guest"]
+        return allRoleKeys.contains { !readerKeys.contains($0) } || canSubmitContent
+    }
+
     /// True when the user has a role that lets them submit content from the
     /// mobile app — surfaces the submission card in settings.
     var canSubmitContent: Bool {

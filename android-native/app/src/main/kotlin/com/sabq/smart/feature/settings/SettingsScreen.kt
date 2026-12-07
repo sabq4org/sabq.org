@@ -90,6 +90,7 @@ import androidx.compose.material3.TextButton
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -168,6 +169,8 @@ fun SettingsScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val currentUser by authViewModel.currentUser.collectAsStateWithLifecycle()
+    val editorialMe by viewModel.editorialMe.collectAsStateWithLifecycle()
+    LaunchedEffect(currentUser?.id) { viewModel.refreshEditorialMe(currentUser) }
     val settingsContext = androidx.compose.ui.platform.LocalContext.current
     var analyticsAllowed by remember {
         mutableStateOf(SabqAnalytics.consentState(settingsContext) == SabqAnalytics.Consent.GRANTED)
@@ -223,6 +226,9 @@ fun SettingsScreen(
         // 3) «عملي في سبق» — مدخل لكل دور كما في iOS (2026-10-31): لوحة التحكم
         // للمحرر والإدارة، و«أخباري» للمراسل، و«لوحة الكاتب» لكاتب الرأي.
         currentUser?.let { u ->
+            val me = editorialMe?.takeIf { it.userId == u.id }
+            // canReport في /me يشمل المحرر؛ «أخباري» لصاحب الأخبار الذي ليس محررًا.
+            val reporterVisible = u.isReporter || (me?.canReport == true && me?.canNews != true)
             if (u.isPlatformAdmin) {
                 // مسؤول المنصة: اللوحة الكاملة كما في iOS (الأخبار، والمؤشرات، وصندوق الإدارة).
                 DashboardEntryRow(
@@ -231,7 +237,7 @@ fun SettingsScreen(
                     icon = Icons.Filled.Inbox,
                     onClick = onAdminDashboardClick,
                 )
-            } else if (u.isAdminLike) {
+            } else if (u.isAdminLike || me?.canNews == true) {
                 DashboardEntryRow(
                     title = "لوحة التحكم",
                     subtitle = "أخبار المراسلين وطلبات التعديل بانتظار قرارك",
@@ -239,7 +245,7 @@ fun SettingsScreen(
                     onClick = onSupervisorClick,
                 )
             }
-            if (u.isReporter) {
+            if (reporterVisible) {
                 DashboardEntryRow(
                     title = "أخباري",
                     subtitle = "ما يحتاج تعديلك، وحالة أخبارك، وخبر جديد",
@@ -247,7 +253,7 @@ fun SettingsScreen(
                     onClick = onMyNewsClick,
                 )
             }
-            if (u.isWriter) {
+            if (u.isWriter || me?.canWrite == true) {
                 DashboardEntryRow(onClick = onDashboardClick)
             }
         }
