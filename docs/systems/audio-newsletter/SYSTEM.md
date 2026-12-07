@@ -1,6 +1,6 @@
 # النشرات الصوتية (`audio-newsletter`)
 
-> آخر مراجعة: 2026-12-03 (نص النشرة يلتزم بمفردات الخبر المصدر) | المالك: content
+> آخر مراجعة: 2026-12-07 (صفحة إعدادات النظام الجديدة: اختيار الصوت صار قسم «صوت موجز الأخبار» بسلسلة مزوّدين وعينات، والحفظ من شريط الحفظ الموحّد). قبلها 2026-12-03 (نص النشرة يلتزم بمفردات الخبر المصدر) | المالك: content
 
 ## الغرض
 موجز المقالات والأخبار الصوتي وإعدادات أصواته، والنشرة البريدية المجدولة الباقية بعد إيقاف منتج النشرات الصوتية وتوليد ملفاته في 2026-07-25.
@@ -13,7 +13,7 @@
 | الطبقة | المسار |
 |--------|--------|
 | Backend | `newsletterScheduler`, `newsletterEditorialRoutes`, `newsletterEditorialService`, `newsletterSubscriptionService`, `smartNewsletterRoutes`, `newsletterDeliveryQueue`, `newsletterWorker`, `ttsProviderRegistry`, `audioNewsletterCompatibility` |
-| Web | `/newsletter` و`/dashboard/newsletter-analytics` للنشرات البريدية؛ `/dashboard/system-settings` → `SummaryAudioSettings` للصوت؛ لا إعادة لمنتج النشرات الصوتية المتوقف |
+| Web | `/newsletter` و`/dashboard/newsletter-analytics` للنشرات البريدية؛ `/dashboard/system-settings` → قسم «صوت موجز الأخبار» (`client/src/components/admin/system-settings/VoiceSection.tsx`، الحفظ عبر شريط الحفظ الموحّد في الصفحة)؛ لا إعادة لمنتج النشرات الصوتية المتوقف |
 | Backend / summary | `/api/articles/:slug/summary-audio` → `server/routes/articleSummaryAudio.ts` (بعد حارس المقالات غير المنشورة) → `summaryAudioService` + `summaryAudioStore` (R2) + `summaryAudioBudget`؛ `/api/system/summary-audio-settings` و`/preview` → `summaryAudioSettings` |
 | Backend / bulletin | `/api/audio-bulletin/current` (عام) و`/api/audio-bulletin/admin/*` (`articles.publish`) → `audioBulletinService` + `audioBulletinAudio`؛ الجوب `audioBulletinJob` |
 | Web / bulletin | `AudioBulletinBar` داخل `Header` فوق شريط العاجل، ولوحة `/dashboard/audio-bulletin` |

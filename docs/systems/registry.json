@@ -516,7 +516,7 @@
         "tests/unit/articleHistory.test.ts",
         "migrations/20261021_article_versions.sql",
         "client/src/components/article-editor/PublishFirstPanel.tsx",
-        "client/src/components/admin/PublishFirstFlagsCard.tsx",
+        "client/src/components/admin/system-settings/EditorialSection.tsx",
         "scripts/bot-drafts-client.ts",
         "server/ai/prompts/editorialRequest.ts",
         "scripts/prompt-audit/**",
@@ -900,7 +900,7 @@
         "server/services/elevenlabs.ts",
         "server/services/googleTts.ts",
         "server/routes/summaryAudioSettings.ts",
-        "client/src/components/admin/SummaryAudioSettings.tsx",
+        "client/src/components/admin/system-settings/VoiceSection.tsx",
         "tests/unit/humainTts.test.ts",
         "tests/unit/summaryAudio*.test.ts",
         "tests/unit/articleSummaryAudioRoute.test.ts",
@@ -941,7 +941,7 @@
       "owners": [
         "content"
       ],
-      "lastReviewed": "2026-12-03"
+      "lastReviewed": "2026-12-07"
     },
     {
       "id": "media-library",
