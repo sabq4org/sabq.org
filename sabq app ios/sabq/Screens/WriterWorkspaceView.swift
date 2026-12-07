@@ -1579,14 +1579,14 @@ struct WriterWorkspaceView: View {
     }
 }
 
-/// «طلب تعديل» يُتاح 72 ساعة بعد النشر فقط، كما في الخادم (shared/articleEditRequests.ts).
+/// «طلب تعديل» يُتاح 48 ساعة بعد النشر فقط، كما في الخادم (shared/articleEditRequests.ts).
 private func writerEditRequestWindowOpen(_ publishedAt: String?, now: Date = Date()) -> Bool {
     guard let publishedAt else { return false }
     let parser = ISO8601DateFormatter()
     parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     guard let date = parser.date(from: publishedAt) ?? ISO8601DateFormatter().date(from: publishedAt) else { return false }
     let elapsed = now.timeIntervalSince(date)
-    return elapsed >= 0 && elapsed < 72 * 60 * 60
+    return elapsed >= 0 && elapsed < 48 * 60 * 60
 }
 
 // تاريخ عربي مختصر بتوقيت الرياض — نسخة محلية لأن نظيرتها في
