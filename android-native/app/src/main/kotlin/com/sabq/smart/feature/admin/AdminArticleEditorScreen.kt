@@ -127,6 +127,11 @@ class AdminArticleEditorViewModel @Inject constructor(
         val articleType: String = "news",
         val isBreaking: Boolean = false,
         val isFeatured: Boolean = false,
+        val isReading: Boolean = false,
+        /** يتغير عند كل تحميل من الخادم فقط، فيعيد بناء محرر المتن؛ الحفظ لا يغيّره. */
+        val loadKey: Int = 0,
+        /** أُنشئت المادة: تُغلق الشاشة كي لا يُنشئ حفظ ثانٍ مادة أخرى (كما في iOS). */
+        val created: Boolean = false,
         val hideFromHomepage: Boolean = false,
         val imageUrl: String = "",
         val categoryId: String? = null,
@@ -185,6 +190,8 @@ class AdminArticleEditorViewModel @Inject constructor(
                             articleType = a.articleType,
                             isBreaking = a.newsType == "breaking",
                             isFeatured = a.isFeatured,
+                            isReading = a.isReading,
+                            loadKey = it.loadKey + 1,
                             hideFromHomepage = a.hideFromHomepage,
                             imageUrl = a.imageUrl,
                             categoryId = a.categoryId,
@@ -281,7 +288,7 @@ class AdminArticleEditorViewModel @Inject constructor(
 
     fun save(html: String) {
         val s = _state.value
-        if (s.saving) return
+        if (s.saving || s.created) return
         if (s.title.isBlank()) {
             _state.update { it.copy(saveError = "العنوان مطلوب") }
             return
@@ -299,7 +306,7 @@ class AdminArticleEditorViewModel @Inject constructor(
             put("status", s.status.wire)
             put("newsType", if (s.isBreaking && !s.isOpinion) "breaking" else "regular")
             put("isFeatured", s.isFeatured)
-            put("isReading", false)
+            put("isReading", s.isReading)
             put("hideFromHomepage", s.hideFromHomepage)
             put("aiSummary", s.aiSummary)
             put("imageUrl", s.imageUrl)
@@ -327,11 +334,11 @@ class AdminArticleEditorViewModel @Inject constructor(
         viewModelScope.launch {
             if (articleId == null) {
                 editorialCall { api.createArticle(body) }
-                    .onSuccess { _state.update { it.copy(saving = false, saved = true) } }
+                    .onSuccess { _state.update { it.copy(saving = false, saved = true, created = true) } }
                     .onFailure { e -> _state.update { it.copy(saving = false, saveError = e.editorialError().message) } }
             } else {
                 editorialCall { api.saveArticle(articleId, body) }
-                    .onSuccess { env -> _state.update { it.copy(saving = false, saved = true, version = env.article?.updatedAt ?: it.version, clearSchedule = false) } }
+                    .onSuccess { env -> _state.update { it.copy(saving = false, saved = true, version = env.article?.updatedAt ?: it.version, clearSchedule = false, contentSeed = html) } }
                     .onFailure { e ->
                         val err = e.editorialError()
                         _state.update { it.copy(saving = false, saveError = err.message, conflict = err is EditorialError.Conflict) }
@@ -381,7 +388,13 @@ fun AdminArticleEditorScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val colors = SabqTheme.colors
     var webView by remember { mutableStateOf<WebView?>(null) }
-    var pendingJs by remember { mutableStateOf<(suspend (WebView) -> Unit)?>(null) }
+    // أوامر تحتاج نص المحرر الحي (حفظ، موجز، SEO): coroutine مستقلة عن إعادة التركيب
+    // حتى لا تُلغى قبل وصول رد evaluateJavascript.
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun withEditor(job: suspend (WebView) -> Unit) {
+        val view = webView ?: return
+        scope.launch { job(view) }
+    }
     var pickDate by remember { mutableStateOf(false) }
     var pickedDate by remember { mutableStateOf<LocalDate?>(null) }
     var categoryOpen by remember { mutableStateOf(false) }
@@ -391,13 +404,7 @@ fun AdminArticleEditorScreen(
     var linkDialog by remember { mutableStateOf(false) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> viewModel.pickImage(uri) }
 
-    // تنفيذ أمر يحتاج نص المحرر الحي (حفظ، موجز، SEO).
-    androidx.compose.runtime.LaunchedEffect(pendingJs, webView) {
-        val job = pendingJs ?: return@LaunchedEffect
-        val view = webView ?: return@LaunchedEffect
-        pendingJs = null
-        job(view)
-    }
+    androidx.compose.runtime.LaunchedEffect(state.created) { if (state.created) onBack() }
 
     val title = when {
         viewModel.articleId == null && state.isOpinion -> "مقال رأي جديد"
@@ -413,7 +420,7 @@ fun AdminArticleEditorScreen(
                 if (state.saving) {
                     CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                 } else {
-                    TextButton(onClick = { pendingJs = { v -> viewModel.save(v.js("html()")) } }) {
+                    TextButton(onClick = { withEditor { v -> viewModel.save(v.js("html()")) } }) {
                         Text("حفظ", fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -496,9 +503,9 @@ fun AdminArticleEditorScreen(
                         ToolButton("تراجع") { webView?.evaluateJavascript("cmd('undo')", null) }
                     }
                     val seed = state.contentSeed
-                    val versionKey = state.version
+                    val versionKey = state.loadKey
                     Box(Modifier.fillMaxWidth().heightIn(min = 340.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, colors.outline, RoundedCornerShape(10.dp))) {
-                        androidx.compose.runtime.key(versionKey ?: "new") {
+                        androidx.compose.runtime.key(versionKey) {
                             AndroidView(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 340.dp),
                                 factory = { ctx ->
@@ -523,7 +530,7 @@ fun AdminArticleEditorScreen(
             Field("الموجز") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(value = state.aiSummary, onValueChange = { v -> viewModel.edit { it.copy(aiSummary = v) } }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
-                    ToolAction("ولّد الموجز", state.summarizing) { pendingJs = { v -> viewModel.summarize(v.js("text()")) } }
+                    ToolAction("ولّد الموجز", state.summarizing) { withEditor { v -> viewModel.summarize(v.js("text()")) } }
                 }
             }
 
@@ -579,6 +586,7 @@ fun AdminArticleEditorScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (!state.isOpinion) Toggle("عاجل", state.isBreaking) { v -> viewModel.edit { it.copy(isBreaking = v) } }
                     Toggle("مميز", state.isFeatured) { v -> viewModel.edit { it.copy(isFeatured = v) } }
+                    Toggle("قراءة من سبق", state.isReading) { v -> viewModel.edit { it.copy(isReading = v) } }
                     Toggle("إخفاء من الرئيسية", state.hideFromHomepage) { v -> viewModel.edit { it.copy(hideFromHomepage = v) } }
                 }
             }
@@ -600,13 +608,13 @@ fun AdminArticleEditorScreen(
                         OutlinedTextField(value = keywordDraft, onValueChange = { keywordDraft = it }, label = { Text("كلمة مفتاحية") }, modifier = Modifier.weight(1f), singleLine = true)
                         TextButton(onClick = { viewModel.addKeyword(keywordDraft); keywordDraft = "" }) { Text("أضف") }
                     }
-                    ToolAction("ولّد SEO والكلمات", state.generatingSeo) { pendingJs = { v -> viewModel.generateSeo(v.js("text()")) } }
+                    ToolAction("ولّد SEO والكلمات", state.generatingSeo) { withEditor { v -> viewModel.generateSeo(v.js("text()")) } }
                 }
             }
             state.toolError?.let { Text(it, style = SabqTheme.typography.meta.copy(color = EditorialWarning)) }
 
             Button(
-                onClick = { pendingJs = { v -> viewModel.save(v.js("html()")) } },
+                onClick = { withEditor { v -> viewModel.save(v.js("html()")) } },
                 enabled = !state.saving,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text(if (state.saving) "جارٍ الحفظ…" else "حفظ") }
