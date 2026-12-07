@@ -145,8 +145,9 @@ struct SabqHTMLEditor: UIViewRepresentable {
                 onChange(html)
             } else if message.name == "formatState", let list = message.body as? [String] {
                 let set = Set(list)
-                Task { @MainActor [weak controller] in
-                    if controller?.active != set { controller?.active = set }
+                let editor = self.controller
+                Task { @MainActor [weak editor] in
+                    if editor?.active != set { editor?.active = set }
                 }
             }
         }
