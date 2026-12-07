@@ -136,7 +136,11 @@ class EditRequestComposeViewModel @Inject constructor(
             return t.isNotEmpty() && t != (context?.article?.title ?: fallback)
         }
 
-        fun subtitleChanged(): Boolean = proposedSubtitle.trim() != (context?.article?.subtitle ?: "").trim()
+        /** إفراغ العنوان الفرعي ليس تعديلًا مدعومًا (الخادم يسقط القيمة الفارغة)، مثل iOS. */
+        fun subtitleChanged(): Boolean {
+            val t = proposedSubtitle.trim()
+            return t.isNotEmpty() && t != (context?.article?.subtitle ?: "").trim()
+        }
 
         /** فقرة فُتحت ولم تتغيّر لا تُحسب تعديلًا (كان زر الإرسال يتفعّل بلمسها فقط). */
         val hasParagraphChange: Boolean
@@ -277,7 +281,8 @@ class EditRequestComposeViewModel @Inject constructor(
             if (index in s.deletedParagraphs) return@mapNotNull null
             val before = ctx.paragraphs.getOrNull(index) ?: return@mapNotNull null
             val next = after.trim()
-            if (next == before || next.isEmpty()) null else EditRequestContentEditBody(before = before, after = next)
+            // نص فارغ = حذف الفقرة (`after` فارغ)، كما في iOS والويب.
+            if (next == before) null else EditRequestContentEditBody(before = before, after = next)
         } + s.deletedParagraphs.sorted().mapNotNull { index ->
             ctx.paragraphs.getOrNull(index)?.let { EditRequestContentEditBody(before = it, after = "") }
         }
