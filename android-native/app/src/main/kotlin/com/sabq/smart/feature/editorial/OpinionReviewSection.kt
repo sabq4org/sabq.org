@@ -163,7 +163,8 @@ private fun OpinionReviewDialog(
     val id = item.article?.id ?: return
     val viewModel: OpinionReviewViewModel = hiltViewModel(key = "opinion-review-$id")
     val state by viewModel.state.collectAsStateWithLifecycle()
-    LaunchedEffect(id) { viewModel.load(id) }
+    // كل فتح يجلب النص الحالي: لا تُنشر نسخة لم يرها المراجع.
+    LaunchedEffect(id) { viewModel.load(id, force = true) }
     LaunchedEffect(state.done) { if (state.done) onDone() }
 
     var menuOpen by remember { mutableStateOf(false) }

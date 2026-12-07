@@ -134,6 +134,7 @@ class SupervisorNewsViewModel @Inject constructor(
             editorialCall { api.me() }.onSuccess { me ->
                 _state.update { it.copy(me = me) }
                 if (me.canNews) loadManagerSections()
+                if (me.canOpinion.view) loadOpinions()
             }
         }
     }
@@ -151,12 +152,15 @@ class SupervisorNewsViewModel @Inject constructor(
         }
     }
 
-    private fun loadManagerSections() {
-        if (_state.value.me?.canOpinion?.view == true) {
-            viewModelScope.launch {
-                editorialCall { api.opinionPending() }.onSuccess { env -> _state.update { it.copy(opinions = env.items.filter { i -> i.article != null }) } }
-            }
+    /** الرأي مستقل عن صلاحية نشر الأخبار: يكفي canOpinion.view (كما في iOS). */
+    private fun loadOpinions() {
+        if (_state.value.me?.canOpinion?.view != true) return
+        viewModelScope.launch {
+            editorialCall { api.opinionPending() }.onSuccess { env -> _state.update { it.copy(opinions = env.items.filter { i -> i.article != null }) } }
         }
+    }
+
+    private fun loadManagerSections() {
         viewModelScope.launch {
             // القسم اختياري: الفشل يُبقي آخر نسخة ناجحة.
             editorialCall { api.holds() }.onSuccess { b -> _state.update { it.copy(holds = b) } }
@@ -191,7 +195,7 @@ class SupervisorNewsViewModel @Inject constructor(
     }
 
     /** بعد قرار في مقال رأي: يعيد تحميل القائمة. */
-    fun refreshOpinions() = loadManagerSections()
+    fun refreshOpinions() = loadOpinions()
 
     fun togglePublished(item: EditorialPublishedItem, action: EditorialPublishedAction) {
         if (_state.value.publishedBusyId != null) return
@@ -232,6 +236,7 @@ class SupervisorNewsViewModel @Inject constructor(
                 .onSuccess { board ->
                     _state.update { it.copy(board = board, boardFilter = filter, error = null) }
                     if (_state.value.me?.canNews == true) loadManagerSections()
+                    loadOpinions()
                 }
                 .onFailure { e -> _state.update { it.copy(error = e.editorialError()) } }
         }
