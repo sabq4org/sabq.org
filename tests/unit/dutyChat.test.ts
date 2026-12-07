@@ -7,6 +7,7 @@ import {
   isOnline,
   mergeMessages,
   normalizeBody,
+  pickRailConversation,
   pickStripConversation,
   pickStripConversations,
   stripItemFor,
@@ -174,5 +175,21 @@ describe("messagePreview", () => {
     expect(messagePreview({ body: "يا هلا", attachment: img })).toBe("📎 صورة · يا هلا");
     expect(messagePreview({ body: "", attachment: pdf })).toBe("📎 ملف PDF");
     expect(messagePreview({ body: "نص", attachment: null })).toBe("نص");
+  });
+});
+
+describe("duty rail (articles page)", () => {
+  it("prefers an unacked alert, then unread, then a fresh conversation", () => {
+    const fresh = conv("x", "2026-11-26T18:30:00Z");
+    const unread = conv("y", "2026-11-26T12:00:00Z", { unread: 2 });
+    const alert = conv("z", "2026-11-26T09:00:00Z", { pendingAcks: 1 });
+    expect(pickRailConversation([fresh, unread, alert], NOW)?.peer.id).toBe("z");
+    expect(pickRailConversation([fresh, unread], NOW)?.peer.id).toBe("y");
+    expect(pickRailConversation([fresh], NOW)?.peer.id).toBe("x");
+  });
+
+  it("shows nothing for an old, settled conversation", () => {
+    expect(pickRailConversation([conv("x", "2026-11-26T10:00:00Z")], NOW)).toBeNull();
+    expect(pickRailConversation([], NOW)).toBeNull();
   });
 });

@@ -43,6 +43,7 @@ import { ViewsCount } from "@/components/ViewsCount";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { useIsTouchTablet } from "@/hooks/use-touch-tablet";
 import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader";
+import DutyRail from "@/components/dashboard/content-duty/DutyRail";
 import { DashboardPageShell } from "@/components/dashboard/DashboardPageShell";
 import { BreakingSwitch } from "@/components/admin/BreakingSwitch";
 import { RowActions } from "@/components/admin/RowActions";
@@ -1937,7 +1938,8 @@ export default function ArticlesManagement() {
 
   return (
     <DashboardLayout>
-      <DashboardPageShell maxWidthClassName="max-w-[1600px]" contentClassName="overflow-x-hidden px-4 pb-10 sm:px-6 space-y-4">
+      {/* overflow-clip لا overflow-hidden: الأخير يمنع شريط المناوبة من الثبات أعلى الصفحة عند التمرير. */}
+      <DashboardPageShell className="overflow-clip" maxWidthClassName="max-w-[1600px]" contentClassName="overflow-x-clip px-4 pb-10 sm:px-6 space-y-4">
         {/* Header */}
         <DashboardPageHeader
           icon={Newspaper}
@@ -1956,6 +1958,8 @@ export default function ArticlesManagement() {
             </Button>
           ) : undefined}
         />
+
+        <DutyRail />
 
         <div className="flex flex-wrap items-start gap-2">
           <EditRequestsFilter pending={editRequests.reviewer ? editRequests.pending : []} onOpen={setReviewRequestId} />
