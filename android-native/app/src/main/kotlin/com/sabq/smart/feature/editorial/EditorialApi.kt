@@ -45,7 +45,89 @@ data class EditorialMe(
     /** مكان إشعار «خبر جديد / طلب تعديل» للمحرر: auto | reader | desk | both. */
     val pushTarget: String? = null,
     val hasDesk: Boolean = false,
+    /** يقرر في «الأخبار المحجوزة» (المرحلة ٥). */
+    val canApproveHolds: Boolean = false,
 )
+
+// ── أدوات المدير (المرحلة ٥، 12-07) ─────────────────────────────────
+
+/** خبر طُلب نشره وفيه كلمة محظورة — مطابق PublishHoldView في الخادم وiOS. */
+@Serializable
+data class EditorialPublishHold(
+    val id: String = "",
+    val articleId: String = "",
+    val language: String = "ar",
+    val articleTitle: String? = null,
+    val words: List<String> = emptyList(),
+    val requestedStatus: String = "published",
+    val requestedScheduledAt: String? = null,
+    val actorName: String? = null,
+    val actorLabel: String? = null,
+    val status: String = "pending",
+    val returnNote: String? = null,
+    val createdAt: String? = null,
+    val isOpinion: Boolean? = null,
+) {
+    val canDecideHere: Boolean get() = language == "ar" && isOpinion != true
+    val wantsSchedule: Boolean get() = requestedStatus == "scheduled" && requestedScheduledAt != null
+}
+
+@Serializable
+data class EditorialHoldsBoard(
+    val canApprove: Boolean = false,
+    val pending: List<EditorialPublishHold> = emptyList(),
+)
+
+enum class EditorialHoldDecision(val wire: String) { Publish("publish"), Schedule("schedule"), Delete("delete") }
+
+@Serializable
+data class ActionBody(val action: String)
+
+/** مفاتيح «المنشور» — مطابق MOBILE_PUBLISHED_ACTIONS. */
+enum class EditorialPublishedAction(val wire: String) {
+    ToggleBreaking("toggle_breaking"),
+    ToggleFeatured("toggle_featured"),
+    ToggleHidden("toggle_hidden"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String): EditorialPublishedAction? = entries.firstOrNull { it.wire == raw }
+    }
+}
+
+@Serializable
+data class EditorialPublishedItem(
+    val id: String = "",
+    val title: String = "",
+    val slug: String = "",
+    val imageUrl: String? = null,
+    val publishedAt: String? = null,
+    val categoryName: String? = null,
+    val byline: String? = null,
+    val isBreaking: Boolean = false,
+    val isFeatured: Boolean = false,
+    val hideFromHomepage: Boolean = false,
+)
+
+@Serializable
+data class EditorialPublishedBoard(
+    val actions: List<String> = emptyList(),
+    val items: List<EditorialPublishedItem> = emptyList(),
+) {
+    /** إجراء أحدث من التطبيق يُتجاهل. */
+    val knownActions: List<EditorialPublishedAction> get() = actions.mapNotNull(EditorialPublishedAction::fromWire)
+}
+
+@Serializable
+data class EditorialPublishedToggle(
+    val id: String = "",
+    val isBreaking: Boolean = false,
+    val isFeatured: Boolean = false,
+    val hideFromHomepage: Boolean = false,
+)
+
+@Serializable
+data class EditorialPublishedToggleEnvelope(val item: EditorialPublishedToggle = EditorialPublishedToggle())
 
 /** أين يصل إشعار «خبر جديد / طلب تعديل» للمحرر — مطابق shared/editorialSupervisorPush.ts وiOS. */
 enum class EditorialPushTarget(val wire: String, val title: String) {
@@ -504,6 +586,22 @@ interface EditorialApi {
 
     @POST("api/v1/editorial/news/edit-requests/{id}/reject")
     suspend fun rejectEditRequest(@Path("id") id: String, @Body body: ReasonBody): EditorialOk
+
+    // أدوات المدير (المرحلة ٥)
+    @GET("api/v1/editorial/holds")
+    suspend fun holds(): EditorialHoldsBoard
+
+    @POST("api/v1/editorial/holds/{id}/decide")
+    suspend fun decideHold(@Path("id") id: String, @Body body: ActionBody): EditorialOk
+
+    @POST("api/v1/editorial/holds/{id}/return")
+    suspend fun returnHold(@Path("id") id: String, @Body body: NoteBody): EditorialOk
+
+    @GET("api/v1/editorial/published")
+    suspend fun published(): EditorialPublishedBoard
+
+    @POST("api/v1/editorial/published/{id}/action")
+    suspend fun togglePublished(@Path("id") id: String, @Body body: ActionBody): EditorialPublishedToggleEnvelope
 
     /** نفس رفع صور «إرسال خبر» (iOS uploadSubmissionImage). */
     @POST("api/v1/articles/images")
