@@ -37,8 +37,10 @@ nonisolated struct EditorialMe: Decodable, Equatable {
     /// مكان إشعار «خبر جديد / طلب تعديل» للمحرر.
     var pushTarget: EditorialPushTarget?
     var hasDesk: Bool = false
+    /// يقرر في «الأخبار المحجوزة» (المرحلة ٥).
+    var canApproveHolds: Bool = false
 
-    private enum CodingKeys: String, CodingKey { case userId, name, canReport, canNews, canWrite, pushTarget, hasDesk }
+    private enum CodingKeys: String, CodingKey { case userId, name, canReport, canNews, canWrite, pushTarget, hasDesk, canApproveHolds }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -49,7 +51,80 @@ nonisolated struct EditorialMe: Decodable, Equatable {
         canWrite = try c.decodeIfPresent(Bool.self, forKey: .canWrite) ?? false
         pushTarget = try? c.decodeIfPresent(EditorialPushTarget.self, forKey: .pushTarget)
         hasDesk = try c.decodeIfPresent(Bool.self, forKey: .hasDesk) ?? false
+        canApproveHolds = try c.decodeIfPresent(Bool.self, forKey: .canApproveHolds) ?? false
     }
+}
+
+// MARK: - أدوات المدير (المرحلة ٥، 12-07)
+
+/// خبر طُلب نشره وفيه كلمة محظورة — مطابق PublishHoldView في الخادم.
+nonisolated struct EditorialPublishHold: Decodable, Identifiable, Equatable {
+    let id: String
+    let articleId: String
+    let language: String
+    let articleTitle: String?
+    let words: [String]
+    let requestedStatus: String
+    let requestedScheduledAt: Date?
+    let actorName: String?
+    let actorLabel: String?
+    let status: String
+    let returnNote: String?
+    let createdAt: Date
+    var isOpinion: Bool?
+
+    var canDecideHere: Bool { language == "ar" && isOpinion != true }
+    var wantsSchedule: Bool { requestedStatus == "scheduled" && requestedScheduledAt != nil }
+}
+
+nonisolated struct EditorialHoldsBoard: Decodable {
+    let canApprove: Bool
+    let pending: [EditorialPublishHold]
+}
+
+nonisolated enum EditorialHoldDecision: String {
+    case publish, schedule, delete
+}
+
+/// مفاتيح «المنشور» — مطابق MOBILE_PUBLISHED_ACTIONS.
+nonisolated enum EditorialPublishedAction: String, Decodable {
+    case toggleBreaking = "toggle_breaking"
+    case toggleFeatured = "toggle_featured"
+    case toggleHidden = "toggle_hidden"
+}
+
+nonisolated struct EditorialPublishedItem: Decodable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let slug: String
+    let imageUrl: String?
+    let publishedAt: Date?
+    let categoryName: String?
+    let byline: String?
+    var isBreaking: Bool
+    var isFeatured: Bool
+    var hideFromHomepage: Bool
+}
+
+nonisolated struct EditorialPublishedBoard: Decodable {
+    let actions: [EditorialPublishedAction]
+    let items: [EditorialPublishedItem]
+
+    private enum CodingKeys: String, CodingKey { case actions, items }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // إجراء أحدث من التطبيق يُتجاهل بدل أن يُسقط القائمة كلها.
+        let raw = try c.decodeIfPresent([String].self, forKey: .actions) ?? []
+        actions = raw.compactMap(EditorialPublishedAction.init(rawValue:))
+        items = try c.decodeIfPresent([EditorialPublishedItem].self, forKey: .items) ?? []
+    }
+}
+
+nonisolated struct EditorialPublishedToggle: Decodable {
+    let id: String
+    let isBreaking: Bool
+    let isFeatured: Bool
+    let hideFromHomepage: Bool
 }
 
 /// أين يصل إشعار «خبر جديد / طلب تعديل» للمحرر — مطابق shared/editorialSupervisorPush.ts.
@@ -822,5 +897,30 @@ nonisolated enum EditorialAPI {
 
     static func rejectEditRequest(id: String, reason: String) async throws {
         _ = try await send(OK.self, method: "POST", path: "/news/edit-requests/\(id)/reject", body: ReasonBody(reason: reason))
+    }
+
+    // أدوات المدير (المرحلة ٥)
+    static func holds() async throws -> EditorialHoldsBoard {
+        try await send(EditorialHoldsBoard.self, path: "/holds")
+    }
+
+    private struct ActionBody: Encodable { let action: String }
+
+    static func decideHold(id: String, _ decision: EditorialHoldDecision) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/holds/\(id)/decide", body: ActionBody(action: decision.rawValue))
+    }
+
+    static func returnHold(id: String, note: String) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/holds/\(id)/return", body: NoteBody(note: note))
+    }
+
+    static func published() async throws -> EditorialPublishedBoard {
+        try await send(EditorialPublishedBoard.self, path: "/published")
+    }
+
+    private struct ToggleEnvelope: Decodable { let item: EditorialPublishedToggle }
+
+    static func togglePublished(id: String, _ action: EditorialPublishedAction) async throws -> EditorialPublishedToggle {
+        try await send(ToggleEnvelope.self, method: "POST", path: "/published/\(id)/action", body: ActionBody(action: action.rawValue)).item
     }
 }

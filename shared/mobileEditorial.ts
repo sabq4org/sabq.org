@@ -139,4 +139,42 @@ export interface MobileEditorialMe {
   pushTarget?: EditorialPushTarget;
   /** «مكتب سبق» مثبت ونشط على جهاز لهذا الحساب. */
   hasDesk?: boolean;
+  /** يقرر في «الأخبار المحجوزة» (رئيس التحرير ومن مُنح الصلاحية). */
+  canApproveHolds?: boolean;
+}
+
+// ── أدوات المدير في تطبيق «سبق» (المرحلة ٥، 12-07) ─────────────────────
+
+/** إجراء على خبر منشور من قائمة «المنشور» في لوحة المحرر. */
+export const MOBILE_PUBLISHED_ACTIONS = ["toggle_breaking", "toggle_featured", "toggle_hidden"] as const;
+export type MobilePublishedAction = (typeof MOBILE_PUBLISHED_ACTIONS)[number];
+
+export function isMobilePublishedAction(value: unknown): value is MobilePublishedAction {
+  return typeof value === "string" && (MOBILE_PUBLISHED_ACTIONS as readonly string[]).includes(value);
+}
+
+/** الصلاحية التي يحتاجها كل إجراء (مثل أزرار لوحة الويب). */
+export const MOBILE_PUBLISHED_ACTION_PERMISSION: Record<MobilePublishedAction, string> = {
+  toggle_breaking: "articles.publish",
+  toggle_featured: "articles.feature",
+  toggle_hidden: "articles.publish",
+};
+
+export interface MobilePublishedItem {
+  id: string;
+  title: string;
+  slug: string;
+  imageUrl: string | null;
+  publishedAt: string | null;
+  categoryName: string | null;
+  byline: string | null;
+  isBreaking: boolean;
+  isFeatured: boolean;
+  hideFromHomepage: boolean;
+}
+
+export interface MobilePublishedBoard {
+  /** الإجراءات المتاحة لهذا المستخدم (تُخفى الأخرى في التطبيق). */
+  actions: MobilePublishedAction[];
+  items: MobilePublishedItem[];
 }

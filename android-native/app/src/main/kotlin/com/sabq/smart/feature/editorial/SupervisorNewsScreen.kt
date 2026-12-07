@@ -102,6 +102,14 @@ class SupervisorNewsViewModel @Inject constructor(
         val me: EditorialMe? = null,
         val pushTargetSaving: Boolean = false,
         val pushTargetError: String? = null,
+        /** «أخبار محجوزة» و«المنشور» (المرحلة ٥). */
+        val holds: EditorialHoldsBoard? = null,
+        val holdBusyId: String? = null,
+        val holdError: String? = null,
+        val published: EditorialPublishedBoard? = null,
+        val publishedError: String? = null,
+        val publishedBusyId: String? = null,
+        val publishedActionError: String? = null,
     )
 
     private val _state = MutableStateFlow(UiState(filter = EditorialNewsFilter.fromWire(savedStateHandle.get<String>("filter"))))
@@ -121,7 +129,10 @@ class SupervisorNewsViewModel @Inject constructor(
 
     private fun loadMe() {
         viewModelScope.launch {
-            editorialCall { api.me() }.onSuccess { me -> _state.update { it.copy(me = me) } }
+            editorialCall { api.me() }.onSuccess { me ->
+                _state.update { it.copy(me = me) }
+                if (me.canNews) loadManagerSections()
+            }
         }
     }
 
@@ -138,6 +149,64 @@ class SupervisorNewsViewModel @Inject constructor(
         }
     }
 
+    private fun loadManagerSections() {
+        viewModelScope.launch {
+            // القسم اختياري: الفشل يُبقي آخر نسخة ناجحة.
+            editorialCall { api.holds() }.onSuccess { b -> _state.update { it.copy(holds = b) } }
+        }
+        viewModelScope.launch {
+            editorialCall { api.published() }
+                .onSuccess { b -> _state.update { it.copy(published = b, publishedError = null) } }
+                .onFailure { e -> _state.update { it.copy(publishedError = e.editorialError().message) } }
+        }
+    }
+
+    fun decideHold(hold: EditorialPublishHold, decision: EditorialHoldDecision) {
+        if (_state.value.holdBusyId != null) return
+        _state.update { it.copy(holdBusyId = hold.id, holdError = null) }
+        viewModelScope.launch {
+            editorialCall { api.decideHold(hold.id, ActionBody(decision.wire)) }
+                .onFailure { e -> _state.update { it.copy(holdError = e.editorialError().message) } }
+            _state.update { it.copy(holdBusyId = null) }
+            loadManagerSections()
+        }
+    }
+
+    fun returnHold(hold: EditorialPublishHold, note: String) {
+        if (_state.value.holdBusyId != null) return
+        _state.update { it.copy(holdBusyId = hold.id, holdError = null) }
+        viewModelScope.launch {
+            editorialCall { api.returnHold(hold.id, NoteBody(note.trim())) }
+                .onFailure { e -> _state.update { it.copy(holdError = e.editorialError().message) } }
+            _state.update { it.copy(holdBusyId = null) }
+            loadManagerSections()
+        }
+    }
+
+    fun togglePublished(item: EditorialPublishedItem, action: EditorialPublishedAction) {
+        if (_state.value.publishedBusyId != null) return
+        _state.update { it.copy(publishedBusyId = item.id, publishedActionError = null) }
+        viewModelScope.launch {
+            editorialCall { api.togglePublished(item.id, ActionBody(action.wire)) }
+                .onSuccess { env ->
+                    val r = env.item
+                    _state.update { s ->
+                        val board = s.published ?: return@update s.copy(publishedBusyId = null)
+                        val items = board.items.map { row ->
+                            when {
+                                row.id == item.id -> row.copy(isBreaking = r.isBreaking, isFeatured = r.isFeatured, hideFromHomepage = r.hideFromHomepage)
+                                // عاجل واحد: الخادم أطفأ العاجل السابق.
+                                action == EditorialPublishedAction.ToggleBreaking && r.isBreaking -> row.copy(isBreaking = false)
+                                else -> row
+                            }
+                        }
+                        s.copy(published = board.copy(items = items), publishedBusyId = null)
+                    }
+                }
+                .onFailure { e -> _state.update { it.copy(publishedBusyId = null, publishedActionError = e.editorialError().message) } }
+        }
+    }
+
     fun select(filter: EditorialNewsFilter) {
         if (filter == _state.value.filter) return
         _state.update { it.copy(filter = filter) }
@@ -150,7 +219,10 @@ class SupervisorNewsViewModel @Inject constructor(
         _state.update { it.copy(error = null) }
         loadJob = viewModelScope.launch {
             editorialCall { api.newsBoard(filter.wire) }
-                .onSuccess { board -> _state.update { it.copy(board = board, boardFilter = filter, error = null) } }
+                .onSuccess { board ->
+                    _state.update { it.copy(board = board, boardFilter = filter, error = null) }
+                    if (_state.value.me?.canNews == true) loadManagerSections()
+                }
                 .onFailure { e -> _state.update { it.copy(error = e.editorialError()) } }
         }
     }
@@ -195,6 +267,12 @@ fun SupervisorNewsScreen(
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(EditorialText.todayLine(), style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk))
+            if (state.me?.canNews == true) {
+                // ما ينتظر رئيس التحرير أولًا: أخبار طُلب نشرها وفيها كلمة محظورة.
+                state.holds?.takeIf { it.pending.isNotEmpty() }?.let { holds ->
+                    PublishHoldsSection(holds, state.holdBusyId, state.holdError, viewModel::decideHold, viewModel::returnHold)
+                }
+            }
             val error = state.error
             if (state.boardFilter == null) {
                 EditorialStatusView(error, loading = error == null, onRetry = viewModel::load)
@@ -230,6 +308,14 @@ fun SupervisorNewsScreen(
                 }
             }
             state.me?.takeIf { it.canNews }?.let { me ->
+                PublishedNewsSection(
+                    board = state.published,
+                    loadError = state.publishedError,
+                    busyId = state.publishedBusyId,
+                    actionError = state.publishedActionError,
+                    onRetry = viewModel::load,
+                    onToggle = viewModel::togglePublished,
+                )
                 PushTargetRow(me, state.pushTargetSaving, state.pushTargetError, viewModel::setPushTarget)
             }
         }

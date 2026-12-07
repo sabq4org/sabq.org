@@ -22,6 +22,10 @@ struct SupervisorNewsView: View {
     @State private var me: EditorialMe?
     @State private var pushTargetSaving = false
     @State private var pushTargetError: String?
+    /// يزيد مع كل تحديث ناجح ليعيد تحميل «أخبار محجوزة» و«المنشور» (المرحلة ٥).
+    @State private var refreshTick = 0
+
+    private var sectionsKey: String { "\(authStore.currentUser?.id ?? "")|\(refreshTick)" }
 
     init(initialFilter: EditorialNewsFilter = .all) {
         _filter = State(initialValue: initialFilter)
@@ -38,6 +42,11 @@ struct SupervisorNewsView: View {
                     Text(showsFullDashboard ? "بانتظار قرارك" : "لوحة التحكم")
                         .font(SabqType.pageTitle)
                         .foregroundStyle(SabqTheme.textPrimary)
+                }
+
+                if me?.canNews == true {
+                    // ما ينتظر رئيس التحرير أولًا: أخبار طُلب نشرها وفيها كلمة محظورة.
+                    PublishHoldsSection(reloadKey: sectionsKey)
                 }
 
                 if boardFilter == nil || error?.keepsVisibleContent == false {
@@ -76,6 +85,7 @@ struct SupervisorNewsView: View {
                 }
 
                 if let me, me.canNews {
+                    PublishedNewsSection(reloadKey: sectionsKey)
                     pushTargetRow(me)
                 }
             }
@@ -307,6 +317,7 @@ struct SupervisorNewsView: View {
             board = fresh
             boardFilter = ticket.key
             error = nil
+            refreshTick += 1
         } catch {
             guard gate.accepts(ticket, currentKey: filter), !Task.isCancelled else { return }
             self.error = (error as? EditorialError) ?? .message(error.localizedDescription)
