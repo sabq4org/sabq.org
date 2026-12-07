@@ -196,6 +196,8 @@ fun AdminDashboardScreen(
     onOpenContactMessages: () -> Unit,
     onOpenTickets: () -> Unit,
     onNewNews: () -> Unit,
+    onNewOpinion: () -> Unit = {},
+    onEditArticle: (id: String) -> Unit = {},
     viewModel: AdminDashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -219,6 +221,7 @@ fun AdminDashboardScreen(
                 Icon(Icons.Filled.Add, contentDescription = "محتوى جديد", tint = colors.ink)
                 DropdownMenu(expanded = showNewChoice, onDismissRequest = { showNewChoice = false }) {
                     DropdownMenuItem(text = { Text("خبر") }, onClick = { showNewChoice = false; onNewNews() })
+                    DropdownMenuItem(text = { Text("مقال رأي") }, onClick = { showNewChoice = false; onNewOpinion() })
                 }
             }
         },
@@ -263,6 +266,7 @@ fun AdminDashboardScreen(
                                     publishing = item.id in state.publishing,
                                     onPublish = { pendingPublish = item },
                                     onAction = { action -> pendingAction = action to item },
+                                    onEdit = { onEditArticle(item.id) },
                                 )
                             }
                         }
@@ -429,6 +433,7 @@ private fun AdminNewsRow(
     publishing: Boolean,
     onPublish: () -> Unit,
     onAction: (AdminWorkflowAction) -> Unit,
+    onEdit: () -> Unit = {},
 ) {
     val colors = SabqTheme.colors
     var menu by remember { mutableStateOf(false) }
@@ -445,7 +450,16 @@ private fun AdminNewsRow(
             val (label, at) = AdminText.timestamp(item)
             Text("$label ${EditorialText.dayTime(at)}", fontSize = 12.sp, color = colors.tertiaryInk, maxLines = 1)
         }
-        Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        // لمس العنوان يفتح المحرر الكامل (المرحلة ٥ج)، كما في iOS.
+        Text(
+            item.title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.ink,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "تحرير", onClick = onEdit),
+        )
 
         if (item.awaitingRevision) {
             Cue(title = "بانتظار تعديل الكاتب", detail = item.reviewNotes, tint = colors.gold)

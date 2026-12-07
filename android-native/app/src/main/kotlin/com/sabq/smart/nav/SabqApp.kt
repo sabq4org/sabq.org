@@ -105,8 +105,11 @@ object SabqRoutes {
     const val AdminContactMessage = "admin/contact-messages/{id}"
     const val AdminTickets = "admin/opinion-tickets"
     const val AdminTicket = "admin/opinion-tickets/{id}"
+    const val AdminArticleEditor = "admin/editor?id={id}&type={type}"
     fun adminContactMessage(id: String): String = "admin/contact-messages/${android.net.Uri.encode(id)}"
     fun adminTicket(id: String): String = "admin/opinion-tickets/${android.net.Uri.encode(id)}"
+    fun adminEditArticle(id: String): String = "admin/editor?id=${android.net.Uri.encode(id)}"
+    fun adminNewArticle(type: String): String = "admin/editor?type=${android.net.Uri.encode(type)}"
     const val SupervisorNewsPreview = "editorial/news/{id}"
     const val EditRequestCompose = "editorial/edit-request/{id}?title={title}&state={state}"
     const val EditRequestReview = "editorial/edit-requests/{id}"
@@ -623,8 +626,19 @@ fun SabqApp(
                         onOpenQueue = { filter -> navController.navigate(SabqRoutes.supervisorNews(filter)) },
                         onOpenContactMessages = { navController.navigate(SabqRoutes.AdminContactMessages) },
                         onOpenTickets = { navController.navigate(SabqRoutes.AdminTickets) },
-                        onNewNews = { navController.navigate(SabqRoutes.SubmitNews) },
+                        onNewNews = { navController.navigate(SabqRoutes.adminNewArticle("news")) },
+                        onNewOpinion = { navController.navigate(SabqRoutes.adminNewArticle("opinion")) },
+                        onEditArticle = { id -> navController.navigate(SabqRoutes.adminEditArticle(id)) },
                     )
+                }
+                composable(
+                    route = SabqRoutes.AdminArticleEditor,
+                    arguments = listOf(
+                        navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        navArgument("type") { type = NavType.StringType; defaultValue = "news" },
+                    ),
+                ) {
+                    com.sabq.smart.feature.admin.AdminArticleEditorScreen(onBack = { navController.popBackStack() })
                 }
                 composable(SabqRoutes.AdminContactMessages) {
                     com.sabq.smart.feature.admin.AdminContactMessagesScreen(
