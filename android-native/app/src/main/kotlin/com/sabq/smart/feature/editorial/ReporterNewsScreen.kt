@@ -18,11 +18,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,8 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -47,6 +46,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.sabq.smart.feature.admin.HubGradientSummary
+import com.sabq.smart.feature.admin.HubHeader
+import com.sabq.smart.feature.admin.HubPills
 import com.sabq.smart.data.AuthRepository
 import com.sabq.smart.ui.components.SabqDetailScaffold
 import com.sabq.smart.ui.theme.SabqTheme
@@ -152,7 +154,7 @@ fun ReporterNewsScreen(
 
     Box(Modifier.fillMaxSize()) {
         SabqDetailScaffold(
-            title = "أخباري",
+            title = "",
             onBack = onBack,
             trailing = {
                 Box(
@@ -164,9 +166,10 @@ fun ReporterNewsScreen(
             },
         ) {
             Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                HubHeader("عملي في سبق · مراسل", "أخباري")
                 val error = state.error
                 if (state.boardFilter == null) {
                     EditorialStatusView(error, loading = error == null, onRetry = viewModel::load)
@@ -193,10 +196,9 @@ fun ReporterNewsScreen(
                     if (items.isEmpty()) {
                         EmptyNews(state.filter)
                     } else {
-                        EditorialSurface(padding = 0.dp) {
-                            Column {
-                                items.forEachIndexed { index, item ->
-                                    if (index > 0) HorizontalDivider(color = SabqTheme.colors.outline, thickness = 0.5.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            run {
+                                items.forEach { item ->
                                     NewsRow(
                                         item = item,
                                         onResubmit = { onResubmit(item.id) },
@@ -250,41 +252,15 @@ fun ReporterNewsScreen(
 
 @Composable
 private fun Summary(counts: MyNewsCounts, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(SabqTheme.colors.brandBlue.copy(alpha = 0.12f), Color(0xFF8E5BD8).copy(alpha = 0.07f)),
-                ),
-            )
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(SabqTheme.colors.surface),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Outlined.EditNote, null, tint = SabqTheme.colors.brandBlue)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "${counts.needs_changes}",
-                    style = SabqTheme.typography.statValue.copy(fontSize = 30.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink),
-                )
-                Text("خبر يحتاج تعديلك", style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.secondaryInk))
-            }
-            Text(
-                "و${counts.pending} قيد المراجعة عند المحرر، و${counts.scheduled} مجدول للنشر",
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-            )
-        }
-    }
+    HubGradientSummary(
+        eyebrow = "ما يخصك الآن",
+        count = counts.needs_changes,
+        unit = "خبر يحتاج تعديلك",
+        detail = "و${counts.pending} قيد المراجعة · ${counts.scheduled} مجدول",
+        sideLabel = null,
+        sideValue = null,
+        onClick = onClick,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -297,27 +273,27 @@ private fun NewsRow(
     onCancel: () -> Unit,
 ) {
     val returned = item.state == "needs_changes"
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (returned) EditorialWarning.copy(alpha = 0.05f) else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .shadow(1.dp, shape, ambientColor = Color(0x0F1B2B3A), spotColor = Color(0x0F1B2B3A))
+            .clip(shape)
+            .background(SabqTheme.colors.surface)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(item.title, style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    EditorialStatePill(item.stateLabel)
-                    Text(
-                        metaLine(item),
-                        maxLines = 1,
-                        style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-                    )
-                }
-            }
-            item.thumbnail?.let { EditorialThumbnail(it, 60.dp) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            EditorialStatePill(item.stateLabel)
+            Spacer(Modifier.weight(1f))
+            Text(
+                metaLine(item),
+                maxLines = 1,
+                fontSize = 12.sp,
+                color = SabqTheme.colors.secondaryInk,
+            )
         }
+        Text(item.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, color = SabqTheme.colors.ink)
 
         val notes = item.reviewNotes
         if (returned && !notes.isNullOrBlank()) {
@@ -326,12 +302,14 @@ private fun NewsRow(
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("ملاحظة المحرر: ") }
                     append(notes)
                 },
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.ink),
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                color = HubPills.noteInk,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(EditorialWarning.copy(alpha = 0.12f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(HubPills.amberSoft)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
             )
         }
 
