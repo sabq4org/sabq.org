@@ -483,6 +483,62 @@ const EDITOR_V2_CSS = `
   }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill img { width: 26px; height: 26px; object-fit: contain; }
   html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill.ok { background: var(--ev-grns); color: var(--ev-grn); }
+  /* ===== الجوال والآيباد (تخطيط فقط، في الوضعين الفاتح والداكن) ===== */
+  /* مفاتيح التشغيل والاختيار: قاعدة اللمس العامة (44px) كانت تضخّمها إلى دوائر كبيرة. */
+  @media (max-width: 768px) {
+    .article-editor-stage.editor-v2 button[role="switch"],
+    .article-editor-stage.editor-v2 button[role="radio"],
+    .article-editor-stage.editor-v2 button[role="checkbox"] {
+      min-width: 0 !important;
+      min-height: 0 !important;
+    }
+  }
+  @media (max-width: 1023px) {
+    /* الحفظ والنشر والجاهزية موجودة في الشريط السفلي الثابت؛ لا نكررها أعلى الصفحة. */
+    .article-editor-stage.editor-v2 [data-editor-topbar] [data-testid="button-save-draft"],
+    .article-editor-stage.editor-v2 [data-editor-topbar] [data-testid="button-publish"],
+    .article-editor-stage.editor-v2 [data-editor-topbar] [data-testid="ev2-readiness-pill"] {
+      display: none !important;
+    }
+    .article-editor-stage.editor-v2 [data-editor-topbar] {
+      flex-direction: row !important;
+      flex-wrap: wrap;
+      align-items: center !important;
+    }
+    .article-editor-stage.editor-v2 [data-editor-topbar] > div:first-child { flex: 1 1 0; min-width: 0; }
+    .article-editor-stage.editor-v2 [data-editor-topbar] > div:has([data-testid="button-editor-more"]) {
+      width: auto !important;
+      flex-direction: row !important;
+      align-items: center !important;
+    }
+    .article-editor-stage.editor-v2 [data-editor-topbar] div:has(> [data-testid="button-editor-more"]) {
+      display: flex !important;
+      width: auto !important;
+      gap: 8px;
+    }
+    /* لا يختفي آخر المحتوى خلف الشريط السفلي. */
+    .article-editor-stage.editor-v2 { padding-bottom: 96px !important; }
+  }
+  @media (max-width: 640px) {
+    .article-editor-stage.editor-v2 { padding: 8px 6px 96px !important; border-radius: 0; }
+    .article-editor-stage.editor-v2 .shadcn-card > div:first-child { padding: 14px 14px 6px !important; }
+    .article-editor-stage.editor-v2 .shadcn-card > div:last-child {
+      padding-left: 14px !important; padding-right: 14px !important; padding-bottom: 14px !important;
+    }
+    /* العنوان يأخذ السطر كاملًا، وزرّا التدقيق والاقتراح ينزلان تحته صغيرين بأسمائهما. */
+    .article-editor-stage.editor-v2 div:has(> [data-testid="input-title"]) { flex-wrap: wrap; row-gap: 6px; }
+    .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+      flex: 1 0 100% !important;
+      min-height: 44px;
+      font-size: 20px !important;
+    }
+    .article-editor-stage.editor-v2 [data-testid="button-proofread-title"],
+    .article-editor-stage.editor-v2 [data-testid="button-ai-title"] {
+      height: 34px !important; min-height: 34px !important; padding: 0 12px !important;
+    }
+    .article-editor-stage.editor-v2 [data-testid="button-proofread-title"] span,
+    .article-editor-stage.editor-v2 [data-testid="button-ai-title"] span { display: inline !important; }
+  }
 `;
 
 export default function ArticleEditor() {

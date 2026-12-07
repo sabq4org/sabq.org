@@ -143,13 +143,22 @@ export function HibrBot(props: {
 
   const measure = useCallback(() => {
     const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    // على Safari الجوال الارتفاع المرئي الفعلي أصدق من innerHeight (الشريط السفلي ولوحة المفاتيح).
+    const vh = window.visualViewport?.height ?? window.innerHeight;
     const isNarrow = vw < 640;
     setNarrow(isNarrow);
     const s = isNarrow ? 48 : 58;
     // نثبت «حِبر» في الركن السفلي الأيسر الهادئ للشاشة حتى لا يغطي الشريط العلوي أو حقول الكتابة.
     const x = isNarrow ? 14 : 22;
-    const y = Math.max(80, vh - s - (isNarrow ? 18 : 24));
+    let bottomEdge = vh;
+    // على الجوال والآيباد يوجد شريط حفظ ونشر ثابت في الأسفل: يقف «حِبر» فوقه لا تحته.
+    const bar = document.querySelector<HTMLElement>('[data-testid="editor-mobile-action-bar"]');
+    // العنصر الثابت ليس له offsetParent، فنتحقق من ظهوره بأبعاده.
+    if (bar && bar.getClientRects().length > 0) {
+      const top = bar.getBoundingClientRect().top;
+      if (top > 0 && top < bottomEdge) bottomEdge = top;
+    }
+    const y = Math.max(80, bottomEdge - s - (isNarrow ? 14 : 20));
     const side: "r" | "l" = x + 310 > vw ? "l" : "r";
     setPlace((prev) => (prev && prev.x === x && prev.y === y && prev.side === side ? prev : { x, y, side }));
   }, []);
@@ -160,8 +169,14 @@ export function HibrBot(props: {
 
   useEffect(() => {
     window.addEventListener("resize", measure);
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", measure);
+    // الشريط السفلي قد يُرسم بعد «حِبر» بلحظة، فنعيد القياس مرة بعد التحميل.
+    const t = window.setTimeout(measure, 600);
     return () => {
       window.removeEventListener("resize", measure);
+      vv?.removeEventListener("resize", measure);
+      window.clearTimeout(t);
     };
   }, [measure]);
 
