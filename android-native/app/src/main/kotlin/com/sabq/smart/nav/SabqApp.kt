@@ -618,6 +618,7 @@ fun SabqApp(
                         onOpenEditRequest = { id -> navController.navigate(SabqRoutes.editRequestReview(id)) },
                         onNewNews = { navController.navigate(SabqRoutes.SubmitNews) },
                         onNewOpinion = { navController.navigate(SabqRoutes.SubmitOpinion) },
+                        onOpenNotifications = { navController.navigate(SabqRoutes.ReaderInbox) },
                     )
                 }
                 composable(SabqRoutes.AdminDashboard) {

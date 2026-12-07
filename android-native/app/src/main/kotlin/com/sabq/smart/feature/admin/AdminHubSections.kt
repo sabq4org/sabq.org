@@ -252,6 +252,12 @@ internal fun InboxCard(summary: EditorialAdminSummary?, onContact: () -> Unit, o
 
 @Composable
 internal fun HubTabBar(selected: AdminHubTab, onSelect: (AdminHubTab) -> Unit, modifier: Modifier = Modifier) {
+    HubPillBar(AdminHubTab.entries.map { it.label }, AdminHubTab.entries.indexOf(selected), { onSelect(AdminHubTab.entries[it]) }, modifier)
+}
+
+/** الشريط العائم في لوحات التصور (المشرف والمحرر). */
+@Composable
+internal fun HubPillBar(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val colors = SabqTheme.colors
     Row(
         modifier
@@ -266,20 +272,116 @@ internal fun HubTabBar(selected: AdminHubTab, onSelect: (AdminHubTab) -> Unit, m
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        AdminHubTab.entries.forEach { tab ->
-            val isSelected = tab == selected
+        labels.forEachIndexed { index, label ->
+            val isSelected = index == selectedIndex
             Box(
                 Modifier
                     .weight(1f)
                     .height(46.dp)
                     .clip(CircleShape)
                     .background(if (isSelected) HubColors.selected else Color.Transparent)
-                    .clickable { onSelect(tab) }
+                    .clickable { onSelect(index) }
                     .semantics { this.selected = isSelected },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(tab.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (isSelected) Color.White else colors.secondaryInk)
+                Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (isSelected) Color.White else colors.secondaryInk, maxLines = 1)
             }
         }
     }
+}
+
+/** ملصق نوع البند (خبر مراسل، طلب تعديل، عاجل…) كما في التصور. */
+@Composable
+internal fun HubPill(text: String, fg: Color, bg: Color) {
+    Text(
+        text,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = fg,
+        modifier = Modifier.clip(CircleShape).background(bg).padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
+/** زر البطاقة الأزرق («افتح وقرّر»، «راجع الطلب»). */
+@Composable
+internal fun HubCardButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .heightIn(min = 40.dp)
+            .clip(CircleShape)
+            .background(HubColors.selected)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+    }
+}
+
+/** بطاقة «N تنتظرك» / «ما يخصك الآن» بالتدرج، وخانة جانبية («أقدمها»، «آخر قرار»). */
+@Composable
+internal fun HubGradientSummary(
+    eyebrow: String?,
+    count: Int,
+    unit: String,
+    detail: String,
+    sideLabel: String?,
+    sideValue: String?,
+    onClick: (() -> Unit)? = null,
+) {
+    val colors = SabqTheme.colors
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(HubColors.heroStart(), HubColors.lavender())))
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            eyebrow?.let { Text(it, fontSize = 13.sp, color = colors.secondaryInk) }
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("$count", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = colors.ink)
+                Spacer(Modifier.size(6.dp))
+                Text(unit, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.ink, modifier = Modifier.padding(bottom = 6.dp))
+            }
+            if (detail.isNotBlank()) Text(detail, fontSize = 12.sp, color = colors.secondaryInk)
+        }
+        if (sideLabel != null && !sideValue.isNullOrBlank()) {
+            Column(
+                Modifier.clip(RoundedCornerShape(16.dp)).background(colors.surface.copy(alpha = 0.7f)).padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(sideLabel, fontSize = 11.sp, color = colors.secondaryInk)
+                Text(sideValue, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.ink)
+            }
+        }
+    }
+}
+
+/** بطاقة بند بيضاء مستقلة (بدل القائمة بفواصل). */
+@Composable
+internal fun HubItemCard(onClick: () -> Unit, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(1.dp, shape, ambientColor = Color(0x0F1B2B3A), spotColor = Color(0x0F1B2B3A))
+            .clip(shape)
+            .background(SabqTheme.colors.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) { content() }
+}
+
+internal object HubPills {
+    val amberInk = Color(0xFF946000)
+    val amberSoft = Color(0xFFFFF6E5)
+    val indigoInk = Color(0xFF4B4FB0)
+    val urgentInk = Color(0xFFBF3038)
+    val urgentSoft = Color(0xFFFDECEC)
+    val noteInk = Color(0xFF6B4600)
 }
