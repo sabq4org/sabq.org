@@ -579,7 +579,7 @@ struct AdminItemCard: View {
             }
         }, actions: {
             NavigationLink(value: AdminArticleEditorRoute(item: item)) {
-                DashActionLabel(title: "افتح", soft: true)
+                DashActionLabel(title: "تعديل")
             }
             .buttonStyle(.plain)
             .accessibilityHint("يفتح المحرر الكامل")
