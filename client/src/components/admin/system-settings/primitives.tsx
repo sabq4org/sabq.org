@@ -209,9 +209,10 @@ export function Section({
   children: ReactNode;
 }) {
   const { query } = useSettingsPage();
-  if (!keywords.some((k) => matchesSearch(query, k))) return null;
+  // يبقى القسم مركّبًا ومخفيًا عند عدم المطابقة، حتى لا تضيع المسودات غير المحفوظة أثناء البحث.
+  const hidden = !keywords.some((k) => matchesSearch(query, k));
   return (
-    <section className="ss-sec" id={id} data-testid={`section-${id}`}>
+    <section className="ss-sec" id={id} data-testid={`section-${id}`} hidden={hidden}>
       <div className="ss-sh">
         <div>
           <h2>{kicker}</h2>

@@ -40,7 +40,7 @@ export default function SystemSettings() {
   const [active, setActive] = useActiveSection(query);
   const [noResults, setNoResults] = useState(false);
   useEffect(() => {
-    setNoResults(!!query && document.querySelectorAll(".ss .ss-sec").length === 0);
+    setNoResults(!!query && document.querySelectorAll(".ss .ss-sec:not([hidden])").length === 0);
   }, [query]);
 
   useEffect(() => {

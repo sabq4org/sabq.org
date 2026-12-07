@@ -58,7 +58,15 @@ export function VoiceSection() {
     urlRef.current = null;
     setPlaying(null);
   };
-  useEffect(() => stopAudio, []);
+  // حارس دورة الحياة: لا تُشغَّل عينة وصل ردها بعد مغادرة الصفحة.
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+      stopAudio();
+    };
+  }, []);
 
   const save = useMutation({
     mutationFn: (value: Settings) =>
@@ -97,6 +105,7 @@ export function VoiceSection() {
       setPlaying(provider);
     },
     onSuccess: ({ provider, blob }) => {
+      if (!activeRef.current) return;
       const url = URL.createObjectURL(blob);
       urlRef.current = url;
       const audio = new Audio(url);
@@ -109,6 +118,7 @@ export function VoiceSection() {
       });
     },
     onError: () => {
+      if (!activeRef.current) return;
       stopAudio();
       toast({
         title: "تعذّرت معاينة الصوت المحدد",

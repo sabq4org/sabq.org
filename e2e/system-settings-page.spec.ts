@@ -151,12 +151,20 @@ test('hiding ads asks first; tournament window edits use the save bar and reject
 test('search filters settings and shows an empty state', async ({ page }) => {
   await mockApi(page);
   await page.goto(`${base}e2e/fixtures/system-settings.html`);
+  // مسودة غير محفوظة تبقى بعد البحث في قسم آخر ثم مسحه
+  await page.getByRole('button', { name: 'تحرير التنبيه' }).click();
+  await page.getByTestId('textarea-announcement-message').fill('نص تجريبي لم يُحفظ');
+  await expect(page.getByTestId('system-settings-savebar')).toHaveClass(/is-show/);
+  await page.getByTestId('textarea-announcement-message').blur();
   await page.keyboard.press('/');
   await page.keyboard.type('صوت');
   await expect(page.getByTestId('section-voice')).toBeVisible();
-  await expect(page.getByTestId('section-tournaments')).toHaveCount(0);
+  await expect(page.getByTestId('section-tournaments')).toBeHidden();
   await page.getByTestId('input-settings-search').fill('لا شيء هنا');
   await expect(page.getByRole('status').filter({ hasText: 'لا يوجد إعداد' })).toBeVisible();
+  await page.getByTestId('input-settings-search').fill('');
+  await expect(page.getByTestId('textarea-announcement-message')).toHaveValue('نص تجريبي لم يُحفظ');
+  await expect(page.getByTestId('system-settings-savebar')).toHaveClass(/is-show/);
 });
 
 test('phone layout has no horizontal overflow', async ({ page }, testInfo) => {
