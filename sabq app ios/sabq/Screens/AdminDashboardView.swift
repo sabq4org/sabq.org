@@ -205,6 +205,9 @@ struct AdminDashboardView: View {
     /// ما ينتظر القرار (/editorial/news): الملخّص أعلى اللوحة، وملصق طلب
     /// التعديل على صف الخبر كما في «الأخبار والمقالات» على الويب. فشله لا يوقف اللوحة.
     @State private var queue: EditorialNewsBoard?
+    @State private var hubTab: AdminHubTab = .home
+    @State private var summary: EditorialAdminSummary?
+    @State private var holds: EditorialHoldsBoard?
 
     private static let heroStart = SabqTheme.adaptive(0xEBF6FF, 0x162638)
     private static let heroEnd = SabqTheme.adaptive(0xFFFFFF, 0x141E29)
@@ -229,26 +232,30 @@ struct AdminDashboardView: View {
     private var softShadowRadius: CGFloat { colorScheme == .dark ? 6 : 4 }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                decisionHero
-                metricsSection
-                inboxSection
-                contentSection
+        ZStack(alignment: .bottom) {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    switch hubTab {
+                    case .home: hubHome
+                    case .articles: hubArticles
+                    case .inbox: hubInbox
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 6)
+                .padding(.bottom, 110)
+                .frame(maxWidth: SabqLayout.readingWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, SabqLayout.tabBarClearance)
-            .frame(maxWidth: SabqLayout.readingWidth, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            hubTabBar
         }
         .sabqNavigationEdge()
-        .sabqAutoHideTabBar()
-        .background(SabqTheme.background)
+        .toolbar(.hidden, for: .tabBar)
+        .background(Self.canvas.ignoresSafeArea())
         .sabqRTL()
-        .navigationTitle("لوحة التحكم")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(SabqTheme.background, for: .navigationBar)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Self.canvas, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { showNewArticleChoice = true } label: {
@@ -285,6 +292,7 @@ struct AdminDashboardView: View {
                 Task { await vm.refreshAfterEdit() }
             }
         }
+        .navigationDestination(for: AdminHoldsRoute.self) { _ in AdminHoldsScreen() }
         .navigationDestination(item: $newArticleType) { type in
             AdminArticleEditorView(articleId: nil, articleType: type, title: "") {
                 Task { await vm.refreshAfterEdit() }
@@ -301,10 +309,12 @@ struct AdminDashboardView: View {
         }
         .task {
             Task { await loadQueue() }
+            Task { await loadHubNumbers() }
             await vm.load()
         }
         .refreshable {
             Task { await loadQueue() }
+            Task { await loadHubNumbers() }
             await vm.load()
         }
         .sabqScreen("AdminDashboard")
@@ -330,280 +340,335 @@ struct AdminDashboardView: View {
         queue = fresh
     }
 
-    private var decisionHero: some View {
-        let board = queue
-        let requests = openRequests.values.flatMap { $0 }
-        let urgent = requests.filter(\.urgent).count
-        let total = board?.counts.all ?? 0
-        let editRequests = board?.counts.editRequests ?? 0
-        let reporterItems = max(0, total - editRequests)
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+    // MARK: Hub (تصوّر لوحات الأدوار 12-07، بألوان Soft Bento)
 
-        return VStack(alignment: .leading, spacing: 12) {
-            NavigationLink(value: SupervisorNewsRoute()) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .center, spacing: 10) {
-                        Image(systemName: "tray.and.arrow.down.fill")
-                            .font(SabqFonts.app(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(
-                                    LinearGradient(
-                                        colors: [Self.heroBlueBright, SabqTheme.actionFill],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                            )
-                            .accessibilityHidden(true)
+    private static let canvas = SabqTheme.adaptive(0xF4F7FB, 0x0E1620)
+    private static let lavender = SabqTheme.adaptive(0xEEF1FE, 0x1A2033)
+    private static let rowRule = SabqTheme.adaptive(0xEEF2F6, 0x1F2B38)
+    private static let holdFg = SabqTheme.adaptive(0xBF3038, 0xFB7185)
+    private static let holdBg = SabqTheme.adaptive(0xFDECEC, 0x351820)
+    private static let amberInk = SabqTheme.adaptive(0x946000, 0xFBBF24)
+    private static let amberSoft = SabqTheme.adaptive(0xFFF6E5, 0x2F2515)
+    private static let blueInk = SabqTheme.adaptive(0x0B6FA8, 0x5CC4FF)
+    private static let blueSoft = SabqTheme.adaptive(0xE6F4FD, 0x152B3F)
+    private static let indigoInk = SabqTheme.adaptive(0x4B4FB0, 0x818CF8)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("بانتظار قرارك")
-                                .font(SabqFonts.app(size: 16.5, weight: .bold))
-                                .foregroundStyle(SabqTheme.textPrimary)
-                            Text(board == nil
-                                 ? "أخبار المراسلين وطلبات التعديل"
-                                 : (total == 0 ? "كل المواد مراجَعة الآن" : "تحتاج مراجعة أو قرار نشر"))
-                                .font(SabqFonts.app(size: 12.5, weight: .regular))
-                                .foregroundStyle(SabqTheme.textSecondary)
-                        }
+    private func loadHubNumbers() async {
+        let generation = EditorialAccountScope.generation
+        async let freshSummary = try? EditorialAPI.summary()
+        async let freshHolds = try? EditorialAPI.holds()
+        let (s, h) = await (freshSummary, freshHolds)
+        guard generation == EditorialAccountScope.generation else { return }
+        summary = s ?? summary
+        holds = h ?? holds
+    }
 
-                        Spacer(minLength: 0)
+    private var queueCount: Int { queue?.counts.all ?? 0 }
+    private var holdsCount: Int { holds?.pending.count ?? 0 }
+    private var inboxCount: Int {
+        guard let inbox = summary?.inbox else { return 0 }
+        return inbox.contactPending + inbox.ticketsOpen
+    }
 
-                        if urgent > 0 {
-                            Text("\(urgent) عاجل")
-                                .font(SabqFonts.app(size: 12, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(Self.urgentFg)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Capsule(style: .continuous).fill(Self.urgentBg))
-                        }
-                    }
+    private var todayLine: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ar_SA@numbers=latn;calendar=gregorian")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "EEEE d MMMM · h:mm a"
+        f.amSymbol = "ص"
+        f.pmSymbol = "م"
+        return f.string(from: Date())
+    }
 
-                    HStack(alignment: .bottom, spacing: 12) {
-                        if board != nil {
-                            Text("\(total)")
-                                .font(SabqFonts.app(size: 46, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(SabqTheme.textPrimary)
-                                .contentTransition(.numericText())
-                        } else {
-                            Text("—")
-                                .font(SabqFonts.app(size: 40, weight: .bold))
-                                .foregroundStyle(SabqTheme.textTertiary)
-                        }
-
-                        if board != nil && total > 0 {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(reporterItems) مراسل وبريد · \(editRequests) تعديل")
-                                    .font(SabqFonts.app(size: 12, weight: .medium))
-                                    .foregroundStyle(SabqTheme.textSecondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                if let oldest = board?.oldestAt {
-                                    Text("أقدمها \(EditorialText.relative(oldest))")
-                                        .font(SabqFonts.app(size: 11.5, weight: .regular))
-                                        .foregroundStyle(SabqTheme.textTertiary)
-                                }
-                            }
-                            .padding(.bottom, 6)
-                        }
-
-                        Spacer(minLength: 0)
-
-                        HStack(spacing: 4) {
-                            Text("افتح القائمة")
-                                .font(SabqFonts.app(size: 13, weight: .bold))
-                            Image(systemName: "chevron.forward")
-                                .font(SabqFonts.app(size: 11, weight: .bold))
-                                .accessibilityHidden(true)
-                        }
-                        .foregroundStyle(SabqTheme.primary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Capsule(style: .continuous).fill(Self.brandBg))
-                        .padding(.bottom, 4)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if editRequests > 0 {
-                NavigationLink(value: SupervisorNewsRoute(filter: .editRequests)) {
-                    EditRequestBadge(outcome: .pending, detail: "", urgent: urgent > 0, count: editRequests, title: "عليها طلب تعديل")
-                }
-                .buttonStyle(.plain)
-            }
+    private func hubHeader(eyebrow: String, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(eyebrow)
+                .font(SabqFonts.app(size: 13))
+                .foregroundStyle(SabqTheme.textSecondary)
+            Text(title)
+                .font(SabqFonts.app(size: 28, weight: .bold))
+                .foregroundStyle(SabqTheme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            shape.fill(
-                LinearGradient(
-                    colors: [Self.heroStart, Self.heroEnd],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-        )
-        .overlay(shape.stroke(Self.cardBorder, lineWidth: 1))
-        .shadow(color: softShadowColor, radius: softShadowRadius, x: 0, y: 1)
     }
 
-    // MARK: Metrics strip (2-column Bento KPIs)
-
-    private var metricsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("نظرة عامة")
-            HStack(spacing: 10) {
-                if let counts = vm.counts {
-                    overviewCard(
-                        title: "المسودات",
-                        value: counts.draft,
-                        status: .draft,
-                        icon: "doc.text.fill",
-                        iconBg: Self.amberBg,
-                        iconFg: Self.amberFg
-                    )
-                    overviewCard(
-                        title: "المجدولة",
-                        value: counts.scheduled,
-                        status: .scheduled,
-                        icon: "clock.fill",
-                        iconBg: Self.skyBg,
-                        iconFg: Self.skyFg
-                    )
-                } else {
-                    SkeletonBox(height: 82, radius: 18)
-                    SkeletonBox(height: 82, radius: 18)
-                }
-            }
-        }
+    private func hubLabel(_ text: String) -> some View {
+        Text(text)
+            .font(SabqFonts.app(size: 13))
+            .foregroundStyle(SabqTheme.textSecondary)
+            .padding(.top, 4)
     }
 
-    private func overviewCard(
-        title: String,
-        value: Int,
-        status: AdminArticleStatus,
-        icon: String,
-        iconBg: Color,
-        iconFg: Color
-    ) -> some View {
-        let isActive = vm.selectedStatus == status
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        return Button { Task { await vm.select(status) } } label: {
-            HStack(alignment: .center, spacing: 12) {
-                Image(systemName: icon)
-                    .font(SabqFonts.app(size: 15, weight: .semibold))
-                    .foregroundStyle(iconFg)
-                    .frame(width: 36, height: 36)
-                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(iconBg))
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(value)")
-                        .font(SabqFonts.app(size: 24, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(SabqTheme.textPrimary)
-                        .contentTransition(.numericText())
-                    Text(title)
-                        .font(SabqFonts.app(size: 12.5, weight: .semibold))
-                        .foregroundStyle(isActive ? SabqTheme.primary : SabqTheme.textSecondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func whiteCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return content()
             .background(shape.fill(SabqTheme.surface))
-            .overlay(
-                shape.stroke(
-                    isActive ? SabqTheme.primary.opacity(0.65) : Self.cardBorder,
-                    lineWidth: isActive ? 1.5 : 1
-                )
-            )
-            .shadow(color: softShadowColor, radius: softShadowRadius, x: 0, y: 1)
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isActive ? [.isSelected] : [])
-        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isActive)
+            .clipShape(shape)
+            .shadow(color: Color(red: 27 / 255, green: 43 / 255, blue: 58 / 255).opacity(0.06), radius: 3, x: 0, y: 1)
     }
 
-    // MARK: Admin inbox shortcuts (2-column quick access above the feed)
+    // MARK: اللوحة
 
-    private var inboxSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("صندوق الإدارة")
-            HStack(alignment: .top, spacing: 10) {
-                NavigationLink(value: AdminContactMessagesRoute()) {
-                    inboxBentoTile(
-                        title: "رسائل التواصل",
-                        subtitle: "الواردة والرد عليها",
-                        icon: "envelope.fill",
-                        iconBg: Self.skyBg,
-                        iconFg: Self.skyFg
-                    )
-                }
-                .buttonStyle(.plain)
-
-                NavigationLink(value: AdminOpinionTicketsRoute()) {
-                    inboxBentoTile(
-                        title: "استفسارات الكتّاب",
-                        subtitle: "محادثات كتّاب الرأي",
-                        icon: "text.bubble.fill",
-                        iconBg: Self.indigoBg,
-                        iconFg: Self.indigoFg
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
+    @ViewBuilder
+    private var hubHome: some View {
+        hubHeader(eyebrow: todayLine, title: "لوحة التحكم")
+        decisionsCard
+        hubLabel("اليوم")
+        todayCard
+        hubLabel("الأقسام")
+        sectionsCard
     }
 
-    private func inboxBentoTile(
-        title: String,
-        subtitle: String,
-        icon: String,
-        iconBg: Color,
-        iconFg: Color
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image(systemName: icon)
-                    .font(SabqFonts.app(size: 14.5, weight: .semibold))
-                    .foregroundStyle(iconFg)
-                    .frame(width: 32, height: 32)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(iconBg))
-                    .accessibilityHidden(true)
+    private var decisionsCard: some View {
+        let total = queueCount + holdsCount + inboxCount
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("ما يخصك الآن")
+                .font(SabqFonts.app(size: 13))
+                .foregroundStyle(SabqTheme.textSecondary)
+            HStack(alignment: .lastTextBaseline) {
+                HStack(alignment: .lastTextBaseline, spacing: 6) {
+                    Text("\(total)")
+                        .font(SabqFonts.app(size: 34, weight: .bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text(total == 1 ? "قرار" : "قرارات")
+                        .font(SabqFonts.app(size: 17, weight: .bold))
+                }
+                .foregroundStyle(SabqTheme.textPrimary)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.forward")
-                    .font(SabqFonts.app(size: 11.5, weight: .semibold))
-                    .foregroundStyle(SabqTheme.textTertiary.opacity(0.65))
-                    .accessibilityHidden(true)
+                if let oldest = queue?.oldestAt, queueCount > 0 {
+                    Text("أقدمها \(EditorialText.relative(oldest))")
+                        .font(SabqFonts.app(size: 12))
+                        .foregroundStyle(SabqTheme.textSecondary)
+                }
             }
+            if total == 0 {
+                Text("لا شيء ينتظرك الآن.")
+                    .font(SabqFonts.app(size: 13))
+                    .foregroundStyle(SabqTheme.textSecondary)
+            } else {
+                HStack(spacing: 8) {
+                    if queueCount > 0 {
+                        NavigationLink(value: SupervisorNewsRoute()) {
+                            decisionChip("\(queueCount) بانتظار قرارك", tint: SabqTheme.textPrimary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if holdsCount > 0 {
+                        NavigationLink(value: AdminHoldsRoute()) {
+                            decisionChip("\(holdsCount) محجوز", tint: Self.holdFg)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if inboxCount > 0 {
+                        Button { withAnimation(.snappy(duration: 0.2)) { hubTab = .inbox } } label: {
+                            decisionChip("\(inboxCount) \(inboxCount == 1 ? "رسالة" : "رسائل")", tint: SabqTheme.textPrimary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(LinearGradient(colors: [Self.heroStart, Self.lavender], startPoint: .topLeading, endPoint: .bottomTrailing)))
+        .overlay(shape.stroke(Color.white.opacity(colorScheme == .dark ? 0.06 : 1), lineWidth: 1))
+    }
+
+    private func decisionChip(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(SabqFonts.app(size: 13, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(tint)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 38)
+            .background(Capsule(style: .continuous).fill(SabqTheme.surface))
+    }
+
+    private var todayCard: some View {
+        let today = summary?.today
+        let cells: [(String, String)] = [
+            (today.map { "\($0.published)" } ?? "—", "نُشر"),
+            (today.map { "\($0.scheduled)" } ?? (vm.counts.map { "\($0.scheduled)" } ?? "—"), "مجدول"),
+            (today.map { "\($0.drafts)" } ?? (vm.counts.map { "\($0.draft)" } ?? "—"), "مسودة"),
+            (today.map { "\($0.editRequests)" } ?? "\(queue?.counts.editRequests ?? 0)", "طلبات تعديل"),
+        ]
+        return whiteCard {
+            HStack(spacing: 0) {
+                ForEach(cells.indices, id: \.self) { index in
+                    let cell = cells[index]
+                    VStack(spacing: 2) {
+                        Text(cell.0)
+                            .font(SabqFonts.app(size: 20, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(SabqTheme.textPrimary)
+                            .contentTransition(.numericText())
+                        Text(cell.1)
+                            .font(SabqFonts.app(size: 11))
+                            .foregroundStyle(SabqTheme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.vertical, 14)
+            .padding(.horizontal, 6)
+        }
+    }
+
+    private var sectionsCard: some View {
+        whiteCard {
+            VStack(spacing: 0) {
+                NavigationLink(value: SupervisorNewsRoute()) {
+                    sectionRow(icon: "circle.lefthalf.filled", title: "بانتظار قرارك", detail: "أخبار المراسلين، طلبات التعديل، الرأي",
+                               badge: queueCount, fg: Self.amberInk, bg: Self.amberSoft)
+                }
+                .buttonStyle(.plain)
+                Divider().overlay(Self.rowRule)
+                NavigationLink(value: AdminHoldsRoute()) {
+                    sectionRow(icon: "pause.fill", title: "أخبار محجوزة", detail: "كلمة محظورة · قرار رئيس التحرير",
+                               badge: holdsCount, fg: Self.holdFg, bg: Self.holdBg)
+                }
+                .buttonStyle(.plain)
+                Divider().overlay(Self.rowRule)
+                Button { withAnimation(.snappy(duration: 0.2)) { hubTab = .articles } } label: {
+                    sectionRow(icon: "line.3.horizontal", title: "كل المقالات", detail: "مسودات، مجدولة، منشورة، مؤرشفة",
+                               badge: 0, fg: Self.blueInk, bg: Self.blueSoft)
+                }
+                .buttonStyle(.plain)
+                Divider().overlay(Self.rowRule)
+                Button { withAnimation(.snappy(duration: 0.2)) { hubTab = .inbox } } label: {
+                    sectionRow(icon: "envelope.fill", title: "صندوق الإدارة", detail: "رسائل التواصل واستفسارات الكتّاب",
+                               badge: inboxCount, fg: Self.indigoInk, bg: Self.lavender)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func sectionRow(icon: String, title: String, detail: String, badge: Int, fg: Color, bg: Color) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(SabqFonts.app(size: 14, weight: .bold))
+                .foregroundStyle(fg)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(bg))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(SabqFonts.app(size: 14, weight: .bold))
+                    .font(SabqFonts.app(size: 15, weight: .semibold))
                     .foregroundStyle(SabqTheme.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Text(subtitle)
-                    .font(SabqFonts.app(size: 11.5, weight: .regular))
+                Text(detail)
+                    .font(SabqFonts.app(size: 12))
                     .foregroundStyle(SabqTheme.textSecondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            Spacer(minLength: 0)
+            if badge > 0 {
+                Text("\(badge)")
+                    .font(SabqFonts.app(size: 12, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(fg)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Capsule(style: .continuous).fill(bg))
+            }
+            Image(systemName: "chevron.forward")
+                .font(SabqFonts.app(size: 12, weight: .semibold))
+                .foregroundStyle(SabqTheme.textTertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    // MARK: المقالات
+
+    @ViewBuilder
+    private var hubArticles: some View {
+        HStack(alignment: .bottom) {
+            hubHeader(eyebrow: "كل الأقسام", title: "المقالات")
+            Button { showNewArticleChoice = true } label: {
+                Text("+ خبر أو رأي")
+                    .font(SabqFonts.app(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 40)
+                    .background(Capsule(style: .continuous).fill(Self.heroBlueBright))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+        }
+        contentSection
+        Text("المس أي مقال لفتحه في المحرر الكامل.")
+            .font(SabqFonts.app(size: 12))
+            .foregroundStyle(SabqTheme.textSecondary)
+            .frame(maxWidth: .infinity)
+    }
+
+    // MARK: الصندوق
+
+    @ViewBuilder
+    private var hubInbox: some View {
+        hubHeader(eyebrow: "رسائل القراء والكتّاب", title: "صندوق الإدارة")
+        whiteCard {
+            VStack(spacing: 0) {
+                NavigationLink(value: AdminContactMessagesRoute()) {
+                    sectionRow(icon: "envelope.fill", title: "رسائل التواصل",
+                               detail: (summary?.inbox?.contactPending ?? 0) > 0 ? "\(summary?.inbox?.contactPending ?? 0) لم تُقرأ بعد" : "الواردة والرد عليها",
+                               badge: summary?.inbox?.contactPending ?? 0, fg: Self.blueInk, bg: Self.blueSoft)
+                }
+                .buttonStyle(.plain)
+                Divider().overlay(Self.rowRule)
+                NavigationLink(value: AdminOpinionTicketsRoute()) {
+                    sectionRow(icon: "text.bubble.fill", title: "استفسارات كتّاب الرأي",
+                               detail: (summary?.inbox?.ticketsOpen ?? 0) > 0 ? "\(summary?.inbox?.ticketsOpen ?? 0) بانتظار ردك" : "محادثات كتّاب الرأي",
+                               badge: summary?.inbox?.ticketsOpen ?? 0, fg: Self.indigoInk, bg: Self.lavender)
+                }
+                .buttonStyle(.plain)
             }
         }
-        .padding(13)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(shape.fill(SabqTheme.surface))
-        .overlay(shape.stroke(Self.cardBorder, lineWidth: 1))
-        .shadow(color: softShadowColor, radius: softShadowRadius, x: 0, y: 1)
-        .contentShape(shape)
+    }
+
+    // MARK: شريط التبويبات العائم
+
+    private var hubTabBar: some View {
+        HStack(spacing: 4) {
+            hubTabButton(.home, "اللوحة")
+            hubTabButton(.articles, "المقالات")
+            hubTabButton(.inbox, "الصندوق")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 62)
+        .frame(maxWidth: .infinity)
+        .background(Capsule(style: .continuous).fill(SabqTheme.surface))
+        .shadow(color: Color(red: 27 / 255, green: 43 / 255, blue: 58 / 255).opacity(0.12), radius: 12, x: 0, y: 8)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 10)
+    }
+
+    private func hubTabButton(_ tab: AdminHubTab, _ label: String) -> some View {
+        let selected = hubTab == tab
+        return Button {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { hubTab = tab }
+        } label: {
+            Text(label)
+                .font(SabqFonts.app(size: 14, weight: .semibold))
+                .foregroundStyle(selected ? Color.white : SabqTheme.textSecondary)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(Capsule(style: .continuous).fill(selected ? Self.heroBlueBright : Color.clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     // MARK: Content Tabs & List
@@ -749,4 +814,27 @@ struct AdminDashboardRoute: Hashable {}
 /// Pushes the simplified editor for a specific item.
 struct AdminArticleEditorRoute: Hashable {
     let item: AdminNewsItem
+}
+
+/// شاشة «أخبار محجوزة» من بطاقة القرارات وصفّ الأقسام.
+struct AdminHoldsRoute: Hashable {}
+
+enum AdminHubTab: Hashable { case home, articles, inbox }
+
+struct AdminHoldsScreen: View {
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            PublishHoldsSection(showsEmpty: true)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, SabqLayout.tabBarClearance)
+                .frame(maxWidth: SabqLayout.readingWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+        .background(SabqTheme.background)
+        .sabqRTL()
+        .navigationTitle("أخبار محجوزة")
+        .navigationBarTitleDisplayMode(.inline)
+        .sabqScreen("AdminHolds")
+    }
 }

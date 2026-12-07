@@ -8,6 +8,8 @@ import SwiftUI
 /// غيره يرى الخبر وسببه فقط.
 struct PublishHoldsSection: View {
     var reloadKey: String = ""
+    /// في شاشة «أخبار محجوزة» المستقلة تظهر حالة الفراغ بدل الاختفاء.
+    var showsEmpty: Bool = false
     @State private var board: EditorialHoldsBoard?
     @State private var busyId: String?
     @State private var actionError: String?
@@ -47,6 +49,23 @@ struct PublishHoldsSection: View {
                     }
                 }
                 .editorialGroup()
+            } else if showsEmpty, board != nil {
+                VStack(spacing: SabqLayout.space8) {
+                    Image(systemName: "checkmark.seal")
+                        .font(.system(size: 28, weight: .regular))
+                        .foregroundStyle(SabqTheme.primary)
+                    Text("لا أخبار محجوزة الآن")
+                        .sabqText(SabqType.leadTitle)
+                        .foregroundStyle(SabqTheme.textPrimary)
+                    Text("أي خبر يُطلب نشره وفيه كلمة محظورة يظهر هنا لقرارك.")
+                        .sabqText(SabqType.meta)
+                        .foregroundStyle(SabqTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+            } else if showsEmpty {
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
             }
         }
         .task(id: reloadKey) { await load() }
