@@ -100,6 +100,9 @@ export interface StaffNewsPreview {
   albumImages: string[];
   category: { id: string; name: string } | null;
   isBreaking: boolean;
+  /** «مميز» و«إخفاء من الرئيسية» للتعديل السريع (12-07؛ اختياريان لعملاء أقدم). */
+  isFeatured?: boolean;
+  hideFromHomepage?: boolean;
   channel: StaffNewsChannel;
   reporterName: string | null;
   submittedAt: string | null;
@@ -133,6 +136,27 @@ export const staffNewsBoardQuerySchema = z.object({
 export const staffNewsPublishSchema = z
   .object({ expectedUpdatedAt, categoryId })
   .strict();
+
+/**
+ * تعديل المحرر السريع قبل القرار (12-07): العنوان والعنوان الفرعي وعاجل ومميز
+ * والإخفاء من الرئيسية. النسخة إلزامية لأن التعديل يكتب فوق نص المراسل.
+ */
+export const staffNewsQuickEditSchema = z
+  .object({
+    title: z.string().trim().min(3, "العنوان قصير جدًا").max(300).optional(),
+    subtitle: z.string().trim().max(300).nullable().optional(),
+    isBreaking: z.boolean().optional(),
+    isFeatured: z.boolean().optional(),
+    hideFromHomepage: z.boolean().optional(),
+    expectedUpdatedAt: z.string().datetime({ offset: true, message: "صيغة نسخة الخبر غير صالحة" }),
+  })
+  .strict()
+  .refine(
+    (v) => v.title !== undefined || v.subtitle !== undefined || v.isBreaking !== undefined ||
+      v.isFeatured !== undefined || v.hideFromHomepage !== undefined,
+    { message: "لا تغيير لحفظه" },
+  );
+export type StaffNewsQuickEditInput = z.infer<typeof staffNewsQuickEditSchema>;
 
 export const staffNewsScheduleSchema = z
   .object({

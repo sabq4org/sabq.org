@@ -1,6 +1,7 @@
 package com.sabq.smart.feature.editorial
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -382,6 +384,36 @@ class SupervisorNewsPreviewViewModel @Inject constructor(
     }
 
     fun returnToReporter(note: String) = act("أُعيد للمراسل") { api.returnToReporter(id, NoteBody(note.trim())) }
+
+    /** تعديل سريع قبل القرار (12-07): يحفظ ثم يعيد تحميل الخبر بنسخته الجديدة. */
+    fun quickEdit(title: String, subtitle: String, breaking: Boolean, featured: Boolean, hidden: Boolean, done: (String?) -> Unit) {
+        val article = _state.value.article ?: return
+        val version = article.updatedAt ?: return done("حدّث الشاشة ثم أعد المحاولة")
+        val t = title.trim()
+        val sub = subtitle.trim()
+        val body = QuickEditBody(
+            expectedUpdatedAt = version,
+            title = t.takeIf { it != article.title },
+            subtitle = sub.takeIf { it != (article.subtitle ?: "") },
+            isBreaking = breaking.takeIf { it != article.isBreaking },
+            isFeatured = featured.takeIf { it != article.isFeatured },
+            hideFromHomepage = hidden.takeIf { it != article.hideFromHomepage },
+        )
+        if (body.isEmpty) return done(null)
+        _state.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            editorialCall { api.quickEdit(id, body) }
+                .onSuccess {
+                    _state.update { it.copy(busy = false) }
+                    done(null)
+                    load()
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(busy = false) }
+                    done(e.editorialError().message)
+                }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -395,6 +427,7 @@ fun SupervisorNewsPreviewScreen(
     var pickDate by remember { mutableStateOf(false) }
     var pickedDate by remember { mutableStateOf<LocalDate?>(null) }
     var showReturn by remember { mutableStateOf(false) }
+    var showQuickEdit by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(SabqTheme.colors.background)) {
         Box(Modifier.weight(1f)) {
@@ -404,7 +437,7 @@ fun SupervisorNewsPreviewScreen(
                     if (article == null) {
                         EditorialStatusView(state.error, loading = state.error == null, onRetry = viewModel::load)
                     } else {
-                        PreviewContent(article, state, viewModel)
+                        PreviewContent(article, state, viewModel, onQuickEdit = { showQuickEdit = true })
                     }
                 }
             }
@@ -440,7 +473,7 @@ fun SupervisorNewsPreviewScreen(
                         )
                     }
                     else -> Text(
-                        "هذا الخبر لم يعد ينتظر قرارًا (${article.status}).",
+                        "هذا الخبر لم يعد ينتظر قرارًا (${editorialStatusLabel(article.status)}).",
                         modifier = Modifier.navigationBarsPadding().heightIn(min = 50.dp).padding(top = 14.dp),
                         style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
                     )
@@ -500,6 +533,45 @@ fun SupervisorNewsPreviewScreen(
         )
     }
 
+    val quickArticle = state.article
+    if (showQuickEdit && quickArticle != null) {
+        var title by rememberSaveable { mutableStateOf(quickArticle.title) }
+        var subtitle by rememberSaveable { mutableStateOf(quickArticle.subtitle.orEmpty()) }
+        var breaking by rememberSaveable { mutableStateOf(quickArticle.isBreaking) }
+        var featured by rememberSaveable { mutableStateOf(quickArticle.isFeatured) }
+        var hidden by rememberSaveable { mutableStateOf(quickArticle.hideFromHomepage) }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showQuickEdit = false },
+            title = { Text("تعديل سريع") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("العنوان") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = subtitle, onValueChange = { subtitle = it }, label = { Text("العنوان الفرعي") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
+                    QuickToggle("عاجل", breaking) { breaking = it }
+                    QuickToggle("مميز", featured) { featured = it }
+                    QuickToggle("إخفاء من الرئيسية", hidden) { hidden = it }
+                    error?.let { Text(it, style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.coral)) }
+                    Text(
+                        "يُحفظ قبل النشر ويظهر فورًا على الويب و«مكتب سبق».",
+                        style = SabqTheme.typography.metaSmall.copy(color = SabqTheme.colors.secondaryInk),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = title.trim().length >= 3 && !state.busy,
+                    onClick = {
+                        viewModel.quickEdit(title, subtitle, breaking, featured, hidden) { message ->
+                            if (message == null) showQuickEdit = false else error = message
+                        }
+                    },
+                ) { Text("احفظ") }
+            },
+            dismissButton = { TextButton(onClick = { showQuickEdit = false }) { Text("إلغاء") } },
+        )
+    }
+
     if (showReturn) {
         var note by rememberSaveable { mutableStateOf("") }
         AlertDialog(
@@ -530,10 +602,22 @@ fun SupervisorNewsPreviewScreen(
 }
 
 @Composable
+private fun QuickToggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, modifier = Modifier.weight(1f), style = SabqTheme.typography.body.copy(color = SabqTheme.colors.ink))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
 private fun PreviewContent(
     article: EditorialNewsPreview,
     state: SupervisorNewsPreviewViewModel.UiState,
     viewModel: SupervisorNewsPreviewViewModel,
+    onQuickEdit: () -> Unit,
 ) {
     article.hero?.let {
         AsyncImage(
@@ -581,6 +665,35 @@ private fun PreviewContent(
         }
     }
     Text(article.title, style = SabqTheme.typography.articleDetailTitle.copy(color = SabqTheme.colors.ink))
+    article.subtitle?.takeIf { it.isNotBlank() }?.let {
+        Text(it, style = SabqTheme.typography.body.copy(color = SabqTheme.colors.secondaryInk))
+    }
+    if (article.isDecidable) {
+        val flags = listOfNotNull(
+            "عاجل".takeIf { article.isBreaking },
+            "مميز".takeIf { article.isFeatured },
+            "مخفي من الرئيسية".takeIf { article.hideFromHomepage },
+        ).joinToString(" · ")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, SabqTheme.colors.brandBlue.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                .clickable(onClick = onQuickEdit)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "✎ عدّل العنوان والشارات",
+                modifier = Modifier.weight(1f),
+                style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.brandBlue),
+            )
+            if (flags.isNotEmpty()) {
+                Text(flags, style = SabqTheme.typography.metaSmall.copy(color = SabqTheme.colors.secondaryInk))
+            }
+        }
+    }
     Text(
         listOfNotNull(
             article.reporterName,

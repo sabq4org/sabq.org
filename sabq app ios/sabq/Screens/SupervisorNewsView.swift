@@ -263,6 +263,13 @@ struct SupervisorNewsPreviewView: View {
     @State private var showReturn = false
     @State private var returnNote = ""
     @State private var doneMessage: String?
+    @State private var showQuickEdit = false
+    @State private var editTitle = ""
+    @State private var editSubtitle = ""
+    @State private var editBreaking = false
+    @State private var editFeatured = false
+    @State private var editHidden = false
+    @State private var quickError: String?
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -293,6 +300,7 @@ struct SupervisorNewsPreviewView: View {
         }
         .sheet(isPresented: $showSchedule) { scheduleSheet }
         .sheet(isPresented: $showReturn) { returnSheet }
+        .sheet(isPresented: $showQuickEdit) { quickEditSheet }
     }
 
     @ViewBuilder
@@ -347,6 +355,41 @@ struct SupervisorNewsPreviewView: View {
             .sabqText(SabqType.articleTitle)
             .foregroundStyle(SabqTheme.textPrimary)
             .fixedSize(horizontal: false, vertical: true)
+
+        if let subtitle = article.subtitle, !subtitle.isEmpty {
+            Text(subtitle)
+                .sabqText(SabqType.excerpt)
+                .foregroundStyle(SabqTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        if article.isDecidable {
+            // تعديل سريع قبل القرار: العنوان والفرعي والشارات، بلا فتح الويب.
+            Button {
+                editTitle = article.title
+                editSubtitle = article.subtitle ?? ""
+                editBreaking = article.isBreaking
+                editFeatured = article.isFeatured
+                editHidden = article.hideFromHomepage
+                quickError = nil
+                showQuickEdit = true
+            } label: {
+                HStack(spacing: SabqLayout.space8) {
+                    Label("✎ عدّل العنوان والشارات", systemImage: "pencil")
+                        .labelStyle(.titleOnly)
+                    Spacer(minLength: 0)
+                    Text(quickFlagsLine(article))
+                        .foregroundStyle(SabqTheme.textSecondary)
+                }
+                .sabqText(SabqType.metaEmphasis)
+                .foregroundStyle(SabqTheme.primary)
+                .padding(.horizontal, SabqLayout.space12)
+                .frame(minHeight: 40)
+                .background(RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous)
+                    .strokeBorder(SabqTheme.primary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            }
+            .buttonStyle(.plain)
+        }
 
         Text([article.reporterName, article.submittedAt.map { "وصل \(EditorialText.dayTime($0))" }, article.readinessLine]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
@@ -425,6 +468,92 @@ struct SupervisorNewsPreviewView: View {
             .sabqRTL()
         }
         .presentationDetents([.large])
+    }
+
+    private func quickFlagsLine(_ article: EditorialNewsPreview) -> String {
+        var parts: [String] = []
+        if article.isBreaking { parts.append("عاجل") }
+        if article.isFeatured { parts.append("مميز") }
+        if article.hideFromHomepage { parts.append("مخفي من الرئيسية") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var quickEditSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: SabqLayout.space16) {
+                    VStack(alignment: .leading, spacing: SabqLayout.space8) {
+                        Text("العنوان").sabqText(SabqType.metaEmphasis).foregroundStyle(SabqTheme.textSecondary)
+                        TextField("العنوان", text: $editTitle, axis: .vertical)
+                            .lineLimit(1...4)
+                            .sabqText(SabqType.rowTitle)
+                            .modifier(SabqInputSurface())
+                    }
+                    VStack(alignment: .leading, spacing: SabqLayout.space8) {
+                        Text("العنوان الفرعي").sabqText(SabqType.metaEmphasis).foregroundStyle(SabqTheme.textSecondary)
+                        TextField("اختياري", text: $editSubtitle, axis: .vertical)
+                            .lineLimit(1...3)
+                            .sabqText(SabqType.excerpt)
+                            .modifier(SabqInputSurface())
+                    }
+                    VStack(spacing: 0) {
+                        Toggle("عاجل", isOn: $editBreaking).frame(minHeight: 48)
+                        Divider().overlay(SabqTheme.separator)
+                        Toggle("مميز", isOn: $editFeatured).frame(minHeight: 48)
+                        Divider().overlay(SabqTheme.separator)
+                        Toggle("إخفاء من الرئيسية", isOn: $editHidden).frame(minHeight: 48)
+                    }
+                    .sabqText(SabqType.rowTitle)
+                    .tint(SabqTheme.actionFill)
+                    .padding(.horizontal, SabqLayout.cardInset)
+                    .sabqNewsSurface()
+                    if let quickError {
+                        Text(quickError).sabqText(SabqType.meta).foregroundStyle(SabqTheme.danger)
+                    }
+                    EditorialActionButton(title: "احفظ التعديل", busy: busy,
+                                          enabled: editTitle.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3) {
+                        Task { await saveQuickEdit() }
+                    }
+                    Text("يُحفظ قبل النشر ويظهر فورًا على الويب و«مكتب سبق». لتعديل النص كاملًا افتح الخبر على الويب.")
+                        .sabqText(SabqType.timestamp)
+                        .foregroundStyle(SabqTheme.textSecondary)
+                }
+                .padding(SabqLayout.pageMargin)
+            }
+            .navigationTitle("تعديل سريع")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("إلغاء") { showQuickEdit = false } } }
+            .sabqRTL()
+        }
+        .presentationDetents([.large])
+    }
+
+    private func saveQuickEdit() async {
+        guard let article, let version = article.updatedAt else {
+            quickError = "حدّث الشاشة ثم أعد المحاولة"
+            return
+        }
+        let title = editTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let subtitle = editSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        var body = EditorialAPI.QuickEditBody(expectedUpdatedAt: version)
+        if title != article.title { body.title = title }
+        if subtitle != (article.subtitle ?? "") { body.subtitle = subtitle }
+        if editBreaking != article.isBreaking { body.isBreaking = editBreaking }
+        if editFeatured != article.isFeatured { body.isFeatured = editFeatured }
+        if editHidden != article.hideFromHomepage { body.hideFromHomepage = editHidden }
+        if body.title == nil && body.subtitle == nil && body.isBreaking == nil && body.isFeatured == nil && body.hideFromHomepage == nil {
+            showQuickEdit = false
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            try await EditorialAPI.quickEdit(id: id, body)
+            showQuickEdit = false
+            await load()
+        } catch {
+            quickError = error.localizedDescription
+        }
     }
 
     private var returnSheet: some View {

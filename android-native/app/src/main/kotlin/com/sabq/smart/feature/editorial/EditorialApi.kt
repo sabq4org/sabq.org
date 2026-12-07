@@ -162,9 +162,13 @@ data class EditRequestContentEditBody(val before: String, val after: String)
 @Serializable
 data class EditRequestProposedBody(
     val title: String? = null,
+    val subtitle: String? = null,
+    /** `after` فارغ = حذف الفقرة. */
     val contentEdits: List<EditRequestContentEditBody>? = null,
     val appendParagraph: String? = null,
     val imageUrl: String? = null,
+    /** وصف الصورة البارزة الجديدة (يظهر تحتها). */
+    val imageAlt: String? = null,
     val albumAdd: List<String>? = null,
 )
 
@@ -286,6 +290,9 @@ data class EditorialNewsPreview(
     val albumImages: List<String> = emptyList(),
     val category: EditorialCategory? = null,
     val isBreaking: Boolean = false,
+    /** «مميز» و«إخفاء من الرئيسية» للتعديل السريع (12-07). */
+    val isFeatured: Boolean = false,
+    val hideFromHomepage: Boolean = false,
     val channel: String? = null,
     val reporterName: String? = null,
     val submittedAt: String? = null,
@@ -322,6 +329,20 @@ data class ScheduleBody(
     val expectedUpdatedAt: String? = null,
     val categoryId: String? = null,
 )
+
+/** تعديل المحرر السريع قبل القرار (12-07). null لا يُرسل (Json التطبيق). */
+@Serializable
+data class QuickEditBody(
+    val expectedUpdatedAt: String,
+    val title: String? = null,
+    val subtitle: String? = null,
+    val isBreaking: Boolean? = null,
+    val isFeatured: Boolean? = null,
+    val hideFromHomepage: Boolean? = null,
+) {
+    val isEmpty: Boolean
+        get() = title == null && subtitle == null && isBreaking == null && isFeatured == null && hideFromHomepage == null
+}
 
 @Serializable
 data class NoteBody(val note: String)
@@ -441,6 +462,9 @@ interface EditorialApi {
     @POST("api/v1/editorial/news/{id}/schedule")
     suspend fun schedule(@Path("id") id: String, @Body body: ScheduleBody): EditorialOk
 
+    @POST("api/v1/editorial/news/{id}/quick-edit")
+    suspend fun quickEdit(@Path("id") id: String, @Body body: QuickEditBody): EditorialOk
+
     @POST("api/v1/editorial/news/{id}/return")
     suspend fun returnToReporter(@Path("id") id: String, @Body body: NoteBody): EditorialOk
 
@@ -529,6 +553,25 @@ fun Throwable.editorialError(): EditorialError =
 // ── نصوص وتواريخ ───────────────────────────────────────────────────
 
 /** قاموس الحالات — منسوخ حرفيًا من `shared/editorialStates.ts` ومن iOS. */
+/** «لا تكتب تعليمات للإدارة» — مطابق iOS `EditRequestNoteHint` والويب. */
+object EditRequestNoteHint {
+    private val pattern = Regex("(عد\u0651?لوا|غي\u0651?روا|احذفوا|[أا]ضيفوا|بد\u0651?لوا|(يرجى|الرجاء|نرجو) (تعديل|تغيير|حذف|إضافة))")
+
+    fun looksLikeInstructions(note: String): Boolean = pattern.containsMatchIn(note)
+
+    const val MESSAGE = "لا تكتب تعليمات للإدارة. عدّل العنوان أو الفقرة أو الصورة بنفسك في الأعلى، واكتب هنا السبب أو المصدر فقط."
+    val REASONS = listOf("تصحيح رقم أو اسم", "معلومة جديدة", "خطأ لغوي", "صورة أوضح")
+}
+
+/** حالة الخبر بالعربية (بدل نص الخادم الإنجليزي). */
+fun editorialStatusLabel(status: String?): String = when (status) {
+    "published" -> EditorialStates.PUBLISHED
+    "scheduled" -> EditorialStates.SCHEDULED
+    "archived", "deleted" -> EditorialStates.ARCHIVED
+    "rejected" -> EditorialStates.NOT_PUBLISHED
+    else -> EditorialStates.DRAFT
+}
+
 object EditorialStates {
     const val DRAFT = "مسودة"
     const val PENDING = "أُرسل للمراجعة"

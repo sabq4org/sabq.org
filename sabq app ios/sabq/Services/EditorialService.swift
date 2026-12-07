@@ -185,9 +185,13 @@ nonisolated struct EditRequestDraft: Encodable {
 
     struct Proposed: Encodable {
         var title: String?
+        var subtitle: String?
+        /// `after` فارغ = حذف الفقرة.
         var contentEdits: [ContentEdit]?
         var appendParagraph: String?
         var imageUrl: String?
+        /// وصف الصورة البارزة الجديدة (يظهر تحتها في الخبر).
+        var imageAlt: String?
         var albumAdd: [String]?
     }
 
@@ -376,6 +380,9 @@ nonisolated struct EditorialNewsPreview: Decodable, Equatable {
     let albumImages: [String]
     let category: EditorialCategory?
     let isBreaking: Bool
+    /// «مميز» و«إخفاء من الرئيسية» (التعديل السريع، 12-07).
+    let isFeatured: Bool
+    let hideFromHomepage: Bool
     let channel: EditorialNewsChannel
     let reporterName: String?
     let submittedAt: Date?
@@ -397,6 +404,8 @@ nonisolated struct EditorialNewsPreview: Decodable, Equatable {
         albumImages = try c.decodeIfPresent([String].self, forKey: .albumImages) ?? []
         category = try c.decodeIfPresent(EditorialCategory.self, forKey: .category)
         isBreaking = try c.decodeIfPresent(Bool.self, forKey: .isBreaking) ?? false
+        isFeatured = try c.decodeIfPresent(Bool.self, forKey: .isFeatured) ?? false
+        hideFromHomepage = try c.decodeIfPresent(Bool.self, forKey: .hideFromHomepage) ?? false
         channel = try c.decodeIfPresent(EditorialNewsChannel.self, forKey: .channel) ?? .unknown
         reporterName = try c.decodeIfPresent(String.self, forKey: .reporterName)
         submittedAt = try c.decodeIfPresent(Date.self, forKey: .submittedAt)
@@ -409,6 +418,7 @@ nonisolated struct EditorialNewsPreview: Decodable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, subtitle, status, content, imageUrl, albumImages, category, isBreaking, channel
+        case isFeatured, hideFromHomepage
         case reporterName, submittedAt, summaryReady, seoReady, lockedBy, pendingEditRequestId, updatedAt
     }
 
@@ -730,6 +740,20 @@ nonisolated enum EditorialAPI {
         return try await send(EditorialActionResult.self, method: "POST", path: "/news/\(id)/schedule",
                               body: ScheduleBody(scheduledAt: iso.string(from: date),
                                                  expectedUpdatedAt: expectedUpdatedAt, categoryId: categoryId))
+    }
+
+    /// تعديل المحرر السريع قبل القرار (12-07). الحقول nil لا تُرسل.
+    struct QuickEditBody: Encodable {
+        var title: String?
+        var subtitle: String?
+        var isBreaking: Bool?
+        var isFeatured: Bool?
+        var hideFromHomepage: Bool?
+        let expectedUpdatedAt: String
+    }
+
+    static func quickEdit(id: String, _ body: QuickEditBody) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/news/\(id)/quick-edit", body: body)
     }
 
     private struct NoteBody: Encodable { let note: String }

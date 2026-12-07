@@ -20,6 +20,10 @@ import {
   EDIT_REQUEST_FIELD_LABELS,
   EDIT_REQUEST_LIMITS,
   EDIT_REQUEST_NO_CHANGE_MESSAGE,
+  EDIT_REQUEST_REASONS,
+  EDIT_REQUEST_INSTRUCTIONS_HINT,
+  looksLikeEditInstructions,
+  composeEditRequestNote,
   normalizeParagraph,
   type EditRequestField,
   type EditRequestProposal,
@@ -262,29 +266,33 @@ export function RequestEditDialog({
   const [note, setNote] = useState("");
   const [urgent, setUrgent] = useState(false);
   const [title, setTitle] = useState("");
+  const [subtitle, setSubtitle] = useState("");
+  const [reasons, setReasons] = useState<string[]>([]);
   const [paragraphs, setParagraphs] = useState<string[]>([]);
   const [append, setAppend] = useState("");
   const [featured, setFeatured] = useState<string | null>(null);
   const [featuredAlt, setFeaturedAlt] = useState("");
   const [album, setAlbum] = useState<string[]>([]);
   const [uploading, setUploading] = useState<"featured" | "album" | null>(null);
-  const [showText, setShowText] = useState(false);
+  const [showText, setShowText] = useState(true);
   const featuredInput = useRef<HTMLInputElement>(null);
   const albumInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setNote("");
+    setReasons([]);
     setUrgent(false);
     setAppend("");
     setFeatured(null);
     setFeaturedAlt("");
     setAlbum([]);
-    setShowText(false);
+    setShowText(true);
   }, [open, articleId]);
   useEffect(() => {
     if (!data) return;
     setTitle(data.article.title ?? "");
+    setSubtitle(data.article.subtitle ?? "");
     setParagraphs(data.paragraphs);
   }, [data]);
 
@@ -295,6 +303,7 @@ export function RequestEditDialog({
     : [];
   const proposed: EditRequestProposal = {
     ...(data && normalizeParagraph(title) && normalizeParagraph(title) !== normalizeParagraph(data.article.title) ? { title } : {}),
+    ...(data && normalizeParagraph(subtitle) && normalizeParagraph(subtitle) !== normalizeParagraph(data.article.subtitle ?? "") ? { subtitle } : {}),
     ...(contentEdits.length ? { contentEdits } : {}),
     ...(append.trim() ? { appendParagraph: append } : {}),
     ...(featured ? { imageUrl: featured, ...(featuredAlt.trim() ? { imageAlt: featuredAlt } : {}) } : {}),
@@ -307,7 +316,7 @@ export function RequestEditDialog({
     mutationFn: () =>
       apiRequest("/api/article-edit-requests", {
         method: "POST",
-        body: JSON.stringify({ articleId, urgent, note, proposed }),
+        body: JSON.stringify({ articleId, urgent, note: composeEditRequestNote(reasons, note), proposed }),
       }),
     onSuccess: () => {
       toast({ title: "وصل طلبك للمحرر", description: "ستصلك النتيجة في التنبيهات." });
@@ -369,43 +378,60 @@ export function RequestEditDialog({
           <div className="space-y-5">
             <div className="rounded-2xl bg-muted/50 px-4 py-3 text-[15px] font-semibold leading-7">{data.article.title}</div>
 
+            <p className="rounded-2xl bg-sky-50 px-4 py-3 text-sm leading-7 text-sky-900">عدّل في {noun} نفسه: صحّح العنوان أو أي فقرة أو الصورة بنفسك. لا يتغير شيء حتى يعتمده المحرر.</p>
+
             <div className="space-y-1.5">
-              <Label htmlFor="er-note">ملاحظتك للمحرر</Label>
-              <Textarea id="er-note" value={note} maxLength={EDIT_REQUEST_LIMITS.note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: الرقم الصحيح 14 وليس 12، والصورة من فعالية أخرى" className="min-h-[80px] rounded-2xl" />
+              <Label htmlFor="er-title">✎ العنوان</Label>
+              <Input id="er-title" value={title} maxLength={EDIT_REQUEST_LIMITS.title} onChange={(e) => setTitle(e.target.value)} className="rounded-2xl" />
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="er-title">العنوان</Label>
-              <Input id="er-title" value={title} maxLength={EDIT_REQUEST_LIMITS.title} onChange={(e) => setTitle(e.target.value)} className="rounded-2xl" />
+              <Label htmlFor="er-subtitle">✎ العنوان الفرعي</Label>
+              <Input id="er-subtitle" value={subtitle} maxLength={EDIT_REQUEST_LIMITS.subtitle} onChange={(e) => setSubtitle(e.target.value)} placeholder="اختياري" className="rounded-2xl" />
             </div>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Label>النص</Label>
+                <Label>✎ نص {noun}</Label>
                 <button type="button" className="text-sm font-semibold text-sky-700 dark:text-sky-300" onClick={() => setShowText((v) => !v)}>
-                  {showText ? "إخفاء الفقرات" : `تعديل فقرة (${data.paragraphs.length})`}
+                  {showText ? "إخفاء الفقرات" : `عرض الفقرات (${data.paragraphs.length})`}
                 </button>
               </div>
               {contentEdits.length > 0 && !showText && <p className="text-xs text-emerald-700">عدّلت {contentEdits.length} فقرة</p>}
               {showText && (
                 <div className="space-y-2">
-                  {data.paragraphs.map((p, i) => (
-                    <Textarea
-                      key={i}
-                      aria-label={`الفقرة ${i + 1}`}
-                      value={paragraphs[i] ?? ""}
-                      onChange={(e) => setParagraphs((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))}
-                      className={cn("min-h-[64px] rounded-2xl text-[15px] leading-7", normalizeParagraph(paragraphs[i] ?? "") !== p && "border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20")}
-                    />
-                  ))}
-                  <Textarea aria-label="فقرة جديدة في النهاية" value={append} onChange={(e) => setAppend(e.target.value)} placeholder={`فقرة جديدة تُضاف في آخر ${noun} (اختياري)`} className="min-h-[56px] rounded-2xl" />
-                  <p className="text-xs text-muted-foreground">امسح نص فقرة كاملة لتقترح حذفها.</p>
+                  {data.paragraphs.map((p, i) => {
+                    const deleted = !normalizeParagraph(paragraphs[i] ?? "");
+                    return (
+                      <div key={i} className="space-y-1">
+                        {deleted ? (
+                          <p className="rounded-2xl border border-red-200 bg-red-50/60 px-3 py-2 text-[15px] leading-7 text-muted-foreground line-through">{p}</p>
+                        ) : (
+                          <Textarea
+                            aria-label={`الفقرة ${i + 1}`}
+                            value={paragraphs[i] ?? ""}
+                            onChange={(e) => setParagraphs((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))}
+                            className={cn("min-h-[64px] rounded-2xl text-[15px] leading-7", normalizeParagraph(paragraphs[i] ?? "") !== p && "border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20")}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          className={cn("text-xs font-semibold", deleted ? "text-sky-700" : "text-red-600")}
+                          onClick={() => setParagraphs((prev) => prev.map((v, j) => (j === i ? (deleted ? p : "") : v)))}
+                        >
+                          {deleted ? "تراجع عن الحذف" : "احذف هذه الفقرة"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <Label className="pt-2">＋ فقرة جديدة في آخر {noun}</Label>
+                  <Textarea aria-label="فقرة جديدة في النهاية" value={append} onChange={(e) => setAppend(e.target.value)} placeholder="اختياري" className="min-h-[56px] rounded-2xl" />
                 </div>
               )}
             </div>
 
             <div className="space-y-2">
-              <Label>الصور</Label>
+              <Label>✎ الصورة البارزة · ＋ صور إضافية أسفل {noun}</Label>
               <div className="flex flex-wrap gap-3">
                 <div className="relative">
                   <Thumb src={featured ?? data.article.imageUrl} alt="الصورة البارزة" className="h-20 w-28" />
@@ -433,7 +459,7 @@ export function RequestEditDialog({
                 {album.length < EDIT_REQUEST_LIMITS.album && (
                   <button type="button" onClick={() => albumInput.current?.click()} disabled={uploading !== null} className="flex h-20 w-28 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-border text-xs text-muted-foreground hover:bg-muted/40">
                     {uploading === "album" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
-                    إضافة صور
+                    صور إضافية
                   </button>
                 )}
               </div>
@@ -444,6 +470,28 @@ export function RequestEditDialog({
               <input ref={albumInput} type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" onChange={(e) => { onPick("album", e.target.files); e.target.value = ""; }} />
             </div>
 
+            <div className="space-y-2">
+              <Label htmlFor="er-note">لماذا التعديل؟</Label>
+              <div className="flex flex-wrap gap-2">
+                {EDIT_REQUEST_REASONS.map((r) => {
+                  const on = reasons.includes(r);
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setReasons((prev) => (on ? prev.filter((x) => x !== r) : [...prev, r]))}
+                      className={cn("rounded-full border px-3.5 py-1.5 text-sm", on ? "border-sky-600 bg-sky-50 font-semibold text-sky-700" : "border-border text-muted-foreground")}
+                    >
+                      {r}
+                    </button>
+                  );
+                })}
+              </div>
+              <Textarea id="er-note" value={note} maxLength={EDIT_REQUEST_LIMITS.note} onChange={(e) => setNote(e.target.value)} placeholder="المصدر أو السبب (اختياري)" className="min-h-[64px] rounded-2xl" />
+              {looksLikeEditInstructions(note) && <p className="text-xs text-red-600">{EDIT_REQUEST_INSTRUCTIONS_HINT}</p>}
+            </div>
+
             <div className="flex items-center justify-between gap-4 border-t border-border pt-4">
               <div>
                 <Label htmlFor="er-urgent" className="text-[15px]">تصحيح عاجل</Label>
@@ -452,7 +500,7 @@ export function RequestEditDialog({
               <Switch id="er-urgent" checked={urgent} onCheckedChange={setUrgent} />
             </div>
 
-            {!hasSomething && note.trim().length > 0 && (
+            {!hasSomething && (note.trim().length > 0 || reasons.length > 0) && (
               <p className="text-xs text-amber-700">{EDIT_REQUEST_NO_CHANGE_MESSAGE}</p>
             )}
             <Button className="h-12 w-full rounded-full text-base" disabled={!hasSomething || submit.isPending || uploading !== null} onClick={() => submit.mutate()}>

@@ -139,6 +139,26 @@ export function parseEditRequestInput(body: unknown): Ok<EditRequestInput> | Fai
 export const EDIT_REQUEST_NO_CHANGE_MESSAGE =
   "عدّل في الخبر نفسه: العنوان أو الفقرة أو الصورة. الملاحظة لسبب التعديل فقط";
 
+/** شارات «لماذا التعديل؟» — نفسها في iOS وأندرويد. */
+export const EDIT_REQUEST_REASONS = ["تصحيح رقم أو اسم", "معلومة جديدة", "خطأ لغوي", "صورة أوضح"] as const;
+
+/** تنبيه حين تبدو الملاحظة تعليمات للإدارة بدل تعديل المراسل بنفسه. */
+export const EDIT_REQUEST_INSTRUCTIONS_HINT =
+  "لا تكتب تعليمات للإدارة. عدّل العنوان أو الفقرة أو الصورة بنفسك في الأعلى، واكتب هنا السبب أو المصدر فقط.";
+
+const INSTRUCTION_PATTERN = /(عدّ?لوا|غيّ?روا|احذفوا|[أا]ضيفوا|بدّ?لوا|(يرجى|الرجاء|نرجو) (تعديل|تغيير|حذف|إضافة))/;
+
+/** مطابق `EditRequestNoteHint` في iOS وأندرويد. */
+export function looksLikeEditInstructions(note: string): boolean {
+  return INSTRUCTION_PATTERN.test(note);
+}
+
+/** السبب المرسل = الشارات المختارة (بترتيبها الثابت) + الملاحظة الحرة. */
+export function composeEditRequestNote(reasons: readonly string[], note: string): string {
+  const line = EDIT_REQUEST_REASONS.filter((r) => reasons.includes(r)).join("، ");
+  return [line, note.trim()].filter(Boolean).join(" — ");
+}
+
 /** الحقول التي يحملها الطلب فعلًا، بترتيب العرض. */
 export function proposalFields(proposed: EditRequestProposal | null | undefined): EditRequestField[] {
   if (!proposed) return [];
