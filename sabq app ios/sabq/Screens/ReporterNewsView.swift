@@ -23,7 +23,7 @@ struct ReporterNewsView: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: SabqLayout.space16) {
+                VStack(alignment: .leading, spacing: 14) {
                     header
                     if boardFilter == nil || error?.keepsVisibleContent == false {
                         EditorialStatusView(error: error, loading: error == nil) { Task { await load() } }
@@ -48,21 +48,19 @@ struct ReporterNewsView: View {
                             if board.items.isEmpty {
                                 emptyState
                             } else {
-                                LazyVStack(spacing: 0) {
+                                LazyVStack(spacing: 12) {
                                     ForEach(board.items) { item in
-                                        if item.id != board.items.first?.id {
-                                            Divider().overlay(SabqTheme.separator)
-                                        }
                                         newsRow(item)
+                                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(SabqTheme.surface))
+                                            .shadow(color: Color(red: 27 / 255, green: 43 / 255, blue: 58 / 255).opacity(0.06), radius: 3, x: 0, y: 1)
                                     }
                                 }
-                                .sabqNewsSurface()
                             }
                         }
                         performanceLink
                     }
                 }
-                .padding(.horizontal, SabqLayout.pageMargin)
+                .padding(.horizontal, 20)
                 .padding(.top, SabqLayout.space8)
                 .padding(.bottom, 120)
             }
@@ -83,7 +81,7 @@ struct ReporterNewsView: View {
                 .padding(.bottom, SabqLayout.space24)
             }
         }
-        .background(SabqTheme.background)
+        .background(Self.canvas.ignoresSafeArea())
         .sabqRTL()
         .navigationBarTitleDisplayMode(.inline)
         // يُلغى طلب الفلتر (أو الحساب) السابق تلقائيًا عند تبديله.
@@ -110,9 +108,15 @@ struct ReporterNewsView: View {
 
     private var header: some View {
         HStack(spacing: SabqLayout.space8) {
-            Text("أخباري")
-                .font(SabqType.pageTitle)
-                .foregroundStyle(SabqTheme.textPrimary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("عملي في سبق · مراسل")
+                    .font(SabqFonts.app(size: 13))
+                    .foregroundStyle(SabqTheme.textSecondary)
+                Text("أخباري")
+                    .font(SabqFonts.app(size: 28, weight: .bold))
+                    .foregroundStyle(SabqTheme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Spacer(minLength: 0)
             NavigationLink(value: EditorialNotificationsRoute()) {
                 Image(systemName: "bell")
@@ -126,41 +130,63 @@ struct ReporterNewsView: View {
         }
     }
 
-    /// نفس ملخّص الويب: ما يحتاج تعديلك أولًا، ويفتح شريحته عند اللمس.
+    private static let canvas = SabqTheme.adaptive(0xF4F7FB, 0x0F1720)
+    private static let heroStart = SabqTheme.adaptive(0xE2F2FD, 0x162638)
+    private static let lavender = SabqTheme.adaptive(0xEEF1FE, 0x1C2138)
+    private static let noteBg = SabqTheme.adaptive(0xFFF6E5, 0x2F2515)
+    private static let noteInk = SabqTheme.adaptive(0x6B4600, 0xFBBF24)
+
+    /// آخر قرار للمحرر على أخبارك (إعادة أو اعتماد طلب)، لخانة «آخر قرار».
+    private var lastDecisionAt: Date? {
+        board.items.compactMap { item -> Date? in
+            if item.state == .needs_changes { return item.reviewedAt ?? item.updatedAt }
+            return item.lastEditRequest?.decidedAt
+        }.max()
+    }
+
+    /// نفس ملخّص الويب والتصور: ما يحتاج تعديلك أولًا، ويفتح شريحته عند اللمس.
     private var summary: some View {
-        Button {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return Button {
             guard filter != .needs_changes else { return }
             filter = .needs_changes
         } label: {
             HStack(spacing: SabqLayout.space12) {
-                Image(systemName: "pencil.line")
-                    .font(SabqFonts.app(size: 19, weight: .semibold))
-                    .foregroundStyle(SabqTheme.primary)
-                    .frame(width: 44, height: 44)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SabqTheme.surface))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: SabqLayout.space8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ما يخصك الآن")
+                        .font(SabqFonts.app(size: 13))
+                        .foregroundStyle(SabqTheme.textSecondary)
+                    HStack(alignment: .lastTextBaseline, spacing: 6) {
                         Text("\(board.counts.needs_changes)")
-                            .font(SabqFonts.app(size: 30, weight: .bold))
+                            .font(SabqFonts.app(size: 34, weight: .bold))
                             .monospacedDigit()
-                            .foregroundStyle(SabqTheme.textPrimary)
                         Text("خبر يحتاج تعديلك")
-                            .sabqText(SabqType.rowTitle)
-                            .foregroundStyle(SabqTheme.textSecondary)
+                            .font(SabqFonts.app(size: 17, weight: .bold))
                     }
-                    Text("و\(board.counts.pending) قيد المراجعة عند المحرر، و\(board.counts.scheduled) مجدول للنشر")
-                        .sabqText(SabqType.meta)
+                    .foregroundStyle(SabqTheme.textPrimary)
+                    Text("و\(board.counts.pending) قيد المراجعة · \(board.counts.scheduled) مجدول")
+                        .font(SabqFonts.app(size: 12))
                         .foregroundStyle(SabqTheme.textSecondary)
                 }
                 Spacer(minLength: 0)
+                if let last = lastDecisionAt {
+                    VStack(spacing: 2) {
+                        Text("آخر قرار")
+                            .font(SabqFonts.app(size: 11))
+                            .foregroundStyle(SabqTheme.textSecondary)
+                        Text(EditorialText.relative(last))
+                            .font(SabqFonts.app(size: 15, weight: .bold))
+                            .foregroundStyle(SabqTheme.textPrimary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(SabqTheme.surface.opacity(0.7)))
+                }
             }
-            .padding(SabqLayout.space16)
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(LinearGradient(colors: [SabqTheme.primary.opacity(0.12), Color.purple.opacity(0.07)],
-                                         startPoint: .trailing, endPoint: .leading))
-            )
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(LinearGradient(colors: [Self.heroStart, Self.lavender], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(shape.stroke(Color.white.opacity(0.9), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -180,36 +206,31 @@ struct ReporterNewsView: View {
 
     private func newsRow(_ item: MyNewsItem) -> some View {
         let returned = item.state == .needs_changes
-        return VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            HStack(alignment: .top, spacing: SabqLayout.space12) {
-                VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                    Text(item.title)
-                        .sabqText(SabqType.rowTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: SabqLayout.space8) {
-                        EditorialStatePill(item.stateLabel)
-                        Text(metaLine(item))
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: SabqLayout.space8) {
+                EditorialStatePill(item.stateLabel)
                 Spacer(minLength: 0)
-                if item.thumbnailURL != nil {
-                    EditorialThumbnail(url: item.thumbnailURL, size: 60)
-                }
+                Text(metaLine(item))
+                    .font(SabqFonts.app(size: 12))
+                    .foregroundStyle(SabqTheme.textSecondary)
+                    .lineLimit(1)
             }
+            Text(item.title)
+                .font(SabqFonts.app(size: 15, weight: .semibold))
+                .foregroundStyle(SabqTheme.textPrimary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
 
             if returned, let notes = item.reviewNotes, !notes.isEmpty {
                 (Text("ملاحظة المحرر: ").bold() + Text(notes))
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textPrimary)
+                    .font(SabqFonts.app(size: 13))
+                    .foregroundStyle(Self.noteInk)
+                    .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, SabqLayout.space12)
-                    .padding(.vertical, SabqLayout.space8)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SabqTheme.warning.opacity(0.12)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Self.noteBg))
             }
 
             if let badge = requestBadge(item) {
@@ -224,9 +245,9 @@ struct ReporterNewsView: View {
 
             actions(item)
         }
-        .padding(.horizontal, SabqLayout.cardInset)
-        .padding(.vertical, SabqLayout.space12)
-        .background(returned ? SabqTheme.warning.opacity(0.05) : Color.clear)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// الملصق كما في الويب. سيرفر أقدم بلا lastEditRequest: المفتوح فقط.
