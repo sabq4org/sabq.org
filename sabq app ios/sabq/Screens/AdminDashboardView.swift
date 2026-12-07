@@ -250,10 +250,11 @@ struct AdminDashboardView: View {
             Button("نشر الآن") { Task { await vm.publish(item) } }
             Button("إلغاء", role: .cancel) {}
         } message: { item in
+            let noun = item.articleType == "opinion" ? "المقال" : "الخبر"
             if let schedule = item.schedulePresentation(), let when = schedule.fullLabel {
-                Text("سيُنشر المقال فورًا. موعده المعروض: \(when). للجدولة في موعد آخر، افتح تعديل المقال.")
+                Text("سيُنشر \(noun) فورًا. موعده المعروض: \(when). للجدولة في موعد آخر، افتح تعديل \(noun).")
             } else {
-                Text("سيُنشر المقال فورًا. للجدولة في موعد لاحق، افتح تعديل المقال.")
+                Text("سيُنشر \(noun) فورًا. للجدولة في موعد لاحق، افتح تعديل \(noun).")
             }
         }
         // Registered here (not in ContentView) so the editor's save callback
@@ -503,6 +504,23 @@ struct AdminDashboardView: View {
 
     @ViewBuilder
     private var listSection: some View {
+        // خطأ إجراء (نشر، أرشفة، إعادة للمراسل…) والقائمة ظاهرة: كان يُبتلع بصمت.
+        if let error = vm.error, !vm.items.isEmpty {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(SabqTheme.danger)
+                    .accessibilityHidden(true)
+                Text(error)
+                    .font(V2.font(14, .semibold))
+                    .foregroundStyle(SabqTheme.danger)
+                Spacer(minLength: 0)
+                Button("إغلاق") { vm.error = nil }
+                    .font(V2.font(13, .semibold))
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(SabqTheme.danger.opacity(0.08)))
+            .padding(.bottom, 8)
+        }
         if let error = vm.error, vm.items.isEmpty {
             ErrorStateView(message: error) { Task { await vm.load() } }
                 .frame(maxWidth: .infinity, minHeight: 240)

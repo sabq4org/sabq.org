@@ -136,4 +136,21 @@ struct DeepLinkValidationTests {
         let url = URL(string: "/article/../../secret")!
         #expect(store.parseSabqDeepLink(url: url) == nil)
     }
+
+    // MARK: - Supervisor links (sabq://editorial/*, 12-07)
+
+    @Test func acceptsSupervisorNewsLink() {
+        let url = URL(string: "sabq://editorial/news/abc-123")!
+        #expect(store.parseSabqDeepLink(url: url) == .supervisorNews(id: "abc-123"))
+    }
+
+    @Test func acceptsSupervisorEditRequestLink() {
+        let url = URL(string: "sabq://editorial/edit-request/r_9")!
+        #expect(store.parseSabqDeepLink(url: url) == .supervisorEditRequest(id: "r_9"))
+    }
+
+    @Test func rejectsUnknownEditorialPathAndTraversal() {
+        #expect(store.parseSabqDeepLink(url: URL(string: "sabq://editorial/other/1")!) == nil)
+        #expect(store.parseSabqDeepLink(url: URL(string: "sabq://editorial/news/..%2Fx")!) == nil)
+    }
 }

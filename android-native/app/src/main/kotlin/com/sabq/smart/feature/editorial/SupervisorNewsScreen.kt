@@ -371,6 +371,11 @@ class SupervisorNewsPreviewViewModel @Inject constructor(
     fun schedule(at: Instant) {
         val s = _state.value
         val article = s.article ?: return
+        // موعد مضى يُنشر فورًا على الخادم بلا قصد: نرفضه هنا برسالة واضحة.
+        if (!at.isAfter(Instant.now().plusSeconds(60))) {
+            _state.update { it.copy(actionError = "اختر موعدًا لاحقًا. للنشر الآن استخدم «انشر الآن».") }
+            return
+        }
         act("جُدول للنشر ${EditorialText.dayTime(at, zone = ZoneId.of("Asia/Riyadh"))} بتوقيت الرياض") {
             api.schedule(id, ScheduleBody(EditorialText.isoUtc(at), article.updatedAt, s.chosenCategory))
         }

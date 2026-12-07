@@ -285,7 +285,7 @@ struct AdminNewsRow: View {
         Menu {
             if item.status != .archived {
                 Button(action: onRequestRevision) {
-                    Label("طلب تعديل", systemImage: "exclamationmark.bubble")
+                    Label("أعده للمراسل للتعديل", systemImage: "arrow.uturn.backward")
                 }
                 Button(role: .destructive, action: onArchive) {
                     Label("أرشفة (عدم النشر)", systemImage: "archivebox")
@@ -359,7 +359,7 @@ enum AdminWorkflowAction: Identifiable {
 
     var title: String {
         switch self {
-        case .requestRevision: return "طلب تعديل"
+        case .requestRevision: return "أعده للمراسل للتعديل"
         case .archive:         return "أرشفة (عدم النشر)"
         case .permanentDelete: return "حذف نهائي"
         }

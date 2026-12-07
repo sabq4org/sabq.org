@@ -393,7 +393,7 @@ struct SupervisorNewsPreviewView: View {
                     .sabqText(SabqType.timestamp)
                     .foregroundStyle(SabqTheme.textSecondary)
             } else {
-                Text("هذا الخبر لم يعد ينتظر قرارًا (\(article.status)).")
+                Text("هذا الخبر لم يعد ينتظر قرارًا (\(EditorialStates.label(status: article.status, reviewStatus: nil))).")
                     .sabqText(SabqType.meta)
                     .foregroundStyle(SabqTheme.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: SabqLayout.controlHeight)
