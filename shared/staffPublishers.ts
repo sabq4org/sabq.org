@@ -95,6 +95,8 @@ export interface StaffPublisherDecidedItem {
   at: string;
   /** ISO — موعد النشر المجدول. */
   scheduledFor: string | null;
+  /** من أدخل المادة: كاتب الخبر أو منشئ التغريدة (موظف الوكالة غالبًا). */
+  enteredBy?: string | null;
 }
 
 export type StaffPublisherDecidedOutcome =
@@ -139,6 +141,7 @@ export interface DecidedArticleRow {
   publisherReviewedBy: string | null;
   publisherReviewedAt: Date | null;
   updatedAt: Date | null;
+  authorId?: string | null;
 }
 
 export interface DecidedTweetRow {

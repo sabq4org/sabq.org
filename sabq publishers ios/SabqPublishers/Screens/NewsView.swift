@@ -365,7 +365,10 @@ private struct NewsCard: View {
                         .monospacedDigit()
                         .foregroundStyle(DeskTheme.textTertiary)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 6)
+                if let who = item.enteredBy, !who.isEmpty {
+                    EnteredByLabel(name: who)
+                }
             }
             .padding(.top, 2)
         }
@@ -377,7 +380,8 @@ private struct NewsCard: View {
         )
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.agencyName)، \(item.title)، \(statusText)، \(PubDate.time(item.at))")
+        .accessibilityLabel("\(item.agencyName)، \(item.title)، \(statusText)، \(PubDate.time(item.at))"
+                            + (item.enteredBy.map { "، أدخله \($0)" } ?? ""))
     }
 
     /// «مجدول 6:00 PM» for scheduled stories; the server's label otherwise.

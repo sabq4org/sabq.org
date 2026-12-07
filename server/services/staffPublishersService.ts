@@ -197,6 +197,7 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
     publisherReviewedBy: articles.publisherReviewedBy,
     publisherReviewedAt: articles.publisherReviewedAt,
     updatedAt: articles.updatedAt,
+    authorId: articles.authorId,
     agencyName: publishers.agencyName,
     agencyLogoUrl: publishers.logoUrl,
     agencyId: publishers.id,
@@ -259,7 +260,29 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
     ...r,
     publisherId: r.publisherId ?? r.agencyId,
   }));
-  return buildDecidedToday({ articles: articleRows, tweets: tweets as DecidedTweetRow[], since });
+  const items = buildDecidedToday({ articles: articleRows, tweets: tweets as DecidedTweetRow[], since });
+  // من أدخل كل مادة (كاتب الخبر أو منشئ التغريدة)، باستعلام واحد.
+  const enteredById = new Map<string, string>();
+  for (const a of articleRows) if (a.authorId) enteredById.set(`article:${a.id}`, a.authorId);
+  for (const t of tweets) if (t.createdByUserId) enteredById.set(`tweet:${t.id}`, t.createdByUserId);
+  const names = await loadPersonNames(items.map((i) => enteredById.get(i.id)));
+  return items.map((i) => ({ ...i, enteredBy: names.get(enteredById.get(i.id) ?? "") ?? null }));
+}
+
+/** أسماء المستخدمين (الاسم الأول والأخير فقط، بلا بريد). */
+export async function loadPersonNames(ids: Array<string | null | undefined>): Promise<Map<string, string>> {
+  const unique = Array.from(new Set(ids.filter((id): id is string => Boolean(id))));
+  if (!unique.length) return new Map();
+  const rows = await db
+    .select({ id: users.id, first: users.firstName, last: users.lastName })
+    .from(users)
+    .where(inArray(users.id, unique));
+  const out = new Map<string, string>();
+  for (const u of rows) {
+    const name = personName(u.first, u.last, null);
+    if (name) out.set(u.id, name);
+  }
+  return out;
 }
 
 function personName(first: string | null | undefined, last: string | null | undefined, fallback: string | null) {

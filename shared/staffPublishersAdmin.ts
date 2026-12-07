@@ -200,6 +200,8 @@ export interface StaffPublisherNewsItem {
   /** تاريخ السطر: النشر للمنشور والمجدول، والإرسال أو آخر تعديل لغيرهما. */
   at: string;
   views: number;
+  /** من أدخل الخبر (كاتبه، موظف الوكالة غالبًا). */
+  enteredBy: string | null;
 }
 
 export interface StaffPublisherNewsPage {

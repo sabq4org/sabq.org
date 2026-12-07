@@ -494,3 +494,20 @@ struct ToastOverlay: ViewModifier {
         .animation(.spring(duration: 0.35), value: model.toast)
     }
 }
+
+/// «أدخله: خالد»: who entered a story or tweet, on the far side of the status row.
+struct EnteredByLabel: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "person.fill")
+                .font(.system(size: 10, weight: .semibold))
+            Text(name)
+                .lineLimit(1)
+        }
+        .font(DeskFonts.app(size: 12, weight: .medium))
+        .foregroundStyle(DeskTheme.textSecondary)
+        .accessibilityLabel("أدخله \(name)")
+    }
+}

@@ -630,8 +630,14 @@ private struct DecidedTimelineCard: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                PubTag(text: statusText, tone: tone)
-                    .padding(.top, 4)
+                HStack(spacing: 8) {
+                    PubTag(text: statusText, tone: tone)
+                    Spacer(minLength: 6)
+                    if let who = item.enteredBy, !who.isEmpty {
+                        EnteredByLabel(name: who)
+                    }
+                }
+                .padding(.top, 4)
             }
         }
         .padding(12)
@@ -649,7 +655,8 @@ private struct DecidedTimelineCard: View {
         )
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.agencyName)، \(item.title)، \(statusText)، \(PubDate.time(item.at))")
+        .accessibilityLabel("\(item.agencyName)، \(item.title)، \(statusText)، \(PubDate.time(item.at))"
+                            + (item.enteredBy.map { "، أدخله \($0)" } ?? ""))
     }
 
     /// Tweets open with a teal quote mark.

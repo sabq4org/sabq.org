@@ -121,6 +121,8 @@ public struct StaffPublisherDecidedItem: Codable, Sendable, Equatable, Identifia
     public var tone: String
     public var at: Date
     public var scheduledFor: Date?
+    /// Who entered it (story author or tweet creator). Missing on servers before 2026-12-07.
+    public var enteredBy: String?
 
     public init(id: String, kind: String, entityId: String, publisherId: String? = nil, agencyName: String,
                 agencyLogoUrl: String? = nil, title: String, outcome: String, statusLabel: String, tone: String,
@@ -644,6 +646,8 @@ public struct StaffPublisherNewsItem: Codable, Sendable, Equatable, Identifiable
     public var tone: String
     public var at: Date
     public var views: Int
+    /// Who entered the story (its author, usually an agency employee).
+    public var enteredBy: String?
 }
 
 public struct StaffPublisherNewsPage: Codable, Sendable, Equatable {

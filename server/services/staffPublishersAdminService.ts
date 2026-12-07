@@ -117,8 +117,9 @@ export async function addStaffPublisherCredit(publisherId: string, input: StaffP
     isUnlimited: input.isUnlimited,
     totalCredits: input.isUnlimited ? 0 : input.totalCredits,
     period: input.period,
-    startDate: input.startDate,
-    expiryDate: input.expiryDate ?? null,
+    // أيام الرياض: البداية من منتصف الليل والانتهاء آخر اليوم (لا منتصف ليل UTC).
+    startDate: `${input.startDate}T00:00:00+03:00`,
+    expiryDate: input.expiryDate ? `${input.expiryDate}T23:59:59+03:00` : null,
     price: input.price ?? null,
     currency: "SAR",
     notes: input.notes || null,
@@ -168,6 +169,8 @@ interface NewsRow {
   agency_logo_url: string | null;
   sort_at: Date | string;
   views: number | null;
+  author_first: string | null;
+  author_last: string | null;
 }
 
 /**
@@ -235,10 +238,12 @@ export async function listStaffPublisherNews(
   const result = await db.execute(sql`
     ${agencyArticles}
     select a.id, a.title, a.status, a.publisher_status, aa.publisher_id,
-           p.agency_name, p.logo_url as agency_logo_url, ${sortAt} as sort_at, a.views
+           p.agency_name, p.logo_url as agency_logo_url, ${sortAt} as sort_at, a.views,
+           u.first_name as author_first, u.last_name as author_last
       from agency_articles aa
       join articles a on a.id = aa.article_id
       join publishers p on p.id = aa.publisher_id
+      left join users u on u.id = a.author_id
      where ${filters}
        ${cursor ? sql`and (${sortAt}, a.id) < (${cursor.at.toISOString()}::timestamp, ${cursor.id})` : sql``}
      order by sort_at desc, a.id desc
@@ -274,6 +279,7 @@ export async function listStaffPublisherNews(
       ...label,
       at: at.toISOString(),
       views: r.status === "published" ? Number(r.views) || 0 : 0,
+      enteredBy: [r.author_first, r.author_last].filter(Boolean).join(" ").trim() || null,
     };
   });
   const last = page[page.length - 1];
