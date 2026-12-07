@@ -19,19 +19,16 @@ struct RequestsView: View {
     @State private var busyID: String?
     @State private var offerFor: StaffPublisherRequest?
     @State private var rejectRequest: StaffPublisherRequest?
-    @State private var rejectApplication: StaffPublisherApplication?
     @State private var confirm: PendingConfirm?
 
     private enum PendingConfirm: Identifiable {
         case activate(StaffPublisherRequest)
         case close(StaffPublisherRequest)
-        case approve(StaffPublisherApplication)
 
         var id: String {
             switch self {
             case .activate(let r): return "a" + r.id
             case .close(let r): return "c" + r.id
-            case .approve(let a): return "p" + a.id
             }
         }
     }
@@ -70,6 +67,9 @@ struct RequestsView: View {
                 case .tweet(let id): TweetReviewView(postID: id)
                 }
             }
+            .navigationDestination(for: StaffPublisherApplication.self) { application in
+                ApplicationDetailView(application: application)
+            }
             .toolbar(.hidden, for: .navigationBar)
         }
         .task(id: model.dataVersion) {
@@ -101,27 +101,12 @@ struct RequestsView: View {
                 }
             }
         }
-        .sheet(item: $rejectApplication) { application in
-            NoteSheet(title: "الاعتذار عن الطلب", prompt: "سبب الاعتذار يصل للوكالة بالبريد.",
-                      actionTitle: "اعتذر", minLength: 3, destructive: true) { reason in
-                do {
-                    _ = try await model.client.rejectPublisherApplication(id: application.id, reason: reason)
-                    model.didChange("أُرسل الاعتذار")
-                    return nil
-                } catch {
-                    if model.handle(error) { return nil }
-                    return PublishersModel.message(for: error)
-                }
-            }
-        }
         .confirmationDialog(confirmTitle, isPresented: confirmBinding, titleVisibility: .visible, presenting: confirm) { item in
             switch item {
             case .activate(let request):
                 Button("تأكيد الدفع وتفعيل الباقة") { run(request.id, "فُعّلت الباقة") { try await model.client.activatePublisherRenewal(requestID: request.id) } }
             case .close(let request):
                 Button("أغلق الطلب") { run(request.id, "أُغلق الطلب") { try await model.client.closePublisherRequest(id: request.id) } }
-            case .approve(let application):
-                Button("اقبل وأنشئ الحساب") { run(application.id, "قُبلت الوكالة وأُرسلت بيانات الدخول") { try await model.client.approvePublisherApplication(id: application.id) } }
             }
             Button("إلغاء", role: .cancel) {}
         } message: { item in
@@ -130,8 +115,6 @@ struct RequestsView: View {
                 Text(([request.offer.map(OfferTerms.summary)].compactMap { $0 } + ["تأكد أن الوكالة دفعت قبل التفعيل."])
                     .joined(separator: "\n"))
             case .close: Text("يُغلق الطلب دون إجراء.")
-            case .approve(let application):
-                Text("ينشأ حساب «\(application.agencyName)» ويصل بريد الدخول بكلمة مرور مؤقتة. النشر التلقائي مطفأ.")
             }
         }
     }
@@ -224,50 +207,54 @@ struct RequestsView: View {
         }
     }
 
+    /// The whole card opens the application; the decision is taken inside it.
     private func applicationCard(_ application: StaffPublisherApplication) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                AgencyAvatar(name: application.agencyName, logoURL: application.logoUrl, size: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(application.agencyName).deskText(DeskType.rowTitle).foregroundStyle(DeskTheme.textPrimary)
-                    Text(application.contactPerson).deskText(DeskType.meta).foregroundStyle(DeskTheme.textSecondary)
+        NavigationLink(value: application) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    AgencyAvatar(name: application.agencyName, logoURL: application.logoUrl, size: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(application.agencyName).deskText(DeskType.rowTitle).foregroundStyle(DeskTheme.textPrimary)
+                        Text(application.contactPerson).deskText(DeskType.meta).foregroundStyle(DeskTheme.textSecondary)
+                    }
+                    Spacer()
+                    WaitChip(since: application.createdAt)
                 }
-                Spacer()
-                WaitChip(since: application.createdAt)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                if let cr = application.commercialRegistration, !cr.isEmpty {
-                    Label {
-                        Text(verbatim: cr).monospacedDigit()
-                    } icon: {
-                        Image(systemName: "doc.text")
+                VStack(alignment: .leading, spacing: 4) {
+                    if let cr = application.commercialRegistration, !cr.isEmpty {
+                        Label {
+                            Text(verbatim: cr).monospacedDigit()
+                        } icon: {
+                            Image(systemName: "doc.text")
+                        }
+                    }
+                    if let address = application.address, !address.isEmpty {
+                        Label(address, systemImage: "mappin.and.ellipse")
                     }
                 }
-                if let address = application.address, !address.isEmpty {
-                    Label(address, systemImage: "mappin.and.ellipse")
+                .deskText(DeskType.meta)
+                .foregroundStyle(DeskTheme.textSecondary)
+                if application.loginEmailInUse {
+                    Label("بريد الدخول مستخدم في حساب آخر: لا يمكن القبول قبل تغييره.", systemImage: "exclamationmark.triangle")
+                        .deskText(DeskType.meta)
+                        .foregroundStyle(DeskTheme.danger)
                 }
-            }
-            .deskText(DeskType.meta)
-            .foregroundStyle(DeskTheme.textSecondary)
-            if application.loginEmailInUse {
-                Label("بريد الدخول مستخدم في حساب آخر: لا يمكن القبول قبل تغييره.", systemImage: "exclamationmark.triangle")
-                    .deskText(DeskType.meta)
-                    .foregroundStyle(DeskTheme.danger)
-            }
-            if model.canDecide {
-                HStack(spacing: 8) {
-                    Button("اقبل") { confirm = .approve(application) }
-                        .buttonStyle(PillButtonStyle())
-                        .disabled(application.loginEmailInUse)
-                    Button("اعتذر") { rejectApplication = application }
-                        .buttonStyle(PillButtonStyle(kind: .danger))
+                Divider().overlay(DeskTheme.hairline)
+                HStack {
+                    Text("افتح الطلب للمراجعة")
+                        .font(DeskFonts.app(size: 14, weight: .semibold))
+                        .foregroundStyle(DeskTheme.link)
                     Spacer()
-                    if busyID == application.id { ProgressView() }
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DeskTheme.textTertiary)
                 }
-                .disabled(busyID == application.id)
             }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .deskCard()
         }
-        .deskCard()
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -388,7 +375,6 @@ struct RequestsView: View {
         switch confirm {
         case .activate: return "تفعيل الباقة"
         case .close: return "إغلاق الطلب"
-        case .approve: return "قبول الوكالة"
         case nil: return ""
         }
     }

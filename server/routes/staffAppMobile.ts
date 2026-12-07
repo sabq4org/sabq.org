@@ -90,6 +90,7 @@ import { registerDeskAgentsRoutes } from "./deskAgents";
 import { registerStaffAgentStudioRoutes } from "./staffAgentStudio";
 import { registerStaffOpinionTitleRoutes } from "./staffOpinionTitle";
 import { registerStaffPublishersRoutes } from "./staffPublishers";
+import { registerStaffPublishersAdminRoutes } from "./staffPublishersAdmin";
 import {
   AiBalanceInputError,
   auditSnapshot as auditBalanceSnapshot,
@@ -1393,6 +1394,12 @@ registerStaffPublishHoldsRoutes(subRouter, {
 
 // ── 5ب2) «ناشرو سبق» (/publishers/*) — المسار في routes/staffPublishers.ts.
 registerStaffPublishersRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+// إدارة الوكالة وأرشيف الأخبار (2026-12-07) — routes/staffPublishersAdmin.ts.
+registerStaffPublishersAdminRoutes(subRouter, {
   requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
   sendError,
   audit: auditStaffAppWrite,

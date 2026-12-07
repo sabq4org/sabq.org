@@ -113,6 +113,106 @@ final class PublishersTests: XCTestCase {
         XCTAssertTrue(transport.requests.isEmpty)
     }
 
+    func testApplicationCarriesAllDetailsAndOlderPayloadsStillDecode() throws {
+        let json = #"""
+        { "requests": [], "applications": [
+          { "id": "ap1", "ref": "PUB-4F2A", "agencyName": "مدار", "agencyNameEn": "Madar", "contactPerson": "سارة",
+            "contactPersonEn": null, "email": "info@madar.example", "phoneNumber": "+966550001234", "logoUrl": null,
+            "commercialRegistration": "1010998877", "taxNumber": "300000000000003", "address": "الرياض",
+            "loginFirstName": "سارة", "loginLastName": "العتيبي", "loginEmail": "sara@madar.example",
+            "loginEmailInUse": false, "status": "pending", "createdAt": "2026-12-07T10:25:00.000Z" },
+          { "id": "ap2", "agencyName": "قديم", "contactPerson": "علي", "loginEmailInUse": true,
+            "status": "pending", "createdAt": "2026-12-07T10:25:00.000Z" }
+        ] }
+        """#
+        let page = try StaffJSON.makeDecoder().decode(StaffPublisherRequestsPage.self, from: Data(json.utf8))
+        XCTAssertEqual(page.applications[0].ref, "PUB-4F2A")
+        XCTAssertEqual(page.applications[0].loginEmail, "sara@madar.example")
+        XCTAssertNil(page.applications[1].taxNumber)
+    }
+
+    func testApproveSendsTheWebSettings() async throws {
+        let (client, transport) = makeClient([.init(status: 200, body: #"{"message":"ok"}"#)])
+        try await client.approvePublisherApplication(
+            id: "ap1", settings: .init(publishingEndsAt: "2027-06-16", autoPublish: true, isActive: true, notes: "باقة الإطلاق"))
+        let body = jsonObject(transport.lastRequest?.httpBody)
+        XCTAssertEqual(body["publishingEndsAt"] as? String, "2027-06-16")
+        XCTAssertEqual(body["autoPublish"] as? Bool, true)
+        XCTAssertEqual(body["notes"] as? String, "باقة الإطلاق")
+    }
+
+    func testUpdateSendsOnlyTheChangedKeysAndNullForAnOpenWindow() async throws {
+        let manage = #"""
+        { "message": "حُفظت التغييرات", "manage": {
+          "profile": { "agencyName": "الأفق", "autoPublish": false, "isActive": false, "socialPublishMode": "approval",
+                       "publishingEndsAt": null },
+          "credits": [ { "id": "c1", "packageName": "باقة 2027", "isUnlimited": false, "totalCredits": 17, "usedCredits": 2,
+                         "remainingCredits": 15, "period": "yearly", "startDate": "2026-03-02T00:00:00.000Z",
+                         "expiryDate": "2027-03-02T00:00:00.000Z", "isActive": true, "price": null, "notes": null,
+                         "state": "active" } ],
+          "members": [ { "id": "u1", "name": "خالد", "email": "k@x.co", "isOwner": true } ],
+          "editors": [] } }
+        """#
+        let (client, transport) = makeClient([.init(status: 200, body: manage)])
+        var update = StaffPublisherUpdate()
+        update.isActive = false
+        update.publishingEndsAt = .some(nil)
+        let reply = try await client.updatePublisher(id: "p1", update)
+        XCTAssertEqual(transport.lastRequest?.httpMethod, "PATCH")
+        XCTAssertEqual(transport.lastRequest?.url?.path, "/api/v1/staff/publishers/agencies/p1")
+        let body = jsonObject(transport.lastRequest?.httpBody)
+        XCTAssertEqual(Set(body.keys), ["isActive", "publishingEndsAt"])
+        XCTAssertTrue(body["publishingEndsAt"] is NSNull)
+        XCTAssertEqual(reply.manage.credits.first?.state, "active")
+        XCTAssertTrue(reply.manage.members[0].isOwner)
+    }
+
+    func testEmptyUpdateNeverReachesTheNetwork() async {
+        let (client, transport) = makeClient([])
+        do {
+            _ = try await client.updatePublisher(id: "p1", StaffPublisherUpdate())
+            XCTFail("expected validation error")
+        } catch {}
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testNewsArchiveQueryAndPaging() async throws {
+        let page = #"""
+        { "items": [ { "id": "a1", "title": "خبر", "publisherId": "p1", "agencyName": "الأفق", "agencyLogoUrl": null,
+                       "status": "published", "publisherStatus": "approved", "bucket": "published", "statusLabel": "نُشر",
+                       "tone": "success", "at": "2026-12-07T11:41:00.000Z", "views": 3400 } ],
+          "total": 1284, "nextCursor": "2026-12-07T11:41:00.000Z|a1" }
+        """#
+        let (client, transport) = makeClient([.init(status: 200, body: page)])
+        let result = try await client.publisherNews(filter: .pending, period: .week, publisherID: "p1", search: "  منصة ")
+        let items = URLComponents(url: transport.lastRequest!.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let query = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(transport.lastRequest?.url?.path, "/api/v1/staff/publishers/news")
+        XCTAssertEqual(query["status"], "pending")
+        XCTAssertEqual(query["period"], "week")
+        XCTAssertEqual(query["publisherId"], "p1")
+        XCTAssertEqual(query["q"], "منصة")
+        XCTAssertEqual(result.items.first?.views, 3400)
+        XCTAssertEqual(result.nextCursor, "2026-12-07T11:41:00.000Z|a1")
+        XCTAssertEqual(result.total, 1284)
+    }
+
+    func testMemberAndEditorPaths() async throws {
+        let ok = MockTransport.Reply(status: 200, body: #"{"message":"ok"}"#)
+        let (client, transport) = makeClient([ok, ok, ok, ok])
+        try await client.createPublisherMember(publisherID: "p1", email: " n@x.co ", password: "password1",
+                                               firstName: "نورة", lastName: "علي")
+        XCTAssertEqual(jsonObject(transport.lastRequest?.httpBody)["mode"] as? String, "create")
+        XCTAssertEqual(jsonObject(transport.lastRequest?.httpBody)["email"] as? String, "n@x.co")
+        try await client.removePublisherMember(publisherID: "p1", userID: "u2")
+        XCTAssertEqual(transport.lastRequest?.httpMethod, "DELETE")
+        XCTAssertEqual(transport.lastRequest?.url?.path, "/api/v1/staff/publishers/agencies/p1/members/u2")
+        try await client.addPublisherEditor(publisherID: "p1", userID: "e1")
+        XCTAssertEqual(transport.lastRequest?.url?.path, "/api/v1/staff/publishers/agencies/p1/editors")
+        try await client.removePublisherEditor(publisherID: "p1", userID: "e1")
+        XCTAssertEqual(transport.lastRequest?.url?.path, "/api/v1/staff/publishers/agencies/p1/editors/e1")
+    }
+
     func testBadIdsNeverReachAPath() async {
         let (client, transport) = makeClient([])
         do {

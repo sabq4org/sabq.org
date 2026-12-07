@@ -52,6 +52,14 @@ struct AgenciesView: View {
             .background(DeskTheme.background)
             .refreshable { await load() }
             .navigationDestination(for: String.self) { id in AgencyDetailView(agencyID: id) }
+            .navigationDestination(for: AgencyRoute.self) { route in
+                switch route {
+                case .packages(let id): AgencyPackagesView(agencyID: id)
+                case .members(let id): AgencyMembersView(agencyID: id)
+                case .editors(let id): AgencyEditorsView(agencyID: id)
+                case .news(let id, let name): NewsList(fixedAgency: NewsAgency(id: id, name: name))
+                }
+            }
             .navigationDestination(for: QueueRoute.self) { route in
                 switch route {
                 case .article(let id): ArticleReviewView(articleID: id)

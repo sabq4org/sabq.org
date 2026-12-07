@@ -52,11 +52,12 @@ private struct GateView: View {
 }
 
 enum PubTab: Hashable, CaseIterable {
-    case today, agencies, requests, account
+    case today, news, agencies, requests, account
 
     var title: String {
         switch self {
         case .today: return "اليوم"
+        case .news: return "الأخبار"
         case .agencies: return "الوكالات"
         case .requests: return "الطلبات"
         case .account: return "حسابي"
@@ -66,6 +67,7 @@ enum PubTab: Hashable, CaseIterable {
     var symbol: String {
         switch self {
         case .today: return "sun.max"
+        case .news: return "newspaper"
         case .agencies: return "building.2"
         case .requests: return "tray.full"
         case .account: return "person.crop.circle"
@@ -73,7 +75,7 @@ enum PubTab: Hashable, CaseIterable {
     }
 }
 
-/// Four tabs behind a floating pill bar (the desk's look).
+/// Five tabs behind a floating pill bar (the desk's look).
 private struct MainTabs: View {
     @Environment(PublishersModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
@@ -86,6 +88,7 @@ private struct MainTabs: View {
             // TabView), or iOS 26 still draws its glass bar under ours.
             TabView(selection: $tab) {
                 TodayView(openTab: { tab = $0 }).tag(PubTab.today).toolbar(.hidden, for: .tabBar)
+                NewsView().tag(PubTab.news).toolbar(.hidden, for: .tabBar)
                 AgenciesView().tag(PubTab.agencies).toolbar(.hidden, for: .tabBar)
                 RequestsView(onCount: { requestsBadge = $0 }).tag(PubTab.requests).toolbar(.hidden, for: .tabBar)
                 AccountView().tag(PubTab.account).toolbar(.hidden, for: .tabBar)
