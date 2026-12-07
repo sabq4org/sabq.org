@@ -357,8 +357,8 @@ export function isEditRequestOwner(
   return [article.authorId, article.reporterId, article.submitterId].some((id) => Boolean(id) && id === userId);
 }
 
-/** بعد النشر يبقى «طلب تعديل» متاحًا لصاحب الخبر ثلاث ساعات فقط، ثم يُغلق. */
-export const EDIT_REQUEST_PUBLISHED_WINDOW_MS = 3 * 60 * 60 * 1000;
+/** بعد النشر يبقى «طلب تعديل» متاحًا لصاحب الخبر 72 ساعة فقط، ثم يُغلق. */
+export const EDIT_REQUEST_PUBLISHED_WINDOW_MS = 72 * 60 * 60 * 1000;
 
 type EditRequestArticleState = {
   status: string | null | undefined;
@@ -372,7 +372,7 @@ function toMs(value: Date | string | null | undefined): number | null {
 }
 
 /**
- * هل تقبل المادة طلب تعديل الآن؟ المسودة والمجدولة نعم. المنشورة خلال ثلاث ساعات
+ * هل تقبل المادة طلب تعديل الآن؟ المسودة والمجدولة نعم. المنشورة خلال 72 ساعة
  * من نشرها فقط، وبلا تاريخ نشر صالح تُعامل كقديمة. المؤرشفة لا.
  * يُقبل نص الحالة وحده للفحص العام (هل الحالة نفسها تقبل الطلبات).
  */
@@ -391,6 +391,6 @@ export function articleAcceptsEditRequests(
 /** سبب إغلاق الطلب، لعرضه لصاحب الخبر. */
 export function editRequestClosedMessage(status: string | null | undefined): string {
   return status === "published"
-    ? "انتهت مدة طلب التعديل: تُتاح ثلاث ساعات بعد النشر. للتعديل الآن تواصل مع المحرر."
+    ? "انتهت مدة طلب التعديل: تُتاح 72 ساعة بعد النشر. للتعديل الآن تواصل مع المحرر."
     : "لا يمكن طلب تعديل خبر مؤرشف";
 }
