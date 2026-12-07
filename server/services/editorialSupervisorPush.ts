@@ -26,7 +26,7 @@ import { sendPushToSabqReaderAppsWhere } from "./userAppPushService";
  * من كتم إشعارات المسودات («إشعارات غرفة الأخبار» أو «وضع المباريات فقط»)
  * لا يصله هذا الإشعار، كما في صندوق الويب (notificationService).
  */
-async function usersWhoMutedDrafts(userIds: string[]): Promise<Set<string>> {
+export async function usersWhoMutedDrafts(userIds: string[]): Promise<Set<string>> {
   if (userIds.length === 0) return new Set();
   const rows = await db
     .select({ userId: userNotificationPrefs.userId })

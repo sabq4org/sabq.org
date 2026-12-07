@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Hand } from "lucide-react";
 import type { PublishHoldSummary } from "@shared/publishBannedWords";
+import { cn } from "@/lib/utils";
 
 /** حالة الحجز لمسودات الصفحة المعروضة (طلب واحد لكل الصفحة). */
 export function usePublishHoldMap(articles: Array<{ id: string; status?: string | null }>) {
@@ -43,4 +45,36 @@ export function PublishHoldBadge({ hold, testId }: { hold?: PublishHoldSummary; 
     );
   }
   return null;
+}
+
+/** عدد الأخبار المحجوزة المفتوحة، لصاحب الاعتماد فقط (12-07). */
+export function usePendingHoldCount(enabled: boolean): number {
+  const { data } = useQuery<{ pending?: unknown[] } | null>({
+    queryKey: ["/api/admin/publish-holds"],
+    enabled,
+    staleTime: 30_000,
+  });
+  return Array.isArray(data?.pending) ? data.pending.length : 0;
+}
+
+/** شريحة «موقوفة عندي»: تعرض المسودات المحجوزة لكلمة محظورة وحدها. */
+export function HeldFilterChip({ total, active, onToggle }: { total: number; active: boolean; onToggle: () => void }) {
+  if (total <= 0 && !active) return null;
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onToggle}
+      data-testid="filter-held"
+      className={cn(
+        "inline-flex min-h-9 items-center gap-2 rounded-full border px-4 text-sm font-bold transition",
+        active
+          ? "border-[#8A4F00] bg-[#8A4F00] text-white"
+          : "border-[#F2D7A6] bg-[#FDF1DC] text-[#8A4F00] hover:bg-[#FBE7C4]",
+      )}
+    >
+      <Hand className="h-4 w-4" aria-hidden="true" />
+      موقوفة عندي · {total.toLocaleString("en-US")}
+    </button>
+  );
 }

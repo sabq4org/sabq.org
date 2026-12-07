@@ -116,6 +116,21 @@ export interface StaffNewsPreview {
   pendingEditRequestId: string | null;
   /** يعاد مع النشر والجدولة لمنع الكتابة فوق تعديل زميل. */
   updatedAt: string | null;
+  /**
+   * الخبر محجوز لكلمة محظورة وينتظر قرار رئيس التحرير (12-07؛ اختياري لعملاء أقدم).
+   * canApprove: هذا المستخدم يملك القرار (أزرار الحجز بدل أزرار النشر المعتادة).
+   */
+  publishHold?: StaffNewsPublishHold | null;
+}
+
+export interface StaffNewsPublishHold {
+  id: string;
+  words: string[];
+  /** الموعد الذي طلبه المحرر، إن طلب جدولة. */
+  requestedScheduledAt: string | null;
+  actorName: string | null;
+  createdAt: string;
+  canApprove: boolean;
 }
 
 export interface StaffNewsCategory {
