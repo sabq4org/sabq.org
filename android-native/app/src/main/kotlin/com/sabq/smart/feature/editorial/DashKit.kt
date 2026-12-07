@@ -103,6 +103,13 @@ internal enum class DashTone {
 
 internal data class DashTile(val id: String, val count: Int, val label: String)
 internal data class DashChip(val id: String, val title: String, val count: Int?)
+// الترتيب حسب النشاط (طلبه 12-07): ما فيه عدد أولًا، ثم الباقي بترتيبه.
+@JvmName("activeFirstTiles")
+internal fun List<DashTile>.activeFirst(): List<DashTile> = filter { it.count > 0 } + filter { it.count <= 0 }
+
+@JvmName("activeFirstChips")
+internal fun List<DashChip>.activeFirst(): List<DashChip> = filter { (it.count ?: 0) > 0 } + filter { (it.count ?: 0) <= 0 }
+
 internal data class DashPillSpec(val text: String, val tone: DashTone)
 
 /** رأس واحد لكل لوحة: سطر صغير بالدور والتاريخ، ثم «لوحة التحكم». */
@@ -165,7 +172,7 @@ internal fun DashHero(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            tiles.forEach { tile ->
+            tiles.activeFirst().forEach { tile ->
                 val on = selected == tile.id
                 val tileShape = RoundedCornerShape(14.dp)
                 Column(
@@ -207,7 +214,7 @@ internal fun DashHero(
 @Composable
 internal fun DashChipRow(chips: List<DashChip>, selected: String, onSelect: (String) -> Unit) {
     EditorialChipRow(
-        options = chips,
+        options = chips.activeFirst(),
         selected = chips.firstOrNull { it.id == selected } ?: chips.first(),
         title = { it.title },
         count = { it.count },

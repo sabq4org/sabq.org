@@ -26,7 +26,7 @@ struct EditorialChip: View {
             HStack(spacing: 4) {
                 Text(title)
                 if let count {
-                    Text("· \(count)")
+                    Text("\(count)")
                         .monospacedDigit()
                 }
             }

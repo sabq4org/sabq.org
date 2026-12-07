@@ -126,7 +126,7 @@ struct DashHero: View {
                 }
             }
             HStack(spacing: 8) {
-                ForEach(tiles) { tile in
+                ForEach(tiles.activeFirst) { tile in
                     let on = selected == tile.id
                     Button { onSelect(tile.id) } label: {
                         VStack(alignment: .leading, spacing: 0) {
@@ -180,6 +180,15 @@ struct DashChip: Identifiable {
     let count: Int?
 }
 
+// الترتيب حسب النشاط (طلبه 12-07): ما فيه عدد أولًا، ثم الباقي بترتيبه.
+extension Array where Element == DashTile {
+    var activeFirst: [DashTile] { filter { $0.count > 0 } + filter { $0.count <= 0 } }
+}
+
+extension Array where Element == DashChip {
+    var activeFirst: [DashChip] { filter { ($0.count ?? 0) > 0 } + filter { ($0.count ?? 0) <= 0 } }
+}
+
 /// صف الشرائح الوحيد في اللوحة.
 struct DashChipRow: View {
     let chips: [DashChip]
@@ -190,7 +199,7 @@ struct DashChipRow: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(chips) { chip in
+                    ForEach(chips.activeFirst) { chip in
                         EditorialChip(title: chip.title, count: chip.count, selected: selected == chip.id) {
                             guard selected != chip.id else { return }
                             onSelect(chip.id)
