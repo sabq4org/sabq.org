@@ -554,85 +554,75 @@ struct AdminReasonSheet: View {
     }
 }
 
-// MARK: Compact row (التصور 12-07)
+// MARK: بطاقة مقال (التصور المعتمد 12-07 «لوحة واحدة، قائمة واحدة»)
 
-/// صف مقال في بطاقة «المقالات» البيضاء: العنوان، سطر واحد للنوع والكاتب والوقت،
-/// والأوامر كلها داخل «⋯» (نشر الآن، أعده، أرشفة، حذف). اللمس يفتح المحرر.
-struct AdminCompactRow: View {
+/// بطاقة مقال في لوحة المدير العام: شارة النوع والحالة، العنوان، الكاتب والوقت،
+/// وزر «افتح» يفتح المحرر الكامل، والأوامر الأخرى تحت ⋯.
+struct AdminItemCard: View {
     let item: AdminNewsItem
     let isPublishing: Bool
     let onPublish: () -> Void
     var onRequestRevision: () -> Void = {}
     var onArchive: () -> Void = {}
     var onPermanentDelete: () -> Void = {}
-
-    private static let opinionFg = SabqTheme.adaptive(0x4B4FB0, 0x818CF8)
-    private static let urgentFg = SabqTheme.adaptive(0xBF3038, 0xFB7185)
+    /// أول طلب تعديل مفتوح على الخبر وعددها، إن وُجد.
+    var openRequest: EditorialNewsEditRequest? = nil
+    var openRequestCount = 0
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            NavigationLink(value: AdminArticleEditorRoute(item: item)) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title)
-                        .font(SabqFonts.app(size: 15, weight: .semibold))
-                        .foregroundStyle(SabqTheme.textPrimary)
-                        .lineSpacing(3)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    HStack(spacing: 4) {
-                        Text(item.isOpinion ? "رأي" : "خبر")
-                            .foregroundStyle(item.isOpinion ? Self.opinionFg : SabqTheme.primary)
-                            .fontWeight(.semibold)
-                        Text("· \(metaLine)")
-                            .foregroundStyle(SabqTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                    .font(SabqFonts.app(size: 12))
-                    if item.awaitingRevision {
-                        Text("بانتظار تعديل الكاتب")
-                            .font(SabqFonts.app(size: 12, weight: .semibold))
-                            .foregroundStyle(Self.urgentFg)
-                    } else if let schedule = item.schedulePresentation(), item.status == .scheduled || schedule.isOverdue {
-                        Text("\(schedule.title) \(schedule.fullLabel ?? schedule.detail)")
-                            .font(SabqFonts.app(size: 12, weight: .semibold))
-                            .foregroundStyle(schedule.isOverdue ? Self.urgentFg : SabqTheme.primary)
-                            .lineLimit(1)
-                    }
+        DashCard(pills: pills, title: item.title, meta: metaLine, extra: {
+            if let request = openRequest {
+                NavigationLink(value: EditRequestReviewRoute(id: request.id)) {
+                    DashNote(text: requestNote(request), tone: request.urgent ? .red : .blue)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+            }
+        }, actions: {
+            NavigationLink(value: AdminArticleEditorRoute(item: item)) {
+                DashActionLabel(title: "افتح", soft: true)
             }
             .buttonStyle(.plain)
             .accessibilityHint("يفتح المحرر الكامل")
-
+            Spacer(minLength: 0)
             if isPublishing {
-                ProgressView().controlSize(.small)
-                    .frame(width: SabqLayout.touchTarget, height: SabqLayout.touchTarget)
+                ProgressView().controlSize(.small).frame(width: 44, height: 44)
             } else {
                 Menu {
                     if item.status != .published && item.status != .archived {
                         Button(action: onPublish) { Label("نشر الآن", systemImage: "paperplane") }
                     }
                     if item.status != .archived {
-                        Button(action: onRequestRevision) { Label("أعده للمراسل للتعديل", systemImage: "arrow.uturn.backward") }
+                        Button(action: onRequestRevision) { Label("أعده للكاتب للتعديل", systemImage: "arrow.uturn.backward") }
                         Button(role: .destructive, action: onArchive) { Label("أرشفة", systemImage: "archivebox") }
                     } else {
                         Button(role: .destructive, action: onPermanentDelete) { Label("حذف نهائي", systemImage: "trash") }
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(SabqFonts.app(size: 15, weight: .semibold))
-                        .foregroundStyle(SabqTheme.textSecondary)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(SabqTheme.background))
-                        .frame(width: SabqLayout.touchTarget, height: SabqLayout.touchTarget)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("إجراءات")
+                } label: { DashMoreLabel() }
+            }
+        })
+    }
+
+    private var pills: [(String, Dash.Tone)] {
+        var out: [(String, Dash.Tone)] = [(item.isOpinion ? "رأي" : "خبر", item.isOpinion ? .indigo : .blue)]
+        if item.awaitingRevision {
+            out.append(("بانتظار تعديل الكاتب", .amber))
+        } else if let schedule = item.schedulePresentation(), item.status == .scheduled || schedule.isOverdue {
+            out.append(("\(schedule.title) \(schedule.fullLabel ?? schedule.detail)", schedule.isOverdue ? .red : .green))
+        } else {
+            switch item.status {
+            case .draft: out.append(("مسودة", .gray))
+            case .archived: out.append(("مؤرشف", .gray))
+            case .published: out.append(("منشور", .green))
+            case .scheduled: out.append(("مجدول", .green))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        return out
+    }
+
+    private func requestNote(_ request: EditorialNewsEditRequest) -> String {
+        let head = openRequestCount > 1 ? "\(openRequestCount) طلبات تعديل" : "طلب تعديل"
+        let label = request.label ?? ""
+        return label.isEmpty ? head + " · راجعه" : head + ": " + label + " · راجعه"
     }
 
     private var metaLine: String {

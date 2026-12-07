@@ -3,13 +3,16 @@ import SwiftUI
 // أدوات المدير في لوحة المحرر (المرحلة ٥ من لوحات الأدوار، 12-07):
 // «أخبار محجوزة» (كلمة محظورة) و«المنشور» مع عاجل / مميز / إخفاء من الرئيسية.
 // المصدر: /api/v1/editorial/holds و /api/v1/editorial/published.
+// الشكل: بطاقات `DashCard` كما في التصور المعتمد «لوحة واحدة، قائمة واحدة»؛
+// اسم القسم في الشريحة فوقه، فلا عنوان هنا.
 
-/// «أخبار محجوزة»: يظهر فقط حين يوجد خبر محجوز. يقرر فيه من يملك الاعتماد؛
-/// غيره يرى الخبر وسببه فقط.
+/// «أخبار محجوزة». يقرر فيه من يملك الاعتماد؛ غيره يرى الخبر وسببه فقط.
 struct PublishHoldsSection: View {
     var reloadKey: String = ""
-    /// في شاشة «أخبار محجوزة» المستقلة تظهر حالة الفراغ بدل الاختفاء.
+    /// شريحة «محجوزة» مختارة: تظهر حالة الفراغ بدل الاختفاء.
     var showsEmpty: Bool = false
+    /// عدد المحجوز للوحة (خانة «محجوزة» في «ما يخصك الآن»).
+    var onCount: (Int) -> Void = { _ in }
     @State private var board: EditorialHoldsBoard?
     @State private var busyId: String?
     @State private var actionError: String?
@@ -20,50 +23,16 @@ struct PublishHoldsSection: View {
     var body: some View {
         Group {
             if let board, !board.pending.isEmpty {
-                VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                    HStack {
-                        Text("أخبار محجوزة")
-                            .sabqText(SabqType.leadTitle)
-                            .foregroundStyle(SabqTheme.textPrimary)
-                        Text("\(board.pending.count)")
-                            .sabqText(SabqType.tag)
-                            .foregroundStyle(SabqTheme.warning)
-                    }
-                    Text(board.canApprove
-                         ? "طُلب نشرها وفيها كلمة محظورة، فتنتظر قرارك."
-                         : "طُلب نشرها وفيها كلمة محظورة، وتنتظر قرار رئيس التحرير.")
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textSecondary)
+                LazyVStack(spacing: 10) {
                     if let actionError {
-                        Text(actionError)
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.warning)
+                        DashNote(text: actionError, tone: .red)
                     }
-                    VStack(spacing: 0) {
-                        ForEach(board.pending) { hold in
-                            if hold.id != board.pending.first?.id {
-                                Divider().overlay(SabqTheme.separator)
-                            }
-                            row(hold, canApprove: board.canApprove)
-                        }
+                    ForEach(board.pending) { hold in
+                        card(hold, canApprove: board.canApprove)
                     }
                 }
-                .editorialGroup()
             } else if showsEmpty, board != nil {
-                VStack(spacing: SabqLayout.space8) {
-                    Image(systemName: "checkmark.seal")
-                        .font(.system(size: 28, weight: .regular))
-                        .foregroundStyle(SabqTheme.primary)
-                    Text("لا أخبار محجوزة الآن")
-                        .sabqText(SabqType.leadTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                    Text("أي خبر يُطلب نشره وفيه كلمة محظورة يظهر هنا لقرارك.")
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 40)
+                DashEmpty(text: "لا أخبار محجوزة الآن", detail: "أي خبر يُطلب نشره وفيه كلمة محظورة يظهر هنا لقرارك.")
             } else if showsEmpty {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
             }
@@ -86,60 +55,56 @@ struct PublishHoldsSection: View {
         }
     }
 
-    private func row(_ hold: EditorialPublishHold, canApprove: Bool) -> some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space4) {
-            Text(hold.articleTitle?.isEmpty == false ? hold.articleTitle! : "خبر بلا عنوان")
-                .sabqText(SabqType.rowTitle)
-                .foregroundStyle(SabqTheme.textPrimary)
-                .lineLimit(3)
-            Text("الكلمة: " + hold.words.joined(separator: "، "))
-                .sabqText(SabqType.metaEmphasis)
-                .foregroundStyle(SabqTheme.warning)
-            Text([hold.actorName ?? hold.actorLabel,
-                  hold.wantsSchedule ? "طلب جدولته " + EditorialText.dayTime(hold.requestedScheduledAt) : "طلب نشره",
-                  EditorialText.relative(hold.createdAt)]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.textSecondary)
-            if canApprove {
-                if busyId == hold.id {
+    private func card(_ hold: EditorialPublishHold, canApprove: Bool) -> some View {
+        var pills: [(String, Dash.Tone)] = [("كلمة محظورة", .red)]
+        if hold.wantsSchedule { pills.append(("طلب جدولته " + EditorialText.dayTime(hold.requestedScheduledAt), .blue)) }
+        return DashCard(
+            pills: pills,
+            title: hold.articleTitle?.isEmpty == false ? hold.articleTitle! : "خبر بلا عنوان",
+            meta: [hold.actorName ?? hold.actorLabel, EditorialText.relative(hold.createdAt)]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+            extra: { DashNote(text: "الكلمة: " + hold.words.joined(separator: "، "), tone: .red) },
+            actions: {
+                if !canApprove {
+                    Text("ينتظر قرار رئيس التحرير")
+                        .font(SabqFonts.app(size: 12))
+                        .foregroundStyle(SabqTheme.textSecondary)
+                    Spacer(minLength: 0)
+                } else if busyId == hold.id {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 44)
                 } else if hold.canDecideHere {
-                    HStack(spacing: SabqLayout.space8) {
-                        Button(hold.wantsSchedule ? "اعتمد الموعد" : "انشر الآن") {
-                            Task { await decide(hold, hold.wantsSchedule ? .schedule : .publish) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Menu {
-                            if hold.wantsSchedule {
-                                Button("انشر الآن") { Task { await decide(hold, .publish) } }
-                            }
-                            Button("أعده للمحرر") { returnNote = ""; returning = hold }
-                            Button("احذف الخبر", role: .destructive) { confirmDelete = hold }
-                        } label: {
-                            Label("قرار آخر", systemImage: "ellipsis.circle")
-                                .frame(minHeight: 44)
-                        }
+                    Button {
+                        Task { await decide(hold, hold.wantsSchedule ? .schedule : .publish) }
+                    } label: {
+                        DashActionLabel(title: hold.wantsSchedule ? "اعتمد الموعد" : "انشر رغم الكلمة")
                     }
-                    .font(SabqFonts.app(size: 15, weight: .semibold))
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
+                    Menu {
+                        if hold.wantsSchedule {
+                            Button("انشر الآن") { Task { await decide(hold, .publish) } }
+                        }
+                        Button("أعده للمحرر") { returnNote = ""; returning = hold }
+                        Button("احذف الخبر", role: .destructive) { confirmDelete = hold }
+                    } label: { DashMoreLabel() }
                 } else {
-                    HStack {
-                        Text(hold.isOpinion == true ? "مقال رأي: انشره من المحرر على الويب." : "افتحه في المحرر على الويب لتقرر فيه.")
-                            .sabqText(SabqType.meta)
-                            .foregroundStyle(SabqTheme.textSecondary)
-                        Spacer()
-                        Button("أعده") { returnNote = ""; returning = hold }
-                            .frame(minHeight: 44)
-                    }
+                    Text(hold.isOpinion == true ? "مقال رأي: انشره من المحرر على الويب." : "قرّر فيه من المحرر على الويب.")
+                        .font(SabqFonts.app(size: 12))
+                        .foregroundStyle(SabqTheme.textSecondary)
+                    Spacer(minLength: 0)
+                    Menu {
+                        Button("أعده للمحرر") { returnNote = ""; returning = hold }
+                    } label: { DashMoreLabel() }
                 }
             }
-        }
-        .padding(.vertical, SabqLayout.space8)
+        )
     }
 
     private func load() async {
         do {
-            board = try await EditorialAPI.holds()
+            let fresh = try await EditorialAPI.holds()
+            board = fresh
+            onCount(fresh.pending.count)
         } catch {
             // القسم اختياري: الفشل يُبقي آخر نسخة ناجحة، ولا يظهر شيء قبلها.
         }
@@ -172,7 +137,7 @@ struct PublishHoldsSection: View {
     }
 }
 
-/// «المنشور»: آخر 48 ساعة، مع مفاتيح المدير لكل خبر حسب صلاحيته.
+/// «منشورة»: آخر 48 ساعة، مع مفاتيح المدير لكل خبر حسب صلاحيته تحت ⋯.
 struct PublishedNewsSection: View {
     var reloadKey: String = ""
     @State private var board: EditorialPublishedBoard?
@@ -182,70 +147,57 @@ struct PublishedNewsSection: View {
     @State private var actionError: String?
     @State private var loadError: String?
 
-    private let collapsedCount = 6
+    private let collapsedCount = 10
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            Text("المنشور خلال 48 ساعة")
-                .sabqText(SabqType.leadTitle)
-                .foregroundStyle(SabqTheme.textPrimary)
+        VStack(alignment: .leading, spacing: 10) {
             if let loadError, board == nil {
                 Button(loadError + " · أعد المحاولة") { Task { await load() } }
-                    .sabqText(SabqType.meta)
+                    .font(SabqFonts.app(size: 13))
                     .foregroundStyle(SabqTheme.warning)
+                    .frame(minHeight: 44)
             } else if board == nil {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+                ProgressView().frame(maxWidth: .infinity, minHeight: 80)
             } else if items.isEmpty {
-                Text("لا أخبار منشورة في آخر 48 ساعة.")
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textSecondary)
+                DashEmpty(text: "لا أخبار منشورة في آخر 48 ساعة")
             } else {
                 if let actionError {
-                    Text(actionError)
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.warning)
+                    DashNote(text: actionError, tone: .red)
                 }
                 let visible = expanded ? items : Array(items.prefix(collapsedCount))
-                VStack(spacing: 0) {
-                    ForEach(visible) { item in
-                        if item.id != visible.first?.id {
-                            Divider().overlay(SabqTheme.separator)
-                        }
-                        row(item)
-                    }
+                LazyVStack(spacing: 10) {
+                    ForEach(visible) { item in card(item) }
                 }
                 if items.count > collapsedCount {
-                    Button(expanded ? "أقل" : "عرض الكل (\(items.count))") {
+                    Button {
                         withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+                    } label: {
+                        DashActionLabel(title: expanded ? "أقل" : "عرض الكل (\(items.count))", soft: true)
                     }
-                    .sabqText(SabqType.button)
-                    .foregroundStyle(SabqTheme.primary)
-                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
-        .editorialGroup()
         .task(id: reloadKey) { await load() }
     }
 
-    private func row(_ item: EditorialPublishedItem) -> some View {
+    private func card(_ item: EditorialPublishedItem) -> some View {
         let actions = board?.actions ?? []
-        return HStack(alignment: .top, spacing: SabqLayout.space8) {
-            VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                HStack(spacing: SabqLayout.space4) {
-                    if item.isBreaking { badge("عاجل", SabqTheme.breaking) }
-                    if item.isFeatured { badge("مميز", SabqTheme.primary) }
-                    if item.hideFromHomepage { badge("مخفي من الرئيسية", SabqTheme.textSecondary) }
-                }
-                Text(item.title)
-                    .sabqText(SabqType.rowTitle)
-                    .foregroundStyle(SabqTheme.textPrimary)
-                    .lineLimit(3)
-                Text([EditorialText.relative(item.publishedAt), item.categoryName, item.byline]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textSecondary)
+        var pills: [(String, Dash.Tone)] = [("منشور", .green)]
+        if item.isBreaking { pills.append(("عاجل", .red)) }
+        if item.isFeatured { pills.append(("مميز", .blue)) }
+        if item.hideFromHomepage { pills.append(("مخفي من الرئيسية", .gray)) }
+        return DashCard(
+            pills: pills,
+            title: item.title,
+            meta: [EditorialText.relative(item.publishedAt), item.categoryName, item.byline]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        ) {
+            NavigationLink(value: ArticleSlugRoute(slug: item.slug)) {
+                DashActionLabel(title: "عرض", soft: true)
             }
+            .buttonStyle(.plain)
             Spacer(minLength: 0)
             if busyId == item.id {
                 ProgressView().frame(width: 44, height: 44)
@@ -255,27 +207,14 @@ struct PublishedNewsSection: View {
                         Button(item.isBreaking ? "ألغِ العاجل" : "اجعله العاجل") { Task { await toggle(item, .toggleBreaking) } }
                     }
                     if actions.contains(.toggleFeatured) {
-                        Button(item.isFeatured ? "ألغِ التمييز" : "ميّزه") { Task { await toggle(item, .toggleFeatured) } }
+                        Button(item.isFeatured ? "ألغِ التمييز" : "ميّزه في الرئيسية") { Task { await toggle(item, .toggleFeatured) } }
                     }
                     if actions.contains(.toggleHidden) {
                         Button(item.hideFromHomepage ? "أظهره في الرئيسية" : "أخفه من الرئيسية") { Task { await toggle(item, .toggleHidden) } }
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(SabqFonts.app(size: 20, weight: .regular))
-                        .foregroundStyle(SabqTheme.primary)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("إجراءات الخبر")
+                } label: { DashMoreLabel() }
             }
         }
-        .padding(.vertical, SabqLayout.space8)
-    }
-
-    private func badge(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .sabqText(SabqType.tag)
-            .foregroundStyle(color)
     }
 
     private func load() async {
@@ -312,36 +251,25 @@ struct PublishedNewsSection: View {
 
 // MARK: - مقالات الرأي (المرحلة ٥ب)
 
-/// «مقالات رأي بانتظارك»: نفس تبويب «الرأي» في «مكتب سبق»، لما ينتظر التحرير فقط.
+/// مقالات الرأي بانتظار التحرير، كتبويب «الرأي» في «مكتب سبق».
 struct OpinionPendingSection: View {
     let caps: EditorialOpinionCaps
     var reloadKey: String = ""
+    var showsEmpty: Bool = false
+    var onCount: (Int) -> Void = { _ in }
     @State private var items: [EditorialOpinionPending]?
     @State private var selected: EditorialOpinionPending?
 
     var body: some View {
         Group {
             if let items, !items.isEmpty {
-                VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                    HStack {
-                        Text("مقالات رأي بانتظارك")
-                            .sabqText(SabqType.leadTitle)
-                            .foregroundStyle(SabqTheme.textPrimary)
-                        Text("\(items.count)")
-                            .sabqText(SabqType.tag)
-                            .foregroundStyle(SabqTheme.primary)
-                    }
-                    VStack(spacing: 0) {
-                        ForEach(items) { item in
-                            if item.id != items.first?.id {
-                                Divider().overlay(SabqTheme.separator)
-                            }
-                            Button { selected = item } label: { row(item) }
-                                .buttonStyle(.plain)
-                        }
-                    }
+                LazyVStack(spacing: 10) {
+                    ForEach(items) { item in card(item) }
                 }
-                .editorialGroup()
+            } else if showsEmpty, items != nil {
+                DashEmpty(text: "لا مقالات رأي تنتظرك الآن")
+            } else if showsEmpty {
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
             }
         }
         .task(id: reloadKey) { await load() }
@@ -350,37 +278,29 @@ struct OpinionPendingSection: View {
         }
     }
 
-    private func row(_ item: EditorialOpinionPending) -> some View {
-        HStack(alignment: .top, spacing: SabqLayout.space8) {
-            VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                Text(item.isApproved ? "معتمد، لم يُجدول" : "مسودة جديدة")
-                    .sabqText(SabqType.tag)
-                    .foregroundStyle(item.isApproved ? SabqTheme.success : SabqTheme.primary)
-                Text(item.article.title)
-                    .sabqText(SabqType.rowTitle)
-                    .foregroundStyle(SabqTheme.textPrimary)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-                Text([item.writer.name,
-                      item.slotAt.map { "موعده " + EditorialText.dayTime($0) },
-                      EditorialText.relative(item.article.submittedAt)]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textSecondary)
-            }
+    private func card(_ item: EditorialOpinionPending) -> some View {
+        var pills: [(String, Dash.Tone)] = [("مقال رأي", .indigo)]
+        if item.isApproved { pills.append(("معتمد، لم يُجدول", .green)) }
+        return DashCard(
+            pills: pills,
+            title: item.article.title,
+            meta: [item.writer.name,
+                   item.slotAt.map { "موعده " + EditorialText.dayTime($0) },
+                   EditorialText.relative(item.article.submittedAt)]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        ) {
+            Button { selected = item } label: { DashActionLabel(title: "افتح وقرّر") }
+                .buttonStyle(.plain)
             Spacer(minLength: 0)
-            Image(systemName: "chevron.left")
-                .font(SabqFonts.app(size: 13, weight: .semibold))
-                .foregroundStyle(SabqTheme.textTertiary)
-                .padding(.top, SabqLayout.space8)
         }
-        .padding(.vertical, SabqLayout.space8)
-        .contentShape(Rectangle())
     }
 
     private func load() async {
-        guard caps.view else { items = []; return }
-        if let fresh = try? await EditorialAPI.opinionPending() { items = fresh }
+        guard caps.view else { items = []; onCount(0); return }
+        if let fresh = try? await EditorialAPI.opinionPending() {
+            items = fresh
+            onCount(fresh.count)
+        }
     }
 }
 
