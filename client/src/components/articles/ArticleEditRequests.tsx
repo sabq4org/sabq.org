@@ -19,6 +19,7 @@ import { diffSequence } from "@shared/articleHistory";
 import {
   EDIT_REQUEST_FIELD_LABELS,
   EDIT_REQUEST_LIMITS,
+  EDIT_REQUEST_NO_CHANGE_MESSAGE,
   normalizeParagraph,
   type EditRequestField,
   type EditRequestProposal,
@@ -299,7 +300,8 @@ export function RequestEditDialog({
     ...(featured ? { imageUrl: featured, ...(featuredAlt.trim() ? { imageAlt: featuredAlt } : {}) } : {}),
     ...(album.length ? { albumAdd: album } : {}),
   };
-  const hasSomething = note.trim().length > 0 || Object.keys(proposed).length > 0;
+  // الملاحظة وحدها لا تكفي: التعديل يُكتب في الخبر نفسه (يرفضه الخادم أيضًا).
+  const hasSomething = Object.keys(proposed).length > 0;
 
   const submit = useMutation({
     mutationFn: () =>
@@ -450,6 +452,9 @@ export function RequestEditDialog({
               <Switch id="er-urgent" checked={urgent} onCheckedChange={setUrgent} />
             </div>
 
+            {!hasSomething && note.trim().length > 0 && (
+              <p className="text-xs text-amber-700">{EDIT_REQUEST_NO_CHANGE_MESSAGE}</p>
+            )}
             <Button className="h-12 w-full rounded-full text-base" disabled={!hasSomething || submit.isPending || uploading !== null} onClick={() => submit.mutate()}>
               {submit.isPending && <Loader2 className="ml-2 h-4 w-4 animate-spin" />}أرسل للمحرر
             </Button>

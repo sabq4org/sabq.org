@@ -127,11 +127,17 @@ export function parseEditRequestInput(body: unknown): Ok<EditRequestInput> | Fai
     if (urls.length) proposed.albumAdd = urls;
   }
 
-  if (!note && proposalFields(proposed).length === 0) {
-    return { ok: false, message: "اكتب ملاحظتك أو اقترح تعديلًا واحدًا على الأقل" };
+  // الطلب يحمل التعديل نفسه لا تعليمات للإدارة: ملاحظة بلا أي تغيير مقترح تُرفض،
+  // لأن اعتمادها لا يغيّر شيئًا في الخبر ويُبلَّغ المراسل بأنه اعتُمد (12-07).
+  if (proposalFields(proposed).length === 0) {
+    return { ok: false, message: EDIT_REQUEST_NO_CHANGE_MESSAGE };
   }
   return { ok: true, value: { articleId, urgent: raw.urgent === true, note, proposed } };
 }
+
+/** رسالة رفض طلب بلا تعديل فعلي (تظهر كما هي في التطبيقات المثبتة). */
+export const EDIT_REQUEST_NO_CHANGE_MESSAGE =
+  "عدّل في الخبر نفسه: العنوان أو الفقرة أو الصورة. الملاحظة لسبب التعديل فقط";
 
 /** الحقول التي يحملها الطلب فعلًا، بترتيب العرض. */
 export function proposalFields(proposed: EditRequestProposal | null | undefined): EditRequestField[] {
