@@ -102,7 +102,7 @@ data class RevisionEditorState(
 ) {
     val isOpinion: Boolean get() = draft?.isOpinion ?: true
     val maxImages: Int get() = if (isOpinion) 1 else 10
-    val isValid: Boolean get() = title.trim().length >= 3 && body.trim().length >= 20
+    val isValid: Boolean get() = title.trim().length >= 3 && com.sabq.smart.feature.editorial.edPlain(body).length >= 20
 }
 
 @HiltViewModel
@@ -145,7 +145,8 @@ class RevisionEditorViewModel @Inject constructor(
                             stage = RevisionEditorStage.Form,
                             draft = draft,
                             title = draft.title,
-                            body = draft.body,
+                            body = draft.bodyHtml?.takeIf { h -> h.isNotBlank() }
+                                ?: com.sabq.smart.feature.editorial.edFromPlain(draft.body),
                         )
                     }
                 }
@@ -215,7 +216,7 @@ class RevisionEditorViewModel @Inject constructor(
                     articleId,
                     ResubmitRequest(
                         title = s.title.trim(),
-                        content = s.body.trim(),
+                        content = com.sabq.smart.feature.editorial.edForSubmit(s.body),
                         heroImage = heroImage,
                         albumImages = albumImages,
                         expectedUpdatedAt = s.draft?.updatedAt,
@@ -262,6 +263,8 @@ fun RevisionEditorScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val pageTint = if (state.isOpinion) SabqTheme.colors.primaryEnd else SabqTheme.colors.coral
+    val rich = com.sabq.smart.feature.editorial.rememberEdRichEditorState()
+    var linkDialog by rememberSaveable { mutableStateOf(false) }
 
     val singlePicker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) viewModel.onImagesPicked(listOf(uri))
@@ -332,12 +335,12 @@ fun RevisionEditorScreen(
                             )
 
                             EditorFieldLabel(text = "النص", required = true)
-                            EditorTextField(
-                                value = state.body,
-                                onValueChange = viewModel::setBody,
+                            com.sabq.smart.feature.editorial.EdFormatBar(rich, onLink = { linkDialog = true })
+                            com.sabq.smart.feature.editorial.EdRichEditor(
+                                state = rich,
+                                seed = state.body,
                                 placeholder = "نص المقال",
-                                tint = pageTint,
-                                minLines = 8,
+                                onInput = { _, _, html -> viewModel.setBody(html) },
                             )
 
                             RevisionImagesSection(
@@ -358,6 +361,28 @@ fun RevisionEditorScreen(
                 }
             }
         }
+    }
+
+    if (linkDialog) {
+        var url by rememberSaveable { mutableStateOf("https://") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { linkDialog = false },
+            title = { Text("إضافة رابط") },
+            text = { OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    linkDialog = false
+                    val u = url.trim()
+                    val safe = when {
+                        u.startsWith("https://") || u.startsWith("http://") -> u.takeIf { it.length > 8 }
+                        u.isNotEmpty() -> "https://$u"
+                        else -> null
+                    }
+                    if (safe != null) rich.link(safe)
+                }) { Text("أضف") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { linkDialog = false }) { Text("إلغاء") } },
+        )
     }
 }
 

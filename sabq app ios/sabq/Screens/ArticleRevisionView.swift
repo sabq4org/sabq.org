@@ -44,6 +44,9 @@ struct ArticleRevisionView: View {
     // بلا @FocusState — معطّل في هذا السياق على iOS الحديث ويُسقط الكيبورد
     // بعد كل حرف (انظر تعليق SabqRichTextEditor في ArticleSubmissionView).
     @State private var isBodyEditing = false
+    @StateObject private var bodyEditor = SabqHTMLEditorController()
+    @State private var showLinkPrompt = false
+    @State private var linkURL = ""
 
     enum Stage {
         case loading
@@ -62,7 +65,7 @@ struct ArticleRevisionView: View {
 
     private var isFormValid: Bool {
         title.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 &&
-        bodyText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 20
+        EdHTML.plain(bodyText).count >= 20
     }
 
     var body: some View {
@@ -111,6 +114,17 @@ struct ArticleRevisionView: View {
             }
         }
         .task { await loadDraft() }
+        .alert("إضافة رابط", isPresented: $showLinkPrompt) {
+            TextField("https://", text: $linkURL)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+            Button("إضافة") {
+                let u = linkURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !u.isEmpty { bodyEditor.insertLink(u.hasPrefix("http") ? u : "https://" + u) }
+                linkURL = ""
+            }
+            Button("إلغاء", role: .cancel) { linkURL = "" }
+        }
         .photosPicker(
             isPresented: .constant(false),  // unused; we trigger via PhotosPicker view
             selection: $pickerItems,
@@ -235,15 +249,11 @@ struct ArticleRevisionView: View {
             }
 
             EdCard(title: isOpinion ? "نص المقال" : "المحتوى", trailing: "\(wordCount) كلمة") {
-                SabqRichTextEditor(
-                    text: $bodyText,
-                    minHeight: 220,
-                    font: SabqFonts.uiApp(size: 15.5),
-                    textColor: UIColor(Ed.ink),
-                    tintColor: UIColor(Dash.blue),
-                    onEditingChanged: { editing in isBodyEditing = editing }
-                )
-                .padding(.horizontal, 4)
+                EdFormatBar(controller: bodyEditor, onLink: { showLinkPrompt = true })
+                SabqHTMLEditor(initialHTML: bodyText, controller: bodyEditor,
+                               placeholder: isOpinion ? "اكتب نص المقال هنا..." : "اكتب تفاصيل الخبر هنا...",
+                               onChange: { html in bodyText = html })
+                    .frame(height: 380)
             }
 
             EdCard(title: isOpinion ? "صورة المقال (اختياري)" : "الصور") {
@@ -253,12 +263,12 @@ struct ArticleRevisionView: View {
     }
 
     private var wordCount: Int {
-        bodyText.split(whereSeparator: { $0.isWhitespace }).count
+        EdHTML.plain(bodyText).split(whereSeparator: { $0.isWhitespace }).count
     }
 
     private var bottomBar: some View {
         let ready = [title.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3,
-                     bodyText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 20].filter { $0 }.count
+                     EdHTML.plain(bodyText).count >= 20].filter { $0 }.count
         return EdBottomBar(
             ready: "جاهز \(ready)/2",
             meta: "\(wordCount) كلمة",
@@ -371,7 +381,7 @@ struct ArticleRevisionView: View {
     private var conflictActions: some View {
         HStack(spacing: SabqLayout.space8) {
             Button {
-                UIPasteboard.general.string = "\(title)\n\n\(bodyText)"
+                UIPasteboard.general.string = "\(title)\n\n\(EdHTML.plain(bodyText))"
                 SabqHaptics.success()
             } label: {
                 Label("انسخ نصّي", systemImage: "doc.on.doc")
@@ -474,7 +484,7 @@ struct ArticleRevisionView: View {
                 return
             }
             title = payload.title
-            bodyText = payload.body
+            bodyText = payload.bodyHtml.flatMap { $0.isEmpty ? nil : $0 } ?? EdHTML.fromPlain(payload.body)
             existingHeroURL = payload.imageURL
             existingAlbumURLs = payload.albumImages ?? []
             // صور اختيرت قبل التعارض لا تُرسل فوق النسخة الأحدث.
@@ -549,7 +559,7 @@ struct ArticleRevisionView: View {
             _ = try await APIClient.shared.resubmitArticle(
                 id: articleId,
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                content: bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: EdHTML.forSubmit(bodyText),
                 heroImageData: images.heroToSend,
                 albumImageData: images.albumToSend,
                 expectedUpdatedAt: draft?.updatedAt

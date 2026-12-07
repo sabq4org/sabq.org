@@ -12,6 +12,9 @@ import Combine
 // existing formatting and lets admins re-format it.
 @MainActor
 final class SabqHTMLEditorController: ObservableObject {
+    /// التنسيقات النشطة عند المؤشر (عريض، H2، قائمة…) لإضاءة أزرار الشريط.
+    @Published var active: Set<String> = []
+
     // Assigned from the representable's (nonisolated) makeUIView on the main
     // thread; `nonisolated(unsafe)` lets that assignment compile while the
     // @MainActor methods below read it safely.
@@ -37,6 +40,23 @@ final class SabqHTMLEditorController: ObservableObject {
         exec("formatBlock", value: "<\(tag.lowercased())>")
     }
 
+    /// تراجع / إعادة / مسح التنسيق / فاصل — أوامر بلا قيمة.
+    func undo() { exec("undo") }
+    func redo() { exec("redo") }
+
+    /// إدراج رابط على النص المحدد (أو النص نفسه إن لم يُحدَّد شيء).
+    func insertLink(_ url: String) {
+        let json = (try? JSONSerialization.data(withJSONObject: [url]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        let js = """
+        (function(){var u=(\(json))[0];var s=window.getSelection();
+        if(s&&s.toString().length){document.execCommand('createLink',false,u);}
+        else{document.execCommand('insertHTML',false,'<a href="'+u.replace(/"/g,'&quot;')+'">'+u.replace(/</g,'&lt;')+'</a>');}
+        window.sabqNotify&&window.sabqNotify();})();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     /// Insert an image at the caret.
     func insertImage(_ url: String) {
         exec("insertImage", value: url)
@@ -47,7 +67,7 @@ final class SabqHTMLEditorController: ObservableObject {
         let json = (try? JSONSerialization.data(withJSONObject: [html]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
         // json is a 1-element JSON array; take [0] to get a safely-escaped string literal.
-        webView?.evaluateJavaScript("document.getElementById('sabq-editor').innerHTML = (\(json))[0];", completionHandler: nil)
+        webView?.evaluateJavaScript("document.getElementById('sabq-editor').innerHTML = (\(json))[0]; window.sabqNotify && window.sabqNotify();", completionHandler: nil)
     }
 
     /// Pull the latest HTML out of the editable body.
@@ -68,6 +88,8 @@ final class SabqHTMLEditorController: ObservableObject {
 struct SabqHTMLEditor: UIViewRepresentable {
     let initialHTML: String
     let controller: SabqHTMLEditorController
+    /// نص فارغ الحقل.
+    var placeholder: String = "اكتب نص الخبر هنا…"
     var onChange: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
@@ -77,6 +99,7 @@ struct SabqHTMLEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(context.coordinator, name: "htmlChanged")
+        config.userContentController.add(context.coordinator, name: "formatState")
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear
@@ -89,7 +112,7 @@ struct SabqHTMLEditor: UIViewRepresentable {
         // <script> بخلاف الحقن في القالب وقت التحليل — يقطع XSS المخزَّن
         // المباشر من محتوى مقال دُسّ فيه سكربت (يبقى خطر onerror/onload
         // في السمات؛ التعقيم الكامل مسؤولية الخادم).
-        webView.loadHTMLString(Self.document(), baseURL: nil)
+        webView.loadHTMLString(Self.document(placeholder: placeholder), baseURL: nil)
         return webView
     }
 
@@ -97,6 +120,7 @@ struct SabqHTMLEditor: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "htmlChanged")
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "formatState")
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
@@ -119,14 +143,20 @@ struct SabqHTMLEditor: UIViewRepresentable {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == "htmlChanged", let html = message.body as? String {
                 onChange(html)
+            } else if message.name == "formatState", let list = message.body as? [String] {
+                let set = Set(list)
+                Task { @MainActor [weak controller] in
+                    if controller?.active != set { controller?.active = set }
+                }
             }
         }
     }
 
     /// The editable HTML document — RTL, Arabic system font, light/dark aware.
     /// يُبنى فارغًا دائمًا؛ الجسم يصل لاحقًا عبر setHTML (انظر makeUIView).
-    private static func document() -> String {
-        """
+    private static func document(placeholder: String) -> String {
+        let ph = placeholder.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "")
+        return """
         <!doctype html>
         <html dir="rtl" lang="ar">
         <head>
@@ -160,8 +190,10 @@ struct SabqHTMLEditor: UIViewRepresentable {
           }
           #sabq-editor img { max-width: 100%; height: auto; border-radius: 12px; }
           #sabq-editor a { color: var(--link); }
+          #sabq-editor ol { list-style: decimal; }
+          #sabq-editor hr { border: 0; border-top: 1px solid var(--rule); margin: 1em 0; }
           #sabq-editor:empty:before {
-            content: "اكتب نص الخبر هنا…"; color: var(--ink3);
+            content: "\(ph)"; color: var(--ink3);
           }
         </style>
         </head>
@@ -169,11 +201,35 @@ struct SabqHTMLEditor: UIViewRepresentable {
         <div id="sabq-editor" contenteditable="true"></div>
         <script>
           var ed = document.getElementById('sabq-editor');
+          try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) {}
           function notify() {
             try { window.webkit.messageHandlers.htmlChanged.postMessage(ed.innerHTML); } catch (e) {}
           }
-          ed.addEventListener('input', notify);
+          window.sabqNotify = notify;
+          function state() {
+            var on = [];
+            ['bold','italic','underline','strikeThrough','insertUnorderedList','insertOrderedList','justifyCenter','justifyFull'].forEach(function (c) {
+              try { if (document.queryCommandState(c)) on.push(c); } catch (e) {}
+            });
+            try { var b = String(document.queryCommandValue('formatBlock') || '').toLowerCase(); if (b) on.push('block:' + b); } catch (e) {}
+            var n = window.getSelection() && window.getSelection().anchorNode;
+            while (n && n !== ed) { if (n.nodeName === 'A') { on.push('link'); break; } n = n.parentNode; }
+            try { window.webkit.messageHandlers.formatState.postMessage(on); } catch (e) {}
+          }
+          ed.addEventListener('input', function () { notify(); state(); });
           ed.addEventListener('blur', notify);
+          document.addEventListener('selectionchange', state);
+          // اللصق من Word/المواقع: نص نظيف بفقرات، بلا ألوان وخطوط غريبة.
+          ed.addEventListener('paste', function (e) {
+            var t = (e.clipboardData || window.clipboardData).getData('text/plain');
+            if (!t) return;
+            e.preventDefault();
+            var esc = function (s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+            var parts = t.split(/\\n\\s*\\n|\\r\\n\\s*\\r\\n/).map(function (p) { return p.trim(); }).filter(Boolean);
+            var html = parts.length > 1 ? parts.map(function (p) { return '<p>' + esc(p).replace(/\\n/g, '<br>') + '</p>'; }).join('') : esc(t).replace(/\\n/g, '<br>');
+            document.execCommand('insertHTML', false, html);
+            notify();
+          });
         </script>
         </body>
         </html>

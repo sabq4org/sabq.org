@@ -41,6 +41,10 @@ struct ArticleSubmissionView: View {
     // البديل: UIKit يدير التركيز بنفسه، والإغلاق عبر سلسلة المستجيبين،
     // وحالة @State عادية لتلوين إطار المحرر فقط.
     @State private var isBodyEditing = false
+    /// محرر النص المنسّق (نفس أدوات محرر الويب الأساسية) — articleContent صار HTML.
+    @StateObject private var bodyEditor = SabqHTMLEditorController()
+    @State private var showLinkPrompt = false
+    @State private var linkURL = ""
     // «جملة المقال» و«أوافق / لا أوافق» (مقال الرأي فقط) تُحفظ بعد الإرسال.
     @State private var pullQuote = ""
     @State private var agreeVoteOn = false
@@ -117,7 +121,7 @@ struct ArticleSubmissionView: View {
 
     private var isFormValid: Bool {
         title.trimmingCharacters(in: .whitespacesAndNewlines).count >= minTitleLength &&
-        articleContent.trimmingCharacters(in: .whitespacesAndNewlines).count >= minBodyLength
+        EdHTML.plain(articleContent).count >= minBodyLength
     }
 
     // MARK: - Body
@@ -189,6 +193,17 @@ struct ArticleSubmissionView: View {
             }
             .sheet(isPresented: $showDayGate, onDismiss: { dayGateShouldContinue = false }) {
                 dayGateSheet
+            }
+            .alert("إضافة رابط", isPresented: $showLinkPrompt) {
+                TextField("https://", text: $linkURL)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                Button("إضافة") {
+                    let u = linkURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !u.isEmpty { bodyEditor.insertLink(u.hasPrefix("http") ? u : "https://" + u) }
+                    linkURL = ""
+                }
+                Button("إلغاء", role: .cancel) { linkURL = "" }
             }
         }
     }
@@ -333,31 +348,11 @@ struct ArticleSubmissionView: View {
             }
 
             EdCard(title: kind == .opinion ? "نص المقالة" : "المحتوى", trailing: "\(wordCount) كلمة") {
-                ZStack(alignment: .topLeading) {
-                    SabqRichTextEditor(
-                        text: $articleContent,
-                        minHeight: 220,
-                        font: SabqFonts.uiApp(size: 15.5),
-                        textColor: UIColor(Ed.ink),
-                        tintColor: UIColor(Dash.blue),
-                        onEditingChanged: { editing in isBodyEditing = editing }
-                    )
-
-                    if articleContent.isEmpty {
-                        Text(bodyPlaceholder)
-                            .font(SabqFonts.app(size: 15.5))
-                            .foregroundStyle(Ed.placeholder)
-                            .multilineTextAlignment(.leading)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 8)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .padding(.horizontal, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(isBodyEditing ? Dash.blue.opacity(0.5) : Color.clear, lineWidth: 1)
-                )
+                EdFormatBar(controller: bodyEditor, onLink: { showLinkPrompt = true })
+                SabqHTMLEditor(initialHTML: articleContent, controller: bodyEditor,
+                               placeholder: bodyPlaceholder,
+                               onChange: { html in articleContent = html })
+                    .frame(height: 380)
             }
 
             if kind == .opinion {
@@ -372,7 +367,7 @@ struct ArticleSubmissionView: View {
     // MARK: - Readiness + «حِبر» (التصور المعتمد للمحرر)
 
     private var wordCount: Int {
-        articleContent.split(whereSeparator: { $0.isWhitespace }).count
+        EdHTML.plain(articleContent).split(whereSeparator: { $0.isWhitespace }).count
     }
 
     private var checks: [EdCheck] {
@@ -380,7 +375,7 @@ struct ArticleSubmissionView: View {
             EdCheck(id: "title", label: "العنوان",
                     ok: title.trimmingCharacters(in: .whitespacesAndNewlines).count >= minTitleLength),
             EdCheck(id: "body", label: kind == .opinion ? "النص" : "المحتوى",
-                    ok: articleContent.trimmingCharacters(in: .whitespacesAndNewlines).count >= minBodyLength),
+                    ok: EdHTML.plain(articleContent).count >= minBodyLength),
         ]
         if kind == .opinion {
             list.append(EdCheck(id: "quote", label: "جملة المقال", ok: OpinionExtrasRules.problem(pullQuote) == nil))
@@ -781,7 +776,7 @@ struct ArticleSubmissionView: View {
         do {
             let resp = try await APIClient.shared.submitArticleDraft(
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                content: articleContent.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: EdHTML.forSubmit(articleContent),
                 kind: kind,
                 imageData: imageData,
                 onImageProgress: { done, total in

@@ -129,12 +129,16 @@ fun ArticleSubmissionScreen(
         }
     }
 
-    val isValid = title.trim().length >= 3 && content.trim().length >= 20
+    // المتن صار HTML من المحرر المنسّق؛ التحقق والعد على النص بلا وسوم.
+    val plainContent = edPlain(content)
+    val isValid = title.trim().length >= 3 && plainContent.length >= 20
+    val rich = rememberEdRichEditorState()
+    var linkDialog by remember { mutableStateOf(false) }
 
     val doSubmit: () -> Unit = {
         viewModel.submitArticle(
             title = title.trim(),
-            content = content.trim(),
+            content = edForSubmit(content),
             kind = if (kind == ArticleSubmissionKind.Opinion) "opinion" else "news",
             images = images.map { it.bytes to it.mimeType },
         )
@@ -177,10 +181,10 @@ fun ArticleSubmissionScreen(
         // «محرر بشكل الويب» (التصور المعتمد 12-07): نفس قطع محرر المدير العام،
         // بلا أدوات الذكاء التي لا يحتاجها المراسل والكاتب.
         val isOpinion = kind == ArticleSubmissionKind.Opinion
-        val words = content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        val words = plainContent.split(Regex("\\s+")).count { it.isNotBlank() }
         val checks = buildList {
             add(EdCheck("title", "العنوان", title.trim().length >= 3))
-            add(EdCheck("body", if (isOpinion) "النص" else "المحتوى", content.trim().length >= 20))
+            add(EdCheck("body", if (isOpinion) "النص" else "المحتوى", plainContent.length >= 20))
             if (!isOpinion) add(EdCheck("image", "الصور", images.isNotEmpty()))
         }
         val tip = when (checks.firstOrNull { !it.ok }?.id) {
@@ -241,17 +245,38 @@ fun ArticleSubmissionScreen(
             }
             if (!isOpinion) imagesCard()
             EdCard(title = if (isOpinion) "نص المقالة" else "المحتوى", trailing = "$words كلمة") {
-                EdTextArea(
-                    value = content,
-                    onValueChange = { content = it },
+                EdFormatBar(rich, onLink = { linkDialog = true })
+                EdRichEditor(
+                    state = rich,
+                    seed = content,
                     placeholder = if (isOpinion) "اكتب نص المقالة هنا..." else "اكتب تفاصيل الخبر هنا...",
-                    size = 16,
-                    minLines = 8,
-                    maxLines = Int.MAX_VALUE,
+                    onInput = { _, _, html -> content = html },
                 )
             }
             if (isOpinion) imagesCard()
         }
+    }
+
+    if (linkDialog) {
+        var url by remember { mutableStateOf("https://") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { linkDialog = false },
+            title = { Text("إضافة رابط") },
+            text = { androidx.compose.material3.OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    linkDialog = false
+                    val u = url.trim()
+                    val safe = when {
+                        u.startsWith("https://") || u.startsWith("http://") -> u.takeIf { it.length > 8 }
+                        u.isNotEmpty() -> "https://$u"
+                        else -> null
+                    }
+                    if (safe != null) rich.link(safe)
+                }) { Text("أضف") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { linkDialog = false }) { Text("إلغاء") } },
+        )
     }
 
     if (showDayGate) {

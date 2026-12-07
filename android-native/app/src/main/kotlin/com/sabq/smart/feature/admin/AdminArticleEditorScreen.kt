@@ -155,6 +155,7 @@ class AdminArticleEditorViewModel @Inject constructor(
         val conflict: Boolean = false,
         val saved: Boolean = false,
         val uploadingImage: Boolean = false,
+        val uploadingInline: Boolean = false,
         val summarizing: Boolean = false,
         val generatingSeo: Boolean = false,
         val generatingAll: Boolean = false,
@@ -263,6 +264,23 @@ class AdminArticleEditorViewModel @Inject constructor(
                 if (url == null) it.copy(uploadingImage = false, toolError = "تعذّر رفع الصورة")
                 else it.copy(uploadingImage = false, imageUrl = url, saved = false)
             }
+        }
+    }
+
+    /** صورة داخل نص الخبر: تُرفع ثم يُعاد رابطها لإدراجه عند المؤشر. */
+    fun uploadInline(uri: Uri?, onUrl: (String) -> Unit) {
+        uri ?: return
+        _state.update { it.copy(uploadingInline = true, toolError = null) }
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) { RevisionImageUpload.prepare(context, uri) }
+            val url = if (bytes == null) null else {
+                val dataUri = withContext(Dispatchers.Default) {
+                    "data:${RevisionImageUpload.MIME};base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                }
+                editorialCall { api.uploadMedia(AdminUploadBody(dataUri)) }.getOrNull()?.url?.takeIf { it.startsWith("https://") }
+            }
+            _state.update { it.copy(uploadingInline = false, toolError = if (url == null) "تعذّر رفع الصورة" else it.toolError) }
+            if (url != null) onUrl(url)
         }
     }
 
@@ -459,25 +477,6 @@ class AdminArticleEditorViewModel @Inject constructor(
     }
 }
 
-/** صفحة HTML بسيطة لمحرر المتن: contenteditable بالعربية، وأوامر التنسيق عبر execCommand. */
-private fun editorPage(seedJson: String): String = """
-<!doctype html><html dir="rtl"><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-body{margin:0;padding:4px 2px;font-family:sans-serif;font-size:16px;line-height:1.9;color:#1B2B3A;background:#fff}
-#ed{min-height:320px;outline:none}#ed:empty:before{content:'اكتب متن الخبر هنا';color:#8E9EAE}
-blockquote{border-right:3px solid #096EBD;margin:0;padding-right:12px;color:#55667A}img{max-width:100%;height:auto}
-</style></head><body><div id="ed" contenteditable="true"></div>
-<script>
-var ed=document.getElementById('ed');ed.innerHTML=$seedJson;
-function cmd(c,v){ed.focus();document.execCommand(c,false,v||null);}
-function block(t){ed.focus();document.execCommand('formatBlock',false,t);}
-function html(){return ed.innerHTML;}
-function text(){return ed.innerText;}
-function report(){if(window.SabqEd){var t=(ed.innerText||'').trim();SabqEd.onInput(ed.innerHTML.length,t?t.split(/\s+/).length:0);}}
-ed.addEventListener('input',report);setTimeout(report,0);
-</script></body></html>
-""".trimIndent()
-
 private suspend fun WebView.js(expr: String): String = suspendCancellableCoroutine { cont ->
     evaluateJavascript(expr) { raw ->
         val value = runCatching { Json.decodeFromString(String.serializer(), raw ?: "\"\"") }.getOrDefault("")
@@ -493,12 +492,12 @@ fun AdminArticleEditorScreen(
     viewModel: AdminArticleEditorViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var webView by remember { mutableStateOf<WebView?>(null) }
+    val rich = rememberEdRichEditorState()
     // أوامر تحتاج نص المحرر الحي (حفظ، موجز، SEO): coroutine مستقلة عن إعادة التركيب
     // حتى لا تُلغى قبل وصول رد evaluateJavascript.
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun withEditor(job: suspend (WebView) -> Unit) {
-        val view = webView ?: return
+        val view = rich.webView ?: return
         scope.launch { job(view) }
     }
     var pickDate by remember { mutableStateOf(false) }
@@ -512,6 +511,9 @@ fun AdminArticleEditorScreen(
     var confirmPublish by remember { mutableStateOf(false) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> viewModel.pickImage(uri) }
     fun pickFromDevice() = imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    val inlinePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        viewModel.uploadInline(uri) { url -> rich.image(url) }
+    }
 
     androidx.compose.runtime.LaunchedEffect(state.created) { if (state.created) onBack() }
 
@@ -692,51 +694,18 @@ fun AdminArticleEditorScreen(
                 ) { withEditor { v -> viewModel.proofread(v.js("html()")) } }
             }
             if (state.liveChars < 100) Text("اكتب المحتوى أولًا لتفعيل التوليد", fontSize = 12.sp, color = Ed.faint())
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Ed.well()).horizontalScroll(rememberScrollState()).padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                ToolButton("غامق") { webView?.evaluateJavascript("cmd('bold')", null) }
-                ToolButton("مائل") { webView?.evaluateJavascript("cmd('italic')", null) }
-                ToolButton("عنوان") { webView?.evaluateJavascript("block('h2')", null) }
-                ToolButton("فقرة") { webView?.evaluateJavascript("block('p')", null) }
-                ToolButton("اقتباس") { webView?.evaluateJavascript("block('blockquote')", null) }
-                ToolButton("قائمة") { webView?.evaluateJavascript("cmd('insertUnorderedList')", null) }
-                ToolButton("رابط") { linkDialog = true }
-                ToolButton("تراجع") { webView?.evaluateJavascript("cmd('undo')", null) }
-            }
-            val seed = state.contentSeed
-            val versionKey = state.loadKey
-            Box(Modifier.fillMaxWidth().heightIn(min = 360.dp)) {
-                androidx.compose.runtime.key(versionKey) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                settings.javaScriptEnabled = true
-                                settings.allowFileAccess = false
-                                settings.allowContentAccess = false
-                                webViewClient = object : WebViewClient() {
-                                    // المتن لا يفتح روابط داخل المحرر.
-                                    override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean = true
-                                }
-                                val host = this
-                                addJavascriptInterface(
-                                    object {
-                                        @android.webkit.JavascriptInterface
-                                        fun onInput(chars: Int, words: Int) {
-                                            host.post { viewModel.onLiveText(chars, words) }
-                                        }
-                                    },
-                                    "SabqEd",
-                                )
-                                loadDataWithBaseURL("https://sabq.org/", editorPage(Json.encodeToString(String.serializer(), seed)), "text/html", "utf-8", null)
-                                webView = this
-                            }
-                        },
-                    )
-                }
-            }
+            EdFormatBar(rich, onLink = { linkDialog = true }, onImage = {
+                inlinePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            })
+            if (state.uploadingInline) Text("جارٍ رفع الصورة إلى النص…", fontSize = 12.sp, color = Ed.faint())
+            EdRichEditor(
+                state = rich,
+                seed = state.contentSeed,
+                placeholder = "اكتب متن الخبر هنا",
+                loadKey = state.loadKey,
+                height = 420.dp,
+                onInput = { chars, words, _ -> viewModel.onLiveText(chars, words) },
+            )
         }
 
         // ── الموجز ──
@@ -860,7 +829,7 @@ fun AdminArticleEditorScreen(
         }
     }
 
-    DisposableEffect(Unit) { onDispose { webView = null } }
+    DisposableEffect(Unit) { onDispose { rich.webView = null } }
 
     state.proofIssues?.let { issues ->
         AlertDialog(
@@ -921,7 +890,7 @@ fun AdminArticleEditorScreen(
                 TextButton(onClick = {
                     linkDialog = false
                     val safe = url.trim().takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                    if (safe != null) webView?.evaluateJavascript("cmd('createLink', ${Json.encodeToString(String.serializer(), safe)})", null)
+                    if (safe != null) rich.link(safe)
                 }) { Text("أضف") }
             },
             dismissButton = { TextButton(onClick = { linkDialog = false }) { Text("إلغاء") } },
@@ -1009,16 +978,4 @@ fun AdminArticleEditorScreen(
     }
 }
 
-@Composable
-private fun ToolButton(label: String, onClick: () -> Unit) {
-    Text(
-        label,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .heightIn(min = 36.dp)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = Ed.body()),
-    )
-}
 

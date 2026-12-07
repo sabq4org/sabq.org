@@ -69,6 +69,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.sabq.smart.feature.editorial.*
 import com.sabq.smart.data.api.ApiEditorialNotificationsPage
 import com.sabq.smart.data.api.ApiWriterCoachResult
 import com.sabq.smart.data.api.ApiWriterIdea
@@ -722,60 +723,40 @@ private fun trackingStatusInfo(article: ApiWriterTrackingArticle): Pair<String, 
 
 @Composable
 private fun TrackingCard(article: ApiWriterTrackingArticle, reviewLoading: Boolean, onReview: () -> Unit) {
-    val (label, tint) = trackingStatusInfo(article)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(SabqTheme.colors.surface)
-            .border(0.5.dp, SabqTheme.colors.outline.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(article.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink, maxLines = 2, modifier = Modifier.weight(1f))
-            Text(
-                label,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = tint,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(tint.copy(alpha = 0.12f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
-        }
-        val dateLine = when {
-            article.status == "published" && article.publishedAt != null -> "نُشرت ${writerShortDate(article.publishedAt)}"
-            article.status == "scheduled" && article.scheduledAt != null -> "موعد النشر ${writerShortDate(article.scheduledAt)}"
-            else -> article.updatedAt?.let { "آخر تحديث ${writerShortDate(it)}" }
-        }
-        dateLine?.let { Text(it, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.tertiaryInk) }
-        if (!article.reviewNotes.isNullOrBlank() && (article.reviewStatus == "needs_changes" || article.reviewStatus == "rejected")) {
-            Text(
-                "ملاحظة التحرير: ${article.reviewNotes}",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = SabqTheme.colors.secondaryInk,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(SabqTheme.colors.gold.copy(alpha = 0.08f))
-                    .padding(8.dp),
-            )
-        }
-        Row(
-            modifier = Modifier.clickable(enabled = !reviewLoading) { onReview() }.padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (reviewLoading) {
-                CircularProgressIndicator(color = SabqTheme.colors.sky, modifier = Modifier.size(11.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(Icons.Filled.Psychology, null, tint = SabqTheme.colors.sky, modifier = Modifier.size(11.dp))
+    // نفس بطاقة لوحات التحرير: شارة، العنوان، التاريخ، زر واحد.
+    val (label, _) = trackingStatusInfo(article)
+    val tone = when (label) {
+        "تحتاج إجراءك" -> DashTone.Amber
+        "غير صالحة للنشر" -> DashTone.Red
+        "منشورة" -> DashTone.Green
+        "مجدولة" -> DashTone.Indigo
+        "تحت المراجعة" -> DashTone.Blue
+        else -> DashTone.Gray
+    }
+    val dateLine = when {
+        article.status == "published" && article.publishedAt != null -> "نُشرت ${writerShortDate(article.publishedAt)}"
+        article.status == "scheduled" && article.scheduledAt != null -> "موعد النشر ${writerShortDate(article.scheduledAt)}"
+        else -> article.updatedAt?.let { "آخر تحديث ${writerShortDate(it)}" }
+    }
+    DashCard(
+        pills = listOf(DashPillSpec(label, tone)),
+        title = article.title,
+        meta = dateLine.orEmpty(),
+        extra = {
+            if (!article.reviewNotes.isNullOrBlank() && (article.reviewStatus == "needs_changes" || article.reviewStatus == "rejected")) {
+                DashNote(
+                    "ملاحظة التحرير: ${article.reviewNotes}",
+                    if (article.reviewStatus == "rejected") DashTone.Red else DashTone.Amber,
+                )
             }
-            Text("قارئ سبق الأول", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.sky)
-        }
+        },
+    ) {
+        DashActionButton(
+            if (reviewLoading) "جارٍ القراءة…" else "قارئ سبق الأول",
+            soft = true,
+            busy = reviewLoading,
+            onClick = onReview,
+        )
     }
 }
 

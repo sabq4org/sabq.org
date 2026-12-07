@@ -1284,90 +1284,120 @@ struct WriterWorkspaceView: View {
         if tracking.isEmpty {
             emptyHint(icon: "square.and.pencil", text: "هنا تبدأ الحكاية — أرسل مقالك الأول من «إرسال مقال رأي».")
         } else {
-            VStack(spacing: 0) {
+            // نفس بطاقة لوحات التحرير: شارة، العنوان، التاريخ، زر أزرق واحد والباقي تحت ⋯.
+            VStack(spacing: 10) {
                 ForEach(tracking) { article in
-                    if article.id != tracking.first?.id {
-                        Divider().overlay(SabqTheme.separator)
-                    }
                     trackingCard(article)
                 }
             }
-            .padding(.horizontal, SabqLayout.space12)
-            .sabqNewsSurface()
+        }
+    }
+
+    private enum TrackingAction: Hashable {
+        case revise, social, editRequest, extras, review
+    }
+
+    /// أفعال البطاقة بالترتيب؛ الأول هو الزر الأزرق، والباقي تحت ⋯.
+    private func trackingActions(_ article: WriterTrackingArticle) -> [TrackingAction] {
+        var list: [TrackingAction] = []
+        if article.reviewStatus == "needs_changes" { list.append(.revise) }
+        if article.status == "published" && writerEditRequestWindowOpen(article.publishedAt) { list.append(.editRequest) }
+        if article.status == "published" && !article.socialPostLive && writerSocialWindowOpen(article.publishedAt) {
+            list.append(.social)
+        }
+        if article.reviewStatus != "rejected" && article.status != "archived" { list.append(.extras) }
+        list.append(.review)
+        return list
+    }
+
+    private func actionTitle(_ action: TrackingAction, article: WriterTrackingArticle) -> String {
+        switch action {
+        case .revise: return "عدّل حسب الملاحظات"
+        case .social: return "اقتراح منشور X"
+        case .editRequest: return EditorialStates.requestEdit
+        case .extras: return "جملة المقال والتصويت"
+        case .review:
+            return vm.reviewLoading && vm.reviewTitle == article.title ? "جارٍ القراءة…" : "قارئ سبق الأول"
+        }
+    }
+
+    private func actionIcon(_ action: TrackingAction) -> String {
+        switch action {
+        case .revise, .editRequest: return "pencil"
+        case .social: return "paperplane"
+        case .extras: return "quote.opening"
+        case .review: return "brain.head.profile"
+        }
+    }
+
+    private func perform(_ action: TrackingAction, article: WriterTrackingArticle) {
+        switch action {
+        case .revise: break // رابط تنقّل، لا يمر من هنا
+        case .social: socialTarget = article
+        case .editRequest: editRequestTarget = article
+        case .extras: extrasTarget = article
+        case .review: Task { await vm.review(article: article) }
+        }
+    }
+
+    private func pillTone(_ tint: Color, label: String) -> Dash.Tone {
+        switch EditorialStatePill.tone(for: label) {
+        case .success: return .green
+        case .scheduled: return .indigo
+        case .warning: return .amber
+        case .info: return .blue
+        case .danger: return .red
+        case .neutral: return .gray
         }
     }
 
     private func trackingCard(_ article: WriterTrackingArticle) -> some View {
         let info = trackingStatusInfo(article)
-        return VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            HStack(alignment: .top, spacing: SabqLayout.space8) {
-                Text(article.title)
-                    .sabqText(SabqType.rowTitle)
-                    .foregroundStyle(SabqTheme.textPrimary)
-                    .lineLimit(2)
-                Spacer(minLength: SabqLayout.space8)
-                StatusChip(title: info.label, tint: info.tint)
-            }
-            if let date = trackingDateLine(article) {
-                Text(date)
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textTertiary)
-            }
-            if let notes = article.reviewNotes, !notes.isEmpty, article.reviewStatus == "needs_changes" || article.reviewStatus == "rejected" {
-                Text("ملاحظة التحرير: \(notes)")
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textPrimary)
-                    .padding(SabqLayout.space12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous).fill(SabqTheme.surfaceMuted))
-            }
-            if article.reviewStatus != "rejected" {
-                Button {
-                    extrasTarget = article
-                } label: {
-                    actionLabel(icon: "quote.opening", text: "جملة المقال والتصويت", tint: SabqTheme.primary)
+        let actions = trackingActions(article)
+        let primary = actions.first
+        let rest = Array(actions.dropFirst())
+        return DashCard(
+            pills: [(info.label, pillTone(info.tint, label: info.label))],
+            title: article.title,
+            meta: trackingDateLine(article) ?? "",
+            extra: {
+                if let notes = article.reviewNotes, !notes.isEmpty,
+                   article.reviewStatus == "needs_changes" || article.reviewStatus == "rejected" {
+                    DashNote(text: "ملاحظة التحرير: \(notes)", tone: article.reviewStatus == "rejected" ? .red : .amber)
                 }
-                .buttonStyle(.plain)
-            }
-            HStack(spacing: SabqLayout.space16) {
-                if article.reviewStatus == "needs_changes" {
-                    NavigationLink(value: ArticleRevisionsRoute()) {
-                        actionLabel(icon: "pencil", text: "عدّل حسب الملاحظات", tint: SabqTheme.primary)
+            },
+            actions: {
+                if let primary {
+                    // زر أزرق ممتلئ للفعل المطلوب منك (تعديل/طلب تعديل/منشور X)، وناعم للباقي.
+                    let soft = primary == .extras || primary == .review
+                    if primary == .revise {
+                        NavigationLink(value: ArticleRevisionsRoute()) {
+                            DashActionLabel(title: actionTitle(primary, article: article))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button { perform(primary, article: article) } label: {
+                            DashActionLabel(title: actionTitle(primary, article: article), soft: soft)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(primary == .review && vm.reviewLoading)
                     }
-                    .buttonStyle(.plain)
                 }
-                if article.status == "published" && !article.socialPostLive && writerSocialWindowOpen(article.publishedAt) {
-                    Button {
-                        socialTarget = article
+                Spacer(minLength: 0)
+                if !rest.isEmpty {
+                    Menu {
+                        ForEach(rest, id: \.self) { action in
+                            Button { perform(action, article: article) } label: {
+                                Label(actionTitle(action, article: article), systemImage: actionIcon(action))
+                            }
+                            .disabled(action == .review && vm.reviewLoading)
+                        }
                     } label: {
-                        actionLabel(icon: "paperplane", text: "اقتراح منشور X", tint: SabqTheme.primary)
+                        DashMoreLabel()
                     }
-                    .buttonStyle(.plain)
                 }
-                if article.status == "published" && writerEditRequestWindowOpen(article.publishedAt) {
-                    Button {
-                        editRequestTarget = article
-                    } label: {
-                        actionLabel(icon: "pencil", text: EditorialStates.requestEdit, tint: SabqTheme.primary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button {
-                    Task { await vm.review(article: article) }
-                } label: {
-                    actionLabel(
-                        icon: vm.reviewLoading && vm.reviewTitle == article.title ? "hourglass" : "brain.head.profile",
-                        text: "قارئ سبق الأول",
-                        tint: SabqTheme.primary
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(vm.reviewLoading)
-                Spacer()
             }
-        }
-        .padding(.vertical, SabqLayout.rowPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        )
     }
 
     /// نفس شارة الويب (shared/editorialStates.ts): الحالة النهائية قبل المراجعة.

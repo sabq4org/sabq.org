@@ -585,3 +585,122 @@ struct EdBot: View {
         }
     }
 }
+
+// MARK: - Format bar
+
+/// شريط تنسيق النص (نفس أدوات محرر الويب الأساسية): يلتف على سطرين بدل
+/// التمرير الأفقي حتى تظهر كل الأدوات، ويُضيء الزر النشط عند المؤشر.
+struct EdFormatBar: View {
+    @ObservedObject var controller: SabqHTMLEditorController
+    let onLink: () -> Void
+    /// صورة داخل النص (للمدير فقط).
+    var onImage: (() -> Void)?
+
+    var body: some View {
+        AdminFlowLayout(spacing: 4) {
+            tool("arrow.uturn.backward", "تراجع") { controller.undo() }
+            tool("arrow.uturn.forward", "إعادة") { controller.redo() }
+            sep
+            tool("bold", "عريض", on: "bold") { controller.exec("bold") }
+            tool("italic", "مائل", on: "italic") { controller.exec("italic") }
+            tool("underline", "تسطير", on: "underline") { controller.exec("underline") }
+            tool("strikethrough", "شطب", on: "strikeThrough") { controller.exec("strikeThrough") }
+            sep
+            text("H2", "عنوان فرعي", on: "block:h2") { controller.formatBlock("H2") }
+            text("H3", "عنوان صغير", on: "block:h3") { controller.formatBlock("H3") }
+            text("ف", "فقرة عادية", on: "block:p") { controller.formatBlock("P") }
+            sep
+            tool("list.bullet", "قائمة نقطية", on: "insertUnorderedList") { controller.exec("insertUnorderedList") }
+            tool("list.number", "قائمة مرقمة", on: "insertOrderedList") { controller.exec("insertOrderedList") }
+            tool("text.quote", "اقتباس", on: "block:blockquote") { controller.formatBlock("BLOCKQUOTE") }
+            sep
+            // على رابط قائم: اللمسة تزيله، وإلا تفتح إدخال الرابط.
+            tool("link", "رابط", on: "link") {
+                if controller.active.contains("link") { controller.exec("unlink") } else { onLink() }
+            }
+            tool("text.aligncenter", "توسيط", on: "justifyCenter") {
+                controller.exec(controller.active.contains("justifyCenter") ? "justifyRight" : "justifyCenter")
+            }
+            tool("minus", "فاصل") { controller.exec("insertHorizontalRule") }
+            if let onImage {
+                tool("photo.badge.plus", "صورة داخل النص", action: onImage)
+            }
+            tool("textformat", "مسح التنسيق") { controller.exec("removeFormat"); controller.formatBlock("P") }
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ed.well))
+    }
+
+    private var sep: some View {
+        Rectangle().fill(Ed.line).frame(width: 1, height: 22).padding(.vertical, 9)
+    }
+
+    private func tool(_ icon: String, _ label: String, on key: String? = nil, action: @escaping () -> Void) -> some View {
+        let isOn = key.map { controller.active.contains($0) } ?? false
+        return Button(action: action) {
+            Image(systemName: icon)
+                .font(SabqFonts.app(size: 15, weight: .semibold))
+                .foregroundStyle(isOn ? Color.white : Ed.ink)
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isOn ? Dash.blue : Color.clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func text(_ title: String, _ label: String, on key: String, action: @escaping () -> Void) -> some View {
+        let isOn = controller.active.contains(key)
+        return Button(action: action) {
+            Text(title)
+                .font(SabqFonts.app(size: 15, weight: .bold))
+                .foregroundStyle(isOn ? Color.white : Ed.ink)
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isOn ? Dash.blue : Color.clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// يحوّل نصًا عاديًا (فقرات بسطر فارغ) إلى HTML للمحرر المنسّق.
+enum EdHTML {
+    static func fromPlain(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        if trimmed.range(of: "<(p|h[1-6]|ul|ol|blockquote|div)\\b", options: [.regularExpression, .caseInsensitive]) != nil {
+            return trimmed
+        }
+        func esc(_ s: String) -> String {
+            s.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+        }
+        return trimmed.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { "<p>\(esc($0).replacingOccurrences(of: "\n", with: "<br>"))</p>" }
+            .joined()
+    }
+
+    /// النص بلا وسوم (للعدّ والتحقق من الطول).
+    static func plain(_ html: String) -> String {
+        html.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// ما يُرسل للخادم: يُغلَّف بفقرة إن كان سطرًا واحدًا بلا وسم كتلة،
+    /// حتى لا يُهرَّب الخادم وسوم العريض والرابط كنص.
+    static func forSubmit(_ html: String) -> String {
+        let t = html.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return "" }
+        if t.range(of: "<(p|h[1-6]|ul|ol|blockquote|div)\\b", options: [.regularExpression, .caseInsensitive]) != nil {
+            return t
+        }
+        return "<p>\(t)</p>"
+    }
+}

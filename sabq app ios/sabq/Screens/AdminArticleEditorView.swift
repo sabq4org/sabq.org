@@ -59,6 +59,8 @@ final class AdminEditorViewModel: ObservableObject {
     @Published var isSummarizing = false
     @Published var isGeneratingSEO = false
     @Published var isUploadingImage = false
+
+    @Published var isUploadingInline = false
     @Published var isGeneratingAll = false
     @Published var isEditGenerating = false
     @Published var isProofreading = false
@@ -396,6 +398,18 @@ final class AdminEditorViewModel: ObservableObject {
         }
     }
 
+    /// صورة داخل نص الخبر: تُرفع وتُعاد رابطًا يُدرج عند المؤشر.
+    func uploadInlineImage(data: Data) async -> String? {
+        isUploadingInline = true
+        defer { isUploadingInline = false }
+        do {
+            return try await service.uploadImage(dataURI: "data:image/jpeg;base64,\(data.base64EncodedString())")
+        } catch {
+            self.error = "تعذّر رفع الصورة"
+            return nil
+        }
+    }
+
     func uploadImage(data: Data) async {
         isUploadingImage = true
         defer { isUploadingImage = false }
@@ -516,6 +530,8 @@ struct AdminArticleEditorView: View {
     @State private var showLinkPrompt = false
     @State private var linkURL = ""
     @State private var imagePickerItem: PhotosPickerItem?
+    @State private var inlinePickerItem: PhotosPickerItem?
+    @State private var showInlinePicker = false
     @State private var proofIssues: [AdminProofIssue] = []
     @State private var showProofSheet = false
     @State private var showUserPicker = false
@@ -634,10 +650,22 @@ struct AdminArticleEditorView: View {
                 .textInputAutocapitalization(.never)
             Button("إضافة") {
                 let u = linkURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !u.isEmpty { htmlController.exec("createLink", value: u) }
+                if !u.isEmpty { htmlController.insertLink(u.hasPrefix("http") ? u : "https://" + u) }
                 linkURL = ""
             }
             Button("إلغاء", role: .cancel) { linkURL = "" }
+        }
+        .photosPicker(isPresented: $showInlinePicker, selection: $inlinePickerItem, matching: .images)
+        .onChange(of: inlinePickerItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let prepared = Self.prepareImageData(data),
+                   let url = await vm.uploadInlineImage(data: prepared) {
+                    htmlController.insertImage(url)
+                }
+                inlinePickerItem = nil
+            }
         }
         .onChange(of: imagePickerItem) { _, item in
             guard let item else { return }
@@ -889,14 +917,18 @@ struct AdminArticleEditorView: View {
                     .font(SabqFonts.app(size: 12))
                     .foregroundStyle(Ed.faint)
             }
-            SabqEditorToolbar(controller: htmlController) { showLinkPrompt = true }
-                .padding(4)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ed.well))
+            EdFormatBar(controller: htmlController, onLink: { showLinkPrompt = true },
+                        onImage: { showInlinePicker = true })
+            if vm.isUploadingInline {
+                Text("جارٍ رفع الصورة إلى النص…")
+                    .font(SabqFonts.app(size: 12))
+                    .foregroundStyle(Ed.faint)
+            }
             SabqHTMLEditor(initialHTML: vm.contentHTML, controller: htmlController, onChange: { html in
                 vm.liveHTMLLength = html.count
                 liveWords = Self.wordCount(html)
             })
-            .frame(height: 360)
+            .frame(height: 420)
         }
     }
 
@@ -1196,55 +1228,6 @@ struct AdminArticleEditorView: View {
             image.draw(in: CGRect(origin: .zero, size: target))
         }
         return resized.jpegData(compressionQuality: 0.8)
-    }
-}
-
-// MARK: - Rich text toolbar
-
-/// Formatting toolbar that drives the `SabqHTMLEditor` via its controller.
-struct SabqEditorToolbar: View {
-    let controller: SabqHTMLEditorController
-    let onLink: () -> Void
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: SabqLayout.space4) {
-                button("bold", "bold") { controller.exec("bold") }
-                button("italic", "italic") { controller.exec("italic") }
-                button("underline", "underline") { controller.exec("underline") }
-                divider
-                button("h2", nil, label: "H2") { controller.formatBlock("H2") }
-                button("h3", nil, label: "H3") { controller.formatBlock("H3") }
-                button("p", nil, label: "P") { controller.formatBlock("P") }
-                divider
-                button("list.bullet", "list.bullet") { controller.exec("insertUnorderedList") }
-                button("list.number", "list.number") { controller.exec("insertOrderedList") }
-                button("quote", "text.quote") { controller.formatBlock("BLOCKQUOTE") }
-                button("link", "link", action: onLink)
-            }
-            .padding(SabqLayout.space4)
-        }
-        .sabqBlockSurface()
-    }
-
-    private var divider: some View {
-        Rectangle().fill(SabqTheme.outline).frame(width: 1, height: 24)
-    }
-
-    private func button(_ id: String, _ systemImage: String?, label: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Group {
-                if let systemImage {
-                    Image(systemName: systemImage).font(SabqFonts.app(size: 15, weight: .semibold))
-                } else if let label {
-                    Text(label).sabqText(SabqType.metaEmphasis)
-                }
-            }
-            .foregroundStyle(SabqTheme.textPrimary)
-            .frame(width: SabqLayout.touchTarget, height: SabqLayout.touchTarget)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 
