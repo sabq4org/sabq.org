@@ -258,12 +258,14 @@ struct AdminDashboardView: View {
         .toolbarBackground(Self.canvas, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                if hubTab != .articles {
                 Button { showNewArticleChoice = true } label: {
                     Label("جديد", systemImage: "plus")
                         .font(SabqFonts.app(size: 14, weight: .semibold))
                         .foregroundStyle(SabqTheme.primary)
                 }
                 .accessibilityLabel("إضافة خبر أو مقال جديد")
+                }
             }
         }
         .confirmationDialog("نوع المحتوى", isPresented: $showNewArticleChoice, titleVisibility: .visible) {
@@ -428,6 +430,11 @@ struct AdminDashboardView: View {
             Text("ما يخصك الآن")
                 .font(SabqFonts.app(size: 13))
                 .foregroundStyle(SabqTheme.textSecondary)
+            if total == 0 {
+                Label("لا شيء ينتظر قرارك الآن", systemImage: "checkmark.circle.fill")
+                    .font(SabqFonts.app(size: 16, weight: .semibold))
+                    .foregroundStyle(SabqTheme.textPrimary)
+            } else {
             HStack(alignment: .lastTextBaseline) {
                 HStack(alignment: .lastTextBaseline, spacing: 6) {
                     Text("\(total)")
@@ -445,11 +452,6 @@ struct AdminDashboardView: View {
                         .foregroundStyle(SabqTheme.textSecondary)
                 }
             }
-            if total == 0 {
-                Text("لا شيء ينتظرك الآن.")
-                    .font(SabqFonts.app(size: 13))
-                    .foregroundStyle(SabqTheme.textSecondary)
-            } else {
                 HStack(spacing: 8) {
                     if queueCount > 0 {
                         NavigationLink(value: SupervisorNewsRoute()) {
@@ -532,18 +534,6 @@ struct AdminDashboardView: View {
                 NavigationLink(value: AdminHoldsRoute()) {
                     sectionRow(icon: "pause.fill", title: "أخبار محجوزة", detail: "كلمة محظورة · قرار رئيس التحرير",
                                badge: holdsCount, fg: Self.holdFg, bg: Self.holdBg)
-                }
-                .buttonStyle(.plain)
-                Divider().overlay(Self.rowRule)
-                Button { withAnimation(.snappy(duration: 0.2)) { hubTab = .articles } } label: {
-                    sectionRow(icon: "line.3.horizontal", title: "كل المقالات", detail: "مسودات، مجدولة، منشورة، مؤرشفة",
-                               badge: 0, fg: Self.blueInk, bg: Self.blueSoft)
-                }
-                .buttonStyle(.plain)
-                Divider().overlay(Self.rowRule)
-                Button { withAnimation(.snappy(duration: 0.2)) { hubTab = .inbox } } label: {
-                    sectionRow(icon: "envelope.fill", title: "صندوق الإدارة", detail: "رسائل التواصل واستفسارات الكتّاب",
-                               badge: inboxCount, fg: Self.indigoInk, bg: Self.lavender)
                 }
                 .buttonStyle(.plain)
             }
@@ -675,23 +665,27 @@ struct AdminDashboardView: View {
 
     private var contentSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                sectionTitle("إدارة المحتوى")
-                Spacer(minLength: 0)
-                if vm.total > 0 {
-                    Text("\(vm.total) مادة")
-                        .font(SabqFonts.app(size: 12, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(SabqTheme.textTertiary)
-                        .padding(.horizontal, 6)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(AdminArticleStatus.allCases) { status in
+                        EditorialChip(title: status.label, count: chipCount(status), selected: vm.selectedStatus == status) {
+                            guard vm.selectedStatus != status else { return }
+                            Task { await vm.select(status) }
+                        }
+                    }
                 }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 2)
             }
-
-            AdminSegmentedControl(selected: vm.selectedStatus) { status in
-                Task { await vm.select(status) }
-            }
-
             listSection
+        }
+    }
+
+    private func chipCount(_ status: AdminArticleStatus) -> Int? {
+        switch status {
+        case .draft: return vm.counts?.draft
+        case .scheduled: return vm.counts?.scheduled
+        default: return vm.selectedStatus == status && vm.total > 0 ? vm.total : nil
         }
     }
 
@@ -743,10 +737,13 @@ struct AdminDashboardView: View {
             .overlay(shape.stroke(Self.cardBorder, lineWidth: 1))
         } else {
             VStack(spacing: 12) {
-                LazyVStack(spacing: 10) {
-                    ForEach(vm.items) { item in
-                        VStack(alignment: .leading, spacing: 8) {
-                            AdminNewsRow(
+                whiteCard {
+                    LazyVStack(spacing: 0) {
+                        ForEach(vm.items) { item in
+                            if item.id != vm.items.first?.id {
+                                Divider().overlay(Self.rowRule).padding(.horizontal, 16)
+                            }
+                            AdminCompactRow(
                                 item: item,
                                 isPublishing: vm.publishingIds.contains(item.id),
                                 onPublish: { pendingPublish = item },
@@ -759,7 +756,9 @@ struct AdminDashboardView: View {
                                     EditRequestBadge(outcome: .pending, detail: first.label ?? "", urgent: first.urgent, count: requests.count)
                                 }
                                 .buttonStyle(.plain)
-                                .padding(.horizontal, 4)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                     }

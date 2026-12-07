@@ -41,7 +41,6 @@ struct SupervisorNewsView: View {
                         header(EditorialText.todayLine(), "بانتظار قرارك")
                         queueSection
                         opinionSection
-                        publishedSection
                     } else {
                         switch tab {
                         case .queue:
@@ -65,7 +64,7 @@ struct SupervisorNewsView: View {
                 tabBar
             }
         }
-        .toolbar(showsFullDashboard ? .automatic : .hidden, for: .tabBar)
+        .toolbar(.hidden, for: .tabBar)
         .background(Self.canvas.ignoresSafeArea())
         .refreshable { await load() }
         .sabqRTL()

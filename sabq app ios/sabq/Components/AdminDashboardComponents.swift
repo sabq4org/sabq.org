@@ -553,3 +553,92 @@ struct AdminReasonSheet: View {
         }
     }
 }
+
+// MARK: Compact row (التصور 12-07)
+
+/// صف مقال في بطاقة «المقالات» البيضاء: العنوان، سطر واحد للنوع والكاتب والوقت،
+/// والأوامر كلها داخل «⋯» (نشر الآن، أعده، أرشفة، حذف). اللمس يفتح المحرر.
+struct AdminCompactRow: View {
+    let item: AdminNewsItem
+    let isPublishing: Bool
+    let onPublish: () -> Void
+    var onRequestRevision: () -> Void = {}
+    var onArchive: () -> Void = {}
+    var onPermanentDelete: () -> Void = {}
+
+    private static let opinionFg = SabqTheme.adaptive(0x4B4FB0, 0x818CF8)
+    private static let urgentFg = SabqTheme.adaptive(0xBF3038, 0xFB7185)
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            NavigationLink(value: AdminArticleEditorRoute(item: item)) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title)
+                        .font(SabqFonts.app(size: 15, weight: .semibold))
+                        .foregroundStyle(SabqTheme.textPrimary)
+                        .lineSpacing(3)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    HStack(spacing: 4) {
+                        Text(item.isOpinion ? "رأي" : "خبر")
+                            .foregroundStyle(item.isOpinion ? Self.opinionFg : SabqTheme.primary)
+                            .fontWeight(.semibold)
+                        Text("· \(metaLine)")
+                            .foregroundStyle(SabqTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    .font(SabqFonts.app(size: 12))
+                    if item.awaitingRevision {
+                        Text("بانتظار تعديل الكاتب")
+                            .font(SabqFonts.app(size: 12, weight: .semibold))
+                            .foregroundStyle(Self.urgentFg)
+                    } else if let schedule = item.schedulePresentation(), item.status == .scheduled || schedule.isOverdue {
+                        Text("\(schedule.title) \(schedule.fullLabel ?? schedule.detail)")
+                            .font(SabqFonts.app(size: 12, weight: .semibold))
+                            .foregroundStyle(schedule.isOverdue ? Self.urgentFg : SabqTheme.primary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("يفتح المحرر الكامل")
+
+            if isPublishing {
+                ProgressView().controlSize(.small)
+                    .frame(width: SabqLayout.touchTarget, height: SabqLayout.touchTarget)
+            } else {
+                Menu {
+                    if item.status != .published && item.status != .archived {
+                        Button(action: onPublish) { Label("نشر الآن", systemImage: "paperplane") }
+                    }
+                    if item.status != .archived {
+                        Button(action: onRequestRevision) { Label("أعده للمراسل للتعديل", systemImage: "arrow.uturn.backward") }
+                        Button(role: .destructive, action: onArchive) { Label("أرشفة", systemImage: "archivebox") }
+                    } else {
+                        Button(role: .destructive, action: onPermanentDelete) { Label("حذف نهائي", systemImage: "trash") }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(SabqFonts.app(size: 15, weight: .semibold))
+                        .foregroundStyle(SabqTheme.textSecondary)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(SabqTheme.background))
+                        .frame(width: SabqLayout.touchTarget, height: SabqLayout.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("إجراءات")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private var metaLine: String {
+        let label = item.status == .published && item.publishedAt != nil ? "نُشر" : "حُفظت"
+        let date = item.status == .published ? (item.publishedAt ?? item.updatedAt) : item.updatedAt
+        let when = "\(label) \(EditorialText.relative(date))"
+        return item.author.isEmpty ? when : "\(item.author) · \(when)"
+    }
+}

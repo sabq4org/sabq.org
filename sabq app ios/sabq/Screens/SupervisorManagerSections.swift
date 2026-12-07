@@ -172,7 +172,7 @@ struct PublishHoldsSection: View {
     }
 }
 
-/// «المنشور»: آخر ٤٨ ساعة، مع مفاتيح المدير لكل خبر حسب صلاحيته.
+/// «المنشور»: آخر 48 ساعة، مع مفاتيح المدير لكل خبر حسب صلاحيته.
 struct PublishedNewsSection: View {
     var reloadKey: String = ""
     @State private var board: EditorialPublishedBoard?
@@ -186,7 +186,7 @@ struct PublishedNewsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            Text("المنشور خلال ٤٨ ساعة")
+            Text("المنشور خلال 48 ساعة")
                 .sabqText(SabqType.leadTitle)
                 .foregroundStyle(SabqTheme.textPrimary)
             if let loadError, board == nil {
@@ -196,7 +196,7 @@ struct PublishedNewsSection: View {
             } else if board == nil {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 44)
             } else if items.isEmpty {
-                Text("لا أخبار منشورة في آخر ٤٨ ساعة.")
+                Text("لا أخبار منشورة في آخر 48 ساعة.")
                     .sabqText(SabqType.meta)
                     .foregroundStyle(SabqTheme.textSecondary)
             } else {
