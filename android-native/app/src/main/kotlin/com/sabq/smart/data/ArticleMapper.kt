@@ -232,19 +232,7 @@ internal fun parseDate(raw: String?): ZonedDateTime? {
  */
 internal fun formatRelativeDate(date: ZonedDateTime?): String {
     if (date == null) return ""
-    val now = ZonedDateTime.now(displayZone())
-    val diff = Duration.between(date, now)
-    return when {
-        diff.isNegative -> "الآن"
-        diff.toMinutes() < 1 -> "الآن"
-        diff.toMinutes() < 60 -> "منذ ${diff.toMinutes()} دقيقة"
-        diff.toHours() < 6 -> "منذ ${diff.toHours()} ساعات"
-        diff.toHours() < 24 && date.dayOfYear == now.dayOfYear ->
-            "اليوم ${date.format(DateTimeFormatter.ofPattern("HH:mm"))}"
-        diff.toDays() < 2 -> "أمس"
-        diff.toDays() < 7 -> "منذ ${diff.toDays()} أيام"
-        else -> date.format(DateTimeFormatter.ofPattern("d MMM", Locale("ar")))
-    }
+    return com.sabq.smart.util.arabicRelative(date)
 }
 
 /**
