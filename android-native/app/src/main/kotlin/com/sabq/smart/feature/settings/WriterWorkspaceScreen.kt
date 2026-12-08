@@ -127,6 +127,20 @@ data class WriterWorkspaceState(
     val reviewTitle: String = "",
 )
 
+/** يطابق iOS blockingUnpublishedArticle: مقال مجدول أو مسودة قيد المراجعة لم يُنشر بعد. */
+val WriterWorkspaceState.canCreateNewArticle: Boolean
+    get() {
+        if (isLoading) return false
+        val ws = workspace ?: return true
+        val blockedByTracking = ws.tracking.any {
+            it.status == "scheduled" || (it.status == "draft" && it.reviewStatus != "rejected")
+        }
+        val blockedByDesk = ws.desk.any {
+            (it.status == "draft" || it.status == "scheduled") && it.reviewStatus != "rejected"
+        }
+        return !blockedByTracking && !blockedByDesk
+    }
+
 @HiltViewModel
 class WriterWorkspaceViewModel @Inject constructor(
     private val api: SabqApi,
@@ -238,7 +252,9 @@ fun WriterWorkspaceScreen(
     /** فتح قائمة «مقالات تنتظر التعديل» — الافتراضي يسقط لمركز الإشعارات
      *  حتى تُوصَّل وجهة revisions في طبقة الملاحة. */
     onOpenRevisions: (() -> Unit)? = null,
+    onOpenTickets: () -> Unit = {},
     viewModel: WriterWorkspaceViewModel = hiltViewModel(),
+    homeViewModel: com.sabq.smart.feature.writer.WriterHomeViewModel = hiltViewModel(),
     authViewModel: AuthViewModel = hiltViewModel(),
 ) {
     val currentUser by authViewModel.currentUser.collectAsStateWithLifecycle()
@@ -263,7 +279,15 @@ fun WriterWorkspaceScreen(
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     var tab by remember { mutableStateOf(WorkspaceTab.Today) }
-    LaunchedEffect(Unit) { viewModel.load() }
+    var showSlotSheet by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val openUrl: (String) -> Unit = { url ->
+        runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.load()
+        homeViewModel.load()
+    }
 
     val unreadCount = state.notifications?.unread ?: 0
 
@@ -343,7 +367,28 @@ fun WriterWorkspaceScreen(
         }
 
         when (tab) {
-            WorkspaceTab.Today -> TodaySegment(state, viewModel, onOpenNotifications) { tab = WorkspaceTab.Ideas }
+            WorkspaceTab.Today -> TodaySegment(
+                state = state,
+                viewModel = viewModel,
+                homeViewModel = homeViewModel,
+                onOpenNotifications = onOpenNotifications,
+                onNextStep = { step ->
+                    when (step.action) {
+                        "fix_article" -> (onOpenRevisions ?: onOpenNotifications)()
+                        // مثل iOS (canCreateNewArticle): لا نفتح نموذجًا سيرفضه الخادم بـ OPINION_PIPELINE_BUSY.
+                        "new_article" -> if (state.canCreateNewArticle) onSubmitArticle() else tab = WorkspaceTab.Articles
+                        "slot_change" -> showSlotSheet = true
+                        "announcement" -> homeViewModel.home.value?.announcements
+                            ?.firstOrNull { it.id == step.announcementId && it.kind != "poll" }
+                            ?.let { item -> homeViewModel.open(item) { url -> openUrl(url) } }
+                        else -> tab = WorkspaceTab.Articles
+                    }
+                },
+                showSlotSheet = showSlotSheet,
+                onShowSlotSheet = { showSlotSheet = it },
+                onOpenUrl = openUrl,
+                onOpenTickets = onOpenTickets,
+            ) { tab = WorkspaceTab.Ideas }
             WorkspaceTab.Ideas -> IdeasSegment(state, viewModel)
             WorkspaceTab.Articles -> ArticlesSegment(
                 state,
@@ -365,9 +410,17 @@ fun WriterWorkspaceScreen(
 private fun TodaySegment(
     state: WriterWorkspaceState,
     viewModel: WriterWorkspaceViewModel,
+    homeViewModel: com.sabq.smart.feature.writer.WriterHomeViewModel,
     onOpenNotifications: () -> Unit,
+    onNextStep: (com.sabq.smart.feature.writer.WriterNextStep) -> Unit,
+    showSlotSheet: Boolean,
+    onShowSlotSheet: (Boolean) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onOpenTickets: () -> Unit,
     onGoToIdeas: () -> Unit,
 ) {
+    val home by homeViewModel.home.collectAsStateWithLifecycle()
+    val ticketsUnread by homeViewModel.ticketsUnread.collectAsStateWithLifecycle()
     if (state.isLoading) {
         Box(Modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = SabqTheme.colors.sky)
@@ -383,6 +436,19 @@ private fun TodaySegment(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         state.loadError?.let { ErrorBanner(message = it) }
+
+        // «خطوتك التالية» أولًا (iOS todaySegment)، ثم يومك الأسبوعي وفرصة تغييره.
+        home?.nextStep?.let { step -> com.sabq.smart.feature.writer.WriterNextStepCard(step) { onNextStep(step) } }
+        home?.slotChange?.let { slot ->
+            com.sabq.smart.feature.writer.WriterSlotChangeRow(slot, homeViewModel, showSlotSheet, onShowSlotSheet)
+        }
+        home?.announcements?.takeIf { it.isNotEmpty() }?.let { items ->
+            com.sabq.smart.feature.writer.WriterAnnouncementsGroup(
+                items = items,
+                onOpen = { item -> homeViewModel.open(item, onOpenUrl) },
+                onVote = homeViewModel::vote,
+            )
+        }
 
         // بطاقة الموعد الأسبوعي (بانر أو اختيار اليوم)
         state.schedule?.let { sched ->
@@ -506,6 +572,8 @@ private fun TodaySegment(
                 }
             }
         }
+
+        com.sabq.smart.feature.writer.WriterToolsSection(ticketsUnread = ticketsUnread, onOpenTickets = onOpenTickets)
     }
 }
 

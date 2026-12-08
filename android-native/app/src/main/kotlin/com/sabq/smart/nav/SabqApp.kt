@@ -144,6 +144,11 @@ object SabqRoutes {
     const val SubmitOpinion = "submit/opinion"
     const val SubmitNews = "submit/news"
     const val KeywordArticles = "keyword/{keyword}"
+    const val MyKeywords = "settings/keywords"
+    const val NewsReels = "reels"
+    const val WriterTickets = "writer/tickets"
+    const val WriterTicket = "writer/tickets/{id}"
+    fun writerTicket(id: String): String = "writer/tickets/${Uri.encode(id)}"
     const val CategoryArticles = "category/{slug}/{name}"
     const val AuthorArticles = "author/{name}"
     const val AudioNewsletters = "audio-newsletters"
@@ -315,6 +320,9 @@ fun SabqApp(
                 // إشعار needs_revision يفتح محرر المسودة مباشرة
                 !target.draftArticleId.isNullOrBlank() ->
                     navController.navigate(SabqRoutes.revisionEditor(target.draftArticleId!!))
+                // ردّ التحرير على محادثة الكاتب (#2280).
+                !target.writerTicketId.isNullOrBlank() ->
+                    navController.navigate(SabqRoutes.writerTicket(target.writerTicketId!!))
                 // إشعار المحرر (12-07): طلب تعديل أو خبر مراسل بانتظار القرار.
                 !target.editRequestId.isNullOrBlank() ->
                     navController.navigate(SabqRoutes.editRequestReview(target.editRequestId!!))
@@ -430,6 +438,11 @@ fun SabqApp(
                         },
                         onOpinionsAllClick = {
                             navController.navigate(SabqRoutes.Opinions)
+                        },
+                        onReelsClick = { articles ->
+                            // لقطة ثابتة: تحديث الرئيسية خلف Reels لا يغيّر الأخبار.
+                            com.sabq.smart.feature.reels.ReelsEditionHolder.articles = articles
+                            navController.navigate(SabqRoutes.NewsReels)
                         },
                         onTrendingAllClick = {
                             navController.navigate(SabqRoutes.Trending)
@@ -589,7 +602,15 @@ fun SabqApp(
                         onSabqPlusClick = { navController.navigate(SabqRoutes.SabqPlus) },
                         onPressCardClick = { navController.navigate(SabqRoutes.PressCard) },
                         onBlockedUsersClick = { navController.navigate(SabqRoutes.BlockedUsers) },
+                        onReaderNotificationSettingsClick = { navController.navigate(SabqRoutes.ReaderNotificationSettings) },
+                        onMyKeywordsClick = { navController.navigate(SabqRoutes.MyKeywords) },
                         onLogout = { coroutineScope.launch { authVm.logout() } },
+                    )
+                }
+                composable(SabqRoutes.MyKeywords) {
+                    com.sabq.smart.feature.settings.MyKeywordsScreen(
+                        onBack = { navController.popBackStack() },
+                        onKeywordClick = { navController.navigate(SabqRoutes.keywordArticles(it)) },
                     )
                 }
                 composable(SabqRoutes.MyNews) {
@@ -758,6 +779,23 @@ fun SabqApp(
                         onOpenRevisions = {
                             navController.navigate(SabqRoutes.Revisions)
                         },
+                        onSubmitArticle = { navController.navigate(SabqRoutes.SubmitOpinion) },
+                        onOpenTickets = { navController.navigate(SabqRoutes.WriterTickets) },
+                    )
+                }
+                composable(SabqRoutes.WriterTickets) {
+                    com.sabq.smart.feature.writer.WriterTicketsListScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenTicket = { id -> navController.navigate(SabqRoutes.writerTicket(id)) },
+                    )
+                }
+                composable(
+                    route = SabqRoutes.WriterTicket,
+                    arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                ) { entry ->
+                    com.sabq.smart.feature.writer.WriterTicketThreadScreen(
+                        ticketId = entry.arguments?.getString("id").orEmpty(),
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable(SabqRoutes.Revisions) {
@@ -804,6 +842,7 @@ fun SabqApp(
                                 navController.navigate(SabqRoutes.articleDetail(slug))
                             }
                         },
+                        onAuthorClick = { name -> navController.navigate(SabqRoutes.authorArticles(name)) },
                     )
                 }
                 composable(SabqRoutes.Trending) {
@@ -839,6 +878,17 @@ fun SabqApp(
                 composable(SabqRoutes.InterestsPicker) {
                     InterestsPickerScreen(
                         onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(SabqRoutes.NewsReels) {
+                    com.sabq.smart.feature.reels.NewsReelsScreen(
+                        onClose = { navController.popBackStack() },
+                        onRead = { article ->
+                            article.slug?.let { slug ->
+                                com.sabq.smart.data.ArticleHandoff.put(article)
+                                navController.navigate(SabqRoutes.articleDetail(slug))
+                            }
+                        },
                     )
                 }
                 composable(SabqRoutes.MomentByMoment) {
@@ -1310,7 +1360,8 @@ fun SabqApp(
                                 com.sabq.smart.data.ArticleHandoff.put(article)
                                 navController.navigate(SabqRoutes.articleDetail(slug))
                             }
-                        }
+                        },
+                        onAuthorClick = { name -> navController.navigate(SabqRoutes.authorArticles(name)) },
                     )
                 }
             }

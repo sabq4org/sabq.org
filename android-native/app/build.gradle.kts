@@ -66,8 +66,8 @@ android {
         applicationId = "com.sabqorg.sabq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 168
-        versionName = "10.13.0"
+        versionCode = 169
+        versionName = "10.14.0"
 
         // Locks the rendering locale to Arabic. We still honour the
         // OS-level RTL config in code, but resource fallback is forced

@@ -672,6 +672,18 @@ private fun ArticleBody(
                 }
             }
 
+            // 7.7 — «جملة المقال» و«أوافق / لا أوافق» لمقال الرأي (iOS OpinionReaderExtrasSection).
+            if (!isFocusMode && article.isOpinion) {
+                item(key = "opinion_extras_${article.id}") {
+                    com.sabq.smart.feature.opinions.OpinionReaderExtrasSection(
+                        articleId = article.id,
+                        articleTitle = article.title,
+                        articleUrl = article.articleUrl,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                    )
+                }
+            }
+
             // 8. Action bar (مشاركة / حفظ / Aa / قراءة) — extra top
             // padding per iOS (`.padding(.top, 16)` on top of the
             // 18 spacing).
@@ -720,21 +732,9 @@ private fun ArticleBody(
                 }
             }
 
-            // 10.5 — «مقالات أخرى» لصفحات الرأي: حتى 4 مقالات رأي أخرى
-            // تحل محل ذات-الصلة والتعليقات (مطابقة iOS OpinionDetail).
-            if (!isFocusMode && article.isOpinion) {
-                item {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    com.sabq.smart.feature.opinions.OtherOpinionsSection(
-                        current = article,
-                        onOpinionClick = onRelatedClick,
-                    )
-                }
-            }
-
             // 11. Comments — iOS adds 24dp extra top padding.
-            // مخفية في صفحة الرأي (لا تعليقات على مقالات الرأي — كسلوك iOS).
-            if (!isFocusMode && !article.isOpinion) {
+            // صفحة الرأي أيضًا: التعليقات ثم «مقالات أخرى» (iOS OpinionDetailView).
+            if (!isFocusMode) {
                 item {
                     CommentsSection(
                         state = commentsState,
@@ -790,6 +790,18 @@ private fun ArticleBody(
                                 )
                             }
                         },
+                    )
+                }
+            }
+
+            // 10.5 — «مقالات أخرى» لصفحات الرأي: حتى 4 مقالات رأي أخرى
+            // بعد التعليقات وتحل محل ذات-الصلة (مطابقة iOS OpinionDetail).
+            if (!isFocusMode && article.isOpinion) {
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    com.sabq.smart.feature.opinions.OtherOpinionsSection(
+                        current = article,
+                        onOpinionClick = onRelatedClick,
                     )
                 }
             }

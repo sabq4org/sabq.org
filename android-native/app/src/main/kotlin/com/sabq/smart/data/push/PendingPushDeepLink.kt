@@ -40,6 +40,8 @@ class PendingPushDeepLink @Inject constructor() {
         val editRequestId: String? = null,
         /** sabq://feedback/<id> — يفتح قائمة إشعارات التحرير */
         val openEditorialNotifications: Boolean = false,
+        /** sabq://writer/tickets/<id> — ردّ التحرير على محادثة الكاتب (#2280) */
+        val writerTicketId: String? = null,
     )
 
     private val _target = MutableStateFlow<Target?>(null)
@@ -55,6 +57,7 @@ class PendingPushDeepLink @Inject constructor() {
         supervisorNewsId: String? = null,
         editRequestId: String? = null,
         openEditorialNotifications: Boolean = false,
+        writerTicketId: String? = null,
     ) {
         val slug = articleSlug?.takeIf { it.isNotBlank() }
         val id = notificationId?.takeIf { it.isNotBlank() }
@@ -70,8 +73,9 @@ class PendingPushDeepLink @Inject constructor() {
         val draft = draftArticleId?.takeIf { it.isNotBlank() }
         val news = supervisorNewsId?.takeIf { isSafeId(it) }
         val request = editRequestId?.takeIf { isSafeId(it) }
+        val ticket = writerTicketId?.takeIf { isSafeId(it) }
         if (slug == null && id == null && path == null && survey == null && draft == null &&
-            news == null && request == null && !openEditorialNotifications
+            news == null && request == null && ticket == null && !openEditorialNotifications
         ) return
         _target.value = Target(
             articleSlug = slug,
@@ -83,6 +87,7 @@ class PendingPushDeepLink @Inject constructor() {
             supervisorNewsId = news,
             editRequestId = request,
             openEditorialNotifications = openEditorialNotifications,
+            writerTicketId = ticket,
         )
     }
 

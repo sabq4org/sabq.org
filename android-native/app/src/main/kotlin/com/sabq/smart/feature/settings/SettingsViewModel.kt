@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -45,7 +46,24 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val me = com.sabq.smart.feature.editorial.editorialCall { editorialApi.me() }.getOrNull()
             _editorialMe.value = me?.takeIf { it.userId == user.id }
+            // «N بانتظارك» على مدخل لوحة التحكم — iOS loadPendingDecisions.
+            _pendingDecisions.value = if (user.isPlatformAdmin || user.isAdminLike || _editorialMe.value?.canNews == true) {
+                com.sabq.smart.feature.editorial.editorialCall { editorialApi.newsBoard("all") }.getOrNull()?.counts?.all
+            } else null
         }
+    }
+
+    private val _pendingDecisions = MutableStateFlow<Int?>(null)
+    /** ما ينتظر قرار المشرف — يظهر شارة على مدخل «لوحة التحكم». */
+    val pendingDecisions: StateFlow<Int?> = _pendingDecisions.asStateFlow()
+
+    /** الكلمات المتابعة — بلاطة «كلماتي» وشاشتها. */
+    val followedKeywordList: StateFlow<List<String>> = followedKeywords.keywords
+        .map { it.sorted() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun unfollowKeyword(keyword: String) {
+        viewModelScope.launch { followedKeywords.toggle(keyword) }
     }
 
     /** State for the "مسح البيانات المحلية" flow — mirrors iOS's two

@@ -1,5 +1,6 @@
 package com.sabq.smart.feature.live
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -117,13 +118,18 @@ fun MomentByMomentScreen(
                                 onClick = { onArticleClick(article) },
                             )
                         }
+                    }
+                }
+            }
 
-                        if (state.nextCursor != null) {
-                            LoadMoreButton(
-                                isLoading = state.isLoadingMore,
-                                onClick = viewModel::loadMore,
-                            )
-                        }
+            // iOS: زر مستقل بإطار تحت البطاقة، لا رابط داخلها.
+            if (state.items.isNotEmpty() && state.nextCursor != null) {
+                item {
+                    Column(modifier = Modifier.padding(top = 12.dp)) {
+                        LoadMoreButton(
+                            isLoading = state.isLoadingMore,
+                            onClick = viewModel::loadMore,
+                        )
                     }
                 }
             }
@@ -323,9 +329,14 @@ private fun FilterPill(
 
 @Composable
 private fun LoadMoreButton(isLoading: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(SabqTheme.colors.surface, shape)
+            .border(1.dp, SabqTheme.colors.outline, shape)
             .clickable(enabled = !isLoading) { onClick() }
             .padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
