@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm run dev          # Start dev server (tsx server/index.ts) — serves API + Vite SPA on the same port
 npm run build        # Full build: build:client then build:server
 npm run build:client # Vite build only (frontend → dist/public/) — used by Cloudflare Pages
-npm run build:server # esbuild server bundle only (→ dist/index.js) — used by Railway
+npm run build:server # esbuild server bundle only (→ dist/index.js) — used by the Dockerfile (Render)
 npm start            # Production: NODE_ENV=production node dist/index.js
 npm run check        # TypeScript typecheck (tsc, noEmit)
 npm run db:up        # Start local Docker Postgres + Redis (docker-compose.yml)
@@ -35,27 +35,27 @@ Required env vars (dev template in `.env.example`, Railway template in `.env.rai
 ## Architecture
 
 ### Production topology (sabq.org)
-**Cloudflare Pages** (frontend) + **Railway** (API at `api.sabq.org`). Replit and Vercel are not part of production. Canonical ops doc: [`docs/DEPLOYMENT_STATUS.md`](docs/DEPLOYMENT_STATUS.md).
+**Cloudflare Pages** (frontend) + **Render** (API at `api.sabq.org`, service `sabq.org`, Virginia, Docker, behind the Cloudflare Worker `sabq-api-origin`). Railway hosted the API until 2026-10-21 and is no longer part of Sabq production. Replit and Vercel are not part of production either. Canonical ops doc: [`docs/DEPLOYMENT_STATUS.md`](docs/DEPLOYMENT_STATUS.md).
 
 ```
 Browser → Cloudflare Pages (sabq.org)
         ├─ static SPA (dist/public)
         ├─ functions/_middleware.js  (proxy /api/*, slug-redirect, SEO inject)
-        └─ Railway api.sabq.org      (Express, SERVE_SPA=false, DB_DRIVER=pg)
+        └─ Render api.sabq.org       (Express, SERVE_SPA=false, DB_DRIVER=pg)
 ```
 
-The Railway API service (`sabq.org`) runs **2 replicas** (since 2026-10-13, after breaking-news CPU saturation on one replica). Code must stay multi-replica safe: `server/memoryCache.ts` and other in-process caches are per replica (shared state goes to Redis or Postgres), and cron jobs run on the leader only (`server/leaderElection.ts`). Replica count is changed in the Railway dashboard, not in code.
+The Render API service (`sabq.org`) runs **2 instances** (autoscaling min 2 / max 2). Code must stay multi-replica safe: `server/memoryCache.ts` and other in-process caches are per replica (shared state goes to Redis or Postgres), and cron jobs run on the leader only (`server/leaderElection.ts`). Instance count is changed in the Render dashboard, not in code.
 
-`REDIS_URL` on Railway is **production-enabled** (typically Upstash) to offload Passport sessions from Neon Postgres — optional only as a code fallback to the `sessions` table. See `docs/DEPLOYMENT_STATUS.md` § Redis.
+`REDIS_URL` in production is **enabled** (typically Upstash) to offload Passport sessions from Neon Postgres — optional only as a code fallback to the `sessions` table. See `docs/DEPLOYMENT_STATUS.md` § Redis.
 
 ### Other modes still supported in code
 1. **Single-process** — `npm run dev` or `SERVE_SPA=true`: one Express process serves API + SPA. `server/seoInjector.ts` and `server/middleware/slugRedirect.ts` run inline. Dev only.
-2. **Headless API** — `SERVE_SPA=false` (the Railway default). Env-flag mechanics under "Headless / split mode" below.
+2. **Headless API** — `SERVE_SPA=false` (the Dockerfile default, used in production). Env-flag mechanics under "Headless / split mode" below.
 
 ### Single-process mode
 `server/index.ts` is the entry. In dev, the same Express server mounts API routes AND proxies the SPA through Vite middleware (`server/vite.ts`); in prod, the same server serves the prebuilt SPA from `dist/public/`. The primary app is React + Vite + Wouter routing (no Next.js in this process), SSR-flavored via the SEO injector that rewrites the prebuilt `index.html` per request.
 
-**`web-next/` is a separate Next.js app (App Router, currently v16)** deployed on Railway and fronted by Cloudflare Pages. It server-renders the public content surfaces (`/`, `/article/*`, `/category/*`, `/en/article/*`, `/ur/article/*`). `functions/_middleware.js` proxies those routes to `NEXT_ORIGIN` when `SSR_ROUTES=on`; when off, the SPA + edge-meta path serves them (instant rollback). `web-next` is data-only — it consumes the existing API via the `seo-bundle`/`home-bundle` endpoints in `server/routes/edgeMeta.ts`; the SPA in `client/` still serves the dashboard, admin, and not-yet-migrated routes. Background: `docs/technical-seo-p3-ssr-completion-2026-06-03.md`.
+**`web-next/` is a separate Next.js app (App Router, currently v16)** deployed on Render (`sabq-web-next-virginia`) and fronted by Cloudflare Pages. It server-renders the public content surfaces (`/`, `/article/*`, `/category/*`, `/en/article/*`, `/ur/article/*`). `functions/_middleware.js` proxies those routes to `NEXT_ORIGIN` when `SSR_ROUTES=on`; when off, the SPA + edge-meta path serves them (instant rollback). `web-next` is data-only — it consumes the existing API via the `seo-bundle`/`home-bundle` endpoints in `server/routes/edgeMeta.ts`; the SPA in `client/` still serves the dashboard, admin, and not-yet-migrated routes. Background: `docs/technical-seo-p3-ssr-completion-2026-06-03.md`.
 
 ### Headless / split mode (env flags)
 Activated by env flags — no code branches. The mechanism is:
@@ -66,8 +66,8 @@ Activated by env flags — no code branches. The mechanism is:
 - **`/api/edge/slug-redirect`** and **`/api/edge/seo-meta`** in `server/routes/edgeMeta.ts` → consumed by `functions/_middleware.js`, which does the 301 redirects and HTML-rewriter meta injection at the edge that `server/seoInjector.ts` / `slugRedirect.ts` do inline in single-process mode. The `seo-meta` endpoint covers: Arabic articles (`/article/:slug`), English articles (`/en/article/:slug`), Urdu articles (`/ur/article/:slug`), Arabic/English/Urdu categories, deep analyses (`/omq/:id`), world days (`/world-day/:id`), gulf events (`/gulf/:id`), plus landing pages for `/gulf-live` and `/world-days`. Each handler returns 220-char-truncated descriptions, locale-correct OG tags, and `noindex, follow` for unpublished/missing rows. The full `seoInjector.ts` is NOT reimplemented at the edge — missing vs. the original: JSON-LD structured data, hreflang link chains, Twitter card bytecount tweaks, opinion/reporter/keyword pages. Extend `ROUTE_HANDLERS` in `edgeMeta.ts` if a missing surface starts trending in crawler logs.
 
 Deploy configs:
-- `Dockerfile` — the single build source on Railway. Runs `npm run build:server` (server-only bundle), defaults `SERVE_SPA=false`, copies `dist/` and `public/` (for `/branding/`). The image is intentionally headless; local docker-compose users wanting full-stack-on-one-port must override `SERVE_SPA=true` and supply a pre-built `dist/public/`.
-- `railway.json` — sets `builder: DOCKERFILE` and points at `Dockerfile`. Healthchecks `/health` with a 60-second timeout. Schema URL `https://schema.up.railway.app/v1.json`. Railway's config-as-code analyzer rejects JSON comments (`"//"`) and fails with "service config at '/' not found" when a `nixpacks.toml` coexists with the Dockerfile — keep the Dockerfile as the single build source and the file comment-free.
+- `Dockerfile` — the single build source for the Render API service. Runs `npm run build:server` (server-only bundle), defaults `SERVE_SPA=false`, copies `dist/` and `public/` (for `/branding/`). The image is intentionally headless; local docker-compose users wanting full-stack-on-one-port must override `SERVE_SPA=true` and supply a pre-built `dist/public/`.
+- `railway.json` — legacy (Railway is no longer production); sets `builder: DOCKERFILE` and points at `Dockerfile`. Healthchecks `/health` with a 60-second timeout. Schema URL `https://schema.up.railway.app/v1.json`. Railway's config-as-code analyzer rejects JSON comments (`"//"`) and fails with "service config at '/' not found" when a `nixpacks.toml` coexists with the Dockerfile — keep the Dockerfile as the single build source and the file comment-free.
 - `cloudflare-worker/wrangler.frontend.toml` — the legacy frontend edge worker, **dormant** (its routes were removed when Pages took over edge SEO via `functions/_middleware.js`). Restore its routes only for an emergency rollback.
 - `.env.example` (dev) and `.env.railway.example` — env templates with all required keys.
 
@@ -81,9 +81,9 @@ The historical `imagedelivery.net` news archive still lives on Cloudflare Images
 ### Database driver is selectable
 [server/db.ts](server/db.ts) supports two drivers via the `DB_DRIVER` env var:
 - `neon` (default when unset): `@neondatabase/serverless` over WebSocket.
-- `pg`: standard `node-postgres` TCP — **required for local Docker Postgres** and for Railway when talking plain TCP. Wrong driver against non-Neon PG makes `verifyConnection()` hang and leaves the server with no routes.
+- `pg`: standard `node-postgres` TCP — **required for local Docker Postgres** and for production when talking plain TCP. Wrong driver against non-Neon PG makes `verifyConnection()` hang and leaves the server with no routes.
 
-Local development: `DB_DRIVER=pg` + Docker `postgres` service. Production on Railway runs `DB_DRIVER=pg` against Neon over TCP (see `docs/DEPLOYMENT_STATUS.md`); do not change prod settings from local-dev work.
+Local development: `DB_DRIVER=pg` + Docker `postgres` service. Production on Render runs `DB_DRIVER=pg` against Neon over TCP (see `docs/DEPLOYMENT_STATUS.md`); do not change prod settings from local-dev work.
 
 Seed scripts ([scripts/seed-rbac.ts](scripts/seed-rbac.ts), [scripts/create-admin.ts](scripts/create-admin.ts), [scripts/create-reporter.ts](scripts/create-reporter.ts)) honor `DB_DRIVER` the same way.
 
@@ -158,7 +158,7 @@ Workflows in `.github/workflows/`. Required on PRs: **Typecheck** (`npm run chec
 - **gitleaks flags constant names.** The scan runs on the working tree (`--no-git`) and its `generic-api-key` rule can report identifiers like `*_STORAGE_KEY = "..."` (and similar `*_KEY`/`*_TOKEN`/`*_SECRET` string constants) as secrets, failing the job. Name localStorage/UserDefaults keys without those suffixes (e.g. `SIDEBAR_PREF_ID`, `draftCacheName`). `.gitleaksignore` is for triaged false positives in existing code only.
 - **npm audit gate.** `scripts/ci/npm-audit-gate.mjs` blocks new high/critical advisories in production deps. Exceptions live in `.github/npm-audit-allowlist.json` with a reason and an expiry (currently empty). Transitive fixes go through `overrides` in package.json (2026-10-31: follow-redirects 1.16.2, joi 17.13.9, node-forge 1.4.2 — the last one signs Apple Wallet passes via passkit-generator). Before moving any package to `devDependencies`, run a full production install and boot — the Docker image installs production deps only.
 - **iOS CI runs Xcode 26** (`macos-latest`), which lacks some APIs present in newer local Xcode (e.g. foldable/hinge APIs used for iPhone Duo, #1874). `#available` alone is not enough when the symbols are missing from the CI SDK: wrap the code in a compile-time check too (#1874 uses `#if canImport(SwiftUICore, _version: ...)` + `@available(iOS 27.1, *)`). Features gated out at compile time are silently off in CI-built binaries.
-- **iOS build number.** `CURRENT_PROJECT_VERSION` in `sabq app ios/sabq.xcodeproj/project.pbxproj` (all targets, app + widgets) must be greater than the last build uploaded to TestFlight — currently greater than **2026101901** (10.4.0 uploaded 2026-10-19). Format `YYYYMMDDNN`.
+- **iOS build number.** `CURRENT_PROJECT_VERSION` in `sabq app ios/sabq.xcodeproj/project.pbxproj` (all targets, app + widgets) must be greater than the last build uploaded to TestFlight. The last uploaded number is not tracked here and changes with every upload: check App Store Connect / TestFlight (or ask) before bumping. Format `YYYYMMDDNN`.
 
 ## Systems changed since 2026-09-25
 
@@ -185,7 +185,7 @@ Each has a `docs/systems/<id>/SYSTEM.md` (read it before editing; AGENTS.md § c
 - **Seed SQL files can be mojibake.** `scripts/seed-rbac.ts` detects "UTF-8 bytes interpreted as Latin-1" content (e.g. `Ø£Ø­ÙØ¯` instead of `أحمد`) and round-trips through Latin-1 to recover correct UTF-8 before sending to Postgres. If you write a new seed loader, copy that snippet.
 - **Railway auto-fix bot has write access to GitHub.** It can open PRs and merge them to `main` when builds fail; commits authored by `railway-app[bot]` on main come from it.
 - **Process-level handlers** at the top of `server/index.ts` log uncaughtException/unhandledRejection but don't exit. Be aware when debugging silent failures.
-- **`/public-objects/` on single-process mode** falls through to the SPA HTML shell unless the direct proxy in `server/index.ts` intercepts first. On Pages production, `/api/*` is proxied to Railway — do not assume single-process routing. The proxy uses `ObjectStorageService.searchPublicObject()` for dual-bucket fallback.
+- **`/public-objects/` on single-process mode** falls through to the SPA HTML shell unless the direct proxy in `server/index.ts` intercepts first. On Pages production, `/api/*` is proxied to the Render API — do not assume single-process routing. The proxy uses `ObjectStorageService.searchPublicObject()` for dual-bucket fallback.
 - **Rate limiting** keys off `x-sabq-client-ip` / `true-client-ip` first, then `cf-connecting-ip`, then `x-forwarded-for` (`rateLimitKey` in `server/index.ts`). Authenticated users (sessions) and GET requests are skipped — only anonymous writes are throttled. **Gotcha:** Cloudflare Pages/Worker `fetch()` proxy to `api.sabq.org` rewrites `cf-connecting-ip` to a single egress IP, collapsing every visitor into one write bucket → site-wide HTTP 429 on login/comments. Pages middleware must set `X-Sabq-Client-IP` from the inbound request; mobile can bypass the proxy via `api.sabq.org` directly. Full writeup: `docs/ratelimit-edge-ip-fix-2026-06-03.md`.
 - **Session revocation check is cached 10s** (`server/sessionRevocations.ts`, single-flight, #1845). A local revoke clears the cache immediately; a revoke on the other replica can take up to 10s to apply.
 - **Runtime flags in `system_settings`, not env.** Several features toggle from the dashboard via `system_settings` rows: publish-first (`publish_first_*`, a missing row means ON, 5s cache), radar master switch (`radar_runtime_enabled`, fails closed; precedence `RADAR_FORCE_DISABLED` const → DB row → `RADAR_ENABLED` env), audio bulletin (`audio_bulletin_state`). Check the row before assuming an env var controls it.
@@ -195,4 +195,4 @@ Each has a `docs/systems/<id>/SYSTEM.md` (read it before editing; AGENTS.md § c
 
 **`docs/PREDICTION_CORE.md` is the canonical note for the central sports-predictions platform**: one engine + versioned scoring profiles + append-only ledger serving every tournament except World Cup 2026, whose legacy `wc*` engine is kept separate and untouched. There are no per-tournament prediction engines — new tournaments are configured (Competition + Profiles + fixture source), never coded.
 
-`docs/DEPLOYMENT_STATUS.md` is the canonical production topology note (Pages + Railway). `replit.md` is the legacy architecture note — still useful for stack/product context. `docs/STRUCTURE.md` is the documentation map (`docs/architecture/`, `docs/setup/`, `docs/handoff/`, `docs/reports/`, `docs/reference/`); `docs/architecture/SYSTEM_DOCUMENTATION.md` and the rest of `docs/` have deeper feature writeups (mobile API, SendGrid, Cloudflare purge, etc.).
+`docs/DEPLOYMENT_STATUS.md` is the canonical production topology note (Pages + Render; its Railway sections are historical). `replit.md` is the legacy architecture note — still useful for stack/product context. `docs/STRUCTURE.md` is the documentation map (`docs/architecture/`, `docs/setup/`, `docs/handoff/`, `docs/reports/`, `docs/reference/`); `docs/architecture/SYSTEM_DOCUMENTATION.md` and the rest of `docs/` have deeper feature writeups (mobile API, SendGrid, Cloudflare purge, etc.).
