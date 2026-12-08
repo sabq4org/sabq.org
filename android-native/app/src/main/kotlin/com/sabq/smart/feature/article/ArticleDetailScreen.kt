@@ -35,6 +35,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -692,6 +694,12 @@ private fun ArticleBody(
                 ActionBar(
                     isBookmarked = isBookmarked,
                     isFocusMode = isFocusMode,
+                    isOpinion = article.isOpinion,
+                    onCopy = {
+                        val url = article.articleUrl ?: article.slug?.let { "https://sabq.org/article/$it" } ?: "https://sabq.org"
+                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText(article.title, url))
+                    },
                     onShare = { shareArticle(context, article) },
                     onBookmark = { scope.launch { bookmarks.toggle(article.bookmarkKey) } },
                     onFormat = { isReaderSheetOpen = true },
@@ -2043,6 +2051,8 @@ private fun QuoteBlock(
 private fun ActionBar(
     isBookmarked: Boolean,
     isFocusMode: Boolean,
+    isOpinion: Boolean,
+    onCopy: () -> Unit,
     onShare: () -> Unit,
     onBookmark: () -> Unit,
     onFormat: () -> Unit,
@@ -2060,7 +2070,22 @@ private fun ActionBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        // المشاركة والحفظ في الشريط العلوي فقط — لا زر في موضعين (مراجعة 10.3.3 #1651).
+        // الخبر: «تنسيق» و«قراءة» فقط (المشاركة والحفظ في الشريط العلوي، #1651).
+        // مقال الرأي: «مشاركة» و«نسخ» قبلهما — مطابق لـ actionBar في OpinionDetailView (iOS).
+        if (isOpinion) {
+            var copied by remember { mutableStateOf(false) }
+            LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1600); copied = false } }
+            ActionCell(icon = Icons.Filled.Share, label = "مشاركة", isActive = false, modifier = Modifier.weight(1f), onClick = onShare)
+            VerticalSeparator()
+            ActionCell(
+                icon = if (copied) Icons.Filled.CheckCircle else Icons.Filled.Link,
+                label = if (copied) "تم النسخ" else "نسخ",
+                isActive = copied,
+                modifier = Modifier.weight(1f),
+                onClick = { onCopy(); copied = true },
+            )
+            VerticalSeparator()
+        }
         ActionCell(
             icon = Icons.Filled.TextFields,
             label = "تنسيق",
@@ -2087,23 +2112,26 @@ private fun ActionCell(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Column(
+    // أيقونة ونص في سطر واحد بارتفاع 44 — مثل actionButton في iOS.
+    Row(
         modifier = modifier
+            .heightIn(min = 44.dp)
             .clickable { onClick() }
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = if (isActive) SabqTheme.colors.primaryEnd else SabqTheme.colors.secondaryInk,
             modifier = Modifier.size(16.dp),
         )
         Text(
             text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
             color = if (isActive) SabqTheme.colors.primaryEnd else SabqTheme.colors.secondaryInk,
         )
     }
