@@ -113,7 +113,11 @@ fun ApiArticle.toDomain(webOrigin: String = "https://sabq.org"): Article {
         categoryLabel = resolvedCategoryLabel,
         imageUrl = absoluteImageUrl,
         focalPoint = focal,
-        readingTime = formatReadingMinutes(readingMinutes) ?: estimateReadingTime(resolvedExcerpt),
+        // بلا دقائق من الخادم: نفس معادلة واجهة المقالات (طول المتن ÷ 1100، opinionFrontService)
+        // حتى تتطابق مدة القراءة بين القائمة وصفحة المقال؛ ثم التقدير من المقتطف.
+        readingTime = formatReadingMinutes(readingMinutes)
+            ?: body?.takeIf { it.isNotBlank() }?.let { formatReadingMinutes(maxOf(1, Math.round(it.length / 1100.0).toInt())) }
+            ?: estimateReadingTime(resolvedExcerpt),
         dateFormatted = formatRelativeDate(parsedDate),
         isBreaking = breaking,
         isFeatured = isFeatured == true,

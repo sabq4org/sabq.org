@@ -160,7 +160,7 @@ private fun LiteBlock(
             fontSize = (fontSize + 3).sp,
             lineHeight = (fontSize + lineSpacing + 6).sp,
             fontWeight = FontWeight.Black,
-            fontFamily = if (useSerif) FontFamily.Serif else FontFamily.Default,
+            fontFamily = if (useSerif) FontFamily.Serif else com.sabq.smart.ui.theme.SabqTextFamily,
             color = SabqTheme.colors.ink,
             modifier = Modifier
                 .fillMaxWidth()
@@ -186,7 +186,7 @@ private fun LiteBlock(
                         text = runs.joinToString("") { it.text },
                         fontSize = fontSize.sp,
                         lineHeight = (fontSize + lineSpacing + 3).sp,
-                        fontFamily = if (useSerif) FontFamily.Serif else FontFamily.Default,
+                        fontFamily = if (useSerif) FontFamily.Serif else com.sabq.smart.ui.theme.SabqTextFamily,
                         color = SabqTheme.colors.ink.copy(alpha = 0.92f),
                     )
                 }
@@ -197,7 +197,7 @@ private fun LiteBlock(
             fontSize = fontSize.sp,
             lineHeight = (fontSize + lineSpacing + 3).sp,
             fontStyle = FontStyle.Italic,
-            fontFamily = if (useSerif) FontFamily.Serif else FontFamily.Default,
+            fontFamily = if (useSerif) FontFamily.Serif else com.sabq.smart.ui.theme.SabqTextFamily,
             color = SabqTheme.colors.secondaryInk,
             modifier = Modifier
                 .fillMaxWidth()
@@ -222,7 +222,7 @@ private fun LiteBodyText(
         text = text,
         fontSize = fontSize.sp,
         lineHeight = (fontSize + lineSpacing + 3).sp,
-        fontFamily = if (useSerif) FontFamily.Serif else FontFamily.Default,
+        fontFamily = if (useSerif) FontFamily.Serif else com.sabq.smart.ui.theme.SabqTextFamily,
         color = SabqTheme.colors.ink.copy(alpha = 0.92f),
         modifier = Modifier
             .fillMaxWidth()

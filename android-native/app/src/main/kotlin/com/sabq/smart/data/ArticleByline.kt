@@ -15,8 +15,8 @@ object ArticleByline {
     private val riyadh: ZoneId get() = displayZone()
     private val saudi: Locale = Locale.forLanguageTag("ar-SA")
     private val dateFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", saudi)
-    private val clockFormatter = DateTimeFormatter.ofPattern("hh:mm a", saudi)
-    private val dateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy، hh:mm a", saudi)
+    private val clockFormatter = DateTimeFormatter.ofPattern("h:mm a", saudi)
+    private val dateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy، h:mm a", saudi)
 
     /** صفة الكاتب: صفة المراسل، وإلا «صحيفة إلكترونية سعودية» لحساب الصحيفة،
      *  وإلا «مراسل صحفي» عندما يكون الكاتب هو المراسل المختار، وإلا «كاتب الخبر». */

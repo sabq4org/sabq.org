@@ -708,6 +708,17 @@ data class ApiWriterScheduleResponse(
     val canChoose: Boolean = false,
     @JsonNames("dayLoads", "day_loads")
     val dayLoads: List<Int> = emptyList(),
+    /** مقال الكاتب الذي يقفل الإرسال (مجدول، أو مسودة قيد المراجعة/معتمدة). */
+    @JsonNames("activeArticle", "active_article")
+    val activeArticle: ApiWriterActiveArticle? = null,
+)
+
+@Serializable
+data class ApiWriterActiveArticle(
+    val id: String = "",
+    val title: String = "",
+    val status: String? = null,
+    val reviewStatus: String? = null,
 )
 
 @Serializable
@@ -744,7 +755,23 @@ data class ApiWriterTrackingArticle(
     val publishedAt: String? = null,
     @JsonNames("updatedAt", "updated_at")
     val updatedAt: String? = null,
+    /** منشور X لهذا المقال حيّ — يخفي «اقتراح منشور X» (مثل iOS). */
+    @JsonNames("socialPostLive", "social_post_live")
+    val socialPostLive: Boolean = false,
 )
+
+/** حالة «اقتراح منشور X» — GET /api/v1/contributor/articles/:id/social-proposal */
+@Serializable
+data class ApiWriterSocialProposalStatus(
+    val eligible: Boolean = false,
+    val reason: String? = null,
+    val remainingMs: Double = 0.0,
+    val existingText: String? = null,
+    val existingStatus: String? = null,
+)
+
+@Serializable
+data class WriterSocialProposalBody(val text: String, val textSource: String)
 
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable

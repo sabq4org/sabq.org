@@ -32,11 +32,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.MenuBook
@@ -127,19 +132,28 @@ data class WriterWorkspaceState(
     val reviewTitle: String = "",
 )
 
-/** يطابق iOS blockingUnpublishedArticle: مقال مجدول أو مسودة قيد المراجعة لم يُنشر بعد. */
-val WriterWorkspaceState.canCreateNewArticle: Boolean
+/** يطابق iOS blockingUnpublishedArticle: (العنوان، المرحلة) لمقال مجدول أو مسودة لم تُنشر بعد. */
+val WriterWorkspaceState.blockingArticle: Pair<String, String>?
     get() {
-        if (isLoading) return false
-        val ws = workspace ?: return true
-        val blockedByTracking = ws.tracking.any {
-            it.status == "scheduled" || (it.status == "draft" && it.reviewStatus != "rejected")
-        }
-        val blockedByDesk = ws.desk.any {
-            (it.status == "draft" || it.status == "scheduled") && it.reviewStatus != "rejected"
-        }
-        return !blockedByTracking && !blockedByDesk
+        val ws = workspace ?: return null
+        ws.tracking.firstOrNull { it.status == "scheduled" }?.let { return it.title to "scheduled" }
+        ws.tracking.firstOrNull { it.status == "draft" && it.reviewStatus != "rejected" }
+            ?.let { return it.title to (it.reviewStatus ?: "draft") }
+        ws.desk.firstOrNull { (it.status == "draft" || it.status == "scheduled") && it.reviewStatus != "rejected" }
+            ?.let { return it.title to (if (it.status == "scheduled") "scheduled" else it.reviewStatus ?: "draft") }
+        return null
     }
+
+val WriterWorkspaceState.canCreateNewArticle: Boolean
+    get() = !isLoading && blockingArticle == null
+
+/** نص iOS blockingBannerText حرفيًا. */
+fun writerBlockingText(title: String, stage: String): String = when (stage) {
+    "scheduled" -> "لا يمكن إضافة مقال جديد حالياً؛ لديك مقال مجدول للنشر («$title»)."
+    "pending_review", "approved" -> "لا يمكن إضافة مقال جديد حالياً؛ مقالك «$title» قيد المراجعة والجدولة."
+    "needs_changes" -> "لا يمكن إضافة مقال جديد حالياً؛ مقالك «$title» بانتظار تعديلك."
+    else -> "لا يمكن إضافة مقال جديد حالياً؛ لديك مسودة لم تُنشر بعد («$title»)."
+}
 
 @HiltViewModel
 class WriterWorkspaceViewModel @Inject constructor(
@@ -253,6 +267,10 @@ fun WriterWorkspaceScreen(
      *  حتى تُوصَّل وجهة revisions في طبقة الملاحة. */
     onOpenRevisions: (() -> Unit)? = null,
     onOpenTickets: () -> Unit = {},
+    /** «طلب تعديل» لمقال منشور خلال 48 ساعة — يفتح شاشة طلب التعديل (مثل iOS). */
+    onRequestEdit: (id: String, title: String, stateLabel: String) -> Unit = { _, _, _ -> },
+    /** فتح مقال من «أكثر مقالاتي قراءة». */
+    onOpenArticle: (slug: String) -> Unit = {},
     viewModel: WriterWorkspaceViewModel = hiltViewModel(),
     homeViewModel: com.sabq.smart.feature.writer.WriterHomeViewModel = hiltViewModel(),
     authViewModel: AuthViewModel = hiltViewModel(),
@@ -272,8 +290,15 @@ fun WriterWorkspaceScreen(
         return
     }
     if (!user.isWriter) {
-        // مراسل/مدير: لوحة الأداء وحدها — كسلوك iOS
-        ContributorDashboardScreen(onBack = onBack, onOpenSurvey = onOpenSurvey)
+        // مراسل/مدير: «أداء أخباري» وحدها — كسلوك iOS (PerformanceView بترويسته)
+        Column(Modifier.fillMaxSize().background(Dash.canvas()).statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = SabqTheme.colors.ink)
+                }
+            }
+            com.sabq.smart.feature.editorial.PerformanceScreen(embedded = false, onOpenArticle = onOpenArticle)
+        }
         return
     }
 
@@ -304,7 +329,11 @@ fun WriterWorkspaceScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(Modifier.weight(1f))
+            // مثل iOS: «لوحة الكاتب» في البداية وزر «إضافة مقال» في النهاية (مقفل إن وُجد مقال نشط).
+            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = SabqTheme.colors.ink, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(6.dp))
             Text(
                 "لوحة الكاتب",
                 style = SabqTheme.typography.compactCardTitle.copy(
@@ -312,8 +341,51 @@ fun WriterWorkspaceScreen(
                 ),
             )
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = SabqTheme.colors.ink, modifier = Modifier.size(20.dp))
+            val canAdd = state.canCreateNewArticle
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (canAdd) SabqTheme.colors.primaryEnd else SabqTheme.colors.outline)
+                    .clickable(enabled = canAdd) { onSubmitArticle() }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    if (canAdd) Icons.Filled.EditNote else Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = if (canAdd) Color.White else SabqTheme.colors.secondaryInk,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    "إضافة مقال",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (canAdd) Color.White else SabqTheme.colors.secondaryInk,
+                )
+            }
+        }
+
+        state.blockingArticle?.let { (title, stage) ->
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 8.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFF59E0B).copy(alpha = 0.12f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    if (stage == "scheduled") Icons.Filled.CalendarMonth else Icons.Filled.Schedule,
+                    contentDescription = null,
+                    tint = Color(0xFFF59E0B),
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(writerBlockingText(title, stage), fontSize = 12.5.sp, color = SabqTheme.colors.ink, lineHeight = 18.sp)
             }
         }
 
@@ -393,11 +465,12 @@ fun WriterWorkspaceScreen(
             WorkspaceTab.Articles -> ArticlesSegment(
                 state,
                 onOpenRevisions = onOpenRevisions ?: onOpenNotifications,
+                onRequestEdit = onRequestEdit,
+                onRefresh = { viewModel.load() },
             )
-            WorkspaceTab.Performance -> ContributorDashboardScreen(
-                onBack = onBack,
-                onOpenSurvey = onOpenSurvey,
+            WorkspaceTab.Performance -> com.sabq.smart.feature.editorial.PerformanceScreen(
                 embedded = true,
+                onOpenArticle = onOpenArticle,
             )
         }
     }
@@ -406,6 +479,7 @@ fun WriterWorkspaceScreen(
 
 // ── تبويب «اليوم» ───────────────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TodaySegment(
     state: WriterWorkspaceState,
@@ -428,19 +502,46 @@ private fun TodaySegment(
         return
     }
     val workspace = state.workspace
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = false,
+        onRefresh = { viewModel.load(); homeViewModel.load() },
+    ) {
     Column(
         modifier = Modifier
+            .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(top = 12.dp, bottom = 130.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
         state.loadError?.let { ErrorBanner(message = it) }
 
-        // «خطوتك التالية» أولًا (iOS todaySegment)، ثم يومك الأسبوعي وفرصة تغييره.
-        home?.nextStep?.let { step -> com.sabq.smart.feature.writer.WriterNextStepCard(step) { onNextStep(step) } }
-        home?.slotChange?.let { slot ->
-            com.sabq.smart.feature.writer.WriterSlotChangeRow(slot, homeViewModel, showSlotSheet, onShowSlotSheet)
+        // ترتيب iOS todaySegment: (الخطوة التالية، التنبيهات، الموعد، تغيير اليوم) ثم الإعلانات
+        // ثم المكتب ثم هذا الشهر ثم (المتابعة والتقويم) ثم الأدوات.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // «خطوتك التالية» أولًا (iOS todaySegment)، ثم يومك الأسبوعي وفرصة تغييره.
+            home?.nextStep?.let { step -> com.sabq.smart.feature.writer.WriterNextStepCard(step) { onNextStep(step) } }
+            val unread = state.notifications?.unread ?: 0
+            if (unread > 0) {
+                AlertsCard(state, unread, onOpenNotifications, viewModel::markAllNotificationsRead)
+            }
+
+            // بطاقة الموعد الأسبوعي (بانر أو اختيار اليوم)
+            state.schedule?.let { sched ->
+                sched.banner?.let { WriterScheduleBannerCard(it) }
+                    ?: if (sched.canChoose) {
+                        WriterDayPickerCard(
+                            dayLoads = sched.dayLoads,
+                            saving = state.savingDay,
+                            errorText = state.scheduleError,
+                            onPick = viewModel::pickDay,
+                        )
+                    } else Unit
+            }
+
+            home?.slotChange?.let { slot ->
+                com.sabq.smart.feature.writer.WriterSlotChangeRow(slot, homeViewModel, showSlotSheet, onShowSlotSheet)
+            }
         }
         home?.announcements?.takeIf { it.isNotEmpty() }?.let { items ->
             com.sabq.smart.feature.writer.WriterAnnouncementsGroup(
@@ -448,24 +549,6 @@ private fun TodaySegment(
                 onOpen = { item -> homeViewModel.open(item, onOpenUrl) },
                 onVote = homeViewModel::vote,
             )
-        }
-
-        // بطاقة الموعد الأسبوعي (بانر أو اختيار اليوم)
-        state.schedule?.let { sched ->
-            sched.banner?.let { WriterScheduleBannerCard(it) }
-                ?: if (sched.canChoose) {
-                    WriterDayPickerCard(
-                        dayLoads = sched.dayLoads,
-                        saving = state.savingDay,
-                        errorText = state.scheduleError,
-                        onPick = viewModel::pickDay,
-                    )
-                } else Unit
-        }
-
-        val unread = state.notifications?.unread ?: 0
-        if (unread > 0) {
-            AlertsCard(state, unread, onOpenNotifications, viewModel::markAllNotificationsRead)
         }
 
         // على مكتبك الآن
@@ -531,49 +614,54 @@ private fun TodaySegment(
             }
         }
 
-        // فرصة متابعة
-        workspace?.followUp?.let { followUp ->
-            WorkspaceCard(Icons.Filled.AutoAwesome, SabqTheme.colors.gold, "فرصة متابعة") {
-                Text(followUp.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
-                Text(followUp.prompt, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk)
-                Text(
-                    "طوّر المتابعة",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SabqTheme.colors.sky,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable {
-                            viewModel.setCoachInput(followUp.prompt)
-                            onGoToIdeas()
-                        }
-                        .padding(vertical = 2.dp),
-                )
-            }
-        }
+        if (workspace?.followUp != null || workspace?.calendar.orEmpty().isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // فرصة متابعة
+                workspace?.followUp?.let { followUp ->
+                    WorkspaceCard(Icons.Filled.AutoAwesome, SabqTheme.colors.gold, "فرصة متابعة") {
+                        Text(followUp.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+                        Text(followUp.prompt, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk)
+                        Text(
+                            "طوّر المتابعة",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SabqTheme.colors.sky,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    viewModel.setCoachInput(followUp.prompt)
+                                    onGoToIdeas()
+                                }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
 
-        // تقويم الإلهام
-        val calendar = workspace?.calendar.orEmpty()
-        if (calendar.isNotEmpty()) {
-            WorkspaceCard(Icons.Filled.CalendarMonth, SabqTheme.colors.secondaryInk, "تقويم الإلهام") {
-                Column {
-                    calendar.forEachIndexed { index, item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
-                            Text(writerShortDate(item.date, withTime = false), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.tertiaryInk)
-                        }
-                        if (index < calendar.lastIndex) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = 0.5.dp).background(SabqTheme.colors.outline.copy(alpha = 0.3f)))
+                // تقويم الإلهام
+                val calendar = workspace?.calendar.orEmpty()
+                if (calendar.isNotEmpty()) {
+                    WorkspaceCard(Icons.Filled.CalendarMonth, SabqTheme.colors.secondaryInk, "تقويم الإلهام") {
+                        Column {
+                            calendar.forEachIndexed { index, item ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
+                                    Text(writerShortDate(item.date, withTime = false), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.tertiaryInk)
+                                }
+                                if (index < calendar.lastIndex) {
+                                    Box(Modifier.fillMaxWidth().heightIn(min = 0.5.dp).background(SabqTheme.colors.outline.copy(alpha = 0.3f)))
+                                }
+                            }
                         }
                     }
                 }
+
             }
         }
-
         com.sabq.smart.feature.writer.WriterToolsSection(ticketsUnread = ticketsUnread, onOpenTickets = onOpenTickets)
+    }
     }
 }
 
@@ -697,87 +785,127 @@ private fun IdeasSegment(state: WriterWorkspaceState, viewModel: WriterWorkspace
 
 // ── تبويب «مقالاتي» ─────────────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ArticlesSegment(
     state: WriterWorkspaceState,
     onOpenRevisions: () -> Unit,
+    onRequestEdit: (id: String, title: String, stateLabel: String) -> Unit,
+    onRefresh: () -> Unit,
 ) {
     if (state.isLoading) {
         Box(Modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = SabqTheme.colors.sky)
+            CircularProgressIndicator(color = Dash.blue)
         }
         return
     }
     val tracking = state.workspace?.tracking.orEmpty()
     var filter by remember { mutableStateOf("all") }
+    var socialTarget by remember { mutableStateOf<ApiWriterTrackingArticle?>(null) }
+    var extrasTarget by remember { mutableStateOf<ApiWriterTrackingArticle?>(null) }
+    fun declined(a: ApiWriterTrackingArticle) = a.reviewStatus == "rejected" || a.status == "archived" || a.status == "rejected"
     fun matches(a: ApiWriterTrackingArticle): Boolean = when (filter) {
         "action" -> a.reviewStatus == "needs_changes"
         "pending" -> a.reviewStatus == "pending_review"
         "scheduled" -> a.status == "scheduled"
         "published" -> a.status == "published"
-        "declined" -> a.reviewStatus == "rejected" || a.status == "archived" || a.status == "rejected"
+        "declined" -> declined(a)
         else -> true
     }
-    // صف شرائح واحد بالأعداد بدل خمس خانات مكدسة (طلبه 12-07)، ثم البطاقات.
+    // نفس شرائح iOS (EditorialStates) بالترتيب نفسه.
     val chips = listOf(
         DashChip("all", "الكل", null),
-        DashChip("action", "تحتاج إجراءك", tracking.count { it.reviewStatus == "needs_changes" }),
-        DashChip("pending", "تحت المراجعة", tracking.count { it.reviewStatus == "pending_review" }),
-        DashChip("scheduled", "مجدولة", tracking.count { it.status == "scheduled" }),
-        DashChip("published", "منشورة", tracking.count { it.status == "published" }),
-        DashChip("declined", "غير صالحة للنشر", tracking.count { it.reviewStatus == "rejected" || it.status == "archived" || it.status == "rejected" }),
+        DashChip("action", WriterEditorialStates.FILTER_NEEDS_CHANGES, tracking.count { it.reviewStatus == "needs_changes" }),
+        DashChip("pending", WriterEditorialStates.FILTER_PENDING, tracking.count { it.reviewStatus == "pending_review" }),
+        DashChip("scheduled", WriterEditorialStates.FILTER_SCHEDULED, tracking.count { it.status == "scheduled" }),
+        DashChip("published", WriterEditorialStates.FILTER_PUBLISHED, tracking.count { it.status == "published" }),
+        DashChip("declined", WriterEditorialStates.NOT_PUBLISHED, tracking.count(::declined)),
     )
     val visible = tracking.filter(::matches)
 
-    Column(
-        modifier = Modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 130.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = false,
+        onRefresh = onRefresh,
     ) {
-        if (tracking.isEmpty()) {
-            Box(Modifier.fillMaxWidth().dashSurface().background(SabqTheme.colors.surface)) {
-                DashEmpty("هنا تبدأ الحكاية", "أرسل مقالك الأول من «إضافة مقال».")
-            }
-        } else {
-            DashChipRow(chips, filter) { filter = it }
-            if (visible.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 130.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (tracking.isEmpty()) {
                 Box(Modifier.fillMaxWidth().dashSurface().background(SabqTheme.colors.surface)) {
-                    DashEmpty("لا مقالات في هذه الشريحة")
+                    DashEmpty("هنا تبدأ الحكاية", "أرسل مقالك الأول من «إضافة مقال».")
+                }
+            } else {
+                DashChipRow(chips, filter) { filter = it }
+                if (visible.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().dashSurface().background(SabqTheme.colors.surface)) {
+                        DashEmpty("لا مقالات في هذه الشريحة")
+                    }
+                }
+                visible.forEach { article ->
+                    TrackingCard(
+                        article = article,
+                        onOpenRevisions = onOpenRevisions,
+                        onAction = { action ->
+                            when (action) {
+                                TrackingAction.Revise -> onOpenRevisions()
+                                TrackingAction.EditRequest -> onRequestEdit(
+                                    article.id, article.title.trim(),
+                                    WriterEditorialStates.label(article.status, article.reviewStatus),
+                                )
+                                TrackingAction.Social -> socialTarget = article
+                                TrackingAction.Extras -> extrasTarget = article
+                            }
+                        },
+                    )
                 }
             }
-            visible.forEach { article -> TrackingCard(article, onOpenRevisions) }
         }
+    }
+    socialTarget?.let { a ->
+        WriterSocialProposalSheet(a.id, a.title.trim(), onDismiss = { socialTarget = null })
+    }
+    extrasTarget?.let { a ->
+        WriterOpinionExtrasSheet(a.id, a.title.trim(), onDismiss = { extrasTarget = null })
     }
 }
 
-private fun trackingStatusInfo(article: ApiWriterTrackingArticle): Pair<String, Color> = when {
-    article.reviewStatus == "needs_changes" -> "تحتاج إجراءك" to Color(0xFFF59E0B)
-    article.reviewStatus == "rejected" || article.status == "archived" || article.status == "rejected" -> "غير صالحة للنشر" to Color(0xFFEF4444)
-    article.status == "published" -> "منشورة" to Color(0xFF2ED573)
-    article.status == "scheduled" -> "مجدولة" to Color(0xFF33C7D9)
-    article.reviewStatus == "pending_review" -> "تحت المراجعة" to Color(0xFF4090F8)
-    else -> "مسودة" to Color(0xFF8A94A6)
+private enum class TrackingAction(val title: String, val icon: ImageVector) {
+    Revise("عدّل حسب الملاحظات", Icons.Filled.Edit),
+    EditRequest(WriterEditorialStates.REQUEST_EDIT, Icons.Filled.Edit),
+    Social("اقتراح منشور X", Icons.AutoMirrored.Filled.Send),
+    Extras("جملة المقال والتصويت", Icons.Filled.FormatQuote),
+}
+
+/** أفعال البطاقة بالترتيب؛ الأول هو الزر الأزرق والباقي تحت ⋯ — مرآة trackingActions في iOS. */
+private fun trackingActions(a: ApiWriterTrackingArticle): List<TrackingAction> = buildList {
+    if (a.reviewStatus == "needs_changes") add(TrackingAction.Revise)
+    if (a.status == "published" && writerWindowOpen(a.publishedAt, 48)) add(TrackingAction.EditRequest)
+    if (a.status == "published" && !a.socialPostLive && writerWindowOpen(a.publishedAt, 72)) add(TrackingAction.Social)
+    if (a.reviewStatus != "rejected" && a.status != "archived") add(TrackingAction.Extras)
 }
 
 @Composable
-private fun TrackingCard(article: ApiWriterTrackingArticle, onOpenRevisions: () -> Unit) {
-    // نفس بطاقة لوحات التحرير: شارة، العنوان، التاريخ، زر واحد.
-    val (label, _) = trackingStatusInfo(article)
-    val tone = when (label) {
-        "تحتاج إجراءك" -> DashTone.Amber
-        "غير صالحة للنشر" -> DashTone.Red
-        "منشورة" -> DashTone.Green
-        "مجدولة" -> DashTone.Indigo
-        "تحت المراجعة" -> DashTone.Blue
-        else -> DashTone.Gray
-    }
+private fun TrackingCard(
+    article: ApiWriterTrackingArticle,
+    onOpenRevisions: () -> Unit,
+    onAction: (TrackingAction) -> Unit,
+) {
+    // نفس بطاقة لوحات التحرير: شارة، العنوان، التاريخ، زر أزرق واحد والباقي تحت ⋯.
+    val label = WriterEditorialStates.label(article.status, article.reviewStatus)
+    val tone = WriterEditorialStates.tone(label)
     val dateLine = when {
         article.status == "published" && article.publishedAt != null -> "نُشرت ${writerShortDate(article.publishedAt)}"
         article.status == "scheduled" && article.scheduledAt != null -> "موعد النشر ${writerShortDate(article.scheduledAt)}"
         else -> article.updatedAt?.let { "آخر تحديث ${writerShortDate(it)}" }
     }
+    val actions = trackingActions(article)
+    val primary = actions.firstOrNull()
+    val rest = actions.drop(1)
     DashCard(
         pills = listOf(DashPillSpec(label, tone)),
         // بعض العناوين تصل بسطر فارغ في أولها، فيظهر فراغ فوق العنوان.
@@ -792,9 +920,23 @@ private fun TrackingCard(article: ApiWriterTrackingArticle, onOpenRevisions: () 
             }
         },
     ) {
-        // «قارئ سبق الأول» أُزيل بطلبه (12-07)؛ يبقى زر التعديل حين تطلبه الملاحظات.
-        if (article.reviewStatus == "needs_changes") {
-            DashActionButton("عدّل حسب الملاحظات", onClick = onOpenRevisions)
+        if (primary != null) {
+            // زر أزرق ممتلئ للفعل المطلوب منك، وناعم لـ«جملة المقال والتصويت».
+            DashActionButton(primary.title, soft = primary == TrackingAction.Extras) {
+                if (primary == TrackingAction.Revise) onOpenRevisions() else onAction(primary)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (rest.isNotEmpty()) {
+            DashMoreButton { close ->
+                rest.forEach { action ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(action.title) },
+                        leadingIcon = { Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { close(); onAction(action) },
+                    )
+                }
+            }
         }
     }
 }
