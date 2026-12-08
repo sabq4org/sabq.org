@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
         val rawKind = intent.getStringExtra(SabqMessagingService.EXTRA_KIND)
             ?: intent.getStringExtra("kind") ?: uri?.host
         val allowedKinds = setOf("article", "opinion", "draft", "feedback", "survey", "match", "editorial",
-            "majlis", "roshn", "roshn_team", "roshn_match", "asian_cup_match", "breaking")
+            "majlis", "roshn", "roshn_team", "roshn_match", "asian_cup_match", "breaking", "writer")
         val kind = rawKind?.takeIf { it in allowedKinds }
             ?: uri?.pathSegments?.firstOrNull()?.takeIf { it in allowedKinds } ?: "unknown"
         if (push) SabqAnalytics.notificationOpen(kind, null)
@@ -129,6 +129,8 @@ class MainActivity : ComponentActivity() {
             supervisorNewsId = editorialIdFrom(intent.data, "news"),
             editRequestId = editorialIdFrom(intent.data, "edit-request"),
             openEditorialNotifications = intent.data?.let { it.scheme == "sabq" && it.host == "feedback" } == true,
+            writerTicketId = writerTicketIdFrom(intent.data)
+                ?: writerTicketIdFrom(intent.getStringExtra("deeplink")?.let(Uri::parse)),
         )
     }
 
@@ -147,6 +149,13 @@ class MainActivity : ComponentActivity() {
         if (uri == null || uri.scheme != "sabq" || uri.host != "editorial") return null
         val segments = uri.pathSegments
         return if (segments.size >= 2 && segments[0] == kind) segments[1] else null
+    }
+
+    /** sabq://writer/tickets/<id> — ردّ التحرير على محادثة الكاتب. */
+    private fun writerTicketIdFrom(uri: Uri?): String? {
+        if (uri == null || uri.scheme != "sabq" || uri.host != "writer") return null
+        val segments = uri.pathSegments
+        return if (segments.size >= 2 && segments[0] == "tickets") segments[1] else null
     }
 
     /** sabq://draft/<id> — إشعار needs_revision يفتح محرر المسودة مباشرة. */
