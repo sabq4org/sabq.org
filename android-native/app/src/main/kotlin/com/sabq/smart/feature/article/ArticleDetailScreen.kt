@@ -2088,6 +2088,7 @@ private fun ActionBar(
         }
         ActionCell(
             icon = Icons.Filled.TextFields,
+            glyph = "Aa",
             label = "تنسيق",
             isActive = false,
             modifier = Modifier.weight(1f),
@@ -2110,6 +2111,7 @@ private fun ActionCell(
     label: String,
     isActive: Boolean,
     modifier: Modifier = Modifier,
+    glyph: String? = null,
     onClick: () -> Unit,
 ) {
     // أيقونة ونص في سطر واحد بارتفاع 44 — مثل actionButton في iOS.
@@ -2121,12 +2123,18 @@ private fun ActionCell(
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isActive) SabqTheme.colors.primaryEnd else SabqTheme.colors.secondaryInk,
-            modifier = Modifier.size(16.dp),
-        )
+        val tint = if (isActive) SabqTheme.colors.primaryEnd else SabqTheme.colors.secondaryInk
+        if (glyph != null) {
+            // iOS textformat.size = «Aa».
+            Text(text = glyph, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = tint)
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
         Text(
             text = label,
             fontSize = 13.sp,

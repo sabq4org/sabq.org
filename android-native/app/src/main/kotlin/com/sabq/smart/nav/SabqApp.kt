@@ -418,7 +418,8 @@ fun SabqApp(
                 }
             }
         }
-        val showTabBar = !routeHidesTabBar && (currentTab != null || barScrollVisible)
+        // iOS يبقي الشريط ظاهرًا أثناء التمرير في الشاشات الداخلية.
+        val showTabBar = !routeHidesTabBar
         val selectedTab = currentTab ?: lastTab
 
         // جلسات قديمة بلا اسم — غطاء إلزامي (شاشة الدخول تتولى الإكمال بعد OTP).
