@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.fadeOut
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -393,9 +394,32 @@ fun SabqApp(
             }
         }
 
-        // Show the floating tab bar only on top-level tab routes; it
-        // hides for ArticleDetail so the reader gets the full screen.
-        val showTabBar = currentTab != null
+        // شريط التبويبات في كل الشاشات مثل iOS (TabView بمكدّس لكل تبويب)،
+        // عدا ما يفتح في iOS ورقةً تغطيه أو لوحة dashPage: المحررات واللوحات والدخول.
+        var lastTab by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(AppTab.Home) }
+        androidx.compose.runtime.LaunchedEffect(currentTab) { currentTab?.let { lastTab = it } }
+        val route = currentRoute.orEmpty()
+        val routeHidesTabBar = route.isEmpty() ||
+            route.startsWith("admin") || route.startsWith("editorial/") || route.startsWith("auth/") ||
+            route.startsWith("revisions/") || route.startsWith("submit/") || route == SabqRoutes.NewsReels ||
+            route.startsWith("survey/") || route == SabqRoutes.ContributorDashboard
+        // يختفي مع التمرير للأسفل ويعود مع التمرير للأعلى (TabBarVisibility في iOS).
+        var barScrollVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+        androidx.compose.runtime.LaunchedEffect(currentEntry?.id) { barScrollVisible = true }
+        val barScroll = androidx.compose.runtime.remember {
+            object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                override fun onPreScroll(
+                    available: androidx.compose.ui.geometry.Offset,
+                    source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+                ): androidx.compose.ui.geometry.Offset {
+                    if (available.y < -12f) barScrollVisible = false
+                    else if (available.y > 12f) barScrollVisible = true
+                    return androidx.compose.ui.geometry.Offset.Zero
+                }
+            }
+        }
+        val showTabBar = !routeHidesTabBar && (currentTab != null || barScrollVisible)
+        val selectedTab = currentTab ?: lastTab
 
         // جلسات قديمة بلا اسم — غطاء إلزامي (شاشة الدخول تتولى الإكمال بعد OTP).
         val showCompleteName = currentUser?.needsDisplayName == true &&
@@ -405,7 +429,8 @@ fun SabqApp(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(SabqTheme.colors.background),
+                .background(SabqTheme.colors.background)
+                .then(androidx.compose.ui.Modifier.nestedScroll(barScroll)),
         ) {
             NavHost(
                 navController = navController,
@@ -1372,18 +1397,27 @@ fun SabqApp(
                 }
             }
 
-            if (showTabBar && currentTab != null) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showTabBar,
+                enter = fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(220)) { it / 2 },
+                exit = fadeOut(tween(220)) + androidx.compose.animation.slideOutVertically(tween(220)) { it / 2 },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(bottom = 12.dp),
                 ) {
                     SabqTabBar(
-                        selectedTab = currentTab,
+                        selectedTab = selectedTab,
                         onSelect = { tab ->
                             val target = SabqRoutes.routeFor(tab)
-                            if (target != currentRoute) {
+                            if (currentTab == null && tab == selectedTab) {
+                                // داخل شاشة فرعية: لمس التبويب نفسه يعود لجذره (مثل iOS).
+                                if (!navController.popBackStack(target, inclusive = false)) {
+                                    navController.navigate(target) { launchSingleTop = true }
+                                }
+                            } else if (target != currentRoute) {
                                 navController.navigate(target) {
                                     // Same-tab single-instance + restore
                                     // state — Compose-Nav idiom for
