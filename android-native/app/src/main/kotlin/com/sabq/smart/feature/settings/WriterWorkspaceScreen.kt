@@ -361,7 +361,7 @@ fun WriterWorkspaceScreen(
                     .padding(bottom = 8.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFFFFF7E6))
+                    .background(Color(0xFFF59E0B).copy(alpha = 0.12f))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
