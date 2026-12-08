@@ -7,7 +7,7 @@ import {
   SABQ_FEWSHOT_AR,
   SABQ_PRIME_RULE_EN,
   SABQ_STANDARDS_EN,
-  SABQ_PRIMARY_EDITOR_MODEL,
+  SABQ_EDIT_MODEL,
   SABQ_FALLBACK_EDITOR_MODEL,
 } from "./sabqEditorialPrompt";
 import { assertEditedContentComplete, extractLockedSourceNumbers, restoreSourceNumbers } from "./editorialOutputGuards";
@@ -17,6 +17,7 @@ import { trackedOpenAICompletion } from "./gateway/trackedOpenAI";
 import { getModel } from "./gateway/configStore";
 import { computeCostUsd } from "./gateway/costs";
 import { logUsage } from "./gateway/usageLogger";
+import { claudeRequestRules } from "./gateway/claudeModelRules";
 
 /**
  * تحرير Claude يمر بالـSDK مباشرة (بث + structured outputs) لا عبر البوابة، فكان
@@ -34,11 +35,11 @@ function recordClaudeEditUsage(message: Anthropic.Message, latencyMs: number): v
         cacheReadTokens,
         cacheWriteTokens,
       };
-      const model = await getModel({ provider: "anthropic", modelId: SABQ_PRIMARY_EDITOR_MODEL });
+      const model = await getModel({ provider: "anthropic", modelId: SABQ_EDIT_MODEL });
       logUsage({
         featureKey: "editorial-edit",
         provider: "anthropic",
-        modelId: SABQ_PRIMARY_EDITOR_MODEL,
+        modelId: SABQ_EDIT_MODEL,
         operation: "complete",
         inputTokens: entry.inputTokens,
         outputTokens: entry.outputTokens,
@@ -649,10 +650,13 @@ Professional English news story, ready for immediate publication, presenting Sau
       const anthropic = getAnthropicClient();
       // withRetry يعيد استدعاء الدالة كاملة عند الفشل — نبلّغ المستمع ليمسح المعاينة
       onProgress?.({ type: "reset" });
+      const editRules = claudeRequestRules(SABQ_EDIT_MODEL);
       const claudeRequest = {
-        model: SABQ_PRIMARY_EDITOR_MODEL,
+        model: SABQ_EDIT_MODEL,
         max_tokens: 8000,
-        temperature: 0.3,
+        // جيل 5 يرفض temperature، وSonnet 5.5 يفكّر افتراضيًا فنطفئه (claudeModelRules)
+        ...(editRules.sendTemperature ? { temperature: 0.3 } : {}),
+        ...(editRules.thinking ? { thinking: editRules.thinking } : {}),
         // تعليمات النظام ثابتة بين الأخبار (~5 آلاف توكن) فتُخزَّن مؤقتًا وتُقرأ بجزء صغير من سعر الإدخال
         system: [{ type: "text" as const, text: systemPrompt, cache_control: { type: "ephemeral" as const } }],
         messages: [{ role: "user" as const, content: userPrompt }],
@@ -695,10 +699,10 @@ Professional English news story, ready for immediate publication, presenting Sau
       // بتر Structured Outputs الصامت (علامة " غير مهرَّبة تُغلق السلسلة مبكرًا)
       // يمر من فحص stop_reason لأن JSON يصل صالحًا — نفحص اكتمال المحتوى نفسه
       assertEditedContentComplete(result?.optimized?.content || "", editorInput);
-      console.log(`[Sabq Editor] Edited with ${SABQ_PRIMARY_EDITOR_MODEL}`);
+      console.log(`[Sabq Editor] Edited with ${SABQ_EDIT_MODEL}`);
     } catch (claudeError: any) {
       console.warn(
-        `[Sabq Editor] ${SABQ_PRIMARY_EDITOR_MODEL} failed (${claudeError?.message || claudeError}); falling back to ${SABQ_FALLBACK_EDITOR_MODEL}`
+        `[Sabq Editor] ${SABQ_EDIT_MODEL} failed (${claudeError?.message || claudeError}); falling back to ${SABQ_FALLBACK_EDITOR_MODEL}`
       );
       // البديل بلا بث — نمسح معاينة كلود الناقصة حتى لا تبقى معلّقة على الشاشة
       onProgress?.({ type: "reset" });
