@@ -269,6 +269,8 @@ fun WriterWorkspaceScreen(
     onOpenTickets: () -> Unit = {},
     /** «طلب تعديل» لمقال منشور خلال 48 ساعة — يفتح شاشة طلب التعديل (مثل iOS). */
     onRequestEdit: (id: String, title: String, stateLabel: String) -> Unit = { _, _, _ -> },
+    /** فتح مقال من «أكثر مقالاتي قراءة». */
+    onOpenArticle: (slug: String) -> Unit = {},
     viewModel: WriterWorkspaceViewModel = hiltViewModel(),
     homeViewModel: com.sabq.smart.feature.writer.WriterHomeViewModel = hiltViewModel(),
     authViewModel: AuthViewModel = hiltViewModel(),
@@ -288,8 +290,15 @@ fun WriterWorkspaceScreen(
         return
     }
     if (!user.isWriter) {
-        // مراسل/مدير: لوحة الأداء وحدها — كسلوك iOS
-        ContributorDashboardScreen(onBack = onBack, onOpenSurvey = onOpenSurvey)
+        // مراسل/مدير: «أداء أخباري» وحدها — كسلوك iOS (PerformanceView بترويسته)
+        Column(Modifier.fillMaxSize().background(Dash.canvas()).statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = SabqTheme.colors.ink)
+                }
+            }
+            com.sabq.smart.feature.editorial.PerformanceScreen(embedded = false, onOpenArticle = onOpenArticle)
+        }
         return
     }
 
@@ -459,10 +468,9 @@ fun WriterWorkspaceScreen(
                 onRequestEdit = onRequestEdit,
                 onRefresh = { viewModel.load() },
             )
-            WorkspaceTab.Performance -> ContributorDashboardScreen(
-                onBack = onBack,
-                onOpenSurvey = onOpenSurvey,
+            WorkspaceTab.Performance -> com.sabq.smart.feature.editorial.PerformanceScreen(
                 embedded = true,
+                onOpenArticle = onOpenArticle,
             )
         }
     }

@@ -614,6 +614,10 @@ interface EditorialApi {
     @PUT("api/v1/editorial/push-target")
     suspend fun setPushTarget(@Body body: PushTargetBody): PushTargetResponse
 
+    /** «أدائي» / «أداء أخباري» — مرآة EditorialAPI.performance في iOS. */
+    @GET("api/v1/editorial/performance")
+    suspend fun performance(@Query("period") period: String): ContributorPerformance
+
     @GET("api/v1/editorial/my-news")
     suspend fun myNews(@Query("filter") filter: String): MyNewsBoard
 
