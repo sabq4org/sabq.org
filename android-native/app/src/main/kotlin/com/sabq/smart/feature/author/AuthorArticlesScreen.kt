@@ -278,7 +278,7 @@ private fun Featured(a: Article, onArticleClick: (Article) -> Unit) {
             FocalCachedAsyncImage(url = a.imageUrl, focalPoint = a.focalPoint, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(metaLine(a), fontSize = 12.sp, color = SabqTheme.colors.tertiaryInk)
-                Text(a.title, fontSize = 20.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+                Text(a.title, fontSize = 20.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink, fontFamily = com.sabq.smart.ui.theme.SabqHeadlineFamily)
                 if (a.excerpt.isNotBlank()) {
                     Text(a.excerpt, fontSize = 15.sp, lineHeight = 23.sp, color = SabqTheme.colors.secondaryInk, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }

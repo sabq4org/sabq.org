@@ -328,7 +328,7 @@ private fun DayRow(item: OpinionFrontArticle, onArticleClick: (Article) -> Unit,
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)),
                 )
             }
-            Text(a.title, fontSize = 19.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+            Text(a.title, fontSize = 19.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink, fontFamily = com.sabq.smart.ui.theme.SabqHeadlineFamily)
             if (a.excerpt.isNotBlank()) {
                 Text(a.excerpt, fontSize = 15.sp, lineHeight = 23.sp, color = SabqTheme.colors.secondaryInk, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }

@@ -1179,7 +1179,7 @@ private fun ArticleTitle(article: Article, fontSize: Float, useSerif: Boolean) {
             fontSize = size.sp,
             fontWeight = FontWeight.Bold,
             color = SabqTheme.colors.ink,
-            fontFamily = if (useSerif) FontFamily.Serif else com.sabq.smart.ui.theme.SabqTextFamily,
+            fontFamily = if (useSerif) FontFamily.Serif else com.sabq.smart.ui.theme.SabqHeadlineFamily,
             lineHeight = (size * 1.3f + 3).sp,
         )
         // العنوان الفرعي: 14 عند الحجم الافتراضي بلون ثانوي (iOS articleSubtitle).
