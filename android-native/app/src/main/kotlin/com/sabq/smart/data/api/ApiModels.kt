@@ -456,6 +456,24 @@ data class ApiAuthorPage(
     val stats: ApiAuthorStats? = null,
     val topCategories: List<ApiAuthorCategory> = emptyList(),
     val recentArticles: List<ApiArticle> = emptyList(),
+    /** كاتب الرأي فقط (#2257): يوم الكتابة، الموعد القادم، كتّاب اليوم نفسه. */
+    val writer: ApiWriterExtras? = null,
+)
+
+@Serializable
+data class ApiWriterPeer(
+    val id: String = "",
+    val name: String = "",
+    val avatarUrl: String? = null,
+)
+
+/** `weekday`: 0 الأحد … 6 السبت بتوقيت الرياض. */
+@Serializable
+data class ApiWriterExtras(
+    val weekday: Int? = null,
+    val nextDayKey: String? = null,
+    val usualCategories: List<String> = emptyList(),
+    val peers: List<ApiWriterPeer> = emptyList(),
 )
 
 @OptIn(ExperimentalSerializationApi::class)

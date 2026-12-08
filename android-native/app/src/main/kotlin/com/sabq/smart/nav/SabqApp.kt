@@ -813,6 +813,7 @@ fun SabqApp(
                                 navController.navigate(SabqRoutes.articleDetail(slug))
                             }
                         },
+                        onAuthorClick = { name -> navController.navigate(SabqRoutes.authorArticles(name)) },
                     )
                 }
                 composable(SabqRoutes.Trending) {
@@ -1319,7 +1320,8 @@ fun SabqApp(
                                 com.sabq.smart.data.ArticleHandoff.put(article)
                                 navController.navigate(SabqRoutes.articleDetail(slug))
                             }
-                        }
+                        },
+                        onAuthorClick = { name -> navController.navigate(SabqRoutes.authorArticles(name)) },
                     )
                 }
             }

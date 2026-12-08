@@ -10,6 +10,7 @@ data class AuthorPage(
     val stats: AuthorStats,
     val topCategories: List<AuthorCategory>,
     val recentArticles: List<Article>,
+    val writer: com.sabq.smart.data.api.ApiWriterExtras? = null,
 )
 
 data class AuthorProfile(
@@ -90,4 +91,5 @@ fun ApiAuthorPage.toDomain(webOrigin: String = "https://sabq.org"): AuthorPage =
             "${it.title.trim()}|$day"
         }
         .sortedByDescending { it.publishedAtIso ?: "" },
+    writer = writer,
 )
