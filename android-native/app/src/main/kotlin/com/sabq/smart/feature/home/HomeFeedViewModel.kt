@@ -82,7 +82,18 @@ sealed interface HomeFeedUiState {
         val muqtarabTopics: List<MuqTopic> = emptyList(),
         /** لقطة «الاقتصاد الحي» — بطاقة الرقم الواحد بعد الهيرو؛ null تخفيها. */
         val economySnapshot: com.sabq.smart.feature.economy.EconomySnapshot? = null,
-    ) : HomeFeedUiState
+        /** كم خبرًا من [articles] معروض في «آخر الأخبار» (iOS displayedCount):
+         *  25 أولًا ثم 15 مع كل «تحميل المزيد». الباقي مخزّن محليًا. */
+        val latestDisplayed: Int = HomeLatestLayout.INITIAL_COUNT,
+        /** إزاحة الصفحة التالية من الخادم لقائمة «الكل». */
+        val nextOffset: Int = 0,
+        /** هل بقي عند الخادم أخبار بعد [nextOffset]. */
+        val apiHasMore: Boolean = true,
+    ) : HomeFeedUiState {
+        /** الأخبار المعروضة في «آخر الأخبار». مع قسم مختار تُعرض القائمة كلها كما كانت. */
+        val visibleLatest: List<Article>
+            get() = if (selectedSlug == null) articles.take(latestDisplayed) else articles
+    }
 }
 
 @HiltViewModel
@@ -95,6 +106,11 @@ class HomeFeedViewModel @Inject constructor(
     private val muqtarabRepo: MuqtarabRepository,
     private val economyRepo: com.sabq.smart.feature.economy.EconomyRepository,
 ) : ViewModel() {
+
+    private companion object {
+        /** 25 للعرض + هامش للهيرو والعاجل (iOS NewsService.homepageNewsLimit = 30). */
+        const val FIRST_FETCH = 30
+    }
 
     private val _state = MutableStateFlow<HomeFeedUiState>(HomeFeedUiState.Loading)
     val state: StateFlow<HomeFeedUiState> = _state.asStateFlow()
@@ -162,18 +178,25 @@ class HomeFeedViewModel @Inject constructor(
             }
             runCatching {
                 val featuredJob = async { repo.getArticles(page = 1, limit = 5, featuredOnly = true) }
-                val articlesJob = async { repo.getArticles(page = 1, section = slug) }
+                val articlesJob = async {
+                    if (slug == null) repo.getArticlesAt(offset = 0, limit = FIRST_FETCH)
+                    else repo.getArticles(page = 1, section = slug)
+                }
                 Pair(featuredJob.await(), articlesJob.await())
             }
                 .onSuccess { (featured, articles) ->
                     _state.update { c ->
                         if (c !is HomeFeedUiState.Loaded) return@update c
+                        val latest = HomeHero.latestExcludingShown(articles.items, featured.items)
                         c.copy(
                             featured = HomeHero.shown(featured.items),
-                            articles = HomeHero.latestExcludingShown(articles.items, featured.items),
+                            articles = latest,
                             selectedSlug = slug,
                             currentPage = articles.page,
-                            hasMore = articles.hasMore,
+                            latestDisplayed = HomeLatestLayout.INITIAL_COUNT,
+                            nextOffset = articles.items.size,
+                            apiHasMore = articles.hasMore,
+                            hasMore = if (slug == null) latest.size > HomeLatestLayout.INITIAL_COUNT || articles.hasMore else articles.hasMore,
                             isRefreshing = false,
                         )
                     }
@@ -197,7 +220,41 @@ class HomeFeedViewModel @Inject constructor(
         val current = _state.value
         if (current !is HomeFeedUiState.Loaded) return
         if (!current.hasMore || current.isLoadingMore) return
-        loadFeed(slug = current.selectedSlug, page = current.currentPage + 1, append = true)
+        if (current.selectedSlug != null) {
+            loadFeed(slug = current.selectedSlug, page = current.currentPage + 1, append = true)
+            return
+        }
+        // iOS ArticlesStore.loadMore: كل ضغطة تضيف صفحة كاملة (15). إن قلّ المخزّن
+        // المحلي عن صفحة نطلب من الخادم أولًا بدل إظهار البقية القليلة ثم التوقف.
+        val buffered = current.articles.size - current.latestDisplayed
+        if (buffered >= HomeLatestLayout.PAGE_SIZE || (buffered > 0 && !current.apiHasMore)) {
+            _state.update { c -> if (c is HomeFeedUiState.Loaded) c.showNextPage() else c }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { c -> if (c is HomeFeedUiState.Loaded) c.copy(isLoadingMore = true) else c }
+            runCatching { repo.getArticlesAt(offset = current.nextOffset, limit = FIRST_FETCH) }
+                .onSuccess { page ->
+                    _state.update { c ->
+                        if (c !is HomeFeedUiState.Loaded) return@update c
+                        val existing = (c.articles.map { it.id } + c.featured.map { it.id }).toHashSet()
+                        c.copy(
+                            articles = c.articles + page.items.filter { it.id !in existing },
+                            nextOffset = c.nextOffset + page.items.size,
+                            apiHasMore = page.hasMore && page.items.isNotEmpty(),
+                            isLoadingMore = false,
+                        ).showNextPage()
+                    }
+                }
+                .onFailure {
+                    _state.update { c -> if (c is HomeFeedUiState.Loaded) c.copy(isLoadingMore = false) else c }
+                }
+        }
+    }
+
+    private fun HomeFeedUiState.Loaded.showNextPage(): HomeFeedUiState.Loaded {
+        val displayed = minOf(latestDisplayed + HomeLatestLayout.PAGE_SIZE, articles.size)
+        return copy(latestDisplayed = displayed, hasMore = displayed < articles.size || apiHasMore)
     }
 
     fun toggleBookmark(id: String) {
@@ -218,19 +275,23 @@ class HomeFeedViewModel @Inject constructor(
             runCatching {
                 coroutineScope {
                     val featuredJob = async { repo.getArticles(page = 1, limit = 5, featuredOnly = true) }
-                    val articlesJob = async { repo.getArticles(page = 1, limit = 20) }
+                    val articlesJob = async { repo.getArticlesAt(offset = 0, limit = FIRST_FETCH) }
                     val sectionsJob = async { repo.getSections() }
                     Triple(featuredJob.await(), articlesJob.await(), sectionsJob.await())
                 }
             }
                 .onSuccess { (featured, articles, sections) ->
+                    val latest = HomeHero.latestExcludingShown(articles.items, featured.items)
                     _state.value = HomeFeedUiState.Loaded(
                         sections = sections.take(10),
                         featured = HomeHero.shown(featured.items),
-                        articles = HomeHero.latestExcludingShown(articles.items, featured.items),
+                        articles = latest,
                         selectedSlug = null,
                         currentPage = articles.page,
-                        hasMore = articles.hasMore,
+                        hasMore = latest.size > HomeLatestLayout.INITIAL_COUNT || articles.hasMore,
+                        latestDisplayed = HomeLatestLayout.INITIAL_COUNT,
+                        nextOffset = articles.items.size,
+                        apiHasMore = articles.hasMore,
                     )
                     // Side-fetches: best-effort, populate post-render.
                     loadExtras()
@@ -253,7 +314,7 @@ class HomeFeedViewModel @Inject constructor(
             // بار العاجل من لوحة التحكم — الخادم يرجع `null` حرفيًا عند عدم
             // وجود موضوع نشط ففشلُ الترميز هنا يعني «لا شريط» (سقوط للبطاقة).
             val tickerJob = async { runCatching { extrasRepo.getBreakingTicker() }.getOrDefault(emptyList()) }
-            val opinionsJob = async { runCatching { repo.getOpinions(page = 1, limit = 6) }.getOrNull()?.items ?: emptyList() }
+            val opinionsJob = async { runCatching { repo.getOpinions(page = 1, limit = 8) }.getOrNull()?.items ?: emptyList() }
             val trendingJob = async { runCatching { repo.getTrending() }.getOrDefault(emptyList()) }
             val storiesJob = async { runCatching { extrasRepo.getStories() }.getOrDefault(emptyList()) }
             val calendarJob = async { runCatching { extrasRepo.getCalendarUpcoming() }.getOrDefault(emptyList()) }
@@ -329,6 +390,9 @@ class HomeFeedViewModel @Inject constructor(
                             articles = newArticles,
                             selectedSlug = slug,
                             currentPage = page2.page,
+                            latestDisplayed = if (append) c.latestDisplayed else HomeLatestLayout.INITIAL_COUNT,
+                            nextOffset = if (append) c.nextOffset else page2.items.size,
+                            apiHasMore = page2.hasMore,
                             hasMore = page2.hasMore,
                             isRefreshing = false,
                             isLoadingMore = false,

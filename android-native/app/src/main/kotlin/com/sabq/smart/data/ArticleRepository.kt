@@ -41,6 +41,19 @@ class ArticleRepository @Inject constructor(
         )
     }
 
+    /** «آخر الأخبار» بإزاحة صريحة: الرئيسية تجلب 30 أولًا ثم صفحات بلا تداخل
+     *  (iOS NewsService.homepageNewsLimit ثم «تحميل المزيد»). */
+    suspend fun getArticlesAt(offset: Int, limit: Int): ArticlesPage {
+        val response = api.getArticles(offset = offset, limit = limit, section = null, featured = null)
+        return ArticlesPage(
+            items = response.articles.map { it.toDomain() },
+            total = response.total ?: 0,
+            page = offset / limit + 1,
+            limit = limit,
+            hasMore = response.hasMore ?: (response.articles.size >= limit),
+        )
+    }
+
     /** Opinion articles list — uses the separate `/api/opinion`
      *  endpoint, NOT the same `/articles` feed. Result rows already
      *  carry `articleType = "opinion"` so `Article.isOpinion`
