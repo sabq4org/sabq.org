@@ -49,7 +49,7 @@ enum class SabqBrowsingMode(val key: String, val arabicLabel: String, val arabic
  * User preferences — mirrors iOS @AppStorage keys 1:1:
  *   - `isDarkMode` (Bool, default false)
  *   - `appAccent` (String, default "blue")
- *   - `articleFontSize` (Double, default 17)
+ *   - `articleFontSize` (Double, default 18, iOS SabqType.articleBody)
  *   - `articleLineSpacing` (Double, default 6)
  *   - `articleUseReaderFont` (Bool, default false) — switches the
  *     article body to a serif design when true. iOS uses
@@ -65,7 +65,7 @@ data class AppSettings(
     val followsSystemDark: Boolean = true,
     val isDarkMode: Boolean = false,
     val accent: SabqAccent = SabqAccent.Blue,
-    val articleFontSize: Float = 17f,
+    val articleFontSize: Float = 18f,
     val articleLineSpacing: Float = 6f,
     val articleUseReaderFont: Boolean = false,
     /** True once the user has either finished the 4-slide welcome flow
@@ -85,7 +85,7 @@ class SettingsStore @Inject constructor(
             followsSystemDark = prefs[DARK_MODE_AUTO_KEY] ?: true,
             isDarkMode = prefs[DARK_MODE_KEY] ?: false,
             accent = SabqAccent.fromKey(prefs[ACCENT_KEY]),
-            articleFontSize = prefs[FONT_SIZE_KEY] ?: 17f,
+            articleFontSize = prefs[FONT_SIZE_KEY] ?: 18f,
             articleLineSpacing = prefs[LINE_SPACING_KEY] ?: 6f,
             articleUseReaderFont = prefs[READER_SERIF_KEY] ?: false,
             hasCompletedOnboardingV2 = prefs[ONBOARDED_V2_KEY] ?: false,
