@@ -145,6 +145,7 @@ object SabqRoutes {
     const val SubmitNews = "submit/news"
     const val KeywordArticles = "keyword/{keyword}"
     const val MyKeywords = "settings/keywords"
+    const val NewsReels = "reels"
     const val CategoryArticles = "category/{slug}/{name}"
     const val AuthorArticles = "author/{name}"
     const val AudioNewsletters = "audio-newsletters"
@@ -431,6 +432,11 @@ fun SabqApp(
                         },
                         onOpinionsAllClick = {
                             navController.navigate(SabqRoutes.Opinions)
+                        },
+                        onReelsClick = { articles ->
+                            // لقطة ثابتة: تحديث الرئيسية خلف Reels لا يغيّر الأخبار.
+                            com.sabq.smart.feature.reels.ReelsEditionHolder.articles = articles
+                            navController.navigate(SabqRoutes.NewsReels)
                         },
                         onTrendingAllClick = {
                             navController.navigate(SabqRoutes.Trending)
@@ -849,6 +855,17 @@ fun SabqApp(
                 composable(SabqRoutes.InterestsPicker) {
                     InterestsPickerScreen(
                         onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(SabqRoutes.NewsReels) {
+                    com.sabq.smart.feature.reels.NewsReelsScreen(
+                        onClose = { navController.popBackStack() },
+                        onRead = { article ->
+                            article.slug?.let { slug ->
+                                com.sabq.smart.data.ArticleHandoff.put(article)
+                                navController.navigate(SabqRoutes.articleDetail(slug))
+                            }
+                        },
                     )
                 }
                 composable(SabqRoutes.MomentByMoment) {
