@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -123,6 +124,9 @@ fun NewsReelsScreen(
     val scope = rememberCoroutineScope()
     var showsIndex by remember { mutableStateOf(false) }
     var lightbox by remember { mutableStateOf<String?>(null) }
+    // بعد أن ينهي Android العملية يعود الحامل فارغًا: نرجع للرئيسية بدل «لا توجد أخبار»،
+    // ومنها يعيد القارئ فتح Reels بنسخة جديدة.
+    LaunchedEffect(articles.isEmpty()) { if (articles.isEmpty()) onClose() }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (articles.isEmpty()) {

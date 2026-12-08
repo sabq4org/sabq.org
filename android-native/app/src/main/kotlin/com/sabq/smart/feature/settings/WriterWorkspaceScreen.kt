@@ -127,6 +127,20 @@ data class WriterWorkspaceState(
     val reviewTitle: String = "",
 )
 
+/** يطابق iOS blockingUnpublishedArticle: مقال مجدول أو مسودة قيد المراجعة لم يُنشر بعد. */
+val WriterWorkspaceState.canCreateNewArticle: Boolean
+    get() {
+        if (isLoading) return false
+        val ws = workspace ?: return true
+        val blockedByTracking = ws.tracking.any {
+            it.status == "scheduled" || (it.status == "draft" && it.reviewStatus != "rejected")
+        }
+        val blockedByDesk = ws.desk.any {
+            (it.status == "draft" || it.status == "scheduled") && it.reviewStatus != "rejected"
+        }
+        return !blockedByTracking && !blockedByDesk
+    }
+
 @HiltViewModel
 class WriterWorkspaceViewModel @Inject constructor(
     private val api: SabqApi,
@@ -361,7 +375,8 @@ fun WriterWorkspaceScreen(
                 onNextStep = { step ->
                     when (step.action) {
                         "fix_article" -> (onOpenRevisions ?: onOpenNotifications)()
-                        "new_article" -> onSubmitArticle()
+                        // مثل iOS (canCreateNewArticle): لا نفتح نموذجًا سيرفضه الخادم بـ OPINION_PIPELINE_BUSY.
+                        "new_article" -> if (state.canCreateNewArticle) onSubmitArticle() else tab = WorkspaceTab.Articles
                         "slot_change" -> showSlotSheet = true
                         "announcement" -> homeViewModel.home.value?.announcements
                             ?.firstOrNull { it.id == step.announcementId && it.kind != "poll" }
