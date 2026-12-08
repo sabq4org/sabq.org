@@ -672,6 +672,18 @@ private fun ArticleBody(
                 }
             }
 
+            // 7.7 — «جملة المقال» و«أوافق / لا أوافق» لمقال الرأي (iOS OpinionReaderExtrasSection).
+            if (!isFocusMode && article.isOpinion) {
+                item(key = "opinion_extras_${article.id}") {
+                    com.sabq.smart.feature.opinions.OpinionReaderExtrasSection(
+                        articleId = article.id,
+                        articleTitle = article.title,
+                        articleUrl = article.articleUrl,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                    )
+                }
+            }
+
             // 8. Action bar (مشاركة / حفظ / Aa / قراءة) — extra top
             // padding per iOS (`.padding(.top, 16)` on top of the
             // 18 spacing).
