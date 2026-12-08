@@ -1597,7 +1597,7 @@ private fun RichText(
             fontSize = fontSize.sp,
             lineHeight = (fontSize + lineSpacing + 3).sp,
             color = color,
-            fontFamily = if (useSerif) FontFamily.Serif else FontFamily.Default,
+            fontFamily = if (useSerif) FontFamily.Serif else com.sabq.smart.ui.theme.SabqTextFamily,
             fontWeight = fontWeight,
             fontStyle = fontStyle,
             textAlign = textAlign,

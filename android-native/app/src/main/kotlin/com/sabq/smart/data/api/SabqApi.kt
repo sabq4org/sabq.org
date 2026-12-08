@@ -589,6 +589,16 @@ interface SabqApi {
     @GET("api/v1/contributor/style-profile")
     suspend fun getContributorStyleProfile(): ApiWriterStyleProfile
 
+    /** «اقتراح منشور X» لمقال منشور (72 ساعة) — مرآة WriterSocialProposalSheet في iOS */
+    @GET("api/v1/contributor/articles/{id}/social-proposal")
+    suspend fun getWriterSocialProposal(@Path("id") id: String): ApiWriterSocialProposalStatus
+
+    @POST("api/v1/contributor/articles/{id}/social-proposal")
+    suspend fun postWriterSocialProposal(
+        @Path("id") id: String,
+        @Body body: WriterSocialProposalBody,
+    ): kotlinx.serialization.json.JsonElement
+
     // -- مُقترب (Muqtarab analytical angles) -------------------------
     // Public namespace (NOT v1), no auth. Paths mirror iOS
     // `MuqtarabModels.swift` `APIClient` extension 1:1.

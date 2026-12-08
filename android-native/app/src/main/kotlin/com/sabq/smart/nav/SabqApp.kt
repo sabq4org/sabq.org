@@ -783,6 +783,9 @@ fun SabqApp(
                         },
                         onSubmitArticle = { navController.navigate(SabqRoutes.SubmitOpinion) },
                         onOpenTickets = { navController.navigate(SabqRoutes.WriterTickets) },
+                        onRequestEdit = { id, title, stateLabel ->
+                            navController.navigate(SabqRoutes.editRequestCompose(id, title, stateLabel))
+                        },
                     )
                 }
                 composable(SabqRoutes.WriterTickets) {
