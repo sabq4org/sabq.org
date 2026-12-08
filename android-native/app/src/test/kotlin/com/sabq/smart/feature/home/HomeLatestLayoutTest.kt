@@ -1,6 +1,8 @@
 package com.sabq.smart.feature.home
 
 import com.sabq.smart.data.api.ApiArticle
+import com.sabq.smart.data.toDomain
+import com.sabq.smart.data.Article
 import java.time.Instant
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
@@ -8,7 +10,7 @@ import org.junit.Test
 
 /** نظير iOS HomeLatestLayoutTests — نفس الحالات ونفس النتائج. */
 class HomeLatestLayoutTest {
-    private fun article(id: String) = ApiArticle(id = id, title = "خبر $id", slug = "news-$id").toDomain()
+    private fun article(id: String): Article = ApiArticle(id = id, title = "خبر $id", slug = "news-$id").toDomain()
 
     @Test fun leadSkipsReadStoriesAndKeepsOrder() {
         val list = listOf("a", "b", "c", "d", "e").map(::article)

@@ -39,6 +39,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Drafts
+import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.Sell
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -165,6 +181,8 @@ fun SettingsScreen(
     onPressCardClick: () -> Unit = {},
     onOpenRevisionsClick: () -> Unit = {},
     onBlockedUsersClick: () -> Unit = {},
+    onReaderNotificationSettingsClick: () -> Unit = {},
+    onMyKeywordsClick: () -> Unit = {},
     onLogout: () -> Unit = {},
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -186,157 +204,299 @@ fun SettingsScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
+    val pendingDecisions by viewModel.pendingDecisions.collectAsStateWithLifecycle()
+    val keywords by viewModel.followedKeywordList.collectAsStateWithLifecycle()
+
+    // «حسابي» بالتصميم المعتمد في iOS (SettingsView.swift، #2350 + #2398): الهوية،
+    // ثم «عملي في سبق»، ثم «مساحتي»، ثم العرض، والتنبيهات، والأمان، وعن سبق،
+    // وزرّا الخروج والحذف، ثم الشعار والإصدار.
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(SabqTheme.colors.background)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = SabqTheme.dimens.screenPaddingH, vertical = 18.dp)
-            .padding(bottom = SabqTheme.dimens.tabBarSafeArea),
+            .padding(horizontal = 16.dp)
+            .padding(top = 10.dp, bottom = SabqTheme.dimens.tabBarSafeArea),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // 1) Header
-        CompactScreenHeader(title = "حسابي")
+        AccountTitleBar(showEdit = currentUser != null, onEditClick = onEditProfileClick)
 
-        // 2) Profile section
-        ProfileSection(
-            user = currentUser,
-            onLoginClick = onLoginClick,
-            onEditProfileClick = onEditProfileClick,
-            onChangePasswordClick = onChangePasswordClick,
-            onSubmitOpinionClick = onSubmitOpinionClick,
-            onSubmitNewsClick = onSubmitNewsClick,
-            onNotificationsClick = onNotificationsClick,
-        )
-
-        // 2.5) Profile-completion nudge — mirrors iOS PR #58. Shown only
-        // when at least one of {city/gender, interests} is missing. Each
-        // CTA is gated independently; the whole banner collapses once
-        // both are filled in.
-        currentUser?.let { u ->
-            ProfileCompletionBanner(
-                needsBasics = !u.hasMinimumBasicProfile,
-                needsInterests = !u.hasAtLeastOneInterest,
+        val user = currentUser
+        if (user != null) {
+            AccountHeroSignedIn(
+                user = user,
                 onEditProfileClick = onEditProfileClick,
                 onPickInterestsClick = onPickInterestsClick,
+                onLoyaltyClick = onLoyaltyClick,
+                onPressCardClick = onPressCardClick,
             )
-        }
-
-        // 3) «عملي في سبق» — مدخل لكل دور كما في iOS (2026-10-31): لوحة التحكم
-        // للمحرر والإدارة، و«أخباري» للمراسل، و«لوحة الكاتب» لكاتب الرأي.
-        currentUser?.let { u ->
-            val me = editorialMe?.takeIf { it.userId == u.id }
-            // canReport في /me يشمل المحرر؛ «أخباري» لصاحب الأخبار الذي ليس محررًا.
-            val reporterVisible = u.isReporter || (me?.canReport == true && me?.canNews != true)
-            if (u.isPlatformAdmin) {
-                // مسؤول المنصة: اللوحة الكاملة كما في iOS (الأخبار، والمؤشرات، وصندوق الإدارة).
-                DashboardEntryRow(
-                    title = "لوحة التحكم",
-                    subtitle = "ما ينتظر قرارك، والأخبار، والمؤشرات",
-                    icon = Icons.Filled.Inbox,
-                    onClick = onAdminDashboardClick,
-                )
-            } else if (u.isAdminLike || me?.canNews == true) {
-                DashboardEntryRow(
-                    title = "لوحة التحكم",
-                    subtitle = "أخبار المراسلين وطلبات التعديل بانتظار قرارك",
-                    icon = Icons.Filled.Inbox,
-                    onClick = onSupervisorClick,
-                )
-            }
-            if (reporterVisible) {
-                DashboardEntryRow(
-                    title = "أخباري",
-                    subtitle = "ما يحتاج تعديلك، وحالة أخبارك، وخبر جديد",
-                    icon = Icons.Outlined.Newspaper,
-                    onClick = onMyNewsClick,
-                )
-            }
-            if (u.isWriter || me?.canWrite == true) {
-                DashboardEntryRow(onClick = onDashboardClick)
-            }
-        }
-
-        // 4) Loyalty entry (signed-in only)
-        if (currentUser != null) {
-            LoyaltyEntryRow(onClick = onLoyaltyClick)
-        }
-
-        // 3.5) مقالات تنتظر التعديل — تظهر فقط عند وجود مسودات مُعادة للكاتب
-        currentUser?.let { u ->
-            if ((u.isWriter || u.isAdminLike) && revisionsState.count > 0) {
-                RevisionsBadgeCard(
-                    count = revisionsState.count,
-                    onClick = onOpenRevisionsClick,
-                )
-            }
-        }
-
-        // 4.1) البطاقة الصحفية — أي مسجّل دخول؛ الخادم يحسم التصريح
-        // (أُلغي تأجيل 2026-05-19 بقرار المالك في مرحلة سد الفجوات 2026-08-02)
-        if (currentUser != null) {
-            PressCardEntryRow(onClick = onPressCardClick)
-        }
-
-        // 4.5) سبق بلس — معاينة داخلية لمسؤول المنصة فقط (بوابة مزدوجة مع 404 الخادم)
-        if (currentUser?.isPlatformAdmin == true) {
-            SabqPlusEntryRow(onClick = onSabqPlusClick)
-        }
-
-        // 5) Display
-        DisplaySection(viewModel = viewModel, settings = settings)
-
-        AnalyticsConsentSection(
-            allowed = analyticsAllowed,
-            onChange = { enabled ->
-                analyticsAllowed = enabled
-                SabqAnalytics.setConsent(settingsContext, enabled)
-            },
-        )
-
-        // 5.2) الخصوصية والبيانات — المستخدمون المحظورون (للمسجّل فقط، مرآة iOS)
-        if (currentUser != null) {
-            SurfaceCard(accent = SabqTheme.colors.leaf) {
-                SettingsRow(
-                    title = "المستخدمون المحظورون",
-                    subtitle = "من حظرتهم في التعليقات",
-                    icon = Icons.Filled.Block,
-                    tint = SabqTheme.colors.coral,
-                    onClick = onBlockedUsersClick,
-                )
-            }
-        }
-
-        // 5.5) تجربة التصفح (وضع Lite)
-        com.sabq.smart.feature.lite.BrowsingExperienceSection(
-            settings = settings,
-            onSelect = viewModel::setBrowsingMode,
-        )
-
-        // 6) Subscription
-        SubscriptionSection(onNewsletterClick = onNewsletterClick)
-
-        // 7) About
-        AboutSection(
-            onPrivacyClick = onPrivacyClick,
-            onTermsClick = onTermsClick,
-            onAiTeamClick = onAiTeamClick,
-            onOpenWebsite = onOpenWebsite,
-            onOpenTwitter = onOpenTwitter,
-            onContactClick = onContactClick,
-        )
-
-        // 8) Account danger (signed-in only)
-        if (currentUser != null) {
-            AccountDangerSection(
-                onClearDataClick = { showClearConfirm = true },
-                onDeleteAccountClick = onDeleteAccountClick,
-                onLogoutClick = { showLogoutConfirm = true },
+            WorkSection(
+                user = user,
+                me = editorialMe?.takeIf { it.userId == user.id },
+                pendingDecisions = pendingDecisions,
+                waiting = revisionsState.count,
+                onAdminDashboardClick = onAdminDashboardClick,
+                onSupervisorClick = onSupervisorClick,
+                onMyNewsClick = onMyNewsClick,
+                onDashboardClick = onDashboardClick,
+                onSabqPlusClick = onSabqPlusClick,
             )
+        } else {
+            AccountHeroGuest(onLoginClick = onLoginClick)
         }
 
-        // 9) App info
+        // مساحتي — ثلاث بلاطات (iOS mySpaceSection).
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccountSectionHeader("مساحتي")
+            Row(
+                modifier = Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (user != null) {
+                    SpaceBentoTile(
+                        title = "اهتماماتي",
+                        subtitle = interestsShortSubtitle(user.interests.size),
+                        icon = Icons.Filled.Sell,
+                        iconBg = AccountPalette.skyBg,
+                        iconFg = AccountPalette.skyFg,
+                        onClick = onPickInterestsClick,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+                SpaceBentoTile(
+                    title = "كلماتي",
+                    subtitle = if (keywords.isEmpty()) "تابع كلمة" else "${keywords.size} كلمة",
+                    icon = Icons.Filled.Tag,
+                    iconBg = AccountPalette.emeraldBg,
+                    iconFg = AccountPalette.emeraldFg,
+                    onClick = onMyKeywordsClick,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                SpaceBentoTile(
+                    title = "عقل سبق",
+                    subtitle = "منظومة الذكاء",
+                    icon = Icons.Filled.AutoAwesome,
+                    iconBg = AccountPalette.purpleBg,
+                    iconFg = AccountPalette.purpleFg,
+                    onClick = onAiTeamClick,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+        }
+
+        // العرض والقراءة — المظهر وحجم خط الأخبار بمعاينة فورية.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccountSectionHeader("العرض والقراءة")
+            AccountGroupCard {
+                val appearance = when {
+                    settings.followsSystemDark -> 0
+                    settings.isDarkMode -> 2
+                    else -> 1
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AccountIconBadge(Icons.Filled.WbSunny, AccountPalette.amberBg, AccountPalette.amberFg)
+                    Text("المظهر", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, modifier = Modifier.weight(1f), maxLines = 1)
+                    AccountSegmented(listOf("تلقائي", "فاتح", "داكن"), appearance) { i ->
+                        when (i) {
+                            0 -> viewModel.setFollowsSystem(true)
+                            1 -> { viewModel.setFollowsSystem(false); viewModel.setDarkMode(false) }
+                            else -> { viewModel.setFollowsSystem(false); viewModel.setDarkMode(true) }
+                        }
+                    }
+                }
+                AccountRowDivider()
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AccountIconBadge(Icons.Filled.FormatSize, AccountPalette.indigoBg, AccountPalette.indigoFg)
+                        Text("حجم خط الأخبار", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, modifier = Modifier.weight(1f), maxLines = 1)
+                        AccountStepButton("أ-", "تصغير خط المقالات") { viewModel.setFontSize((settings.articleFontSize - 1).coerceAtLeast(14f)) }
+                        Text(
+                            "${settings.articleFontSize.toInt()}",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SabqTheme.colors.primaryEnd,
+                            modifier = Modifier.widthIn(min = 26.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        AccountStepButton("أ+", "تكبير خط المقالات") { viewModel.setFontSize((settings.articleFontSize + 1).coerceAtMost(24f)) }
+                    }
+                    Text(
+                        "عاجل: المملكة تطلق مبادرة تقنية جديدة لتعزيز الابتكار الرقمي.",
+                        fontSize = (settings.articleFontSize - 1).coerceIn(13f, 22f).sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SabqTheme.colors.ink,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SabqTheme.colors.background)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+
+        // التنبيهات والتجربة.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccountSectionHeader("التنبيهات والتجربة")
+            AccountGroupCard {
+                if (user != null) {
+                    AccountRow(
+                        title = "إعدادات الإشعارات",
+                        subtitle = "الملخص اليومي والتوصيات وأوقات الهدوء",
+                        icon = Icons.Filled.Notifications,
+                        iconBg = AccountPalette.roseBg,
+                        iconFg = AccountPalette.roseFg,
+                        onClick = onReaderNotificationSettingsClick,
+                    )
+                    AccountRowDivider()
+                }
+                AccountRow(
+                    title = "النشرة البريدية",
+                    subtitle = "اشترك في ملخص الأخبار اليومي",
+                    icon = Icons.Filled.Email,
+                    iconBg = AccountPalette.skyBg,
+                    iconFg = AccountPalette.skyFg,
+                    onClick = onNewsletterClick,
+                )
+                AccountRowDivider()
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AccountIconBadge(Icons.Filled.Tune, AccountPalette.tealBg, AccountPalette.tealFg)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("وضع التصفح", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink)
+                            Text(settings.browsingMode.arabicSubtitle, fontSize = 12.sp, color = SabqTheme.colors.secondaryInk)
+                        }
+                    }
+                    val modes = com.sabq.smart.data.SabqBrowsingMode.entries
+                    SabqSegmented(
+                        options = modes.map { it.arabicLabel },
+                        selected = modes.indexOf(settings.browsingMode).coerceAtLeast(0),
+                        onSelect = { i -> viewModel.setBrowsingMode(modes[i]) },
+                    )
+                }
+            }
+        }
+
+        // الأمان والخصوصية.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccountSectionHeader("الأمان والخصوصية")
+            AccountGroupCard {
+                if (user != null) {
+                    AccountRow(
+                        title = "كلمة المرور",
+                        subtitle = "تحديث كلمة المرور الخاصة بحسابك",
+                        icon = Icons.Filled.Lock,
+                        iconBg = AccountPalette.indigoBg,
+                        iconFg = AccountPalette.indigoFg,
+                        onClick = onChangePasswordClick,
+                    )
+                    AccountRowDivider()
+                    AccountRow(
+                        title = "المستخدمون المحظورون",
+                        subtitle = "من حظرتهم لا تظهر لك تعليقاتهم",
+                        icon = Icons.Filled.PanTool,
+                        iconBg = AccountPalette.amberBg,
+                        iconFg = AccountPalette.amberFg,
+                        onClick = onBlockedUsersClick,
+                    )
+                    AccountRowDivider()
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AccountIconBadge(Icons.Filled.Shield, AccountPalette.tealBg, AccountPalette.tealFg)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("تحليلات الاستخدام", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink)
+                        Text("تساعدنا على تحسين الأخبار، ويمكنك إيقافها في أي وقت.", fontSize = 12.sp, color = SabqTheme.colors.secondaryInk)
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = analyticsAllowed,
+                        onCheckedChange = { enabled ->
+                            analyticsAllowed = enabled
+                            SabqAnalytics.setConsent(settingsContext, enabled)
+                        },
+                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                            checkedTrackColor = SabqTheme.colors.primaryEnd,
+                            checkedThumbColor = Color.White,
+                        ),
+                    )
+                }
+                AccountRowDivider()
+                AccountRow(
+                    title = "مسح البيانات المحلية",
+                    subtitle = "المحفوظات وعمليات البحث والكلمات وذاكرة الصور",
+                    icon = Icons.Filled.Inventory2,
+                    iconBg = AccountPalette.slateBg,
+                    iconFg = AccountPalette.slateFg,
+                    onClick = { showClearConfirm = true },
+                )
+            }
+        }
+
+        // عن سبق.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccountSectionHeader("عن سبق")
+            AccountGroupCard {
+                AccountRow("راسلنا", null, Icons.Filled.Drafts, AccountPalette.skyBg, AccountPalette.skyFg, onContactClick)
+                AccountRowDivider()
+                AccountRow("تابعنا على إكس", "@sabqorg", Icons.Filled.AlternateEmail, AccountPalette.slateBg, AccountPalette.slateFg, onOpenTwitter, external = true)
+                AccountRowDivider()
+                AccountRow("اقرأ أكثر على موقعنا", "sabq.org", Icons.Filled.Language, AccountPalette.brandBg, SabqTheme.colors.primaryEnd, onOpenWebsite, external = true)
+                AccountRowDivider()
+                AccountRow("شروط الاستخدام", null, Icons.Filled.Description, AccountPalette.slateBg, AccountPalette.slateFg, onTermsClick)
+                AccountRowDivider()
+                AccountRow("خصوصيتك أولاً", null, Icons.Filled.VerifiedUser, AccountPalette.emeraldBg, AccountPalette.emeraldFg, onPrivacyClick)
+            }
+        }
+
+        // تسجيل الخروج وحذف الحساب — زرّان في الآخر.
+        if (user != null) {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val shape = RoundedCornerShape(16.dp)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(shape)
+                        .background(SabqTheme.colors.surface)
+                        .border(1.dp, AccountPalette.cardBorder, shape)
+                        .clickable { showLogoutConfirm = true },
+                    horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = SabqTheme.colors.ink, modifier = Modifier.size(16.dp))
+                    Text("تسجيل الخروج", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+                }
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(shape)
+                        .background(AccountPalette.roseBg)
+                        .clickable(onClickLabel = "حذف نهائي لحسابك وكل بياناتك من سبق") { onDeleteAccountClick() }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("حذف الحساب", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = AccountPalette.roseFg)
+                }
+            }
+        }
+
         AppInfoSection()
     }
 
@@ -1575,36 +1735,325 @@ private fun DangerRow(
 
 @Composable
 private fun AppInfoSection() {
+    // iOS appInfoSection: الشعار 44 بشفافية 0.9، الإصدار 12، ثم «صنع بكل حب».
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 10.dp, bottom = 20.dp),
+            .padding(top = 12.dp, bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Image(
             painter = painterResource(id = R.drawable.sabq_logo),
             contentDescription = "سبق",
             contentScale = ContentScale.Fit,
-            modifier = Modifier.height(56.dp),
+            modifier = Modifier.height(44.dp).alpha(0.9f),
         )
         Text(
-            text = "الإصدار ${com.sabq.smart.BuildConfig.VERSION_NAME}",
-            style = SabqTheme.typography.metaSmall.copy(
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = SabqTheme.colors.tertiaryInk,
-            ),
+            text = "الإصدار ${com.sabq.smart.BuildConfig.VERSION_NAME} (${com.sabq.smart.BuildConfig.VERSION_CODE})",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = SabqTheme.colors.tertiaryInk,
         )
         Text(
             text = "صنع بكل حب في السعودية 🇸🇦",
-            style = SabqTheme.typography.metaSmall.copy(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = SabqTheme.colors.secondaryInk,
-            ),
+            fontSize = 12.sp,
+            color = SabqTheme.colors.secondaryInk,
         )
     }
+}
+
+// MARK: - «حسابي» بنمط iOS (Soft Bento)
+
+/** عنوان الشاشة الكبير «حسابي» وزر «تعديل» للمسجّل (iOS navigationTitle + toolbar). */
+@Composable
+private fun AccountTitleBar(showEdit: Boolean, onEditClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "حسابي",
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold,
+            color = SabqTheme.colors.ink,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        if (showEdit) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClickLabel = "تعديل الملف الشخصي", onClick = onEditClick)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(Icons.Filled.EditNote, contentDescription = null, tint = SabqTheme.colors.primaryEnd, modifier = Modifier.size(18.dp))
+                Text("تعديل", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.primaryEnd)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountHeroSignedIn(
+    user: User,
+    onEditProfileClick: () -> Unit,
+    onPickInterestsClick: () -> Unit,
+    onLoyaltyClick: () -> Unit,
+    onPressCardClick: () -> Unit,
+) {
+    AccountHeroSurface {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            // صورة 62 داخل حلقة متدرجة سماوية (iOS profileAvatar).
+            Box(
+                Modifier
+                    .size(62.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(SabqTheme.colors.brandSky, SabqTheme.colors.primaryEnd))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(57.dp).clip(CircleShape).background(SabqTheme.colors.surface), contentAlignment = Alignment.Center) {
+                    ProfileAvatar(user = user, size = 57.dp)
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(user.displayName, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink, maxLines = 2)
+                    if (user.isVerified) {
+                        Icon(Icons.Filled.Verified, contentDescription = "حساب موثّق", tint = AccountPalette.heroBlueBright, modifier = Modifier.size(17.dp))
+                    }
+                }
+                user.email?.takeIf { it.isNotBlank() }?.let { email ->
+                    Text(
+                        email,
+                        fontSize = 12.5.sp,
+                        color = SabqTheme.colors.secondaryInk,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+                val inNewsroom = user.isWriter || user.isReporter || user.isAdminLike || !user.department.isNullOrBlank()
+                Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        user.localizedRole,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SabqTheme.colors.primaryEnd,
+                        maxLines = 1,
+                        modifier = Modifier.clip(CircleShape).background(AccountPalette.brandBg).padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                    if (inNewsroom) {
+                        Text(
+                            "هيئة التحرير",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SabqTheme.colors.secondaryInk,
+                            modifier = Modifier.clip(CircleShape).background(SabqTheme.colors.chipFill).padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        user.bio?.takeIf { it.isNotBlank() }?.let { bio ->
+            Text(bio, fontSize = 13.5.sp, color = SabqTheme.colors.secondaryInk, maxLines = 3)
+        }
+
+        if (user.emailVerified == false) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SabqTheme.colors.gold.copy(alpha = 0.10f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = SabqTheme.colors.gold, modifier = Modifier.size(15.dp))
+                Text("لم يتم تأكيد البريد الإلكتروني بعد", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.gold)
+            }
+        }
+
+        val needsBasics = !user.hasMinimumBasicProfile
+        val needsInterests = !user.hasAtLeastOneInterest
+        if (needsBasics || needsInterests) {
+            val shape = RoundedCornerShape(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(SabqTheme.colors.surface)
+                    .border(1.dp, AccountPalette.cardBorder, shape)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = SabqTheme.colors.primaryEnd, modifier = Modifier.size(16.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("أكمل بياناتك", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+                        Text(
+                            when {
+                                needsBasics && needsInterests -> "ساعدنا نقدّم لك تجربة شخصية أذكى"
+                                needsBasics -> "أكمل بياناتك الشخصية لتجربة أدق"
+                                else -> "اختر اهتماماتك لنرشّح لك ما يهمّك"
+                            },
+                            fontSize = 12.sp,
+                            color = SabqTheme.colors.secondaryInk,
+                            maxLines = 2,
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (needsBasics) {
+                        CompletionButton("البيانات الشخصية", Icons.Filled.Badge, filled = true, onClick = onEditProfileClick, modifier = Modifier.weight(1f))
+                    }
+                    if (needsInterests) {
+                        CompletionButton("اهتماماتك", Icons.Filled.Tune, filled = !needsBasics, onClick = onPickInterestsClick, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            MemberMiniCard(
+                title = "نقاطي والمكافآت",
+                subtitle = "تابع مستواك واستبدل نقاطك",
+                icon = Icons.Filled.Star,
+                iconBg = AccountPalette.amberBg,
+                iconFg = AccountPalette.amberFg,
+                trailingPill = null,
+                onClick = onLoyaltyClick,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+            MemberMiniCard(
+                title = "بطاقتي الصحفية",
+                subtitle = "أضفها إلى Google Wallet",
+                icon = Icons.Filled.CreditCard,
+                iconBg = AccountPalette.brandBg,
+                iconFg = SabqTheme.colors.primaryEnd,
+                trailingPill = "Wallet",
+                onClick = onPressCardClick,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccountHeroGuest(onLoginClick: () -> Unit) {
+    AccountHeroSurface {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(SabqTheme.colors.brandSky, SabqTheme.colors.primaryEnd))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("أهلاً بك في سبق", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+                Text(
+                    "سجّل دخولك لحفظ أخبارك، متابعة اهتماماتك، والاستفادة من نقاطك وبطاقتك الصحفية.",
+                    fontSize = 13.sp,
+                    color = SabqTheme.colors.secondaryInk,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(Brush.linearGradient(listOf(AccountPalette.heroBlueBright, SabqTheme.colors.primaryEnd)))
+                .clickable(onClickLabel = "يفتح شاشة تسجيل الدخول", onClick = onLoginClick),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Text("تسجيل الدخول", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+    }
+}
+
+/** «عملي في سبق» ثم «معاينات» — iOS editorialAndAdminSection. */
+@Composable
+private fun WorkSection(
+    user: User,
+    me: com.sabq.smart.feature.editorial.EditorialMe?,
+    pendingDecisions: Int?,
+    waiting: Int,
+    onAdminDashboardClick: () -> Unit,
+    onSupervisorClick: () -> Unit,
+    onMyNewsClick: () -> Unit,
+    onDashboardClick: () -> Unit,
+    onSabqPlusClick: () -> Unit,
+) {
+    val supervisorVisible = user.isPlatformAdmin || user.isAdminLike || me?.canNews == true
+    // canReport في /me يشمل المحرر؛ «أخباري» لصاحب الأخبار الذي ليس محررًا.
+    val reporterVisible = user.isReporter || (me?.canReport == true && me?.canNews != true)
+    val writerVisible = user.isWriter || me?.canWrite == true
+    if (supervisorVisible || reporterVisible || writerVisible) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccountSectionHeader("عملي في سبق")
+            if (supervisorVisible) {
+                if (user.isPlatformAdmin) {
+                    WorkGradientBanner("لوحة التحكم", "ما ينتظر قرارك، والأخبار، والمؤشرات", pendingDecisions, onAdminDashboardClick)
+                } else {
+                    WorkGradientBanner("لوحة التحكم", "أخبار المراسلين وطلبات التعديل بانتظار قرارك", pendingDecisions, onSupervisorClick)
+                }
+            }
+            if (reporterVisible || writerVisible) {
+                AccountGroupCard {
+                    if (reporterVisible) {
+                        AccountRow(
+                            title = "أخباري",
+                            subtitle = "ما يحتاج تعديلك، وحالة أخبارك، وخبر جديد",
+                            icon = Icons.Outlined.Newspaper,
+                            iconBg = AccountPalette.brandBg,
+                            iconFg = SabqTheme.colors.primaryEnd,
+                            onClick = onMyNewsClick,
+                            badgeText = if (!writerVisible && waiting > 0) "$waiting" else null,
+                        )
+                    }
+                    if (reporterVisible && writerVisible) AccountRowDivider()
+                    if (writerVisible) {
+                        AccountRow(
+                            title = "لوحة الكاتب",
+                            subtitle = "خطوتك التالية، ومقالاتي، وأدائي",
+                            icon = Icons.Filled.EditNote,
+                            iconBg = AccountPalette.indigoBg,
+                            iconFg = AccountPalette.indigoFg,
+                            onClick = onDashboardClick,
+                            badgeText = if (waiting > 0) "$waiting" else null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (user.isPlatformAdmin) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccountSectionHeader("معاينات")
+            AccountGroupCard {
+                AccountRow("سبق بلس (معاينة)", "محاكاة الاستبدال عبر ولاء ون", Icons.Filled.Diamond, AccountPalette.amberBg, AccountPalette.amberFg, onSabqPlusClick)
+            }
+        }
+    }
+}
+
+private fun interestsShortSubtitle(count: Int): String = when (count) {
+    0 -> "اختر أقسامك"
+    1 -> "قسم واحد"
+    2 -> "قسمان"
+    in 3..10 -> "$count أقسام"
+    else -> "$count قسماً"
 }
 
 // MARK: - Shared atoms

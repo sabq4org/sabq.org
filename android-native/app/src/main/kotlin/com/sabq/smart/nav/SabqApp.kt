@@ -144,6 +144,7 @@ object SabqRoutes {
     const val SubmitOpinion = "submit/opinion"
     const val SubmitNews = "submit/news"
     const val KeywordArticles = "keyword/{keyword}"
+    const val MyKeywords = "settings/keywords"
     const val CategoryArticles = "category/{slug}/{name}"
     const val AuthorArticles = "author/{name}"
     const val AudioNewsletters = "audio-newsletters"
@@ -589,7 +590,15 @@ fun SabqApp(
                         onSabqPlusClick = { navController.navigate(SabqRoutes.SabqPlus) },
                         onPressCardClick = { navController.navigate(SabqRoutes.PressCard) },
                         onBlockedUsersClick = { navController.navigate(SabqRoutes.BlockedUsers) },
+                        onReaderNotificationSettingsClick = { navController.navigate(SabqRoutes.ReaderNotificationSettings) },
+                        onMyKeywordsClick = { navController.navigate(SabqRoutes.MyKeywords) },
                         onLogout = { coroutineScope.launch { authVm.logout() } },
+                    )
+                }
+                composable(SabqRoutes.MyKeywords) {
+                    com.sabq.smart.feature.settings.MyKeywordsScreen(
+                        onBack = { navController.popBackStack() },
+                        onKeywordClick = { navController.navigate(SabqRoutes.keywordArticles(it)) },
                     )
                 }
                 composable(SabqRoutes.MyNews) {
