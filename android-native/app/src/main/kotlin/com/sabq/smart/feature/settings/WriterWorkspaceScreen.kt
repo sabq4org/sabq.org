@@ -471,6 +471,7 @@ fun WriterWorkspaceScreen(
 
 // ── تبويب «اليوم» ───────────────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TodaySegment(
     state: WriterWorkspaceState,
@@ -493,19 +494,46 @@ private fun TodaySegment(
         return
     }
     val workspace = state.workspace
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = false,
+        onRefresh = { viewModel.load(); homeViewModel.load() },
+    ) {
     Column(
         modifier = Modifier
+            .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(top = 12.dp, bottom = 130.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
         state.loadError?.let { ErrorBanner(message = it) }
 
-        // «خطوتك التالية» أولًا (iOS todaySegment)، ثم يومك الأسبوعي وفرصة تغييره.
-        home?.nextStep?.let { step -> com.sabq.smart.feature.writer.WriterNextStepCard(step) { onNextStep(step) } }
-        home?.slotChange?.let { slot ->
-            com.sabq.smart.feature.writer.WriterSlotChangeRow(slot, homeViewModel, showSlotSheet, onShowSlotSheet)
+        // ترتيب iOS todaySegment: (الخطوة التالية، التنبيهات، الموعد، تغيير اليوم) ثم الإعلانات
+        // ثم المكتب ثم هذا الشهر ثم (المتابعة والتقويم) ثم الأدوات.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // «خطوتك التالية» أولًا (iOS todaySegment)، ثم يومك الأسبوعي وفرصة تغييره.
+            home?.nextStep?.let { step -> com.sabq.smart.feature.writer.WriterNextStepCard(step) { onNextStep(step) } }
+            val unread = state.notifications?.unread ?: 0
+            if (unread > 0) {
+                AlertsCard(state, unread, onOpenNotifications, viewModel::markAllNotificationsRead)
+            }
+
+            // بطاقة الموعد الأسبوعي (بانر أو اختيار اليوم)
+            state.schedule?.let { sched ->
+                sched.banner?.let { WriterScheduleBannerCard(it) }
+                    ?: if (sched.canChoose) {
+                        WriterDayPickerCard(
+                            dayLoads = sched.dayLoads,
+                            saving = state.savingDay,
+                            errorText = state.scheduleError,
+                            onPick = viewModel::pickDay,
+                        )
+                    } else Unit
+            }
+
+            home?.slotChange?.let { slot ->
+                com.sabq.smart.feature.writer.WriterSlotChangeRow(slot, homeViewModel, showSlotSheet, onShowSlotSheet)
+            }
         }
         home?.announcements?.takeIf { it.isNotEmpty() }?.let { items ->
             com.sabq.smart.feature.writer.WriterAnnouncementsGroup(
@@ -513,24 +541,6 @@ private fun TodaySegment(
                 onOpen = { item -> homeViewModel.open(item, onOpenUrl) },
                 onVote = homeViewModel::vote,
             )
-        }
-
-        // بطاقة الموعد الأسبوعي (بانر أو اختيار اليوم)
-        state.schedule?.let { sched ->
-            sched.banner?.let { WriterScheduleBannerCard(it) }
-                ?: if (sched.canChoose) {
-                    WriterDayPickerCard(
-                        dayLoads = sched.dayLoads,
-                        saving = state.savingDay,
-                        errorText = state.scheduleError,
-                        onPick = viewModel::pickDay,
-                    )
-                } else Unit
-        }
-
-        val unread = state.notifications?.unread ?: 0
-        if (unread > 0) {
-            AlertsCard(state, unread, onOpenNotifications, viewModel::markAllNotificationsRead)
         }
 
         // على مكتبك الآن
@@ -596,49 +606,54 @@ private fun TodaySegment(
             }
         }
 
-        // فرصة متابعة
-        workspace?.followUp?.let { followUp ->
-            WorkspaceCard(Icons.Filled.AutoAwesome, SabqTheme.colors.gold, "فرصة متابعة") {
-                Text(followUp.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
-                Text(followUp.prompt, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk)
-                Text(
-                    "طوّر المتابعة",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SabqTheme.colors.sky,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable {
-                            viewModel.setCoachInput(followUp.prompt)
-                            onGoToIdeas()
-                        }
-                        .padding(vertical = 2.dp),
-                )
-            }
-        }
+        if (workspace?.followUp != null || workspace?.calendar.orEmpty().isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // فرصة متابعة
+                workspace?.followUp?.let { followUp ->
+                    WorkspaceCard(Icons.Filled.AutoAwesome, SabqTheme.colors.gold, "فرصة متابعة") {
+                        Text(followUp.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+                        Text(followUp.prompt, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk)
+                        Text(
+                            "طوّر المتابعة",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SabqTheme.colors.sky,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    viewModel.setCoachInput(followUp.prompt)
+                                    onGoToIdeas()
+                                }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
 
-        // تقويم الإلهام
-        val calendar = workspace?.calendar.orEmpty()
-        if (calendar.isNotEmpty()) {
-            WorkspaceCard(Icons.Filled.CalendarMonth, SabqTheme.colors.secondaryInk, "تقويم الإلهام") {
-                Column {
-                    calendar.forEachIndexed { index, item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
-                            Text(writerShortDate(item.date, withTime = false), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.tertiaryInk)
-                        }
-                        if (index < calendar.lastIndex) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = 0.5.dp).background(SabqTheme.colors.outline.copy(alpha = 0.3f)))
+                // تقويم الإلهام
+                val calendar = workspace?.calendar.orEmpty()
+                if (calendar.isNotEmpty()) {
+                    WorkspaceCard(Icons.Filled.CalendarMonth, SabqTheme.colors.secondaryInk, "تقويم الإلهام") {
+                        Column {
+                            calendar.forEachIndexed { index, item ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
+                                    Text(writerShortDate(item.date, withTime = false), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.tertiaryInk)
+                                }
+                                if (index < calendar.lastIndex) {
+                                    Box(Modifier.fillMaxWidth().heightIn(min = 0.5.dp).background(SabqTheme.colors.outline.copy(alpha = 0.3f)))
+                                }
+                            }
                         }
                     }
                 }
+
             }
         }
-
         com.sabq.smart.feature.writer.WriterToolsSection(ticketsUnread = ticketsUnread, onOpenTickets = onOpenTickets)
+    }
     }
 }
 
