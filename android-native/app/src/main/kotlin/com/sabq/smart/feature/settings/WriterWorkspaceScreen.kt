@@ -32,6 +32,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -127,19 +130,28 @@ data class WriterWorkspaceState(
     val reviewTitle: String = "",
 )
 
-/** يطابق iOS blockingUnpublishedArticle: مقال مجدول أو مسودة قيد المراجعة لم يُنشر بعد. */
-val WriterWorkspaceState.canCreateNewArticle: Boolean
+/** يطابق iOS blockingUnpublishedArticle: (العنوان، المرحلة) لمقال مجدول أو مسودة لم تُنشر بعد. */
+val WriterWorkspaceState.blockingArticle: Pair<String, String>?
     get() {
-        if (isLoading) return false
-        val ws = workspace ?: return true
-        val blockedByTracking = ws.tracking.any {
-            it.status == "scheduled" || (it.status == "draft" && it.reviewStatus != "rejected")
-        }
-        val blockedByDesk = ws.desk.any {
-            (it.status == "draft" || it.status == "scheduled") && it.reviewStatus != "rejected"
-        }
-        return !blockedByTracking && !blockedByDesk
+        val ws = workspace ?: return null
+        ws.tracking.firstOrNull { it.status == "scheduled" }?.let { return it.title to "scheduled" }
+        ws.tracking.firstOrNull { it.status == "draft" && it.reviewStatus != "rejected" }
+            ?.let { return it.title to (it.reviewStatus ?: "draft") }
+        ws.desk.firstOrNull { (it.status == "draft" || it.status == "scheduled") && it.reviewStatus != "rejected" }
+            ?.let { return it.title to (if (it.status == "scheduled") "scheduled" else it.reviewStatus ?: "draft") }
+        return null
     }
+
+val WriterWorkspaceState.canCreateNewArticle: Boolean
+    get() = !isLoading && blockingArticle == null
+
+/** نص iOS blockingBannerText حرفيًا. */
+fun writerBlockingText(title: String, stage: String): String = when (stage) {
+    "scheduled" -> "لا يمكن إضافة مقال جديد حالياً؛ لديك مقال مجدول للنشر («$title»)."
+    "pending_review", "approved" -> "لا يمكن إضافة مقال جديد حالياً؛ مقالك «$title» قيد المراجعة والجدولة."
+    "needs_changes" -> "لا يمكن إضافة مقال جديد حالياً؛ مقالك «$title» بانتظار تعديلك."
+    else -> "لا يمكن إضافة مقال جديد حالياً؛ لديك مسودة لم تُنشر بعد («$title»)."
+}
 
 @HiltViewModel
 class WriterWorkspaceViewModel @Inject constructor(
@@ -304,7 +316,11 @@ fun WriterWorkspaceScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(Modifier.weight(1f))
+            // مثل iOS: «لوحة الكاتب» في البداية وزر «إضافة مقال» في النهاية (مقفل إن وُجد مقال نشط).
+            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = SabqTheme.colors.ink, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(6.dp))
             Text(
                 "لوحة الكاتب",
                 style = SabqTheme.typography.compactCardTitle.copy(
@@ -312,8 +328,51 @@ fun WriterWorkspaceScreen(
                 ),
             )
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = SabqTheme.colors.ink, modifier = Modifier.size(20.dp))
+            val canAdd = state.canCreateNewArticle
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (canAdd) SabqTheme.colors.primaryEnd else SabqTheme.colors.outline)
+                    .clickable(enabled = canAdd) { onSubmitArticle() }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    if (canAdd) Icons.Filled.EditNote else Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = if (canAdd) Color.White else SabqTheme.colors.secondaryInk,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    "إضافة مقال",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (canAdd) Color.White else SabqTheme.colors.secondaryInk,
+                )
+            }
+        }
+
+        state.blockingArticle?.let { (title, stage) ->
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 8.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFFFF7E6))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    if (stage == "scheduled") Icons.Filled.CalendarMonth else Icons.Filled.Schedule,
+                    contentDescription = null,
+                    tint = Color(0xFFF59E0B),
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(writerBlockingText(title, stage), fontSize = 12.5.sp, color = SabqTheme.colors.ink, lineHeight = 18.sp)
             }
         }
 
