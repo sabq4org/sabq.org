@@ -439,11 +439,13 @@ fun SabqApp(
                         onOpinionsAllClick = {
                             navController.navigate(SabqRoutes.Opinions)
                         },
-                        onReelsClick = { articles ->
+                        // Reels مخفي مؤقتًا في أندرويد حتى يطابق iOS (طلب المالك 12-08):
+                        // null يُخفي الزر من «آخر الأخبار»، والشاشة باقية للعودة لاحقًا.
+                        onReelsClick = if (com.sabq.smart.feature.reels.ReelsFeature.ENABLED) { articles ->
                             // لقطة ثابتة: تحديث الرئيسية خلف Reels لا يغيّر الأخبار.
                             com.sabq.smart.feature.reels.ReelsEditionHolder.articles = articles
                             navController.navigate(SabqRoutes.NewsReels)
-                        },
+                        } else null,
                         onTrendingAllClick = {
                             navController.navigate(SabqRoutes.Trending)
                         },

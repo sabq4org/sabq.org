@@ -95,6 +95,11 @@ import kotlinx.coroutines.launch
  * «Reels» — نقل iOS `NewsReelsView` + `NewsReelsPage` (#2194، #2195): لقطة ثابتة من آخر
  * الأخبار، صفحة لكل خبر بالسحب العمودي، والعودة من القارئ لا تحرّك الخبر.
  */
+/** مخفي مؤقتًا حتى تطابق الشاشة iOS؛ اجعله true لإظهار زر Reels في الرئيسية. */
+object ReelsFeature {
+    const val ENABLED = false
+}
+
 object ReelsEditionHolder {
     @Volatile var articles: List<Article> = emptyList()
 }
