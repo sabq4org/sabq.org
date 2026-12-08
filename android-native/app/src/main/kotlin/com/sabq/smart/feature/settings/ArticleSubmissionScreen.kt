@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -31,6 +32,10 @@ import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.RateReview
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -76,6 +81,7 @@ fun ArticleSubmissionScreen(
     onBack: () -> Unit,
     viewModel: AccountActionViewModel = hiltViewModel(),
     scheduleViewModel: WriterScheduleViewModel = hiltViewModel(),
+    extrasViewModel: OpinionExtrasEditorViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(Unit) { viewModel.reset() }
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -93,6 +99,11 @@ fun ArticleSubmissionScreen(
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var images by remember { mutableStateOf<List<PickedImage>>(emptyList()) }
+    // «جملة المقال» و«أوافق / لا أوافق» (مقال الرأي فقط) تُحفظ بعد الإرسال — مطابق لـ iOS.
+    var pullQuote by remember { mutableStateOf("") }
+    var agreeVoteOn by remember { mutableStateOf(false) }
+    var extrasWarning by remember { mutableStateOf<String?>(null) }
+    val authorName by extrasViewModel.authorName.collectAsStateWithLifecycle()
 
     val maxImages = if (kind == ArticleSubmissionKind.Opinion) 1 else 10
     val pageTint = if (kind == ArticleSubmissionKind.Opinion) SabqTheme.colors.primaryEnd else SabqTheme.colors.coral
@@ -135,12 +146,29 @@ fun ArticleSubmissionScreen(
     val rich = rememberEdRichEditorState()
     var linkDialog by remember { mutableStateOf(false) }
 
+    // مقال الكاتب الذي يقفل الإرسال (يحسبه الخادم) — مطابق لـ blockingUnpublishedArticleTitle في iOS.
+    val blockingTitle = if (kind == ArticleSubmissionKind.Opinion) {
+        scheduleState.schedule?.activeArticle?.title?.takeIf { it.isNotBlank() }
+    } else null
+    val quoteOk = kind != ArticleSubmissionKind.Opinion || OpinionExtrasRules.problem(pullQuote) == null
+
     val doSubmit: () -> Unit = {
+        extrasWarning = null
         viewModel.submitArticle(
             title = title.trim(),
             content = edForSubmit(content),
             kind = if (kind == ArticleSubmissionKind.Opinion) "opinion" else "news",
             images = images.map { it.bytes to it.mimeType },
+            onSubmitted = { result ->
+                val id = result.articleId
+                if (kind == ArticleSubmissionKind.Opinion && id != null &&
+                    (pullQuote.isNotBlank() || agreeVoteOn)
+                ) {
+                    extrasViewModel.save(id, pullQuote, agreeVoteOn) { ok ->
+                        if (!ok) extrasWarning = "وصل مقالك، لكن تعذر حفظ جملة المقال أو التصويت. أضفها من «مقالاتي»."
+                    }
+                }
+            },
         )
     }
 
@@ -154,22 +182,23 @@ fun ArticleSubmissionScreen(
     }
 
     if (state.success) {
+        // شاشة النجاح بلا شريط علوي — مطابقة لـ iOS (علامة + شكر + خط سير المادة + «تمام»).
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(SabqTheme.colors.background),
+                .background(SabqTheme.colors.background)
+                .statusBarsPadding(),
         ) {
-            SheetTopBar(title = pageTitle, onClose = onBack)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .padding(top = 18.dp, bottom = 60.dp),
+                    .padding(top = 40.dp, bottom = 60.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 SuccessHero(tint = pageTint)
-                EncouragementCard(kind = kind)
+                EncouragementCard(kind = kind, extrasWarning = extrasWarning)
                 Spacer(modifier = Modifier.size(8.dp))
                 PrimaryGradientButton(
                     title = "تمام",
@@ -185,11 +214,13 @@ fun ArticleSubmissionScreen(
         val checks = buildList {
             add(EdCheck("title", "العنوان", title.trim().length >= 3))
             add(EdCheck("body", if (isOpinion) "النص" else "المحتوى", plainContent.length >= 20))
-            if (!isOpinion) add(EdCheck("image", "الصور", images.isNotEmpty()))
+            if (isOpinion) add(EdCheck("quote", "جملة المقال", OpinionExtrasRules.problem(pullQuote) == null))
+            else add(EdCheck("image", "الصور", images.isNotEmpty()))
         }
-        val tip = when (checks.firstOrNull { !it.ok }?.id) {
+        val tip = if (blockingTitle != null) EdTip("يُتاح الإرسال بعد نشر «$blockingTitle».") else when (checks.firstOrNull { !it.ok }?.id) {
             "title" -> EdTip("ابدأ بالعنوان: سطر واضح يقول الخبر كله.")
             "body" -> EdTip("اكتب التفاصيل: من، ماذا، متى، أين، ثم المصدر.")
+            "quote" -> EdTip("جملة المقال تحتاج تعديلًا قبل الإرسال.")
             "image" -> EdTip("الخبر بلا صور. الصورة الأولى تصير الصورة الرئيسية.", "أضف صورًا") { launchPicker() }
             else -> EdTip(if (isOpinion) "المقالة جاهزة. أرسلها وسنراجعها للنشر." else "الخبر جاهز. أرسله ويراجعه مدير المحتوى قبل النشر.")
         }
@@ -200,14 +231,15 @@ fun ArticleSubmissionScreen(
                 EdBottomBar(
                     ready = "جاهز ${checks.count { it.ok }}/${checks.size}",
                     meta = if (state.isLoading) "جاري الإرسال..." else "$words كلمة",
-                    primaryTitle = if (isOpinion) "إرسال للمراجعة" else "إرسال الخبر",
+                    primaryTitle = if (blockingTitle != null) "مقفل" else if (isOpinion) "إرسال للمراجعة" else "إرسال الخبر",
                     primaryLoading = state.isLoading,
-                    primaryDisabled = !isValid,
+                    primaryDisabled = !isValid || !quoteOk || blockingTitle != null,
                     onPrimary = onSubmit,
                 )
             },
         ) {
             EdHeaderCard(title = pageTitle, close = true, onBack = onBack)
+            blockingTitle?.let { ActivePipelineNotice(it) }
             // إشارة مبكرة من لحظة فتح الشاشة: الكتابة حرة،
             // لكن الإرسال يتطلب تحديد اليوم الأسبوعي
             if (isOpinion && scheduleState.schedule?.canChoose == true) {
@@ -253,7 +285,18 @@ fun ArticleSubmissionScreen(
                     onInput = { _, _, html -> content = html },
                 )
             }
-            if (isOpinion) imagesCard()
+            if (isOpinion) {
+                imagesCard()
+                EdCard(title = "جملة المقال والتصويت") {
+                    OpinionExtrasFields(
+                        quote = pullQuote,
+                        onQuoteChange = { pullQuote = it },
+                        agreeOn = agreeVoteOn,
+                        onAgreeChange = { agreeVoteOn = it },
+                        authorName = authorName,
+                    )
+                }
+            }
         }
     }
 
@@ -778,33 +821,86 @@ private fun SuccessHero(tint: Color) {
 }
 
 @Composable
-private fun EncouragementCard(kind: ArticleSubmissionKind) {
-    SurfaceCard {
-        Column(
+private fun EncouragementCard(kind: ArticleSubmissionKind, extrasWarning: String?) {
+    val opinion = kind == ArticleSubmissionKind.Opinion
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = if (opinion) "شكراً لك على إثرائنا ✨" else "شكراً لك على إثراء غرفة الأخبار 📰",
+            style = SabqTheme.typography.cardTitle.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        )
+        Text(
+            text = if (opinion)
+                "وصلت مقالتك إلى فريق التحرير. كل كلمة كتبتها تستحق المراجعة بعناية، وسنبذل جهدنا لإبرازها بأفضل صورة."
+            else
+                "وصل خبرك إلى غرفة الأخبار. كل تفصيلة شاركتها تساعدنا على تقديم تغطية أدق وأسرع لقرائنا.",
+            style = SabqTheme.typography.excerpt.copy(color = SabqTheme.colors.secondaryInk, lineHeight = 26.sp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (extrasWarning != null) {
             Text(
-                text = if (kind == ArticleSubmissionKind.Opinion)
-                    "شكراً لك على إثرائنا ✨"
-                else
-                    "شكراً لك على إثراء غرفة الأخبار 📰",
-                style = SabqTheme.typography.cardTitle.copy(
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SabqTheme.colors.ink,
-                ),
+                text = extrasWarning,
+                style = SabqTheme.typography.meta.copy(color = DashTone.Red.fg()),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
             )
+        }
+        // خط سير المادة بثلاث خطوات — مطابق لـ iOS
+        SurfaceCard {
+            Column(Modifier.fillMaxWidth()) {
+                TimelineStep(Icons.Filled.Inbox, Dash.blue, "وصل إلى المسودات", "محفوظ في لوحة التحكم بأمان")
+                androidx.compose.material3.HorizontalDivider(color = SabqTheme.colors.separator)
+                TimelineStep(Icons.Filled.RateReview, SabqTheme.colors.teal, "قيد المراجعة التحريرية", "يفحصه المحرر ويضيف التصنيف والكلمات المفتاحية")
+                androidx.compose.material3.HorizontalDivider(color = SabqTheme.colors.separator)
+                TimelineStep(Icons.Filled.NotificationsActive, SabqTheme.colors.success, "إشعار بالبريد عند النشر", "سيصلك بريد فور الموافقة على النشر أو الجدولة")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineStep(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, title: String, desc: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(Ed.well()),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp)) }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+            Text(desc, style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk))
+        }
+    }
+}
+
+/** تنبيه «لديك مقال لم يُنشر بعد» — نص iOS activePipelineNoticeBanner. */
+@Composable
+private fun ActivePipelineNotice(title: String) {
+    val amber = Color(0xFFF59E0B)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(amber.copy(alpha = 0.08f))
+            .border(0.75.dp, amber.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(Icons.Filled.Schedule, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("لديك مقال لم يُنشر بعد", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
             Text(
-                text = if (kind == ArticleSubmissionKind.Opinion)
-                    "وصلت مقالتك إلى غرفة التحرير. سنراجعها قبل النشر، وستصلك إشعارات بحالتها."
-                else
-                    "وصل خبرك إلى غرفة الأخبار. سنراجعه قبل النشر، وستصلك إشعارات بحالته.",
-                style = SabqTheme.typography.body.copy(
-                    fontSize = 14.sp,
-                    color = SabqTheme.colors.secondaryInk,
-                ),
+                "لا يمكن إرسال مقال جديد ووجود مقال في المسودات أو مجدول («$title») — يُتاح الإرسال بعد نشره.",
+                fontSize = 12.sp, lineHeight = 18.sp, color = SabqTheme.colors.secondaryInk,
             )
         }
     }

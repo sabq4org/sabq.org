@@ -72,6 +72,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 
 // «جملة المقال» وبطاقتها و«أوافق / لا أوافق» أسفل مقال الرأي — نظير iOS
@@ -116,6 +117,13 @@ interface OpinionExtrasApi {
         @Header("X-Session-Id") voter: String,
         @Body body: OpinionVoteBody,
     ): OpinionVoteResponse
+
+    /** حفظ «جملة المقال» + التصويت — لكاتب المقال أو التحرير (Bearer من NetworkModule). */
+    @PUT("api/v1/opinion-extras/{id}")
+    suspend fun save(
+        @Path("id") id: String,
+        @Body body: kotlinx.serialization.json.JsonObject,
+    ): kotlinx.serialization.json.JsonElement
 }
 
 @Module

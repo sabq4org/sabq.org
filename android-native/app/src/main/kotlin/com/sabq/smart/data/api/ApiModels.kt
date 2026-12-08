@@ -708,6 +708,17 @@ data class ApiWriterScheduleResponse(
     val canChoose: Boolean = false,
     @JsonNames("dayLoads", "day_loads")
     val dayLoads: List<Int> = emptyList(),
+    /** مقال الكاتب الذي يقفل الإرسال (مجدول، أو مسودة قيد المراجعة/معتمدة). */
+    @JsonNames("activeArticle", "active_article")
+    val activeArticle: ApiWriterActiveArticle? = null,
+)
+
+@Serializable
+data class ApiWriterActiveArticle(
+    val id: String = "",
+    val title: String = "",
+    val status: String? = null,
+    val reviewStatus: String? = null,
 )
 
 @Serializable
