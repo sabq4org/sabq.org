@@ -1,4 +1,5 @@
 import { draftDiffersFromArticle } from "@/lib/articleDraft";
+import { featuredFieldForSave } from "@/lib/articleFeaturedField";
 import {
   draftCompareIgnoredKeys,
   draftIsStillRestorable,
@@ -683,6 +684,8 @@ export default function ArticleEditor() {
   // New fields
   const [newsType, setNewsType] = useState<"breaking" | "regular">("regular");
   const [isFeatured, setIsFeatured] = useState(false);
+  // يصبح true فقط حين يضغط المحرر مربع «خبر مميز» بنفسه (lib/articleFeaturedField.ts)
+  const featuredTouchedRef = useRef(false);
   const [isReading, setIsReading] = useState(false);
   const [publishType, setPublishType] = useState<"instant" | "scheduled">("instant");
   const [scheduledAt, setScheduledAt] = useState("");
@@ -824,6 +827,7 @@ export default function ArticleEditor() {
     setKeywords([]);
     setNewsType("regular");
     setIsFeatured(false);
+    featuredTouchedRef.current = false;
     setIsReading(false);
     setPublishType("instant");
     setScheduledAt("");
@@ -1373,6 +1377,7 @@ export default function ArticleEditor() {
       setNewsType(loadedNewsType === "featured" ? "regular" : loadedNewsType);
       // Load isFeatured separately
       setIsFeatured(article.isFeatured || false);
+      featuredTouchedRef.current = false;
       // Load isReading
       setIsReading(article.isReading || false);
       // For published articles, always reset publishType to "instant" to avoid re-scheduling
@@ -1459,7 +1464,6 @@ export default function ArticleEditor() {
       imageFocalPoint,
       keywords,
       newsType,
-      isFeatured,
       isReading,
       publishType,
       scheduledAt,
@@ -1483,7 +1487,7 @@ export default function ArticleEditor() {
   }, [
     autoSaveKey, isNewArticle, title, subtitle, slug, content, excerpt, categoryId,
     reporterId, opinionAuthorId, articleType, imageUrl, thumbnailUrl, 
-    albumImages, imageFocalPoint, keywords, newsType, isFeatured, isReading, publishType, scheduledAt, 
+    albumImages, imageFocalPoint, keywords, newsType, isReading, publishType, scheduledAt, 
     hideFromHomepage, isVideoTemplate, videoUrl, videoThumbnailUrl, metaTitle, metaDescription
   ]);
 
@@ -1514,7 +1518,7 @@ export default function ArticleEditor() {
     if (draft.imageFocalPoint !== undefined) setImageFocalPoint(draft.imageFocalPoint);
     if (draft.keywords !== undefined) setKeywords(draft.keywords);
     if (draft.newsType !== undefined) setNewsType(draft.newsType === "featured" ? "regular" : draft.newsType);
-    if (draft.isFeatured !== undefined) setIsFeatured(draft.isFeatured);
+    // «مميز» لا يُستعاد من نسخة المتصفح: قرار ظهور لا يُطبّق إلا بضغطة المحرر.
     if (draft.isReading !== undefined) setIsReading(draft.isReading);
     if (draft.publishType !== undefined) setPublishType(draft.publishType);
     if (draft.scheduledAt !== undefined) setScheduledAt(draft.scheduledAt);
@@ -2231,7 +2235,12 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           articleData[ON_BEHALF_PUBLISHER_FIELD] = onBehalfPublisherId;
         }
         articleData.newsType = newsType;
-        articleData.isFeatured = isFeatured;
+        const featuredForSave = featuredFieldForSave({
+          isNewArticle,
+          touchedByEditor: featuredTouchedRef.current,
+          value: isFeatured,
+        });
+        if (featuredForSave !== undefined) articleData.isFeatured = featuredForSave;
         articleData.isReading = isReading;
       } else {
         // Opinion articles always use regular newsType
@@ -6091,7 +6100,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         <Checkbox 
                           id="isFeatured"
                           checked={isFeatured}
-                          onCheckedChange={(checked) => setIsFeatured(checked as boolean)}
+                          onCheckedChange={(checked) => {
+                            featuredTouchedRef.current = true;
+                            setIsFeatured(checked === true);
+                          }}
                           data-testid="checkbox-is-featured"
                         />
                         <Label htmlFor="isFeatured" className="flex items-center gap-2 cursor-pointer text-xs flex-1">
