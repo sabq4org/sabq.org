@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -21,8 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.NorthEast
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -78,8 +79,17 @@ fun SearchScreen(
     onTagClick: (String) -> Unit,
     searchViewModel: SearchViewModel = hiltViewModel(),
     recentViewModel: RecentSearchesViewModel = hiltViewModel(),
-    trendingTags: List<String> = DefaultTrendingTags,
+    exploreViewModel: com.sabq.smart.feature.explore.ExploreViewModel = hiltViewModel(),
 ) {
+    val apiTrending by exploreViewModel.trendingKeywords.collectAsStateWithLifecycle()
+    // iOS NewsService.fetchTrending: الكلمات الرائجة من الخادم، وإلا قائمة ثابتة.
+    val trendingTags = apiTrending.ifEmpty { DefaultTrendingTags }
+    // iOS suggestedTopics: ما بعد أول 5 رائجة (حتى 10)، وإلا قائمة المواضيع الثابتة.
+    val suggestedTopics = if (apiTrending.isNotEmpty()) {
+        apiTrending.drop(5).take(10).ifEmpty { DefaultSuggestedTopics }
+    } else {
+        DefaultSuggestedTopics
+    }
     val query by searchViewModel.query.collectAsStateWithLifecycle()
     val state by searchViewModel.state.collectAsStateWithLifecycle()
     val recents by recentViewModel.items.collectAsStateWithLifecycle()
@@ -117,11 +127,7 @@ fun SearchScreen(
             }
 
             if (!hasQuery) {
-                if (trendingTags.isNotEmpty()) {
-                    item {
-                        TrendingTagsBlock(tags = trendingTags, onTagClick = onTagClick)
-                    }
-                }
+                // ترتيب iOS SearchView: الأخيرة ← الأكثر بحثاً (1–5) ← مواضيع مقترحة.
                 if (recents.isNotEmpty()) {
                     item {
                         RecentSearchesBlock(
@@ -130,6 +136,20 @@ fun SearchScreen(
                             onClear = { recentViewModel.clear() },
                         )
                     }
+                }
+                if (trendingTags.isNotEmpty()) {
+                    item {
+                        TrendingRankBlock(
+                            keywords = trendingTags.take(5),
+                            onPick = { searchViewModel.setQuery(it) },
+                        )
+                    }
+                }
+                item {
+                    SuggestedTopicsBlock(
+                        topics = suggestedTopics,
+                        onPick = { searchViewModel.setQuery(it) },
+                    )
                 }
             } else {
                 item {
@@ -173,75 +193,82 @@ private fun SearchTopBar(onBack: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** iOS DiscoverySectionHeading: شريط أزرق قصير + عنوان + سطر فرعي. */
 @Composable
-private fun TrendingTagsBlock(tags: List<String>, onTagClick: (String) -> Unit) {
-    val shape = RoundedCornerShape(SabqTheme.dimens.tileRadius)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(SabqTheme.colors.surface, shape)
-            .border(width = 0.5.dp, color = SabqTheme.colors.outline.copy(alpha = 0.4f), shape = shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        SectionTitle(
-            icon = Icons.Filled.LocalFireDepartment,
-            title = "الأكثر بحثاً",
-            tint = SabqTheme.colors.coral,
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            tags.take(14).forEach { tag ->
-                KeywordPill(keyword = tag, onClick = { onTagClick(tag) })
-            }
+private fun DiscoveryHeading(title: String, subtitle: String?, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier
+                    .size(width = 4.dp, height = 18.dp)
+                    .clip(CircleShape)
+                    .background(SabqTheme.colors.primaryEnd),
+            )
+            Text(text = title, style = SabqTheme.typography.sectionHeader, color = SabqTheme.colors.ink)
+        }
+        if (subtitle != null) {
+            Text(text = subtitle, style = SabqTheme.typography.meta, color = SabqTheme.colors.tertiaryInk)
         }
     }
 }
 
+/** سطح أبيض واحد بفواصل رفيعة — نفس سطح نتائج البحث (sabqNewsSurface في iOS). */
 @Composable
-private fun KeywordPill(keyword: String, onClick: () -> Unit) {
-    Box(
+private fun RowsSurface(content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(SabqTheme.dimens.cardRadius)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .sabqNewsSurface(shape)
+            .background(SabqTheme.colors.surface, shape)
+            .padding(horizontal = 12.dp),
+    ) { content() }
+}
+
+/** iOS queryRow: أيقونة هادئة، النص، وسهم «املأ البحث». */
+@Composable
+private fun QueryRow(text: String, onClick: () -> Unit, leading: @Composable () -> Unit) {
+    Row(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(SabqTheme.colors.paleFill, CircleShape)
-            .border(width = 0.5.dp, color = SabqTheme.colors.outline.copy(alpha = 0.35f), shape = CircleShape)
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        leading()
         Text(
-            text = "#$keyword",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            text = text,
+            style = SabqTheme.typography.excerpt,
             color = SabqTheme.colors.ink,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.Filled.NorthEast,
+            contentDescription = null,
+            tint = SabqTheme.colors.tertiaryInk,
+            modifier = Modifier.size(14.dp),
         )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecentSearchesBlock(
     recents: List<String>,
     onPickRecent: (String) -> Unit,
     onClear: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SectionTitle(
-                icon = Icons.Filled.History,
-                title = "آخر عمليات البحث",
-                tint = SabqTheme.colors.secondaryInk,
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            DiscoveryHeading(
+                title = "عمليات البحث الأخيرة",
+                subtitle = "اضغط للبحث مجدداً",
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = "مسح",
-                style = SabqTheme.typography.smallActionButton,
+                style = SabqTheme.typography.meta,
                 color = SabqTheme.colors.tertiaryInk,
                 modifier = Modifier
                     .clip(CircleShape)
@@ -249,40 +276,79 @@ private fun RecentSearchesBlock(
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            recents.take(10).forEach { recent ->
-                RecentPill(text = recent, onClick = { onPickRecent(recent) })
+        RowsSurface {
+            recents.take(10).forEachIndexed { index, recent ->
+                if (index > 0) com.sabq.smart.ui.components.SabqRowDivider()
+                QueryRow(text = recent, onClick = { onPickRecent(recent) }) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = SabqTheme.colors.tertiaryInk,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun RecentPill(text: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(SabqTheme.colors.softFill, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Search,
-            contentDescription = null,
-            tint = SabqTheme.colors.secondaryInk,
-            modifier = Modifier.size(10.dp),
-        )
-        Text(
-            text = text,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = SabqTheme.colors.secondaryInk,
-        )
+private fun TrendingRankBlock(keywords: List<String>, onPick: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DiscoveryHeading(title = "الأكثر بحثاً", subtitle = "المواضيع الرائجة الآن")
+        RowsSurface {
+            keywords.forEachIndexed { index, keyword ->
+                if (index > 0) com.sabq.smart.ui.components.SabqRowDivider()
+                QueryRow(text = keyword, onClick = { onPick(keyword) }) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SabqTheme.colors.primaryEnd.copy(alpha = 0.08f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "${index + 1}",
+                            style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold),
+                            color = SabqTheme.colors.primaryEnd,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SuggestedTopicsBlock(topics: List<String>, onPick: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        DiscoveryHeading(title = "مواضيع مقترحة", subtitle = "استكشف مواضيع متنوعة")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            topics.forEach { topic ->
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .clip(CircleShape)
+                        .background(SabqTheme.colors.chipFill, CircleShape)
+                        .clickable { onPick(topic) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        tint = SabqTheme.colors.secondaryInk,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(text = topic, style = SabqTheme.typography.chipLabel, color = SabqTheme.colors.ink)
+                }
+            }
+        }
     }
 }
 
@@ -363,32 +429,11 @@ private fun SearchResultsBlock(
     }
 }
 
-@Composable
-private fun SectionTitle(
-    icon: ImageVector,
-    title: String,
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
-        Text(
-            text = title,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = SabqTheme.colors.ink,
-        )
-    }
-}
+/** iOS NewsService.fallbackTrending. */
+private val DefaultTrendingTags = listOf("رؤية 2030", "نيوم", "الهلال", "أرامكو", "موسم الرياض", "كأس العالم")
 
-/** iOS default trending tags from SearchView.swift:10. */
-private val DefaultTrendingTags = listOf(
-    "نيوم",
-    "رؤية 2030",
-    "الدوري السعودي",
-    "أرامكو",
+/** iOS SearchView.suggestedTopics fallback. */
+private val DefaultSuggestedTopics = listOf(
+    "رؤية 2030", "نيوم", "الهلال", "أرامكو", "موسم الرياض",
+    "كأس العالم", "تعليم", "فضاء", "سياحة", "ذكاء اصطناعي",
 )
