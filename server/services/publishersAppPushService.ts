@@ -22,6 +22,7 @@ import {
 } from "@shared/staffPublishers";
 import { db } from "../db";
 import { getAdminActionQueue } from "./publisherCampaignService";
+import { notMovedAwayFrom } from "./staffPublishersService";
 import { listPublisherApplications } from "./publisherApplicationService";
 import { resolveStaffCapabilitiesAndRoles } from "./staffAppService";
 import { sendPushToUserApp, type UserAppPushMessage } from "./userAppPushService";
@@ -122,14 +123,21 @@ async function loadPublishedAgencyArticles(now: Date, since: Date): Promise<Publ
       .from(publisherCreditLogs)
       .innerJoin(articles, eq(publisherCreditLogs.articleId, articles.id))
       .innerJoin(publishers, eq(publisherCreditLogs.publisherId, publishers.id))
-      .where(and(eq(publisherCreditLogs.actionType, "credit_used"), gte(publisherCreditLogs.createdAt, since), eq(articles.status, "published")))
+      .where(
+        and(
+          eq(publisherCreditLogs.actionType, "credit_used"),
+          gte(publisherCreditLogs.createdAt, since),
+          eq(articles.status, "published"),
+          notMovedAwayFrom(publishers.id),
+        ),
+      )
       .limit(50),
     db
       .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName })
       .from(articles)
       .innerJoin(users, eq(articles.authorId, users.id))
       .innerJoin(publishers, or(eq(publishers.userId, users.id), eq(publishers.id, users.linkedPublisherId)))
-      .where(base)
+      .where(and(base, notMovedAwayFrom(publishers.id)))
       .orderBy(desc(articles.publishedAt))
       .limit(50),
   ]);
