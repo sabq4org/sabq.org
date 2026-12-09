@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { OPEN_SEARCH_EVENT } from "@/lib/searchEvents";
 import { Search, X, Loader2, Clock, TrendingUp, ArrowLeft } from "lucide-react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
@@ -42,6 +43,7 @@ export function SearchDialog({ buttonClassName, buttonVariant = "ghost", iconCla
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -71,6 +73,19 @@ export function SearchDialog({ buttonClassName, buttonVariant = "ghost", iconCla
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  // فتح البحث من صفحة أخرى بنص جاهز (مثل «ابحث في كل الأرشيف» في صفحة الأخبار).
+  // الترويسة تضع نسختين (جوال وسطح مكتب)؛ تستجيب الظاهرة منهما فقط.
+  useEffect(() => {
+    const handleOpen = (e: Event) => {
+      if (!triggerRef.current || triggerRef.current.offsetParent === null) return;
+      const q = (e as CustomEvent<{ q?: string }>).detail?.q;
+      if (typeof q === "string") setQuery(q);
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_SEARCH_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_SEARCH_EVENT, handleOpen);
   }, []);
 
   const { data, isLoading, isFetching, isError } = useQuery<SearchResponse>({
@@ -125,6 +140,7 @@ export function SearchDialog({ buttonClassName, buttonVariant = "ghost", iconCla
   return (
     <>
       <Button
+        ref={triggerRef}
         variant={buttonVariant}
         size="icon"
         onClick={() => setOpen(true)}
