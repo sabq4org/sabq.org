@@ -185,6 +185,18 @@ export function composeSabqSvg(raw: string, b: InfographicBrief, canvas: Nb3Canv
       const cls = /\bclass\s*=\s*"/.test(attrs) ? attrs.replace(/\bclass\s*=\s*"/, 'class="sabq-hl ') : `${attrs} class="sabq-hl"`;
       return `<${tag}${cls}>${escapeHtml(stretched)}</${tag}>`;
     });
+    if (!found) {
+      // A line split over several <tspan>s inside one <text>: match the whole <text>, keep the first
+      // tspan's position and put the stretched line in it.
+      svg = svg.replace(/<text\b([^>]*)>([\s\S]*?)<\/text>/gi, (m, attrs: string, inner: string) => {
+        if (found || norm(inner.replace(/<[^>]+>/g, "")) !== target) return m;
+        found = true;
+        const cls = /\bclass\s*=\s*"/.test(attrs) ? attrs.replace(/\bclass\s*=\s*"/, 'class="sabq-hl ') : `${attrs} class="sabq-hl"`;
+        const firstTspan = inner.match(/<tspan\b([^>]*)>/i);
+        const body = firstTspan ? `<tspan${firstTspan[1]}>${escapeHtml(stretched)}</tspan>` : escapeHtml(stretched);
+        return `<text${cls}>${body}</text>`;
+      });
+    }
     if (!found) missingTitle.push(line);
   }
   const style = `<style>

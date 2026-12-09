@@ -57,6 +57,13 @@ describe("Nano Banana 3 creative infographic", () => {
     expect(svg).toMatch(/id="sabq-logo" x="39\.8/);
   });
 
+  it("finds a headline line split over several tspans and keeps the first tspan's position", () => {
+    const split = model.replace('<text x="700" y="120" class="title" onclick="x()">سكان المملكة</text>', '<text class="title"><tspan x="700" y="120">سكان</tspan> <tspan fill="#0ea5e9">المملكة</tspan></text>');
+    const { svg, missingTitle } = composeSabqSvg(split, brief, "vertical", assets);
+    expect(missingTitle).toEqual([]);
+    expect(svg).toMatch(/<text class="sabq-hl title"><tspan x="700" y="120">سكـــان المملـــكة<\/tspan><\/text>/);
+  });
+
   it("reports a headline line that is not live text", () => {
     const { missingTitle } = composeSabqSvg(model.replace("بالأرقام", "أرقام"), brief, "vertical", assets);
     expect(missingTitle).toEqual(["بالأرقام"]);
