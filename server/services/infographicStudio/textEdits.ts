@@ -35,7 +35,8 @@ export function svgWithFonts(svg: string, fonts: DesignFonts): string {
 const TEXT_BLOCK = /<text\b([^>]*)>([\s\S]*?)<\/text>/gi;
 const decode = (s: string) =>
   s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
-const blockText = (inner: string) => plainInfographicText(decode(inner.replace(/<[^>]+>/g, " ")));
+/** Same as the DOM's `textContent` (tags dropped, no space added), so the editor's `original` matches. */
+const blockText = (inner: string) => plainInfographicText(decode(inner.replace(/<[^>]+>/g, "")));
 
 /**
  * Applies the edits to the original composed SVG. A text is matched by its original plain text, so

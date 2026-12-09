@@ -15,13 +15,22 @@ const svg = `<svg viewBox="0 0 1080 1920"><style>@font-face{font-family:HC;src:u
 <text x="300" y="460">مليون نسمة</text>
 <g id="sabq-ai-label"><text>صورة مولدة بالذكاء الاصطناعي</text></g></svg>`;
 
+/** Minimal textContent of the <text> at a given y, as a browser computes it. */
+class DOMParserLike {
+  constructor(private readonly svg: string) {}
+  textOf(y: string): string {
+    const m = this.svg.match(new RegExp(`<text[^>]*y="${y}"[^>]*>([\\s\\S]*?)</text>`));
+    return (m?.[1] ?? "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  }
+}
+
 describe("infographic text edits", () => {
   it("lists editable texts without kashida, marks headline lines, skips the AI label", () => {
     expect(svgEditableTexts(svg)).toEqual([
       { text: "تعداد 2026", title: false },
       { text: "سكان المملكة", title: true },
       { text: "بالأرقام", title: true },
-      { text: "35.3 مليون", title: false },
+      { text: "35.3مليون", title: false },
       { text: "مليون نسمة", title: false },
     ]);
   });
@@ -41,7 +50,10 @@ describe("infographic text edits", () => {
   });
 
   it("keeps the first tspan's position for a text spread over tspans, escapes input", () => {
-    const out = applyTextEdits(svg, [{ original: "35.3 مليون", text: "36 <b>مليون</b>", hidden: false }], true);
+    // `original` as the editor reads it with the DOM's textContent (adjacent tspans join without a space).
+    const original = new DOMParserLike(svg).textOf("400");
+    expect(original).toBe("35.3مليون");
+    const out = applyTextEdits(svg, [{ original, text: "36 <b>مليون</b>", hidden: false }], true);
     expect(out).toContain('<text x="300" y="400"><tspan x="300">36 &lt;b&gt;مليون&lt;/b&gt;</tspan></text>');
   });
 
