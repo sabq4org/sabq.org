@@ -78,6 +78,8 @@ export const PERMISSION_CODES = {
   ARTICLES_EDIT_OWN: "articles.edit_own",
   ARTICLES_EDIT_ANY: "articles.edit_any",
   ARTICLES_PUBLISH: "articles.publish",
+  // اعتماد الأخبار المحجوزة بسبب كلمة محظورة (رئيس التحرير). تُمنح لحساب بعينه.
+  ARTICLES_APPROVE_HELD: "articles.approve_held",
   ARTICLES_UNPUBLISH: "articles.unpublish",
   ARTICLES_DELETE: "articles.delete",
   ARTICLES_ARCHIVE: "articles.archive",
@@ -173,6 +175,8 @@ export const PERMISSION_CODES = {
   // System
   SYSTEM_VIEW_AUDIT: "system.view_audit",
   SYSTEM_MANAGE_SETTINGS: "system.manage_settings",
+  // بوتات الموصل (صفحة «صلاحيات البوتات») — docs/systems/mcp-connector
+  MCP_BOTS_MANAGE: "mcp_bots.manage",
   
   // Dashboard - لوحة التحكم (صلاحيات فرعية)
   DASHBOARD_VIEW: "dashboard.view",
@@ -215,6 +219,10 @@ export const PERMISSION_CODES = {
   // مزادات إنفاذ — حساب إنفاذ يُدخل ويرسل، ومحرر سبق يعتمد. الأدمن يمر عبر "*".
   INFATH_SUBMIT: "infath.submit",
   INFATH_APPROVE: "infath.approve",
+
+  // «عين المناوبة» — قراءة تنبيهات الورديات وحالتها عبر /api/internal/bot-desk/duty/* فقط.
+  // ليست في أي دور؛ الأدمن يمر عبر "*". (migrations/20261123_content_duty_alerts.sql)
+  CONTENT_DUTY_MONITOR: "content_duty.monitor",
 } as const;
 
 // Role to permissions mapping (for UI display)
@@ -439,6 +447,7 @@ export const PERMISSION_LABELS_AR: Record<string, string> = {
   [PERMISSION_CODES.ARTICLES_EDIT_OWN]: "تعديل المقالات الخاصة",
   [PERMISSION_CODES.ARTICLES_EDIT_ANY]: "تعديل أي مقال",
   [PERMISSION_CODES.ARTICLES_PUBLISH]: "نشر المقالات",
+  [PERMISSION_CODES.ARTICLES_APPROVE_HELD]: "اعتماد الأخبار المحجوزة",
   [PERMISSION_CODES.ARTICLES_UNPUBLISH]: "إلغاء نشر المقالات",
   [PERMISSION_CODES.ARTICLES_DELETE]: "حذف المقالات",
   [PERMISSION_CODES.ARTICLES_ARCHIVE]: "أرشفة المقالات",
@@ -523,6 +532,7 @@ export const PERMISSION_LABELS_AR: Record<string, string> = {
   
   [PERMISSION_CODES.SYSTEM_VIEW_AUDIT]: "عرض سجلات النشاط",
   [PERMISSION_CODES.SYSTEM_MANAGE_SETTINGS]: "إدارة إعدادات النظام",
+  [PERMISSION_CODES.MCP_BOTS_MANAGE]: "إدارة البوتات وصلاحياتها",
   
   // Dashboard - لوحة التحكم
   [PERMISSION_CODES.DASHBOARD_VIEW]: "عرض لوحة التحكم",
@@ -554,6 +564,9 @@ export const PERMISSION_LABELS_AR: Record<string, string> = {
   [PERMISSION_CODES.SOCIAL_PUBLISH_MANAGE_SCHEDULED]: "تعديل/إلغاء المنشورات المجدولة",
   [PERMISSION_CODES.SOCIAL_PUBLISH_VIEW_LOG]: "عرض سجل النشر الاجتماعي",
   [PERMISSION_CODES.SOCIAL_PUBLISH_MANAGE_ACCOUNTS]: "إدارة حسابات المنصات وربطها",
+
+  // عين المناوبة
+  [PERMISSION_CODES.CONTENT_DUTY_MONITOR]: "متابعة ورديات المناوبة (واجهة البوت، قراءة فقط)",
 };
 
 // Helper function to get all permissions for given roles.
@@ -745,5 +758,23 @@ export const ARTICLE_EDITOR_PERMISSIONS = [
     label: "إخفاء من الواجهة الرئيسية",
     labelEn: "Hide from Homepage",
     description: "إخفاء المقال من الصفحة الرئيسية مع إبقائه متاحاً عبر الرابط المباشر"
+  },
+  {
+    code: PERMISSION_CODES.ARTICLES_APPROVE_HELD,
+    label: "اعتماد الأخبار المحجوزة",
+    labelEn: "Approve Held News",
+    description: "ينشر الأخبار التي وردت فيها كلمة محظورة، ويصله تنبيه بكل خبر محجوز (رئيس التحرير)"
+  },
+  {
+    code: PERMISSION_CODES.SOCIAL_PUBLISH_NOW,
+    label: "النشر الفوري على X",
+    labelEn: "Publish Now on X",
+    description: "تُنشر تغريداته مباشرة (من اللوحة ومن «نشر سبق»)، ومن دونها تذهب إلى «مكتب سبق» للموافقة"
+  },
+  {
+    code: PERMISSION_CODES.SOCIAL_PUBLISH_SCHEDULE,
+    label: "جدولة منشورات X",
+    labelEn: "Schedule X Posts",
+    description: "جدولة التغريدات للنشر في وقت لاحق"
   }
 ];

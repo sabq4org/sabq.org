@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,7 +43,15 @@ fun CompactArticleRow(
     modifier: Modifier = Modifier,
     /** صفحة التصنيف تسمّي القسم في رأسها فلا تكرره البطاقات (#1642). */
     showsCategory: Boolean = true,
+    /** الصورة على الطرف القائد (يمين الصف) — iOS `thumbnailFirst` في «آخر الأخبار». */
+    thumbnailFirst: Boolean = false,
+    /** وسوم نصية بلا كبسولة (الرئيسية المحسّنة، iOS `homeRefresh`). */
+    plainTags: Boolean = false,
 ) {
+    // حالة القراءة على هذا الجهاز (iOS OpenedArticlesStore): المقروء بوزن أخف
+    // ولون ثانوي وعلامة ✓، والمحدَّث بعد القراءة يحمل «محدّث».
+    val opened = com.sabq.smart.data.OpenedArticlesStore.status(article)
+    val isOpened = opened == com.sabq.smart.data.OpenedArticlesStore.Status.Opened
     val haptics = rememberSabqHaptics()
     val thumbShape = RoundedCornerShape(SabqTheme.dimens.thumbnailRadius)
     val bookmarkLabel = if (isBookmarked) "إزالة من المحفوظات" else "حفظ المقال"
@@ -66,14 +75,19 @@ fun CompactArticleRow(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (thumbnailFirst) RowThumbnail(article, thumbShape)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = article.title,
-                style = SabqTheme.typography.compactCardTitle,
-                color = SabqTheme.colors.ink,
+                style = if (isOpened) {
+                    SabqTheme.typography.compactCardTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal)
+                } else {
+                    SabqTheme.typography.compactCardTitle
+                },
+                color = if (isOpened) SabqTheme.colors.secondaryInk else SabqTheme.colors.ink,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -82,19 +96,50 @@ fun CompactArticleRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                val categoryTitle = article.categoryLabel.ifBlank { article.category.title }
                 if (showsCategory) {
-                    SabqCategoryPill(title = article.categoryLabel.ifBlank { article.category.title })
+                    if (plainTags) HomeTextTag(categoryTitle) else SabqCategoryPill(title = categoryTitle)
+                }
+                if (article.isInfographic) {
+                    SabqCategoryPill(title = "إنفوجرافيك", fillAlpha = 0.12f)
                 }
                 if (article.isBreaking) BreakingPill()
-                Text(
-                    text = article.dateFormatted,
-                    style = SabqTheme.typography.metaSmall,
-                    color = SabqTheme.colors.tertiaryInk,
-                    maxLines = 1,
-                )
+                val isFresh = opened == com.sabq.smart.data.OpenedArticlesStore.Status.Unseen &&
+                    isFreshlyPublished(article)
+                when {
+                    opened == com.sabq.smart.data.OpenedArticlesStore.Status.Updated -> Text(
+                        text = "محدّث",
+                        style = SabqTheme.typography.metaSmall,
+                        color = SabqTheme.colors.primaryEnd,
+                        maxLines = 1,
+                    )
+                    isFresh && plainTags -> HomeTextTag("جديد", tint = SabqTheme.colors.success, dot = true)
+                    else -> {
+                        Text(
+                            text = article.dateFormatted,
+                            style = SabqTheme.typography.metaSmall,
+                            color = SabqTheme.colors.tertiaryInk,
+                            maxLines = 1,
+                        )
+                        if (isOpened) {
+                            Text(
+                                text = "✓",
+                                style = SabqTheme.typography.metaSmall,
+                                color = SabqTheme.colors.tertiaryInk,
+                                modifier = Modifier.semantics { contentDescription = "سبق فتحه" },
+                            )
+                        }
+                    }
+                }
             }
         }
 
+        if (!thumbnailFirst) RowThumbnail(article, thumbShape)
+    }
+}
+
+@Composable
+private fun RowThumbnail(article: Article, thumbShape: RoundedCornerShape) {
         Box(
             modifier = Modifier
                 .size(width = SabqTheme.dimens.rowThumbWidth, height = SabqTheme.dimens.rowThumbHeight)
@@ -129,5 +174,20 @@ fun CompactArticleRow(
                 )
             }
         }
+}
+
+/** وسم نصي بلا كبسولة — iOS `HomeTextTag`: القسم بالأزرق، و«جديد» بالأخضر بنقطة. */
+@Composable
+fun HomeTextTag(text: String, tint: androidx.compose.ui.graphics.Color = SabqTheme.colors.primaryEnd, dot: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (dot) Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tint))
+        Text(text = text, style = SabqTheme.typography.metaSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = tint, maxLines = 1)
     }
+}
+
+/** نُشر خلال آخر 10 دقائق (iOS Article.freshPublishWindow). */
+private fun isFreshlyPublished(article: Article): Boolean {
+    val published = com.sabq.smart.feature.home.HomeLatestLayout.publishedInstant(article) ?: return false
+    val age = System.currentTimeMillis() / 1000 - published.epochSecond
+    return age in -60..600
 }

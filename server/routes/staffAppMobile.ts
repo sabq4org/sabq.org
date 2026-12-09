@@ -62,6 +62,7 @@ import { getStaffSystemHealth } from "../services/staffSystemHealthService";
 import {
   StaffOpinionDeskError,
   checkOpinionSlotClashes,
+  hasWeeklyGapConflict,
   getStaffOpinionBoard,
   getStaffOpinionItem,
   getStaffOpinionPreview,
@@ -74,13 +75,22 @@ import {
 import { getOpinionPrepJob, startOpinionPrep } from "../services/staffOpinionPrepareService";
 import {
   StaffDeskEventsCursorError,
+  clearStaffDeskNotification,
+  clearStaffDeskNotifications,
   getStaffDeskUnread,
   listStaffDeskNotifications,
   markStaffDeskNotificationRead,
   markStaffDeskNotificationsSeen,
 } from "../services/staffDeskEventsService";
-import { staffDeskNotificationsQuerySchema } from "@shared/staffNotifications";
+import { staffDeskClearSchema, staffDeskNotificationsQuerySchema, staffDeskUnreadQuerySchema } from "@shared/staffNotifications";
 import { registerStaffNewsRoutes } from "./staffNewsDesk";
+import { registerStaffDeskCountsRoutes } from "./staffDeskCounts";
+import { registerStaffPublishHoldsRoutes } from "./staffPublishHolds";
+import { registerDeskAgentsRoutes } from "./deskAgents";
+import { registerStaffAgentStudioRoutes } from "./staffAgentStudio";
+import { registerStaffOpinionTitleRoutes } from "./staffOpinionTitle";
+import { registerStaffPublishersRoutes } from "./staffPublishers";
+import { registerStaffPublishersAdminRoutes } from "./staffPublishersAdmin";
 import {
   AiBalanceInputError,
   auditSnapshot as auditBalanceSnapshot,
@@ -100,7 +110,14 @@ import {
   type StaffAuthContext,
 } from "../services/staffAppService";
 
-type StaffRequest = Request & { staffAuth?: StaffAuthContext };
+type StaffRequest = Request & {
+  staffAuth?: StaffAuthContext;
+  /** نُصِب عبر مسار الويب /api/desk: المصادقة بجلسة Passport فقط (لا Bearer). */
+  staffWebSession?: boolean;
+};
+
+/** قناة سجل النشاط لنسخة الويب sabq.org/desk. */
+const DESK_WEB_AUDIT_CHANNEL = "desk-web" as const;
 
 const subRouter = Router();
 const router = Router();
@@ -130,6 +147,7 @@ subRouter.use(
 
 async function requireStaffAuth(req: StaffRequest, res: Response, next: NextFunction) {
   res.setHeader("Cache-Control", "private, no-store");
+  if (req.staffWebSession) return requireDeskWebSession(req, res, next);
   try {
     const authHeader = req.headers.authorization?.trim() ?? "";
     const match = /^Bearer\s+(.+)$/i.exec(authHeader);
@@ -178,6 +196,33 @@ async function requireStaffAuth(req: StaffRequest, res: Response, next: NextFunc
     return next();
   } catch (error) {
     console.error("[StaffApp] authentication failed:", error);
+    return sendError(res, 500, {
+      code: "server_error",
+      message: "خدمة التحقق من الجلسة غير متاحة مؤقتاً",
+    });
+  }
+}
+
+/**
+ * نسخة الويب (sabq.org/desk): جلسة Passport نفسها التي تستخدمها لوحة التحكم،
+ * وحماية CSRF تطبّقها طبقة الويب على /api/desk. لا تُقبل ترويسة Bearer هنا،
+ * ولا تُقبل جلسة الويب على /api/v1/staff، فلا تختلط المصادقتان.
+ */
+async function requireDeskWebSession(req: StaffRequest, res: Response, next: NextFunction) {
+  try {
+    const sessionUserId = (req as Request & { user?: { id?: string } }).user?.id;
+    if (!req.isAuthenticated?.() || !sessionUserId) {
+      return sendError(res, 401, { code: "unauthorized", message: "سجّل الدخول أولاً" });
+    }
+    const user = await getStaffUserAccount(sessionUserId);
+    if (!user) {
+      return sendError(res, 401, { code: "unauthorized", message: "الحساب غير متاح" });
+    }
+    const { roles, capabilities } = await resolveStaffCapabilitiesAndRoles(user.id, user.role);
+    req.staffAuth = { user, roles, capabilities };
+    return next();
+  } catch (error) {
+    console.error("[DeskWeb] authentication failed:", error);
     return sendError(res, 500, {
       code: "server_error",
       message: "خدمة التحقق من الجلسة غير متاحة مؤقتاً",
@@ -253,7 +298,7 @@ async function auditStaffAppWrite(
       oldValue: entry.oldValue,
       newValue: entry.newValue,
       metadata: {
-        channel: STAFF_APP_AUDIT_CHANNEL,
+        channel: req.staffWebSession ? DESK_WEB_AUDIT_CHANNEL : STAFF_APP_AUDIT_CHANNEL,
         userId: ctx.user.id,
         installationId,
         ip: req.ip,
@@ -1084,7 +1129,11 @@ subRouter.get(
     try {
       const scheduledAt = new Date(parsed.data.scheduledAt);
       const warnings = await checkOpinionSlotClashes(req.params.id, scheduledAt);
-      res.json({ scheduledAt: scheduledAt.toISOString(), warnings });
+      res.json({
+        scheduledAt: scheduledAt.toISOString(),
+        warnings,
+        weeklyGapConflict: hasWeeklyGapConflict(warnings),
+      });
     } catch (error) {
       handleOpinionError(res, error, "تعذر فحص الموعد");
     }
@@ -1148,12 +1197,15 @@ subRouter.post(
         extraMetadata: {
           mode: "mode" in parsed.data ? parsed.data.mode : "custom",
           warnings: result.warnings.map((w) => w.otherArticleId),
+          overrideWeeklyGap: parsed.data.overrideWeeklyGap === true,
+          overrodeWeeklyGap: result.overrodeWeeklyGap,
         },
       });
       res.json({
         article: result.article,
         scheduledAt: result.scheduledAt,
         warnings: result.warnings,
+        overrodeWeeklyGap: result.overrodeWeeklyGap,
       });
     } catch (error) {
       handleOpinionError(res, error, "تعذرت جدولة المقال");
@@ -1315,6 +1367,16 @@ subRouter.get(
   },
 );
 
+// تعديل عنوان مقال الرأي قبل الجدولة — المسار في routes/staffOpinionTitle.ts.
+registerStaffOpinionTitleRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  requireSchedule: requireOpinionCapability("schedule") as unknown as RequestHandler,
+  limiter: staffOpinionActionLimiter,
+  sendError,
+  handleError: handleOpinionError,
+  audit: auditStaffAppWrite,
+});
+
 // ── 5ب) تبويب «الأخبار» (/news) — 2026-10-31 ─────────────────────────
 // مسودات المراسلين والبريد وطلبات التعديل؛ المسارات في routes/staffNewsDesk.ts.
 registerStaffNewsRoutes(subRouter, {
@@ -1322,6 +1384,35 @@ registerStaffNewsRoutes(subRouter, {
   sendError,
   audit: auditStaffAppWrite,
 });
+
+// ── 5ب1) «بانتظار قرارك» (/holds*): أخبار فيها كلمة محظورة — routes/staffPublishHolds.ts.
+registerStaffPublishHoldsRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+
+// ── 5ب2) «ناشرو سبق» (/publishers/*) — المسار في routes/staffPublishers.ts.
+registerStaffPublishersRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+// إدارة الوكالة وأرشيف الأخبار (2026-12-07) — routes/staffPublishersAdmin.ts.
+registerStaffPublishersAdminRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+
+// ── 5ج) العدّادات في طلب واحد (/counts) — المسار في routes/staffDeskCounts.ts.
+registerStaffDeskCountsRoutes(subRouter, { requireStaffAuth: requireStaffAuth as unknown as RequestHandler, sendError });
+
+// ── 5د) «غرفة الوكلاء» (/agents) لنسخة الويب — المسار في routes/deskAgents.ts.
+registerDeskAgentsRoutes(subRouter, { requireStaffAuth: requireStaffAuth as unknown as RequestHandler, sendError });
+
+// ── 5هـ) «شبكة البوتات» (/agent-studio/*) — المسار في routes/staffAgentStudio.ts.
+registerStaffAgentStudioRoutes(subRouter, { requireStaffAuth: requireStaffAuth as unknown as RequestHandler, sendError });
 
 // ── 6) مركز التنبيهات (/notifications) — 2026-10-29 ──────────────────
 // خط زمني لأحداث التغريدات ومقالات الرأي وأخبار «نشر سبق». كل عضو يرى
@@ -1351,7 +1442,8 @@ subRouter.get("/notifications", requireStaffAuth, async (req: StaffRequest, res:
 subRouter.get("/notifications/unread", requireStaffAuth, async (req: StaffRequest, res: Response) => {
   try {
     const ctx = req.staffAuth!;
-    res.json(await getStaffDeskUnread(ctx.capabilities, ctx.user.id));
+    const query = staffDeskUnreadQuerySchema.safeParse(req.query);
+    res.json(await getStaffDeskUnread(ctx.capabilities, ctx.user.id, new Date(), { v: query.success ? query.data.v : 1 }));
   } catch (error) {
     console.error("[StaffApp notifications/unread] error:", error);
     sendError(res, 500, { code: "server_error", message: "تعذر جلب عدد التنبيهات" });
@@ -1365,6 +1457,37 @@ subRouter.post("/notifications/seen", requireStaffAuth, async (req: StaffRequest
   } catch (error) {
     console.error("[StaffApp notifications/seen] error:", error);
     sendError(res, 500, { code: "server_error", message: "تعذر تعليم التنبيهات كمقروءة" });
+  }
+});
+
+// «مسح الإشعارات» (2026-11-10): لكل عضو على حدة؛ الأحداث نفسها تبقى لزملائه.
+subRouter.post("/notifications/clear", requireStaffAuth, async (req: StaffRequest, res: Response) => {
+  const parsed = staffDeskClearSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return sendError(res, 400, { code: "validation_error", message: "الفئة غير صالحة", details: parsed.error.flatten() });
+  }
+  try {
+    const ctx = req.staffAuth!;
+    const cleared = await clearStaffDeskNotifications(ctx.capabilities, ctx.user.id, parsed.data.category, { v: parsed.data.v });
+    const unread = await getStaffDeskUnread(ctx.capabilities, ctx.user.id, new Date(), { v: parsed.data.v });
+    res.json({ ok: true, cleared, unreadCount: unread.unreadCount });
+  } catch (error) {
+    console.error("[StaffApp notifications/clear] error:", error);
+    sendError(res, 500, { code: "server_error", message: "تعذر مسح التنبيهات" });
+  }
+});
+
+subRouter.delete("/notifications/:id", requireStaffAuth, async (req: StaffRequest, res: Response) => {
+  const id = String(req.params.id || "");
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+    return sendError(res, 400, { code: "validation_error", message: "معرّف التنبيه غير صالح" });
+  }
+  try {
+    await clearStaffDeskNotification(req.staffAuth!.user.id, id);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("[StaffApp notifications/delete] error:", error);
+    sendError(res, 500, { code: "server_error", message: "تعذر مسح التنبيه" });
   }
 });
 
@@ -1391,5 +1514,13 @@ router.use((req: Request, res: Response, next: NextFunction) => {
   return next();
 });
 
+// نسخة الويب sabq.org/desk: الواجهة نفسها على /api/desk بجلسة الويب.
+const deskWebRouter = Router();
+deskWebRouter.use((req: Request, _res: Response, next: NextFunction) => {
+  (req as StaffRequest).staffWebSession = true;
+  next();
+});
+deskWebRouter.use(subRouter);
+
 export default router;
-export { router as staffAppMobileRouter };
+export { router as staffAppMobileRouter, deskWebRouter };

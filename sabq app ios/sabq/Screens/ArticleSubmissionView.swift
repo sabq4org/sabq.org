@@ -41,6 +41,14 @@ struct ArticleSubmissionView: View {
     // البديل: UIKit يدير التركيز بنفسه، والإغلاق عبر سلسلة المستجيبين،
     // وحالة @State عادية لتلوين إطار المحرر فقط.
     @State private var isBodyEditing = false
+    /// محرر النص المنسّق (نفس أدوات محرر الويب الأساسية) — articleContent صار HTML.
+    @StateObject private var bodyEditor = SabqHTMLEditorController()
+    @State private var showLinkPrompt = false
+    @State private var linkURL = ""
+    // «جملة المقال» و«أوافق / لا أوافق» (مقال الرأي فقط) تُحفظ بعد الإرسال.
+    @State private var pullQuote = ""
+    @State private var agreeVoteOn = false
+    @State private var extrasWarning: String?
 
     // بوابة اليوم الأسبوعي: كاتب رأي بلا يوم محدد يختاره قبل أول إرسال،
     // ثم يُستكمل الإرسال تلقائياً بعد التثبيت.
@@ -113,7 +121,7 @@ struct ArticleSubmissionView: View {
 
     private var isFormValid: Bool {
         title.trimmingCharacters(in: .whitespacesAndNewlines).count >= minTitleLength &&
-        articleContent.trimmingCharacters(in: .whitespacesAndNewlines).count >= minBodyLength
+        EdHTML.plain(articleContent).count >= minBodyLength
     }
 
     // MARK: - Body
@@ -121,11 +129,11 @@ struct ArticleSubmissionView: View {
     var body: some View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: SabqLayout.space24) {
+                VStack(alignment: .leading, spacing: screenState == .success ? SabqLayout.space24 : 12) {
                     switch screenState {
                     case .form, .submitting:
-                        // لمسة على الترويسة (خارج حقول الإدخال) تُنزل الكيبورد
-                        headerHero
+                        EdHeaderCard(title: pageTitle, backIcon: "xmark") { dismiss() }
+                        EdReadinessCard(title: "قبل الإرسال", checks: checks)
                             .contentShape(Rectangle())
                             .onTapGesture { sabqDismissKeyboard() }
                         if let blockingTitle = blockingUnpublishedArticleTitle {
@@ -147,9 +155,9 @@ struct ArticleSubmissionView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, SabqLayout.pageMargin)
-                .padding(.top, SabqLayout.space16)
-                .padding(.bottom, 64)
+                .padding(.horizontal, screenState == .success ? SabqLayout.pageMargin : 14)
+                .padding(.top, screenState == .success ? SabqLayout.space16 : 4)
+                .padding(.bottom, 24)
             }
             // كانت `.immediately` وتسببت في خروج المؤشر مع كل حرف: أي
             // كتابة/حذف يحرّك iOS الصفحة تلقائياً ليُبقي المؤشر ظاهراً فوق
@@ -158,22 +166,19 @@ struct ArticleSubmissionView: View {
             // الأسفل (إيماءة فعلية لا تمريراً برمجياً) — وهو السلوك الذي
             // يتوقعه الكاتب.
             .scrollDismissesKeyboard(.interactively)
-            .background(SabqTheme.background)
-            .sabqRTL()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(SabqFonts.app(size: 16, weight: .semibold))
-                            .foregroundStyle(SabqTheme.textSecondary)
-                            .frame(minWidth: SabqLayout.touchTarget, minHeight: SabqLayout.touchTarget)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if screenState != .success {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        EdBot(count: checks.filter { !$0.ok }.count, tip: botTip)
+                            .padding(.horizontal, 14)
+                        bottomBar
                     }
                 }
-                ToolbarItem(placement: .principal) {
-                    Text(pageTitle)
-                        .sabqText(SabqType.rowTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                }
+            }
+            .background(Dash.canvas.ignoresSafeArea())
+            .sabqRTL()
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("تم") { sabqDismissKeyboard() }
@@ -188,6 +193,17 @@ struct ArticleSubmissionView: View {
             }
             .sheet(isPresented: $showDayGate, onDismiss: { dayGateShouldContinue = false }) {
                 dayGateSheet
+            }
+            .alert("إضافة رابط", isPresented: $showLinkPrompt) {
+                TextField("https://", text: $linkURL)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                Button("إضافة") {
+                    let u = linkURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !u.isEmpty { bodyEditor.insertLink(u.hasPrefix("http") ? u : "https://" + u) }
+                    linkURL = ""
+                }
+                Button("إلغاء", role: .cancel) { linkURL = "" }
             }
         }
     }
@@ -304,90 +320,107 @@ struct ArticleSubmissionView: View {
         }
     }
 
-    // MARK: - Header hero
-
-    private var headerHero: some View {
-        HStack(spacing: 10) {
-            Image(systemName: kind == .opinion ? "square.and.pencil" : "newspaper.fill")
-                .font(SabqFonts.app(size: 16, weight: .semibold))
-                .foregroundStyle(SabqTheme.primary)
-                .frame(width: 34, height: 34)
-                .background(
-                    RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous)
-                        .fill(SabqTheme.surface)
-                )
-                .accessibilityHidden(true)
-
-            Text(pageSubtitle)
-                .sabqText(SabqType.metaEmphasis)
-                .foregroundStyle(SabqTheme.textSecondary)
-                .multilineTextAlignment(.leading)
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, SabqLayout.space12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .sabqSkyCardSurface()
-    }
-
     // MARK: - Form
 
     private var formCard: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space16) {
+        VStack(alignment: .leading, spacing: 12) {
             if let errorMessage {
                 errorBanner(errorMessage)
             }
 
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                fieldLabel("العنوان", required: true)
-                TextField(titlePlaceholder, text: $title, axis: .vertical)
-                    .lineLimit(1...3)
-                    .sabqText(SabqType.rowTitle)
-                    .foregroundStyle(SabqTheme.textPrimary)
+            EdCard {
+                EdFieldLabel(text: kind == .opinion ? "عنوان المقالة" : "العنوان الرئيسي",
+                             counter: "\(title.count)/200")
+                TextField("", text: $title,
+                          prompt: Text(titlePlaceholder).foregroundStyle(Ed.placeholder),
+                          axis: .vertical)
+                    .lineLimit(1...5)
+                    .font(SabqFonts.app(size: 21, weight: .bold))
+                    .foregroundStyle(Ed.ink)
+                    .lineSpacing(6)
                     .submitLabel(.next)
                     // .leading في بيئة RTL = اليمين — يضع المؤشر يمين الحقل الفارغ
                     .multilineTextAlignment(.leading)
-                    .modifier(SabqInputSurface())
             }
 
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                fieldLabel("النص", required: true)
-                ZStack(alignment: .topLeading) {
-                    SabqRichTextEditor(
-                        text: $articleContent,
-                        minHeight: 180,
-                        font: SabqType.excerpt.uiFont,
-                        textColor: UIColor(SabqTheme.textPrimary),
-                        tintColor: UIColor(SabqTheme.primary),
-                        onEditingChanged: { editing in isBodyEditing = editing }
-                    )
-                    .padding(SabqLayout.space8)
+            if kind == .news {
+                imagesSection
+            }
 
-                    if articleContent.isEmpty {
-                        Text(bodyPlaceholder)
-                            .font(SabqType.excerpt.font)
-                            .foregroundStyle(SabqTheme.textTertiary)
-                            .multilineTextAlignment(.leading)
-                            .padding(.horizontal, SabqLayout.space12)
-                            .padding(.vertical, SabqLayout.space12)
-                            .allowsHitTesting(false)
-                    }
+            EdCard(title: kind == .opinion ? "نص المقالة" : "المحتوى", trailing: "\(wordCount) كلمة") {
+                EdFormatBar(controller: bodyEditor, onLink: { showLinkPrompt = true })
+                SabqHTMLEditor(initialHTML: articleContent, controller: bodyEditor,
+                               placeholder: bodyPlaceholder,
+                               onChange: { html in articleContent = html })
+                    .frame(height: 380)
+            }
+
+            if kind == .opinion {
+                imagesSection
+                EdCard(title: "جملة المقال والتصويت") {
+                    OpinionExtrasFields(quote: $pullQuote, agreeOn: $agreeVoteOn, authorName: authStore.currentUser?.displayName)
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                        .fill(SabqTheme.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                        .stroke(isBodyEditing ? SabqTheme.primary : SabqTheme.outline, lineWidth: 1)
-                )
             }
-
-            imagesSection
-
-            submitButton
         }
+    }
+
+    // MARK: - Readiness + «حِبر» (التصور المعتمد للمحرر)
+
+    private var wordCount: Int {
+        EdHTML.plain(articleContent).split(whereSeparator: { $0.isWhitespace }).count
+    }
+
+    private var checks: [EdCheck] {
+        var list = [
+            EdCheck(id: "title", label: "العنوان",
+                    ok: title.trimmingCharacters(in: .whitespacesAndNewlines).count >= minTitleLength),
+            EdCheck(id: "body", label: kind == .opinion ? "النص" : "المحتوى",
+                    ok: EdHTML.plain(articleContent).count >= minBodyLength),
+        ]
+        if kind == .opinion {
+            list.append(EdCheck(id: "quote", label: "جملة المقال", ok: OpinionExtrasRules.problem(pullQuote) == nil))
+        } else {
+            list.append(EdCheck(id: "image", label: "الصور", ok: !previewImages.isEmpty))
+        }
+        return list
+    }
+
+    private var botTip: EdBot.Tip? {
+        if let blocking = blockingUnpublishedArticleTitle {
+            return EdBot.Tip(text: "يُتاح الإرسال بعد نشر «\(blocking)».")
+        }
+        switch checks.first(where: { !$0.ok })?.id {
+        case "title": return EdBot.Tip(text: "ابدأ بالعنوان: سطر واضح يقول الخبر كله.")
+        case "body": return EdBot.Tip(text: "اكتب التفاصيل: من، ماذا، متى، أين، ثم المصدر.")
+        case "quote": return EdBot.Tip(text: "جملة المقال تحتاج تعديلًا قبل الإرسال.")
+        case "image":
+            return EdBot.Tip(text: "الخبر بلا صور. الصورة الأولى تصير الصورة الرئيسية.",
+                             actionTitle: "أضف صورًا") {
+                Task {
+                    await SabqPhotoPermission.ensureRequested()
+                    showImagePicker = true
+                }
+            }
+        default:
+            return EdBot.Tip(text: kind == .opinion
+                             ? "المقالة جاهزة. أرسلها وسنراجعها للنشر."
+                             : "الخبر جاهز. أرسله ويراجعه مدير المحتوى قبل النشر.")
+        }
+    }
+
+    private var bottomBar: some View {
+        let isBlockedByActivePipeline = blockingUnpublishedArticleTitle != nil
+        let quoteOK = kind != .opinion || OpinionExtrasRules.problem(pullQuote) == nil
+        let enabled = isFormValid && quoteOK && screenState != .submitting && !isBlockedByActivePipeline
+        let ready = checks.filter(\.ok).count
+        return EdBottomBar(
+            ready: "جاهز \(ready)/\(checks.count)",
+            meta: screenState == .submitting ? (uploadProgress ?? "جاري الإرسال...") : "\(wordCount) كلمة",
+            primaryTitle: isBlockedByActivePipeline ? "مقفل" : (kind == .opinion ? "إرسال للمراجعة" : "إرسال الخبر"),
+            primaryLoading: screenState == .submitting,
+            primaryDisabled: !enabled,
+            onPrimary: { Task { await submit() } }
+        )
     }
 
     private func fieldLabel(_ text: String, required: Bool = false) -> some View {
@@ -406,19 +439,8 @@ struct ArticleSubmissionView: View {
     // MARK: - Images section
 
     private var imagesSection: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            HStack(spacing: SabqLayout.space8) {
-                fieldLabel(imagesSectionTitle)
-                Spacer(minLength: 0)
-                if !previewImages.isEmpty {
-                    Text("\(previewImages.count) / \(maxImages)")
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textTertiary)
-                        .environment(\.layoutDirection, .leftToRight)
-                        .monospacedDigit()
-                }
-            }
-
+        EdCard(title: imagesSectionTitle,
+               trailing: previewImages.isEmpty ? nil : "\(previewImages.count) من \(maxImages)") {
             if previewImages.isEmpty {
                 imagePickerPlaceholder
             } else {
@@ -463,16 +485,11 @@ struct ArticleSubmissionView: View {
                     .sabqText(SabqType.meta)
                     .foregroundStyle(SabqTheme.textSecondary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, SabqLayout.space16)
-            .background(
-                RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                    .fill(SabqTheme.surface)
-            )
+            .frame(maxWidth: .infinity, minHeight: 130)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Ed.well))
             .overlay(
-                RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                    .stroke(style: StrokeStyle(lineWidth: 1, dash: [5]))
-                    .foregroundStyle(SabqTheme.skyOutline)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Ed.line, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
             )
         }
         .buttonStyle(.plain)
@@ -611,36 +628,6 @@ struct ArticleSubmissionView: View {
         }
     }
 
-    // MARK: - Submit button
-
-    private var submitButton: some View {
-        let isBlockedByActivePipeline = blockingUnpublishedArticleTitle != nil
-        let enabled = isFormValid && screenState != .submitting && !isBlockedByActivePipeline
-        let filled = enabled || screenState == .submitting
-        return Button {
-            Task { await submit() }
-        } label: {
-            HStack(spacing: SabqLayout.space8) {
-                if screenState == .submitting {
-                    ProgressView().tint(SabqTheme.onAction)
-                } else {
-                    Image(systemName: isBlockedByActivePipeline ? "lock.fill" : "paperplane")
-                        .font(SabqFonts.app(size: 15, weight: .semibold))
-                }
-                Text(screenState == .submitting
-                     ? (uploadProgress ?? "جاري الإرسال...")
-                     : (kind == .opinion ? "إرسال المقالة" : "إرسال الخبر"))
-                    .sabqText(SabqType.button)
-            }
-            .foregroundStyle(filled ? SabqTheme.onAction : SabqTheme.disabledInk)
-            .frame(maxWidth: .infinity, minHeight: SabqLayout.controlHeight)
-            .background(filled ? SabqTheme.actionFill : SabqTheme.disabledFill,
-                        in: RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-    }
-
     // MARK: - Success state — the celebration
 
     private var successHero: some View {
@@ -709,6 +696,14 @@ struct ArticleSubmissionView: View {
                 .multilineTextAlignment(.center)
                 .lineSpacing(5)
                 .frame(maxWidth: .infinity)
+
+            if let extrasWarning {
+                Text(extrasWarning)
+                    .sabqText(SabqType.meta)
+                    .foregroundStyle(SabqTheme.danger)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
 
             // Status timeline — three small steps showing what happens
             // next so the user understands the journey of their content.
@@ -781,7 +776,7 @@ struct ArticleSubmissionView: View {
         do {
             let resp = try await APIClient.shared.submitArticleDraft(
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                content: articleContent.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: EdHTML.forSubmit(articleContent),
                 kind: kind,
                 imageData: imageData,
                 onImageProgress: { done, total in
@@ -791,6 +786,17 @@ struct ArticleSubmissionView: View {
                 }
             )
             uploadProgress = nil
+            if kind == .opinion, let articleId = resp.article?.id,
+               !pullQuote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || agreeVoteOn {
+                do {
+                    try await APIClient.shared.saveOpinionExtras(
+                        articleId: articleId, pullQuote: pullQuote, agreeVoteEnabled: agreeVoteOn
+                    )
+                } catch {
+                    // المقال وصل؛ الإضافات تُستكمل من «مقالاتي».
+                    extrasWarning = "وصل مقالك، لكن تعذر حفظ جملة المقال أو التصويت. أضفها من «مقالاتي»."
+                }
+            }
             await MainActor.run {
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
                     screenState = .success

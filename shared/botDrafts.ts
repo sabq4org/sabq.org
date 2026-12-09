@@ -11,8 +11,14 @@ import { z } from "zod";
 
 export const BOT_DRAFTS_BASE_PATH = "/api/internal/bot-drafts";
 
+/** مسار مسودات النسخة الإنجليزية (`en_articles`) بنفس توكنات وعقد Bot Drafts. */
+export const BOT_DRAFTS_EN_BASE_PATH = "/api/internal/bot-drafts/en";
+
 /** رفع صورة غلاف للمسودة — نفس توكنات Bot Drafts، بلا نشر. */
 export const BOT_DRAFTS_IMAGES_PATH = `${BOT_DRAFTS_BASE_PATH}/images`;
+
+/** مسار موازٍ لرفع صورة الغلاف في المسار الإنجليزي (نفس السلوك وR2). */
+export const BOT_DRAFTS_EN_IMAGES_PATH = `${BOT_DRAFTS_EN_BASE_PATH}/images`;
 
 /** اسم حقل multipart الذي يقبله مسار الرفع. */
 export const BOT_DRAFTS_IMAGE_FIELD = "file";
@@ -130,13 +136,25 @@ export const BOT_DRAFT_PUBLISHED_CONTENT_FIELDS = [
   "seoDescription",
   "riskLabel",
   "updateReason",
+  "infographicBannerUrl",
+] as const;
+
+export const EN_BOT_DRAFT_PUBLISHED_CONTENT_FIELDS = [
+  ...BOT_DRAFT_PUBLISHED_CONTENT_FIELDS,
+  "sourceArticleId",
 ] as const;
 
 export type BotDraftPublishedContentField = (typeof BOT_DRAFT_PUBLISHED_CONTENT_FIELDS)[number];
+export type EnBotDraftPublishedContentField = (typeof EN_BOT_DRAFT_PUBLISHED_CONTENT_FIELDS)[number];
 
 /** حقول جسم التحديث التي لا تُقبل على الخبر المنشور. الترتيب ثابت للاختبارات. */
 export function findDisallowedPublishedContentFields(body: object): string[] {
   const allowed = new Set<string>(BOT_DRAFT_PUBLISHED_CONTENT_FIELDS);
+  return Object.keys(body).filter((key) => !allowed.has(key)).sort();
+}
+
+export function findDisallowedEnPublishedContentFields(body: object): string[] {
+  const allowed = new Set<string>(EN_BOT_DRAFT_PUBLISHED_CONTENT_FIELDS);
   return Object.keys(body).filter((key) => !allowed.has(key)).sort();
 }
 
@@ -174,6 +192,26 @@ const updateReason = z.string().trim().max(500, "سبب التحديث يتجا�
 /** مفاتيح SEO القانونية في articles.seo؛ null أو النص الفارغ يمسح القيمة القائمة. */
 const seoTitle = z.string().trim().max(70, "عنوان SEO يتجاوز 70 حرفاً").nullable();
 const seoDescription = z.string().trim().max(160, "وصف SEO يتجاوز 160 حرفاً").nullable();
+/**
+ * مادة إنفوجرافيك (مفتاح «إنفوجرافيك» في محرر اللوحة): `articleType='infographic'`
+ * و`infographicType='image'`. عندها `imageUrl` هو الإنفوجرافيك العمودي نفسه،
+ * و`infographicBannerUrl` البانر العرضي 16:9 الذي يظهر في البطاقات والرئيسية.
+ * `articleType` نفسه يبقى ممنوعاً في الجسم؛ هذا العلم هو الطريق الوحيد إليه.
+ */
+const infographic = z.boolean();
+const infographicBannerUrl = httpsUrl.nullable();
+const sourceArticleId = z
+  .string()
+  .trim()
+  .min(1, "sourceArticleId يجب أن يكون معرّفاً صالحاً")
+  .max(64, "sourceArticleId طويل جداً")
+  .nullable();
+
+/**
+ * «لمن هذا الخبر؟»: معرّف ناشر من GET /publishers، أو null = خبر سبق.
+ * لحامل توكن شخصي غير مرتبط بوكالة فقط؛ الخادم يتحقق أنه مسموح له.
+ */
+const onBehalfPublisherId = z.string().trim().max(64, "onBehalfPublisherId طويل جداً").nullable();
 
 /** POST /api/internal/bot-drafts */
 export const botDraftCreateSchema = z
@@ -194,6 +232,34 @@ export const botDraftCreateSchema = z
     clientReference: clientReference.optional(),
     notes: notes.optional(),
     riskLabel: riskLabel.optional(),
+    infographic: infographic.optional(),
+    infographicBannerUrl: infographicBannerUrl.optional(),
+    onBehalfPublisherId: onBehalfPublisherId.optional(),
+  })
+  .strict();
+
+/** POST /api/internal/bot-drafts/en — نفس الحقول مع sourceArticleId اختياري للربط بالخبر العربي الأصلي. */
+export const enBotDraftCreateSchema = z
+  .object({
+    title,
+    content,
+    contentFormat: contentFormat.optional(),
+    subtitle: subtitle.optional(),
+    excerpt: excerpt.optional(),
+    categoryId: categoryId.optional(),
+    categorySlug: categorySlug.optional(),
+    imageUrl: imageUrl.optional(),
+    imageUrls: imageUrls.optional(),
+    keywords: keywords.optional(),
+    seoTitle: seoTitle.optional(),
+    seoDescription: seoDescription.optional(),
+    sourceUrl: sourceUrl.optional(),
+    sourceArticleId: sourceArticleId.optional(),
+    clientReference: clientReference.optional(),
+    notes: notes.optional(),
+    riskLabel: riskLabel.optional(),
+    infographic: infographic.optional(),
+    infographicBannerUrl: infographicBannerUrl.optional(),
   })
   .strict();
 
@@ -217,6 +283,36 @@ export const botDraftUpdateSchema = z
     notes: notes.optional(),
     riskLabel: riskLabel.optional(),
     updateReason: updateReason.optional(),
+    infographic: infographic.optional(),
+    infographicBannerUrl: infographicBannerUrl.optional(),
+    onBehalfPublisherId: onBehalfPublisherId.optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, { message: "لا توجد حقول للتحديث" });
+
+/** PATCH /api/internal/bot-drafts/en/:id — نفس الحقول مع sourceArticleId اختياري. */
+export const enBotDraftUpdateSchema = z
+  .object({
+    title: title.optional(),
+    content: content.optional(),
+    contentFormat: contentFormat.optional(),
+    subtitle: subtitle.optional(),
+    excerpt: excerpt.optional(),
+    categoryId: categoryId.optional(),
+    categorySlug: categorySlug.optional(),
+    imageUrl: imageUrl.optional(),
+    imageUrls: imageUrls.optional(),
+    keywords: keywords.optional(),
+    seoTitle: seoTitle.optional(),
+    seoDescription: seoDescription.optional(),
+    sourceUrl: sourceUrl.optional(),
+    sourceArticleId: sourceArticleId.optional(),
+    clientReference: clientReference.optional(),
+    notes: notes.optional(),
+    riskLabel: riskLabel.optional(),
+    updateReason: updateReason.optional(),
+    infographic: infographic.optional(),
+    infographicBannerUrl: infographicBannerUrl.optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, { message: "لا توجد حقول للتحديث" });
@@ -280,6 +376,9 @@ export const botDraftArchiveSchema = z
 /** DELETE /api/internal/bot-drafts/:id/schedule — جسم فارغ. يعيد المسودة ولا يحذف الصف. */
 export const botDraftUnscheduleSchema = z.object({}).strict();
 
+/** POST /api/internal/bot-drafts/:id/restore — جسم فارغ. يعيد المادة المؤرشفة مسودة. */
+export const botDraftRestoreSchema = z.object({}).strict();
+
 /**
  * PATCH /api/internal/bot-drafts/:id/visibility.
  * نفس أعمدة محرر اللوحة: `isFeatured` (مميز)، `newsType` (`breaking` عاجل أو `regular`)،
@@ -336,6 +435,8 @@ export const botDraftScheduleSchema = z
 
 export type BotDraftCreateInput = z.infer<typeof botDraftCreateSchema>;
 export type BotDraftUpdateInput = z.infer<typeof botDraftUpdateSchema>;
+export type EnBotDraftCreateInput = z.infer<typeof enBotDraftCreateSchema>;
+export type EnBotDraftUpdateInput = z.infer<typeof enBotDraftUpdateSchema>;
 export type BotDraftScheduleInput = z.infer<typeof botDraftScheduleSchema>;
 export type BotDraftArchiveInput = z.infer<typeof botDraftArchiveSchema>;
 export type BotDraftVisibilityInput = z.infer<typeof botDraftVisibilitySchema>;
@@ -406,6 +507,10 @@ export interface BotDraftResponse {
   categoryId: string | null;
   categorySlug: string | null;
   imageUrl: string | null;
+  /** `news` أو `infographic` (وأنواع اللوحة الأخرى عند قراءة خبر منشور). */
+  articleType: string;
+  /** البانر العرضي 16:9 لمادة الإنفوجرافيك، وإلا null. */
+  infographicBannerUrl: string | null;
   /**
    * روابط صور المتن بالترتيب (وسوم `img`)، بلا نص المقال.
    * الغلاف `imageUrl` لا يُنسخ إلى هنا إلا إذا وُضع أيضاً داخل المتن.
@@ -447,6 +552,8 @@ export interface BotDraftResponse {
   draftCreatedAt: string | null;
   /** آخر تصحيح لمادة منشورة، أو null. */
   correctedAt: string | null;
+  /** معرّف الخبر العربي الأصلي المرتبط (فقط على مسارات النسخة الإنجليزية `/api/internal/bot-drafts/en`). */
+  sourceArticleId?: string | null;
 }
 
 /** رد `POST /api/internal/bot-drafts/images` — `deliveryUrl` يصلح غلافاً (`imageUrl`) أو صورة متن (`imageUrls`). */
@@ -489,6 +596,7 @@ export const BOT_DRAFT_ERROR_CODES = [
   "not_a_draft",
   "not_published",
   "not_scheduled",
+  "not_archived",
   "locked_by_editor",
   "draft_changed",
   "license_required",
@@ -503,6 +611,11 @@ export const BOT_DRAFT_ERROR_CODES = [
   "operation_not_found",
   "content_too_short",
   "generation_failed",
+  "source_article_not_found",
+  "source_article_already_linked",
+  "protected_article",
+  "capability_disabled",
+  "daily_cap_reached",
 ] as const;
 
 export type BotDraftErrorCode = (typeof BOT_DRAFT_ERROR_CODES)[number];

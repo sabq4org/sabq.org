@@ -3,11 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Card } from "@/components/ui/card";
 import type { ArticleWithDetails } from "@shared/schema";
-import { ContentLabel, ContentStateLabels } from "./public/ContentLabel";
+import { ContentLabel, ContentStateLabels, InfographicLabel } from "./public/ContentLabel";
 import { ArticleMedia } from "./public/ArticleMedia";
 import { ArticleMeta } from "./public/ArticleMeta";
 import { ArticleActions } from "./public/ArticleActions";
-import { InfographicArticleCard } from "./InfographicArticleCard";
 import "@/styles/public-news-card.css";
 
 export type NewsCardViewMode = "grid" | "list" | "compact";
@@ -40,10 +39,12 @@ export function NewsArticleCard({
   metadata,
   href,
 }: NewsArticleCardProps) {
-  // Resolve presentation from the public category catalog, so partial payloads
-  // from feeds, tags and archives cannot assign different colors to one section.
+  // Resolve presentation from the locale-matched public category catalog so
+  // English/Urdu cards never inherit Arabic category names when slugs overlap.
+  const categoriesEndpoint =
+    locale === "en" ? "/api/en/categories" : locale === "ur" ? "/api/ur/categories" : "/api/categories";
   const { data: categoriesRaw } = useQuery<NonNullable<ArticleWithDetails["category"]>[]>({
-    queryKey: ["/api/categories"],
+    queryKey: [categoriesEndpoint],
     enabled: !hideCategory && Boolean(inputArticle.category || inputArticle.categoryId),
     staleTime: 5 * 60 * 1000,
   });
@@ -51,15 +52,6 @@ export function NewsArticleCard({
   const category = categories.find(item => item.id === (inputArticle.categoryId || inputArticle.category?.id) || (inputArticle.category?.slug && item.slug === inputArticle.category.slug));
   const article = category ? { ...inputArticle, category: { ...inputArticle.category, ...category } } : inputArticle;
   const resolvedMode = compact ? "compact" : viewMode;
-  if (article.articleType === "infographic")
-    return (
-      <InfographicArticleCard
-        article={article}
-        locale={locale}
-        href={href}
-        variant={resolvedMode === "compact" ? "compact" : "grid"}
-      />
-    );
   const labels = (
     <div className="public-labels flex flex-wrap items-center gap-2">
       <ContentLabel
@@ -67,6 +59,7 @@ export function NewsArticleCard({
         locale={locale}
         hideCategory={hideCategory}
       />
+      <InfographicLabel article={article} locale={locale} />
       <ContentStateLabels article={article} locale={locale} />
     </div>
   );
@@ -142,9 +135,10 @@ export function NewsArticleCard({
         </div>
       </>
     );
+  const isBreaking = article.newsType === "breaking";
   return (
     <Card
-      className={`public-news-card public-news-card-${resolvedMode} group`}
+      className={`public-news-card public-news-card-${resolvedMode}${isBreaking ? " public-news-card-breaking" : ""} group`}
       data-testid={`card-article-${resolvedMode}-${article.id}`}
       role="article"
       onClick={() => onClick?.(article)}

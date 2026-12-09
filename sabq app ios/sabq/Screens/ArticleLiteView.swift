@@ -58,6 +58,7 @@ struct ArticleLiteView: View {
             // to anything that expects a canonical id (mirrors the
             // ArticleDetailView guard added in #72).
             guard displayArticle.id != displayArticle.slug else { return }
+            OpenedArticlesStore.shared.record(displayArticle)
             isAnalyticsVisible = true
             SabqAnalytics.articleView(
                 id: displayArticle.id,

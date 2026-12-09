@@ -39,6 +39,7 @@ import { EnglishDashboardLayout } from "@/components/en/EnglishDashboardLayout";
 import { SeoPreview } from "@/components/SeoPreview";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { useEnglishArticleEditLock } from "@/hooks/useEnglishArticleEditLock";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Category, ArticleWithDetails, EnCategory } from "@shared/schema";
 import { RichTextEditor } from "@/components/RichTextEditor";
@@ -52,7 +53,11 @@ import { InlineHeadlineSuggestions } from "@/components/InlineHeadlineSuggestion
 import { AIImageGeneratorDialog } from "@/components/AIImageGeneratorDialog";
 import { InfographicGeneratorDialog } from "@/components/InfographicGeneratorDialog";
 import { NEWS_IMAGE_MAX_BYTES } from "@/lib/newsImageUpload";
+import { buildEnHeroImageSeoFields, EN_IMAGE_ALT_MAX, EN_IMAGE_CAPTION_MAX } from "@shared/enArticleImageText";
 import type { Editor } from "@tiptap/react";
+
+/** Calmer side-panel headings (English Desk redesign). */
+const EDITOR_CARD_TITLE = "text-[15px] font-bold leading-snug tracking-normal";
 
 export default function EnglishArticleEditor() {
   const params = useParams<{ id: string }>();
@@ -98,6 +103,9 @@ export default function EnglishArticleEditor() {
   
   const [imageUrl, setImageUrl] = useState("");
   const [imageFocalPoint, setImageFocalPoint] = useState<{ x: number; y: number } | null>(null);
+  // Stored in en_articles.seo (see shared/enArticleImageText.ts).
+  const [imageCaption, setImageCaption] = useState("");
+  const [imageAltText, setImageAltText] = useState("");
   const [keywords, setKeywords] = useState<string[]>([]);
   
   // New fields
@@ -124,6 +132,9 @@ export default function EnglishArticleEditor() {
 
   // Check authentication and redirect if needed
   const { user, isLoading: isUserLoading } = useAuth({ redirectToLogin: true });
+
+  const editLock = useEnglishArticleEditLock(id, !isNewArticle && !!user && !isUserLoading);
+  const lockBlocked = !isNewArticle && !editLock.owned;
 
   // Fetch categories - using English endpoint
   const { data: allCategoriesRaw } = useQuery<EnCategory[]>({
@@ -194,6 +205,8 @@ export default function EnglishArticleEditor() {
       setMetaTitle(validMetaTitle);
       setMetaDescription(validMetaDescription);
       setKeywords(article.seo?.keywords || []);
+      setImageCaption((article.seo as { imageCaption?: string } | null)?.imageCaption || "");
+      setImageAltText(article.seo?.imageAltText || "");
       setStatus(article.status as any);
     }
   }, [article, isNewArticle]);
@@ -294,6 +307,7 @@ export default function EnglishArticleEditor() {
           metaTitle: metaTitle ? metaTitle.substring(0, 70) : (title ? title.substring(0, 70) : ""),
           metaDescription: metaDescription ? metaDescription.substring(0, 160) : (excerpt ? excerpt.substring(0, 160) : ""),
           keywords: keywords,
+          ...(imageUrl ? buildEnHeroImageSeoFields({ imageCaption, imageAltText }) : {}),
         },
       };
 
@@ -389,7 +403,7 @@ export default function EnglishArticleEditor() {
     mutationFn: async () => {
       return await apiRequest("/api/ai/summarize", {
         method: "POST",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, language: "en" }),
       });
     },
     onSuccess: (data: { summary: string }) => {
@@ -461,6 +475,7 @@ export default function EnglishArticleEditor() {
               metaTitle: metaTitle || title.substring(0, 70),
               metaDescription: metaDescription || excerpt.substring(0, 160),
               keywords: keywords,
+              ...(imageUrl ? buildEnHeroImageSeoFields({ imageCaption, imageAltText }) : {}),
             },
           }),
         });
@@ -476,7 +491,7 @@ export default function EnglishArticleEditor() {
       
       const response = await apiRequest(`/api/seo/generate`, {
         method: "POST",
-        body: JSON.stringify({ articleId, language: "en" }),
+        body: JSON.stringify({ mode: "saved", articleId, language: "en" }),
       });
       return response;
     },
@@ -692,6 +707,7 @@ export default function EnglishArticleEditor() {
   };
 
   const handleSave = async (publishNow = false) => {
+    if (lockBlocked) return;
     // Check required fields
     const missingFields = [];
     
@@ -826,8 +842,9 @@ export default function EnglishArticleEditor() {
   return (
     <EnglishDashboardLayout>
       <div className="container mx-auto px-4 py-6" dir="ltr">
+        {lockBlocked && <div role="alert" className="mb-4 rounded border border-amber-500 p-3">{editLock.message}</div>}
         {/* Page Header with Actions */}
-        <div className="mb-6 flex items-center justify-between">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4">
             <Button
               variant="ghost"
@@ -851,7 +868,7 @@ export default function EnglishArticleEditor() {
             <Button
               variant="outline"
               onClick={() => handleSave(false)}
-              disabled={isSaving}
+              disabled={isSaving || lockBlocked}
               className="gap-2"
               data-testid="button-save-draft-en"
             >
@@ -860,7 +877,7 @@ export default function EnglishArticleEditor() {
             </Button>
             <Button
               onClick={() => handleSave(true)}
-              disabled={isSaving}
+              disabled={isSaving || lockBlocked}
               className="gap-2"
               data-testid="button-publish-en"
             >
@@ -876,7 +893,7 @@ export default function EnglishArticleEditor() {
             {/* Title with AI */}
             <Card>
               <CardHeader>
-                <CardTitle>Title</CardTitle>
+                <CardTitle className={EDITOR_CARD_TITLE}>Title</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="flex gap-2">
@@ -918,7 +935,7 @@ export default function EnglishArticleEditor() {
             {articleType !== "opinion" && (
               <Card>
                 <CardHeader>
-                  <CardTitle>Subtitle</CardTitle>
+                  <CardTitle className={EDITOR_CARD_TITLE}>Subtitle</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <Input
@@ -941,7 +958,7 @@ export default function EnglishArticleEditor() {
             {/* Featured Image */}
             <Card>
               <CardHeader>
-                <CardTitle>Featured Image</CardTitle>
+                <CardTitle className={EDITOR_CARD_TITLE}>Featured Image</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 {imageUrl && (
@@ -952,6 +969,38 @@ export default function EnglishArticleEditor() {
                       className="h-full w-full object-cover"
                       data-testid="img-preview-en"
                     />
+                  </div>
+                )}
+                {imageUrl && (
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="image-caption-en">Image caption</Label>
+                      <Input
+                        id="image-caption-en"
+                        value={imageCaption}
+                        onChange={(e) => setImageCaption(e.target.value)}
+                        maxLength={EN_IMAGE_CAPTION_MAX}
+                        placeholder="Who or what is in the photo, where and when"
+                        data-testid="input-image-caption-en"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Shown under the image on the article page and read by search engines. {imageCaption.length}/{EN_IMAGE_CAPTION_MAX}
+                      </p>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="image-alt-en">Alt text (optional)</Label>
+                      <Input
+                        id="image-alt-en"
+                        value={imageAltText}
+                        onChange={(e) => setImageAltText(e.target.value)}
+                        maxLength={EN_IMAGE_ALT_MAX}
+                        placeholder="Short description for search engines and screen readers"
+                        data-testid="input-image-alt-en"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Left empty, the caption is used, then the headline. {imageAltText.length}/{EN_IMAGE_ALT_MAX}
+                      </p>
+                    </div>
                   </div>
                 )}
                 <div className="flex gap-2 flex-wrap">
@@ -1020,13 +1069,13 @@ export default function EnglishArticleEditor() {
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
-                  <CardTitle>Article Content</CardTitle>
+                  <CardTitle className={EDITOR_CARD_TITLE}>Article Content</CardTitle>
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="sm"
                     onClick={handleGenerateSmartContent}
                     disabled={isGeneratingAI || !content || typeof content !== 'string' || !content.trim()}
-                    className="gap-2"
+                    className="gap-2 rounded-full bg-[#EAF7FF] text-[#0B6FA8] hover:bg-[#D9F0FF] hover:text-[#0B6FA8]"
                     data-testid="button-smart-generate-en"
                     title="Auto-generate all editorial elements"
                   >
@@ -1055,7 +1104,7 @@ export default function EnglishArticleEditor() {
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
-                  <CardTitle>Excerpt</CardTitle>
+                  <CardTitle className={EDITOR_CARD_TITLE}>Excerpt</CardTitle>
                   <Button
                     variant="outline"
                     size="sm"
@@ -1100,7 +1149,7 @@ export default function EnglishArticleEditor() {
             {/* Article Type */}
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle className={`${EDITOR_CARD_TITLE} flex items-center gap-2`}>
                   <Hash className="h-4 w-4" />
                   Content Type
                 </CardTitle>
@@ -1124,7 +1173,7 @@ export default function EnglishArticleEditor() {
             {articleType !== "opinion" && (
               <Card>
                 <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
+                  <CardTitle className={`${EDITOR_CARD_TITLE} flex items-center gap-2`}>
                     <Zap className="h-4 w-4" />
                     News Type
                   </CardTitle>
@@ -1181,7 +1230,7 @@ export default function EnglishArticleEditor() {
             {/* Category */}
             <Card>
               <CardHeader>
-                <CardTitle>Category</CardTitle>
+                <CardTitle className={EDITOR_CARD_TITLE}>Category</CardTitle>
               </CardHeader>
               <CardContent>
                 <Select value={categoryId} onValueChange={setCategoryId}>
@@ -1203,8 +1252,8 @@ export default function EnglishArticleEditor() {
             {/* SEO Optimization */}
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center justify-between">
-                  <span>SEO Optimization</span>
+                <CardTitle className={`${EDITOR_CARD_TITLE} flex items-center justify-between gap-2`}>
+                  <span className="whitespace-nowrap">Search and sharing</span>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -1256,7 +1305,7 @@ export default function EnglishArticleEditor() {
             {articleType !== "opinion" && (
               <Card>
                 <CardHeader>
-                  <CardTitle>Reporter</CardTitle>
+                  <CardTitle className={EDITOR_CARD_TITLE}>Reporter</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <ReporterSelect
@@ -1271,7 +1320,7 @@ export default function EnglishArticleEditor() {
             {articleType === "opinion" && (
               <Card>
                 <CardHeader>
-                  <CardTitle>Author</CardTitle>
+                  <CardTitle className={EDITOR_CARD_TITLE}>Author</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <OpinionAuthorSelect
@@ -1285,7 +1334,7 @@ export default function EnglishArticleEditor() {
             {/* Publishing */}
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle className={`${EDITOR_CARD_TITLE} flex items-center gap-2`}>
                   <Calendar className="h-4 w-4" />
                   Publishing
                 </CardTitle>
@@ -1345,7 +1394,7 @@ export default function EnglishArticleEditor() {
             {/* Slug */}
             <Card>
               <CardHeader>
-                <CardTitle>URL Slug</CardTitle>
+                <CardTitle className={EDITOR_CARD_TITLE}>URL Slug</CardTitle>
               </CardHeader>
               <CardContent>
                 <Input
@@ -1363,7 +1412,7 @@ export default function EnglishArticleEditor() {
             {/* SEO Settings */}
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle className={`${EDITOR_CARD_TITLE} flex items-center gap-2`}>
                   <Hash className="h-4 w-4" />
                   SEO Settings
                 </CardTitle>

@@ -53,6 +53,8 @@ import {
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { DashboardAnnouncementBanner } from "@/components/DashboardAnnouncementBanner";
 import { MessagesTabs } from "@/components/dashboard/MessagesTabs";
+import ContentDutyCard from "@/components/dashboard/content-duty/ContentDutyCard";
+import { NewsroomPulseHero, usePulseHeroClassicMode } from "@/components/dashboard/NewsroomPulseHero";
 import { OnlineModeratorsWidget } from "@/components/OnlineModeratorsWidget";
 import { QuickActionsSection } from "@/components/QuickActionsSection";
 import { Badge } from "@/components/ui/badge";
@@ -79,6 +81,8 @@ import { useNav, trackNavClick } from "@/nav/useNav";
 import { resolveUserRole } from "@/lib/roleMapping";
 import type { UserRole } from "@/nav/types";
 import { PERMISSION_CODES } from "@shared/rbac-constants";
+import { formatReadDuration, kpiComparison } from "@/lib/dailyKpiFormat";
+import { displayTimeZone } from "@/lib/displayTimeZone";
 
 interface DashboardStats {
   articles: {
@@ -164,14 +168,15 @@ interface DashboardStats {
 interface DashboardPulse {
   articles: Pick<
     DashboardStats["articles"],
-    "publishedToday" | "publishedYesterday" | "pendingReview" | "needsChanges" | "viewsYesterday"
-  >;
+    "publishedToday" | "publishedYesterday" | "pendingReview" | "needsChanges" | "draft" | "scheduled" | "viewsToday" | "viewsYesterday"
+  > & { viewsSource?: "opens" | "legacy" };
+  users?: Pick<DashboardStats["users"], "activeToday">;
   comments: Pick<
     DashboardStats["comments"],
     "receivedToday" | "moderatedToday" | "pendingOlderThanTwoHours"
   >;
-  reactions: Pick<DashboardStats["reactions"], "yesterdayCount">;
-  engagement: Pick<DashboardStats["engagement"], "readsYesterday">;
+  reactions: Pick<DashboardStats["reactions"], "todayCount" | "yesterdayCount">;
+  engagement: Pick<DashboardStats["engagement"], "readsToday" | "readsYesterday" | "averageTimeOnSite">;
   trendingArticles: DashboardStats["trendingArticles"];
   upcomingSchedule: DashboardStats["upcomingSchedule"];
   hourlyViews: DashboardStats["hourlyViews"];
@@ -194,14 +199,14 @@ const scheduleDateFormatter = new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-lat
   day: "numeric",
   month: "long",
   year: "numeric",
-  timeZone: "Asia/Riyadh",
+  timeZone: displayTimeZone(),
 });
 
 const scheduleTimeFormatter = new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", {
   hour: "numeric",
   minute: "2-digit",
   hour12: true,
-  timeZone: "Asia/Riyadh",
+  timeZone: displayTimeZone(),
 });
 
 function scheduleCountdown(scheduledAt: string | null, nowMs: number): string | null {
@@ -231,15 +236,6 @@ const percentChange = (current: number, previous: number) => {
   return Math.round(((current - previous) / previous) * 100);
 };
 
-const duration = (seconds: number) => {
-  if (!seconds) return "غير متاح";
-  const mins = Math.floor(seconds / 60);
-  const rem = Math.round(seconds % 60);
-  if (mins === 0) return `${rem} ثانية`;
-  if (rem === 0) return `${mins} دقيقة`;
-  return `${mins} د و ${rem} ث`;
-};
-
 function MetricCard({
   title,
   value,
@@ -260,10 +256,8 @@ function MetricCard({
   loading?: boolean;
 }) {
   const numericValue = typeof value === "number" ? value : undefined;
-  const change =
-    numericValue !== undefined && previous !== undefined
-      ? percentChange(numericValue, previous)
-      : undefined;
+  const comparison = numericValue !== undefined ? kpiComparison(numericValue, previous) : undefined;
+  const change = comparison?.kind === "percent" ? comparison.value : undefined;
 
   return (
     <Card className="relative overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm transition-all hover:border-primary/30 hover:shadow-md">
@@ -302,6 +296,10 @@ function MetricCard({
               ) : null}
               {change > 0 ? "+" : ""}
               {change}%
+            </span>
+          ) : comparison?.kind === "yesterday" && !loading ? (
+            <span className="inline-flex items-center rounded-full bg-muted px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold tabular-nums text-muted-foreground shrink-0">
+              أمس {number(comparison.value)}
             </span>
           ) : footerValue ? (
             <span className="font-semibold text-foreground tabular-nums shrink-0">
@@ -1178,6 +1176,7 @@ export default function NewsroomPulseDashboard() {
   const { user, isLoading: userLoading } = useAuth({ redirectToLogin: true });
   const [location, navigate] = useLocation();
   const [hourlyViewMode, setHourlyViewMode] = useState<"area" | "bars">("area");
+  const { classic: classicHero, setClassic: setClassicHero } = usePulseHeroClassicMode();
 
   const isAngleWriter = hasRole(user, "angle_writer");
   const isContentManager = hasRole(user, "content_manager");
@@ -1200,6 +1199,9 @@ export default function NewsroomPulseDashboard() {
       hasRole(user, "admin", "system_admin", "editor", "content_manager"));
   const canReviewMuqtarab = hasPermission(user, "muqtarab.manage");
   const canViewMessages = hasPermission(user, PERMISSION_CODES.DASHBOARD_VIEW_MESSAGES);
+  // نفس شرط عنصر «سلوك القراء» في القائمة الجانبية (nav.config: admin/analyst + analytics.view).
+  const canViewReaderAnalytics =
+    hasRole(user, "admin", "analyst") || hasPermission(user, "analytics.view");
   const canViewWriterTickets = hasRole(user, "admin", "editor", "system_admin");
   const canSocialPublish =
     !isReporterOnly &&
@@ -1280,7 +1282,7 @@ export default function NewsroomPulseDashboard() {
         viewsYesterday: 0,
         ...pulse?.articles,
       },
-      users: { ...base.users, activeYesterday: 0 },
+      users: { ...base.users, activeYesterday: 0, ...pulse?.users },
       comments: {
         ...base.comments,
         receivedToday: 0,
@@ -1345,6 +1347,7 @@ export default function NewsroomPulseDashboard() {
   if (!stats && !statsQuery.isLoading) {
     return (
       <DashboardLayout>
+        <div className="mx-auto mb-5 max-w-5xl"><ContentDutyCard /></div>
         <Card className="mx-auto max-w-xl rounded-2xl">
           <CardContent className="p-8 text-center">
             <AlertTriangle className="mx-auto mb-3 h-8 w-8 text-destructive" />
@@ -1376,6 +1379,37 @@ export default function NewsroomPulseDashboard() {
         recentViews: 0,
         categoryName: article.category?.nameAr ?? null,
       }));
+  const scheduleCard = (
+    <Card className={cn("rounded-xl border border-border/70 bg-card shadow-sm", !isContentManager && "lg:col-span-5")}>
+      <CardHeader className="pb-3 border-b border-border/50 flex-row items-center justify-between space-y-0">
+        <div>
+          <CardTitle className="flex items-center gap-2 text-base font-bold">
+            <CalendarClock className="h-4 w-4 text-primary" />
+            جدول النشر المجدول القادم
+          </CardTitle>
+          <CardDescription className="mt-0.5 text-xs">
+            المواد المجدولة للنشر التلقائي
+          </CardDescription>
+        </div>
+        <Badge variant="secondary" className="text-xs tabular-nums">
+          {number(schedule.length)} مجدول
+        </Badge>
+      </CardHeader>
+      <CardContent className="pt-4">
+        <UpcomingScheduleList schedule={schedule} />
+      </CardContent>
+    </Card>
+  );
+  const quickActionsSection = (
+    <section className="grid gap-6 lg:grid-cols-12">
+      <div className="min-w-0 lg:col-span-8">
+        <QuickActionsSection />
+      </div>
+      <div className="min-w-0 lg:col-span-4">
+        <OnlineModeratorsWidget />
+      </div>
+    </section>
+  );
   const maxTrendingViews = Math.max(1, ...trending.slice(0, 5).map((a) => a.views || 0));
 
   const hourlyViews = stats?.hourlyViews ?? [];
@@ -1412,6 +1446,24 @@ export default function NewsroomPulseDashboard() {
         <DashboardAnnouncementBanner deferLoading={statsQuery.isLoading} />
 
         {/* Executive Command Header Card — hidden on mobile browsers per user preference */}
+        {!classicHero ? (
+          <NewsroomPulseHero
+            stats={stats}
+            muqtarabCount={muqtarabCount}
+            operationalOnly={isContentManager}
+            canViewReaderAnalytics={canViewReaderAnalytics}
+            greetingLabel={greetingLabel}
+            userName={user.firstName || "بك"}
+            dateLabel={dateLabel}
+            refreshedAt={refreshedAt}
+            isFetching={statsQuery.isFetching || pulseQuery.isFetching}
+            onRefresh={() => {
+              statsQuery.refetch();
+              pulseQuery.refetch();
+            }}
+            onSwitchClassic={() => setClassicHero(true)}
+          />
+        ) : (
         <Card className="hidden sm:block relative overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
           <div className="h-1 w-full bg-gradient-to-l from-primary via-emerald-500 to-indigo-500" />
           <CardContent className="p-5 sm:p-6 space-y-4">
@@ -1446,12 +1498,14 @@ export default function NewsroomPulseDashboard() {
                     خبر جديد
                   </Link>
                 </Button>
+                {canViewReaderAnalytics && (
                 <Button asChild variant="outline" size="sm" className="gap-1.5">
                   <Link href="/dashboard/analytics/behavior">
                     <BarChart3 className="h-4 w-4 text-primary" />
                     سلوك القراء
                   </Link>
                 </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
@@ -1470,6 +1524,17 @@ export default function NewsroomPulseDashboard() {
                   />
                   تحديث
                 </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setClassicHero(false)}
+                  className="gap-1.5 text-xs text-primary"
+                  data-testid="button-pulse-live-toggle"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  العرض الحي
+                </Button>
               </div>
             </div>
 
@@ -1482,8 +1547,12 @@ export default function NewsroomPulseDashboard() {
             )}
           </CardContent>
         </Card>
+        )}
+
+        <ContentDutyCard />
 
         {/* Favorites / Quick Access Section — Placed right at the top on both Mobile & Desktop */}
+        {(!isContentManager || favoriteItems.length > 0) && (
         <section className="space-y-2.5 sm:space-y-3" data-testid="dashboard-favorites">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1544,6 +1613,7 @@ export default function NewsroomPulseDashboard() {
             </div>
           )}
         </section>
+        )}
 
         {/* 6 Executive KPI Cards */}
         {!isContentManager && (
@@ -1569,7 +1639,7 @@ export default function NewsroomPulseDashboard() {
                 previous={stats?.articles.viewsYesterday}
                 icon={Eye}
                 iconBoxClass="bg-indigo-500/10 border-indigo-500/20 text-indigo-600 dark:text-indigo-400"
-                helper={`التراكمي ${compactNumber(stats?.articles.totalViews)}`}
+                helper={`العدّاد المعروض ${compactNumber(stats?.articles.totalViews)}`}
                 loading={statsQuery.isLoading}
               />
               <MetricCard
@@ -1601,11 +1671,10 @@ export default function NewsroomPulseDashboard() {
               />
               <MetricCard
                 title="متوسط زمن القراءة"
-                value={duration(stats?.engagement.averageTimeOnSite ?? 0)}
+                value={formatReadDuration(stats?.engagement.averageTimeOnSite)}
                 icon={Clock3}
                 iconBoxClass="bg-cyan-500/10 border-cyan-500/20 text-cyan-600 dark:text-cyan-400"
-                helper="متوسط جلسة القارئ"
-                footerValue={`${stats?.engagement.averageTimeOnSite ?? 0}ث`}
+                helper="قراءات الأعضاء اليوم"
                 loading={statsQuery.isLoading}
               />
             </div>
@@ -1622,7 +1691,10 @@ export default function NewsroomPulseDashboard() {
           <div
             className={cn(
               "grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-2",
-              !isContentManager && "lg:grid-cols-3 xl:grid-cols-5",
+              // مدير المحتوى: 3 بطاقات في صف على الشاشة الواسعة، والبطاقة الفردية الأخيرة بعرض كامل على الجوال
+              isContentManager
+                ? "lg:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 lg:[&>*:last-child:nth-child(odd)]:col-span-1"
+                : "lg:grid-cols-3 xl:grid-cols-5",
             )}
           >
             {!isContentManager && (
@@ -1688,21 +1760,14 @@ export default function NewsroomPulseDashboard() {
           )}
         </section>
 
-        {/* Quick Actions + Online Moderators */}
-        <section className="grid gap-6 lg:grid-cols-12">
-          <div className="min-w-0 lg:col-span-8">
-            <QuickActionsSection />
-          </div>
-          <div className="min-w-0 lg:col-span-4">
-            <OnlineModeratorsWidget />
-          </div>
-        </section>
+        {/* Quick Actions + Online Moderators (مدير المحتوى: بعد المسار والمجدول) */}
+        {!isContentManager && quickActionsSection}
 
         {/* فجوات التغطية — مخفية من الداشبورد بقرار تشغيلي (2026-07-19). غيّر الشرط لإعادة التفعيل. */}
         {false && canViewStats && !isContentManager && <CoverageGapsSection />}
 
-        {/* Hourly Views Chart (7 cols) + Editorial Pipeline (5 cols) */}
-        <section className={cn("grid gap-6", !isContentManager && "lg:grid-cols-12")}>
+        {/* Hourly Views Chart (7 cols) + Editorial Pipeline (5 cols); مدير المحتوى: المسار + المجدول */}
+        <section className={cn("grid gap-6", isContentManager ? "lg:grid-cols-2" : "lg:grid-cols-12")}>
           {!isContentManager && (
             <Card className="rounded-xl border border-border/70 bg-card shadow-sm lg:col-span-7">
               <CardHeader className="pb-3 border-b border-border/50">
@@ -1832,13 +1897,18 @@ export default function NewsroomPulseDashboard() {
               </CardContent>
             </Card>
           )}
-          <div className={cn(!isContentManager && "lg:col-span-5")}>
+          <div className={cn("min-w-0", !isContentManager && "lg:col-span-5")}>
             {stats && <EditorialPipeline stats={stats} />}
           </div>
+          {/* مدير المحتوى: المجدول بجانب المسار بدل أن يتمدد كل منهما على العرض كله */}
+          {isContentManager && <div className="min-w-0">{scheduleCard}</div>}
         </section>
 
+        {isContentManager && quickActionsSection}
+
         {/* Trending Articles (7 cols) + Upcoming Schedule (5 cols) */}
-        <section className={cn("grid gap-6", !isContentManager && "lg:grid-cols-12")}>
+        {!isContentManager && (
+        <section className="grid gap-6 lg:grid-cols-12">
           {!isContentManager && (
             <Card className="rounded-xl border border-border/70 bg-card shadow-sm lg:col-span-7">
               <CardHeader className="pb-3 border-b border-border/50 flex-row items-center justify-between space-y-0">
@@ -1927,26 +1997,9 @@ export default function NewsroomPulseDashboard() {
             </Card>
           )}
 
-          <Card className={cn("rounded-xl border border-border/70 bg-card shadow-sm", !isContentManager && "lg:col-span-5")}>
-            <CardHeader className="pb-3 border-b border-border/50 flex-row items-center justify-between space-y-0">
-              <div>
-                <CardTitle className="flex items-center gap-2 text-base font-bold">
-                  <CalendarClock className="h-4 w-4 text-primary" />
-                  جدول النشر المجدول القادم
-                </CardTitle>
-                <CardDescription className="mt-0.5 text-xs">
-                  المواد المجدولة للنشر التلقائي بتوقيت الرياض
-                </CardDescription>
-              </div>
-              <Badge variant="secondary" className="text-xs tabular-nums">
-                {number(schedule.length)} مجدول
-              </Badge>
-            </CardHeader>
-            <CardContent className="pt-4">
-              <UpcomingScheduleList schedule={schedule} />
-            </CardContent>
-          </Card>
+          {scheduleCard}
         </section>
+        )}
 
         {/* Operations & Reminders */}
         {!isContentManager && (

@@ -148,7 +148,7 @@ const NOINDEX_PREFIXES = [
   "/sports2", "/sports3", "/sports4", "/sports5",
   // dashboards / admin / internal tooling
   "/dashboard", "/en/dashboard", "/ur/dashboard",
-  "/admin", "/ifox",
+  "/admin", "/ifox", "/desk",
   // auth flows
   "/login", "/register", "/logout",
   "/forgot-password", "/reset-password", "/set-password",
@@ -182,8 +182,23 @@ export function isNoindexPrefix(p) {
 }
 
 
+// IndexNow key verification files (/{key}.txt) are served by Express when
+// INDEXNOW_KEY is set on the API origin. Without proxying them here, `.txt`
+// matches STATIC_EXTENSIONS and falls through to the SPA HTML shell (200),
+// causing Bing/Yandex ownership verification to fail.
+export function isIndexNowKeyPath(p, env = {}) {
+  const configured = String(env?.INDEXNOW_KEY || "").trim();
+  if (configured && p === `/${configured}.txt`) return true;
+  // Standard IndexNow keys are 8–128 hex/alphanumeric-hyphen characters at root.
+  // Exclude known static root .txt files (robots.txt, ads.txt, app-ads.txt, llms.txt).
+  if (p === "/robots.txt" || p === "/ads.txt" || p === "/app-ads.txt" || p === "/llms.txt") {
+    return false;
+  }
+  return /^\/[a-f0-9]{16,128}\.txt$/i.test(p);
+}
+
 // Paths proxied verbatim to the backend. Mirrors vercel.json `rewrites`.
-function isProxyPath(p) {
+function isProxyPath(p, env = {}) {
   return (
     p.startsWith("/api/") ||
     p === "/health" ||
@@ -191,6 +206,7 @@ function isProxyPath(p) {
     p === "/ads.txt" ||
     p === "/app-ads.txt" ||
     p === "/robots.txt" ||
+    isIndexNowKeyPath(p, env) ||
     isSitemapPath(p) ||
     /^\/s\/[^/]+$/.test(p) ||
     p.startsWith("/uploads/") ||
@@ -217,8 +233,12 @@ export function isServiceDatePath(p) {
 // are already 301'd away above, and query strings live in url.search (not in `p`).
 function isSsrPath(p) {
   if (p === "/") return true;
+  if (/^\/muqtarab\/[^/]+$/.test(p) && p !== "/muqtarab/writer") return true;
   return (
     /^\/article\/[^/]+$/.test(p) ||
+    /^\/opinion\/[^/]+$/.test(p) ||
+    /^\/reporter\/[^/]+$/.test(p) ||
+    /^\/muqtarab\/[^/]+\/topic\/[^/]+$/.test(p) ||
     /^\/category\/[^/]+$/.test(p) ||
     isServiceDatePath(p) ||
     /^\/en\/article\/[^/]+$/.test(p) ||
@@ -314,18 +334,41 @@ export function htmlSecurityHeadersForHost(hostname) {
   const headers = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
+    // منع التأطير من أصل آخر (clickjacking على اللوحة وتسجيل الدخول). helmet
+    // يضيف frame-ancestors على ردود Render فقط، وHTML هنا يخرج من Pages بلا أي
+    // ترويسة تأطير. X-Frame-Options لا CSP: لا نضيف سياسة محتوى من الحافة.
+    "X-Frame-Options": "SAMEORIGIN",
   };
   if (isHstsHost(hostname)) headers["Strict-Transport-Security"] = "max-age=86400";
   return headers;
 }
 
-function goneHtmlResponse() {
+export function goneHtmlResponse(pathname = "") {
+  const isEn = pathname === "/en" || pathname.startsWith("/en/");
+  const isUr = pathname === "/ur" || pathname.startsWith("/ur/");
+  const lang = isEn ? "en" : isUr ? "ur" : "ar";
+  const dir = isEn ? "ltr" : "rtl";
+  const title = isEn
+    ? "Content no longer available — Sabq"
+    : isUr
+      ? "مواد اب دستیاب نہیں — سبق"
+      : "المحتوى لم يَعُد متاحًا — سبق";
+  const heading = isEn
+    ? "This content is no longer available"
+    : isUr
+      ? "یہ مواد اب دستیاب نہیں ہے"
+      : "هذا المحتوى لم يَعُد متاحًا";
+  const message = isEn
+    ? "The requested article has been archived or removed."
+    : isUr
+      ? "مطلوبہ مضمون آرکائیو یا ہٹا دیا گیا ہے۔"
+      : "المقال المطلوب تمت أرشفته أو إزالته.";
   const body =
-    '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
+    `<!doctype html><html lang="${lang}" dir="${dir}"><head><meta charset="utf-8">` +
     '<meta name="robots" content="noindex, follow">' +
-    '<title>المحتوى لم يَعُد متاحًا — سبق</title></head><body>' +
-    "<h1>هذا المحتوى لم يَعُد متاحًا</h1>" +
-    "<p>المقال المطلوب تمت أرشفته أو إزالته.</p></body></html>";
+    `<title>${title}</title></head><body>` +
+    `<h1>${heading}</h1>` +
+    `<p>${message}</p></body></html>`;
   return new Response(body, {
     status: 410,
     headers: {
@@ -438,7 +481,7 @@ function htmlCacheKey(requestUrl, commit, variant) {
   // Tracking parameters must not fragment the HTML cache. Pagination is a
   // meaningful query only for the category/author discovery surfaces; keep a
   // strictly positive integer there and discard every other query parameter.
-  const isPagedSurface = /^\/(?:category|author)\/[^/]+$/.test(u.pathname);
+  const isPagedSurface = /^\/(?:(?:en|ur)\/category|category|author)\/[^/]+$/.test(u.pathname);
   const pageRaw = isPagedSurface ? u.searchParams.get("page") || "" : "";
   const page = /^\d+$/.test(pageRaw) ? Number(pageRaw) : 0;
   u.search = "";
@@ -461,7 +504,7 @@ export function seoRequestPath(urlOrRequest) {
   // handleRequest passes a URL; Request objects expose .url, but URL uses .href.
   const input = urlOrRequest instanceof URL ? urlOrRequest.href : urlOrRequest;
   const u = new URL(typeof input === "string" ? input : input.url);
-  if (!/^\/(?:category|author)\/[^/]+$/.test(u.pathname)) return u.pathname;
+  if (!/^\/(?:(?:en|ur)\/category|category|author)\/[^/]+$/.test(u.pathname)) return u.pathname;
   const rawPage = u.searchParams.get("page");
   if (rawPage === null) return u.pathname;
   const page = /^\d+$/.test(rawPage) ? Number(rawPage) : 0;
@@ -477,7 +520,13 @@ function hasUsableSsrHtml(path, text) {
   // Next embeds route templates in script tags. Do not count those hidden
   // strings as visible article/category headings.
   const visible = text.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "");
-  if (/^\/article\/|^\/en\/article\/|^\/ur\/article\//.test(path) || isServiceDatePath(path)) {
+  if (
+    /^\/(?:en\/|ur\/)?article\//.test(path) ||
+    /^\/opinion\//.test(path) ||
+    /^\/reporter\//.test(path) ||
+    /^\/muqtarab\//.test(path) ||
+    isServiceDatePath(path)
+  ) {
     return /<h1(?:\s|>)/i.test(visible) && /application\/ld\+json/i.test(text);
   }
   if (/^\/category\//.test(path)) {
@@ -730,7 +779,6 @@ export function isEdgeRateLimited(res) {
   return res.status === 429 && !res.headers.has("x-railway-request-id");
 }
 
-const DIRECT_RAILWAY_ORIGIN = "https://sabqorg-production.up.railway.app";
 const EDGE_429_FALLBACK_TIMEOUT_MS = 10_000;
 
 function originOf(value) {
@@ -741,21 +789,18 @@ function originOf(value) {
   }
 }
 
-// A second route into the same backend that enters Railway's edge from a
-// DIFFERENT Cloudflare egress (api.sabq.org is fronted by the sabq-api-origin
-// Worker, observed at another placement/PoP than the Pages Function). It is a
-// best-effort detour around a per-source-IP block, not a second backend.
-// `API_FALLBACK_ORIGIN=off` disables it; anything equal to API_ORIGIN is
-// ignored so a misconfiguration can never double-hit the blocked path.
+// A second route into the same backend, used only for a GET that the hosting
+// edge refused with its own 429. It is OPT-IN: set API_FALLBACK_ORIGIN to an
+// origin we operate. The request is replayed there with the visitor's Cookie
+// and Authorization headers, so there is no built-in default — the old one
+// pointed at the Railway hostname, which stopped being ours when production
+// moved to Render (2026-10-21) and could be claimed by anyone.
+// Unset, "off", unparsable, or equal to API_ORIGIN all mean "no fallback".
 export function resolveFallbackOrigin(apiOrigin, env = {}) {
   const configured = String(env.API_FALLBACK_ORIGIN || "").trim().replace(/\/+$/, "");
-  if (configured.toLowerCase() === "off") return null;
-  const primary = originOf(apiOrigin);
-  const candidate =
-    configured ||
-    (primary === originOf(DEFAULT_API_ORIGIN) ? DIRECT_RAILWAY_ORIGIN : DEFAULT_API_ORIGIN);
-  const fallback = originOf(candidate);
-  if (!fallback || fallback === primary) return null;
+  if (!configured || configured.toLowerCase() === "off") return null;
+  const fallback = originOf(configured);
+  if (!fallback || !fallback.startsWith("https://") || fallback === originOf(apiOrigin)) return null;
   return fallback;
 }
 
@@ -844,15 +889,31 @@ export async function cachedJson(url, ttl, context, sourceRequest, proxySecret) 
   let payload;
   try { payload = JSON.parse(text); } catch (_) { return null; }
   const ttlSeconds = typeof ttl === "function" ? ttl(payload) : ttl;
-  const write = cache.put(
-    key,
-    new Response(text, {
-      headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlSeconds}` },
-    }),
-  ).catch((err) => console.warn("[pages-fn] metadata cache write failed:", err));
-  // Cache persistence must not delay an otherwise ready HTML response.
-  context.waitUntil(write);
+  const originCacheControl = (res.headers.get("Cache-Control") || "").toLowerCase();
+  if (!originCacheControl.includes("no-store")) {
+    const write = cache.put(
+      key,
+      new Response(text, {
+        headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlSeconds}` },
+      }),
+    ).catch((err) => console.warn("[pages-fn] metadata cache write failed:", err));
+    // Cache persistence must not delay an otherwise ready HTML response.
+    context.waitUntil(write);
+  }
   return payload;
+}
+
+function redirectResponse(url, redirectTo, search, noStore = false) {
+  const response = Response.redirect(`${url.origin}${redirectTo}${search}`, 301);
+  if (!noStore) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store");
+  headers.set("CDN-Cache-Control", "no-store");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 function escapeHtml(s) {
@@ -880,7 +941,7 @@ function buildJsonLd(jsonLd) {
   return `<script type="application/ld+json">${json}</script>`;
 }
 
-function buildMetaBlock(meta) {
+function buildMetaBlock(meta, path = "") {
   if (!meta) return "";
   const title = escapeHtml(meta.title || "سبق الذكية");
   const desc = escapeHtml(meta.description || "");
@@ -943,6 +1004,16 @@ function buildMetaBlock(meta) {
         );
       }
     }
+  }
+
+  if (path === "/en" || path.startsWith("/en/")) {
+    parts.push(
+      '<link rel="alternate" type="application/rss+xml" title="Sabq News — Latest News" href="https://sabq.org/api/rss/en/articles">',
+    );
+  } else if (path === "/ur" || path.startsWith("/ur/")) {
+    parts.push(
+      '<link rel="alternate" type="application/rss+xml" title="سبق نیوز — تازہ ترین خبریں" href="https://sabq.org/api/rss/ur/articles">',
+    );
   }
 
   const jsonLd = buildJsonLd(meta.jsonLd);
@@ -1303,7 +1374,7 @@ async function handleRequest(context) {
 
   const apiOrigin = env.API_ORIGIN || DEFAULT_API_ORIGIN;
   const edgeProxyGateRequired = String(env.EDGE_PROXY_GATE_REQUIRED || "").toLowerCase() === "on";
-  if (edgeProxyGateRequired && !env.EDGE_PROXY_SHARED_SECRET && (isProxyPath(path) || isInjectablePath(path))) {
+  if (edgeProxyGateRequired && !env.EDGE_PROXY_SHARED_SECRET && (isProxyPath(path, env) || isInjectablePath(path))) {
     console.error("[pages-fn] EDGE_PROXY_GATE_REQUIRED is on but EDGE_PROXY_SHARED_SECRET is missing");
     return new Response("API proxy is not configured", {
       status: 503,
@@ -1441,7 +1512,7 @@ async function handleRequest(context) {
     (request.method === "GET" || request.method === "HEAD") &&
     path !== "/" &&
     path.endsWith("/") &&
-    !isProxyPath(path) &&
+    !isProxyPath(path, env) &&
     !isStaticAsset(path)
   ) {
     return Response.redirect(`${url.origin}${path.replace(/\/+$/, "")}${url.search}`, 301);
@@ -1466,7 +1537,7 @@ async function handleRequest(context) {
   }
 
   // 1) Proxy backend paths (every method).
-  if (isProxyPath(path)) {
+  if (isProxyPath(path, env)) {
     // X videos (/api/video/stream/:id) were 35–50% of Render egress: a kept
     // copy answers every Range; a miss is relayed while the whole file is
     // fetched once in the background (cloudflare-worker/video-edge-cache.js).
@@ -1736,7 +1807,7 @@ async function handleRequest(context) {
     try {
       const seoPath = seoRequestPath(url);
       const slug = await cachedJson(
-        `${apiOrigin}/api/edge/slug-redirect?path=${encodeURIComponent(seoPath)}`,
+        `${apiOrigin}/api/edge/slug-redirect?path=${encodeURIComponent(seoPath)}&host=${encodeURIComponent(url.hostname)}`,
         SLUG_REDIRECT_TTL,
         context,
         request,
@@ -1744,11 +1815,11 @@ async function handleRequest(context) {
       );
       const redirectTo = slug && slug.redirect ? slug.redirect : null;
       if (redirectTo && redirectTo !== path) {
-        return Response.redirect(`${url.origin}${redirectTo}${url.search}`, 301);
+        return redirectResponse(url, redirectTo, url.search, !!slug.noStore);
       }
       // Archived/unpublished article → 410 Gone (not a 200 + noindex SSR page
       // Google re-crawls forever). The row exists but isn't published.
-      if (slug && slug.gone) return goneHtmlResponse();
+      if (slug && slug.gone) return goneHtmlResponse(path);
       const ssrRes = await proxyToApi(request, nextOrigin, SSR_PROXY_TIMEOUT_MS, env.EDGE_PROXY_SHARED_SECRET);
       // Buffer and validate the complete render before caching it. A 200 SPA
       // fallback is not a usable SSR response and must never be cached for a
@@ -1788,7 +1859,7 @@ async function handleRequest(context) {
     const seoPath = seoRequestPath(url);
     const [slug, shell, meta] = await Promise.all([
       cachedJson(
-        `${apiOrigin}/api/edge/slug-redirect?path=${encodeURIComponent(seoPath)}`,
+        `${apiOrigin}/api/edge/slug-redirect?path=${encodeURIComponent(seoPath)}&host=${encodeURIComponent(url.hostname)}`,
         SLUG_REDIRECT_TTL,
         context,
         request,
@@ -1805,13 +1876,13 @@ async function handleRequest(context) {
     ]);
     const redirectTo = slug && slug.redirect ? slug.redirect : null;
     if (redirectTo && redirectTo !== path) {
-      return Response.redirect(`${url.origin}${redirectTo}${url.search}`, 301);
+      return redirectResponse(url, redirectTo, url.search, !!slug.noStore);
     }
     // Archived/unpublished article → 410 Gone for CRAWLERS only (mirrors the
     // SSR-crawler path). Humans keep the SPA shell, whose client-side render
     // shows the styled not-found (the public article API already 404s archived),
     // so this stays consistent — not cloaking.
-    if (slug && slug.gone && isCrawler(userAgent)) return goneHtmlResponse();
+    if (slug && slug.gone && isCrawler(userAgent)) return goneHtmlResponse(path);
 
     // No meta (DB hiccup) → don't long-cache an un-injected generic shell on a
     // content URL; serve it no-store so the next crawl re-tries injection.
@@ -1833,6 +1904,7 @@ async function handleRequest(context) {
     // Strip the shell's generic tags first so crawlers that read the FIRST
     // duplicate (Twitter, some Slack/Telegram) don't see homepage tags.
     const remover = new TagRemover();
+    const shellLocale = localeAttrsForPath(path);
     let rewriter = new HTMLRewriter()
       .on("head > title", remover)
       .on('head > meta[name="description"]', remover)
@@ -1843,16 +1915,19 @@ async function handleRequest(context) {
       .on('head > meta[property^="twitter:"]', remover)
       .on('head > meta[property^="article:"]', remover)
       .on('head > meta[name="googlebot-news"]', remover)
-      .on('head > link[rel="alternate"][hreflang]', remover)
-      .on("head", new HeadInjector(buildMetaBlock(meta)));
+      .on('head > link[rel="alternate"][hreflang]', remover);
+    if (shellLocale) {
+      // Strip the Arabic Organization/WebSite JSON-LD and Arabic RSS link baked
+      // into client/index.html so English and Urdu pages only emit their own
+      // locale-correct structured data and RSS feed.
+      rewriter = rewriter
+        .on('head > script[type="application/ld+json"]', remover)
+        .on('head > link[rel="alternate"][type="application/rss+xml"]', remover)
+        .on("html", new HtmlLangSetter(shellLocale));
+    }
+    rewriter = rewriter.on("head", new HeadInjector(buildMetaBlock(meta, path)));
     if (meta.semanticHtml) {
       rewriter = rewriter.on("div#root", new RootInjector(meta.semanticHtml));
-    }
-    // The static SPA shell declares lang="ar" dir="rtl"; fix it for /en|/ur so
-    // the served attributes match the meta locale and the hydrated state.
-    const shellLocale = localeAttrsForPath(path);
-    if (shellLocale) {
-      rewriter = rewriter.on("html", new HtmlLangSetter(shellLocale));
     }
     if (notFound) return finalizeHtml(notFoundHtml(rewriter.transform(shell)), { cacheable: false });
     const transformed = rewriter.transform(shell);

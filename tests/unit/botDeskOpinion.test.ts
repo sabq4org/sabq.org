@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   renotifyOpinionDraftFromDesk: vi.fn(),
   startOpinionPrep: vi.fn(),
   getOpinionPrepJob: vi.fn(),
+  editOpinionDraftFromDesk: vi.fn(),
+  startOpinionImage: vi.fn(),
+  getOpinionImageJob: vi.fn(),
   sendEmailNotification: vi.fn(),
   createNotification: vi.fn(),
 }));
@@ -110,6 +113,13 @@ vi.mock("../../server/services/staffOpinionDeskService", async () => {
 vi.mock("../../server/services/staffOpinionPrepareService", () => ({
   startOpinionPrep: (...a: unknown[]) => mocks.startOpinionPrep(...a),
   getOpinionPrepJob: (...a: unknown[]) => mocks.getOpinionPrepJob(...a),
+}));
+vi.mock("../../server/services/staffOpinionImageService", () => ({
+  startOpinionImage: (...a: unknown[]) => mocks.startOpinionImage(...a),
+  getOpinionImageJob: (...a: unknown[]) => mocks.getOpinionImageJob(...a),
+}));
+vi.mock("../../server/services/staffOpinionContentService", () => ({
+  editOpinionDraftFromDesk: (...a: unknown[]) => mocks.editOpinionDraftFromDesk(...a),
 }));
 vi.mock("../../server/services/email", () => ({
   sendEmailNotification: (...a: unknown[]) => mocks.sendEmailNotification(...a),
@@ -232,6 +242,9 @@ describe("bot-desk opinion — auth & permissions", () => {
       ["POST", "/a1/schedule", {}],
       ["POST", "/a1/publish", {}],
       ["POST", "/a1/return", { note: "عدّل المقدمة" }],
+      ["PATCH", "/a1", { content: "نص جديد كامل للمقال بعد التعديل" }],
+      ["POST", "/a1/image", {}],
+      ["GET", "/a1/image", undefined],
     ] as const) {
       const res = await bot(method, path, body);
       expect(res.status, `${method} ${path}`).toBe(403);
@@ -311,7 +324,7 @@ describe("bot-desk opinion — reads", () => {
     mocks.checkOpinionSlotClashes.mockResolvedValue([]);
     const res = await bot("GET", "/a1/slot-check?scheduledAt=2026-10-29T09:00:00%2B03:00");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ scheduledAt: "2026-10-29T06:00:00.000Z", warnings: [] });
+    expect(await res.json()).toEqual({ scheduledAt: "2026-10-29T06:00:00.000Z", warnings: [], weeklyGapConflict: false });
     expect(mocks.logActivity).not.toHaveBeenCalled();
   });
 });
@@ -406,6 +419,38 @@ describe("bot-desk opinion — schedule / publish / return", () => {
     });
   });
 
+  it("schedule: overrideWeeklyGap passes through, echoed + audited", async () => {
+    mocks.scheduleOpinionFromDesk.mockResolvedValue({ ...scheduled, overrodeWeeklyGap: true });
+    const res = await bot("POST", "/a1/schedule", { scheduledAt: "2026-11-23T09:45:00+03:00", overrideWeeklyGap: true });
+    expect(res.status).toBe(200);
+    expect((await res.json()).overrodeWeeklyGap).toBe(true);
+    expect(mocks.scheduleOpinionFromDesk).toHaveBeenLastCalledWith({
+      articleId: "a1", actorId: BOT_PRINCIPAL.userId,
+      request: { scheduledAt: "2026-11-23T09:45:00+03:00", overrideWeeklyGap: true },
+    });
+    expect(mocks.logActivity).toHaveBeenCalledWith(expect.objectContaining({
+      action: "opinion_schedule",
+      metadata: expect.objectContaining({ overrideWeeklyGap: true, overrodeWeeklyGap: true }),
+    }));
+    // overrideWeeklyGap وحده = الموعد الثابت مع التجاوز
+    await bot("POST", "/a1/schedule", { overrideWeeklyGap: true });
+    expect(mocks.scheduleOpinionFromDesk).toHaveBeenLastCalledWith({
+      articleId: "a1", actorId: BOT_PRINCIPAL.userId, request: { mode: "fixed_slot", overrideWeeklyGap: true },
+    });
+    expect((await bot("POST", "/a1/schedule", { scheduledAt: "2026-11-23T09:45:00+03:00", overrideWeeklyGap: "yes" })).status).toBe(400);
+  });
+
+  it("slot-check flags weeklyGapConflict when a writer_gap warning exists", async () => {
+    const gap = {
+      code: "writer_gap", message: "قريب", otherArticleId: "cdff", otherTitle: "لا يؤكد المؤكد",
+      otherStatus: "published", otherAt: "2026-11-19T06:00:00.000Z", blocking: true,
+    };
+    mocks.checkOpinionSlotClashes.mockResolvedValue([gap]);
+    const res = await bot("GET", "/a1/slot-check?scheduledAt=2026-11-23T09:45:00%2B03:00");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ scheduledAt: "2026-11-23T06:45:00.000Z", warnings: [gap], weeklyGapConflict: true });
+  });
+
   it("schedule: rejects bad bodies and passes 409 through", async () => {
     expect((await bot("POST", "/a1/schedule", { scheduledAt: "tomorrow" })).status).toBe(400);
     expect((await bot("POST", "/a1/schedule", { scheduledAt: "2026-10-29T09:00:00" })).status).toBe(400);
@@ -444,5 +489,257 @@ describe("bot-desk opinion — schedule / publish / return", () => {
       action: "opinion_return_to_writer",
       metadata: expect.objectContaining({ channel: "bot-desk-api", noteLength: 12 }),
     }));
+  });
+});
+
+describe("bot-desk opinion — PATCH edit content/title", () => {
+  const scheduledItem = {
+    ...item("a1", "scheduled", "2026-11-12T10:45:00.000Z"),
+  };
+  const draftAfter = {
+    id: "a1", title: "عنوان جديد للمقال", subtitle: null, slug: "a1", status: "scheduled", reviewStatus: "approved",
+    reviewNotes: null, content: "<p>نص جديد كامل للمقال بعد التعديل</p>", excerpt: null, imageUrl: null, albumImages: [],
+    isAiGeneratedImage: false, category: null, aiSummary: null, seo: null, updatedAt: "2026-11-11T07:00:00.000Z",
+  };
+  const edited = {
+    changed: true,
+    changedFields: ["title", "content"],
+    previous: { title: "مقال a1", contentLength: 1664, status: "scheduled", scheduledAt: "2026-11-12T10:45:00.000Z" },
+    article: { id: "a1", title: "عنوان جديد للمقال", contentLength: 40, status: "scheduled", scheduledAt: "2026-11-12T10:45:00.000Z" },
+  };
+
+  function primeDetail() {
+    mocks.getStaffOpinionItem.mockResolvedValue({ item: scheduledItem, nextSlot: null });
+    mocks.getOpinionDraftContent.mockResolvedValue(draftAfter);
+    mocks.getOpinionPrepJob.mockResolvedValue(null);
+  }
+
+  it("needs the schedule capability (reviewer-only owner → 403, service untouched)", async () => {
+    granted = ["opinion.review"];
+    const res = await bot("PATCH", "/a1", { content: "نص جديد كامل للمقال بعد التعديل" });
+    expect(res.status).toBe(403);
+    expect(mocks.editOpinionDraftFromDesk).not.toHaveBeenCalled();
+    expect((await bot("PATCH", "/a1", { title: "عنوان جديد" }, null)).status).toBe(401);
+  });
+
+  it("validates the body: at least one of content/title, strict, sane lengths", async () => {
+    for (const body of [
+      {},
+      { status: "published" },
+      { scheduledAt: "2026-11-12T10:45:00Z", content: "نص جديد كامل للمقال بعد التعديل" },
+      { title: " اب " },
+      { title: "ع".repeat(201) },
+      { content: "قصير" },
+      { contentFormat: "text" },
+      { content: "نص جديد كامل للمقال بعد التعديل", contentFormat: "markdown" },
+    ]) {
+      const res = await bot("PATCH", "/a1", body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect((await res.json()).code).toBe("validation_error");
+    }
+    expect(mocks.editOpinionDraftFromDesk).not.toHaveBeenCalled();
+  });
+
+  it("edits via the service with the bot owner as actor; returns the GET shape + audit", async () => {
+    primeDetail();
+    mocks.editOpinionDraftFromDesk.mockResolvedValue(edited);
+    const res = await bot("PATCH", "/a1", {
+      title: "  عنوان   جديد للمقال ",
+      content: "نص جديد كامل للمقال بعد التعديل",
+      contentFormat: "text",
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(mocks.editOpinionDraftFromDesk).toHaveBeenCalledWith({
+      articleId: "a1",
+      actorId: BOT_PRINCIPAL.userId,
+      title: "عنوان جديد للمقال",
+      content: "نص جديد كامل للمقال بعد التعديل",
+      contentFormat: "text",
+    });
+    expect(json).toEqual({
+      item: scheduledItem,
+      nextSlot: null,
+      draft: draftAfter,
+      warnings: [],
+      prep: null,
+      changed: true,
+      changedFields: ["title", "content"],
+    });
+    // مجدول: لا فحص تعارض مواعيد (مثل GET) ولا أي جدولة.
+    expect(mocks.checkOpinionSlotClashes).not.toHaveBeenCalled();
+    expect(mocks.scheduleOpinionFromDesk).not.toHaveBeenCalled();
+    expect(mocks.logActivity).toHaveBeenCalledWith(expect.objectContaining({
+      action: "opinion_edit",
+      entityType: "article",
+      entityId: "a1",
+      oldValue: { title: "مقال a1", contentLength: 1664 },
+      newValue: { title: "عنوان جديد للمقال", contentLength: 40 },
+      metadata: expect.objectContaining({
+        channel: "bot-desk-api",
+        tokenId: BOT_PRINCIPAL.tokenId,
+        fields: ["title", "content"],
+        status: "scheduled",
+        scheduledAt: "2026-11-12T10:45:00.000Z",
+      }),
+    }));
+  });
+
+  it("content only: title stays out of the audit; unchanged edit writes no audit", async () => {
+    primeDetail();
+    mocks.editOpinionDraftFromDesk.mockResolvedValueOnce({ ...edited, changedFields: ["content"] });
+    expect((await bot("PATCH", "/a1", { content: "نص جديد كامل للمقال بعد التعديل" })).status).toBe(200);
+    expect(mocks.editOpinionDraftFromDesk).toHaveBeenLastCalledWith({
+      articleId: "a1", actorId: BOT_PRINCIPAL.userId, title: undefined,
+      content: "نص جديد كامل للمقال بعد التعديل", contentFormat: undefined,
+    });
+    expect(mocks.logActivity).toHaveBeenLastCalledWith(expect.objectContaining({
+      oldValue: { contentLength: 1664 },
+      newValue: { contentLength: 40 },
+    }));
+
+    mocks.logActivity.mockClear();
+    mocks.editOpinionDraftFromDesk.mockResolvedValueOnce({ ...edited, changed: false, changedFields: [] });
+    const same = await bot("PATCH", "/a1", { content: "نص جديد كامل للمقال بعد التعديل" });
+    expect(same.status).toBe(200);
+    expect((await same.json()).changed).toBe(false);
+    expect(mocks.logActivity).not.toHaveBeenCalled();
+  });
+
+  it("published / not-awaiting / running prep → 409 passthrough; missing → 404", async () => {
+    for (const message of [
+      "المقال منشور؛ عدّله من لوحة التحكم",
+      "التعديل متاح لمسودة رأي بانتظار المكتب أو لمقال مجدول فقط",
+      "التجهيز جارٍ على هذا المقال؛ انتظر حتى ينتهي ثم أعد المحاولة",
+    ]) {
+      mocks.editOpinionDraftFromDesk.mockRejectedValueOnce(new StaffOpinionDeskError(409, "conflict", message));
+      const res = await bot("PATCH", "/a1", { title: "عنوان جديد للمقال" });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ code: "conflict", message });
+    }
+    mocks.editOpinionDraftFromDesk.mockRejectedValueOnce(new StaffOpinionDeskError(404, "not_found", "مقال الرأي غير موجود"));
+    expect((await bot("PATCH", "/missing", { title: "عنوان جديد للمقال" })).status).toBe(404);
+    expect(mocks.logActivity).not.toHaveBeenCalled();
+  });
+});
+
+describe("bot-desk opinion — POST/GET /:id/image (image only, scheduled allowed)", () => {
+  const imageJob = {
+    articleId: "a1", status: "running", step: "generating", force: false,
+    startedAt: "2026-11-16T06:00:00.000Z", finishedAt: null, imageUrl: null, previousImageUrl: null, message: null,
+  };
+
+  it("401 without a token; 403 for a reviewer-only owner (needs schedule); service untouched", async () => {
+    expect((await bot("POST", "/a1/image", {}, null)).status).toBe(401);
+    granted = ["opinion.review"];
+    const res = await bot("POST", "/a1/image", {});
+    expect(res.status).toBe(403);
+    // القراءة تكفيها view: يصل المسار (404 لعدم وجود عملية) ولا يُرفض بـ 403.
+    mocks.getOpinionImageJob.mockResolvedValueOnce(null);
+    expect((await bot("GET", "/a1/image")).status).toBe(404);
+    expect(mocks.startOpinionImage).not.toHaveBeenCalled();
+  });
+
+  it("starts with the bot owner as actor → 202 created + one audit row", async () => {
+    mocks.startOpinionImage.mockResolvedValueOnce({ job: imageJob, outcome: "started", imageUrl: null });
+    const res = await bot("POST", "/a1/image", {});
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ job: imageJob, created: true });
+    expect(mocks.startOpinionImage).toHaveBeenCalledWith({ articleId: "a1", actorId: BOT_PRINCIPAL.userId, force: undefined });
+    expect(mocks.logActivity).toHaveBeenCalledTimes(1);
+    expect(mocks.logActivity).toHaveBeenCalledWith(expect.objectContaining({
+      action: "opinion_image_start",
+      entityId: "a1",
+      metadata: expect.objectContaining({ channel: "bot-desk-api", force: false, hadImage: false }),
+    }));
+    // لا مسار جدولة أو نشر أو تجهيز يُستدعى.
+    expect(mocks.scheduleOpinionFromDesk).not.toHaveBeenCalled();
+    expect(mocks.publishOpinionFromDesk).not.toHaveBeenCalled();
+    expect(mocks.startOpinionPrep).not.toHaveBeenCalled();
+  });
+
+  it("second call while running → 202 with the same job, created=false, no extra audit", async () => {
+    mocks.startOpinionImage.mockResolvedValueOnce({ job: imageJob, outcome: "in_progress", imageUrl: null });
+    const res = await bot("POST", "/a1/image", {});
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ job: imageJob, created: false });
+    expect(mocks.logActivity).not.toHaveBeenCalled();
+  });
+
+  it("image exists without force → 200 skipped; force=true is passed through", async () => {
+    mocks.startOpinionImage.mockResolvedValueOnce({ job: null, outcome: "image_exists", imageUrl: "https://cdn.example/x.webp" });
+    const res = await bot("POST", "/a1/image", {});
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ job: null, created: false, skipped: "image_exists", imageUrl: "https://cdn.example/x.webp" });
+    expect(mocks.logActivity).not.toHaveBeenCalled();
+
+    mocks.startOpinionImage.mockResolvedValueOnce({ job: { ...imageJob, force: true }, outcome: "started", imageUrl: "https://cdn.example/x.webp" });
+    expect((await bot("POST", "/a1/image", { force: true })).status).toBe(202);
+    expect(mocks.startOpinionImage).toHaveBeenLastCalledWith({ articleId: "a1", actorId: BOT_PRINCIPAL.userId, force: true });
+    expect(mocks.logActivity).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ force: true, hadImage: true }),
+    }));
+  });
+
+  it("validates the body (strict, boolean force) and passes 404/409 through", async () => {
+    expect((await bot("POST", "/a1/image", { force: "yes" })).status).toBe(400);
+    expect((await bot("POST", "/a1/image", { scheduledAt: "2026-11-19T12:15:00+03:00" })).status).toBe(400);
+    expect(mocks.startOpinionImage).not.toHaveBeenCalled();
+    for (const message of [
+      "المقال منشور؛ غيّر صورته من لوحة التحكم",
+      "توليد الصورة متاح لمسودة رأي بانتظار المكتب أو لمقال مجدول فقط",
+    ]) {
+      mocks.startOpinionImage.mockRejectedValueOnce(new StaffOpinionDeskError(409, "conflict", message));
+      const res = await bot("POST", "/a1/image", {});
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ code: "conflict", message });
+    }
+    mocks.startOpinionImage.mockRejectedValueOnce(new StaffOpinionDeskError(404, "not_found", "مقال الرأي غير موجود"));
+    expect((await bot("POST", "/missing/image", {})).status).toBe(404);
+  });
+
+  it("GET status: job or 404", async () => {
+    mocks.getOpinionImageJob.mockResolvedValueOnce({ ...imageJob, status: "done", imageUrl: "https://cdn.example/y.webp" });
+    const res = await bot("GET", "/a1/image");
+    expect(res.status).toBe(200);
+    expect((await res.json()).job.imageUrl).toBe("https://cdn.example/y.webp");
+    mocks.getOpinionImageJob.mockResolvedValueOnce(null);
+    expect((await bot("GET", "/a1/image")).status).toBe(404);
+  });
+});
+
+describe("bot-desk opinion — protected articles (423, reads allowed)", () => {
+  const PROTECTED = ["8dab8d72", "4cfda185"];
+  const FULL = "8dab8d72-0000-0000-0000-000000000000";
+  it("blocks every write on the five protected ids, after auth, and never reaches the desk services", async () => {
+    const { PROTECTED_ARTICLE_IDS } = await import("../../shared/botEditorCapabilities");
+    expect(PROTECTED_ARTICLE_IDS.filter((id) => PROTECTED.includes(id.slice(0, 8)))).toHaveLength(2);
+    for (const id of PROTECTED_ARTICLE_IDS) {
+      for (const [method, path, body] of [
+        ["PATCH", `/${id}`, { content: "نص جديد كامل للمقال بعد التعديل" }],
+        ["POST", `/${id}/prepare`, {}],
+        ["POST", `/${id}/image`, {}],
+        ["POST", `/${id}/schedule`, {}],
+        ["POST", `/${id}/publish`, {}],
+        ["POST", `/${id}/return`, { note: "عدّل المقدمة" }],
+      ] as const) {
+        const res = await bot(method, path, body);
+        expect(res.status, `${method} ${path.slice(0, 9)}`).toBe(423);
+        expect((await res.json()).code).toBe("protected_article");
+      }
+    }
+    // بلا مصادقة 401 أولاً
+    expect((await bot("POST", `/${PROTECTED_ARTICLE_IDS[0]}/publish`, {}, null)).status).toBe(401);
+    for (const name of ["editOpinionDraftFromDesk", "startOpinionPrep", "startOpinionImage", "scheduleOpinionFromDesk", "publishOpinionFromDesk", "returnOpinionToWriterFromDesk"]) {
+      expect(mocks[name as keyof typeof mocks], name).not.toHaveBeenCalled();
+    }
+  });
+  it("still reads a protected article, and a look-alike id is not blocked", async () => {
+    mocks.getStaffOpinionItem.mockResolvedValue({ item: item(FULL, "scheduled", null), nextSlot: null });
+    mocks.getOpinionDraftContent.mockResolvedValue({ title: "t", content: "c" });
+    mocks.getOpinionPrepJob.mockResolvedValue(null);
+    expect((await bot("GET", `/8dab8d72-dc9e-40d1-a07d-27dbe3ebd33a`)).status).not.toBe(423);
+    mocks.publishOpinionFromDesk.mockResolvedValue({ article: { id: FULL, status: "published", publishedAt: null }, previous: { status: "scheduled", reviewStatus: null } });
+    expect((await bot("POST", `/${FULL}/publish`, {})).status).toBe(200);
   });
 });

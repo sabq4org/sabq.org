@@ -43,7 +43,7 @@ export function NewsSection() {
               viewport={{ once: true, margin: "-40px" }}
               transition={{ delay: Math.min(index * 0.05, 0.3), duration: 0.3 }}
             >
-              <Link href={`/article/${article.slug}`}>
+              <Link href={`/article/${article.englishSlug || article.slug}`}>
                 <Card className="group h-full overflow-hidden border-0 dark:border dark:border-card-border hover-elevate active-elevate-2 cursor-pointer transition-all duration-300">
                   <MatchVisual item={article} />
                   <CardContent className="p-3 space-y-2">

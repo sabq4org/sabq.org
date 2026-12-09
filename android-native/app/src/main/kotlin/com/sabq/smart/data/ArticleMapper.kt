@@ -1,5 +1,6 @@
 package com.sabq.smart.data
 
+import com.sabq.smart.util.displayZone
 import com.sabq.smart.data.api.ApiArticle
 import com.sabq.smart.ui.components.ImageFocalPoint
 import java.time.Duration
@@ -44,10 +45,22 @@ fun ApiArticle.toDomain(webOrigin: String = "https://sabq.org"): Article {
         ?: summary
         ?: ""
 
-    val resolvedImageUrl = imageUrl ?: thumbnailUrl
-    val absoluteImageUrl = resolvedImageUrl
-        ?.takeIf { it.isNotBlank() }
-        ?.let { if (it.startsWith("http")) it else webOrigin + (if (it.startsWith("/")) it else "/$it") }
+    val absolutize: (String?) -> String? = { raw ->
+        raw?.takeIf { it.isNotBlank() }
+            ?.let { if (it.startsWith("http")) it else webOrigin + (if (it.startsWith("/")) it else "/$it") }
+    }
+    val defaultImageUrl = absolutize(imageUrl ?: thumbnailUrl)
+    // الإنفوجرافيك: `/api/v1` يرسل الكامل في infographic_image_url وصورة الواجهة في
+    // image_url (القوائم). حمولة الويب ترسل الكامل في imageUrl والواجهة في
+    // infographicBannerUrl، فنضع الواجهة للبطاقات ونحفظ الكامل للتفاصيل.
+    val isInfographicType = articleType.equals("infographic", ignoreCase = true)
+    val explicitFull = absolutize(infographicImageUrl)
+    val absoluteInfographicUrl = if (isInfographicType) explicitFull ?: defaultImageUrl else null
+    val absoluteImageUrl = if (isInfographicType && explicitFull == null) {
+        absolutize(infographicBannerUrl) ?: defaultImageUrl
+    } else {
+        defaultImageUrl
+    }
 
     val focal = ImageFocalPoint.normalised(imageFocalPoint?.x, imageFocalPoint?.y)
 
@@ -100,7 +113,11 @@ fun ApiArticle.toDomain(webOrigin: String = "https://sabq.org"): Article {
         categoryLabel = resolvedCategoryLabel,
         imageUrl = absoluteImageUrl,
         focalPoint = focal,
-        readingTime = formatReadingMinutes(readingMinutes) ?: estimateReadingTime(resolvedExcerpt),
+        // بلا دقائق من الخادم: نفس معادلة واجهة المقالات (طول المتن ÷ 1100، opinionFrontService)
+        // حتى تتطابق مدة القراءة بين القائمة وصفحة المقال؛ ثم التقدير من المقتطف.
+        readingTime = formatReadingMinutes(readingMinutes)
+            ?: body?.takeIf { it.isNotBlank() }?.let { formatReadingMinutes(maxOf(1, Math.round(it.length / 1100.0).toInt())) }
+            ?: estimateReadingTime(resolvedExcerpt),
         dateFormatted = formatRelativeDate(parsedDate),
         isBreaking = breaking,
         isFeatured = isFeatured == true,
@@ -116,6 +133,7 @@ fun ApiArticle.toDomain(webOrigin: String = "https://sabq.org"): Article {
         editorialModifiedAtIso = (seoMetadata?.editorialModifiedAt ?: editorialModifiedAt)?.takeIf { it.isNotBlank() },
         body = body?.takeIf { it.isNotBlank() },
         articleType = articleType,
+        infographicImageUrl = absoluteInfographicUrl,
         authorGender = authorGender,
         aiSummary = aiSummary?.trim()?.takeIf { it.isNotBlank() },
         tags = resolvedTags,
@@ -197,7 +215,7 @@ private fun formatReadingMinutes(minutes: Int?): String? {
  *  Internal لأن شريط الزوايا يعيد استخدامه لتاريخ MuqTopic النسبي. */
 internal fun parseDate(raw: String?): ZonedDateTime? {
     if (raw.isNullOrBlank()) return null
-    return runCatching { OffsetDateTime.parse(raw).atZoneSameInstant(ZoneId.of("Asia/Riyadh")) }
+    return runCatching { OffsetDateTime.parse(raw).atZoneSameInstant(displayZone()) }
         .recoverCatching { ZonedDateTime.parse(raw) }
         .recoverCatching {
             ZonedDateTime.parse(
@@ -218,19 +236,7 @@ internal fun parseDate(raw: String?): ZonedDateTime? {
  */
 internal fun formatRelativeDate(date: ZonedDateTime?): String {
     if (date == null) return ""
-    val now = ZonedDateTime.now(ZoneId.of("Asia/Riyadh"))
-    val diff = Duration.between(date, now)
-    return when {
-        diff.isNegative -> "الآن"
-        diff.toMinutes() < 1 -> "الآن"
-        diff.toMinutes() < 60 -> "منذ ${diff.toMinutes()} دقيقة"
-        diff.toHours() < 6 -> "منذ ${diff.toHours()} ساعات"
-        diff.toHours() < 24 && date.dayOfYear == now.dayOfYear ->
-            "اليوم ${date.format(DateTimeFormatter.ofPattern("HH:mm"))}"
-        diff.toDays() < 2 -> "أمس"
-        diff.toDays() < 7 -> "منذ ${diff.toDays()} أيام"
-        else -> date.format(DateTimeFormatter.ofPattern("d MMM", Locale("ar")))
-    }
+    return com.sabq.smart.util.arabicRelative(date)
 }
 
 /**

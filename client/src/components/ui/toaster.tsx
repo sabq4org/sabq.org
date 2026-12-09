@@ -1,6 +1,7 @@
 import { useToast } from "@/hooks/use-toast"
 import { useAnnounce } from "@/contexts/LiveRegionContext"
 import { useEffect, useRef } from "react"
+import { useResolvedLanguage } from "@/hooks/useResolvedLanguage"
 import {
   Toast,
   ToastClose,
@@ -35,8 +36,11 @@ function resolveToastVariant(
   return "default";
 }
 
+const TOAST_REGION_LABEL = { ar: "الإشعارات ({hotkey})", en: "Notifications ({hotkey})", ur: "اطلاعات ({hotkey})" }
+
 export function Toaster() {
   const { toasts } = useToast()
+  const regionLabel = TOAST_REGION_LABEL[useResolvedLanguage()] ?? TOAST_REGION_LABEL.ar
   const { announce } = useAnnounce()
   const announcedToastIds = useRef<Set<string>>(new Set())
 
@@ -89,7 +93,7 @@ export function Toaster() {
           </Toast>
         )
       })}
-      <ToastViewport />
+      <ToastViewport label={regionLabel} />
     </ToastProvider>
   )
 }

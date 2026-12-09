@@ -1,6 +1,6 @@
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { useState, ReactNode } from "react";
+import { useState, useEffect, ReactNode } from "react";
 import { 
   Facebook,
   Instagram,
@@ -12,6 +12,7 @@ import {
   ChevronDown
 } from "lucide-react";
 import { SiX, SiTiktok, SiWhatsapp, SiGoogleplay, SiApple, SiHuawei } from "react-icons/si";
+import { SERVICE_PAGES } from "@shared/servicePages/catalog";
 import sabqLogo from "../../../public/branding/identity/sabq-logo-white.svg";
 
 function MobileCollapsible({ title, children }: { title: string; children: ReactNode }) {
@@ -39,6 +40,7 @@ interface Category {
   id: string;
   nameAr: string;
   slug: string;
+  englishSlug?: string | null;
 }
 
 export function Footer() {
@@ -47,6 +49,16 @@ export function Footer() {
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  // Show the scroll-to-top button only after the reader has scrolled more
+  // than a screen, so it doesn't cover the first stories.
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > window.innerHeight * 1.5);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const { data: categoriesRaw } = useQuery<Category[]>({
     queryKey: ['/api/categories'],
@@ -140,9 +152,24 @@ export function Footer() {
           <ul className="flex flex-wrap gap-x-3 gap-y-1">
             {mainCategories.map((cat) => (
               <li key={cat.id}>
-                <Link href={`/category/${cat.slug}`}>
+                <Link href={`/category/${cat.englishSlug || cat.slug}`}>
                   <span className="text-xs text-[#b2c3d0] hover:text-white">
                     {cat.nameAr}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </MobileCollapsible>
+
+        {/* Collapsible Mawaeed Services */}
+        <MobileCollapsible title="مواعيدك">
+          <ul className="flex flex-wrap gap-x-3 gap-y-1">
+            {SERVICE_PAGES.map((service) => (
+              <li key={service.id}>
+                <Link href={service.path}>
+                  <span className="text-xs text-[#b2c3d0] hover:text-white">
+                    {service.navLabel}
                   </span>
                 </Link>
               </li>
@@ -261,9 +288,25 @@ export function Footer() {
             <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
               {mainCategories.map((cat) => (
                 <li key={cat.id}>
-                  <Link href={`/category/${cat.slug}`}>
+                  <Link href={`/category/${cat.englishSlug || cat.slug}`}>
                     <span className="text-sm text-[#b2c3d0] hover:text-white transition-colors">
                       {cat.nameAr}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Mawaeed Services */}
+          <div>
+            <h4 className="font-medium text-sm mb-3">مواعيدك</h4>
+            <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
+              {SERVICE_PAGES.map((service) => (
+                <li key={service.id}>
+                  <Link href={service.path}>
+                    <span className="text-sm text-[#b2c3d0] hover:text-white transition-colors">
+                      {service.navLabel}
                     </span>
                   </Link>
                 </li>
@@ -329,8 +372,12 @@ export function Footer() {
       {/* Scroll to Top */}
       <button
         onClick={scrollToTop}
-        className="fixed bottom-6 left-6 z-50 w-10 h-10 rounded-full bg-primary text-primary-foreground shadow-lg hover:bg-primary/90 transition-colors flex items-center justify-center"
+        className={`fixed bottom-6 left-6 z-50 w-10 h-10 rounded-full bg-white text-primary border border-border/60 shadow-md hover:bg-white/90 dark:bg-card transition-all duration-200 flex items-center justify-center ${
+          showScrollTop ? "opacity-100" : "opacity-0 pointer-events-none translate-y-2"
+        }`}
         aria-label="العودة إلى الأعلى"
+        aria-hidden={!showScrollTop}
+        tabIndex={showScrollTop ? 0 : -1}
         data-testid="scroll-to-top"
       >
         <ArrowUp className="h-4 w-4" />

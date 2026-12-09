@@ -13,6 +13,7 @@
 import { randomUUID } from "crypto";
 import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { db } from "../db";
+import { draftLockMessageFor } from "./draftLockService";
 import { articleEditLocks, articles, categories, systemSettings, users, type Article } from "@shared/schema";
 import {
   STAFF_APP_BUNDLE_ID,
@@ -25,9 +26,9 @@ import {
 import { aiGateway } from "../ai/gateway";
 import { logActivity } from "../rbac";
 import { recordArticleSave } from "./articleHistoryService";
-import { articleLockAllowsWriter, matchesArticleVersion, nextArticleVersion } from "./articleWriteVersion";
+import { deskLockAllowsWriter, liveDeskEditLock, matchesArticleVersion, nextArticleVersion } from "./articleWriteVersion";
 import { createEditorialImageJob, getEditorialImageJob, runEditorialImageJob } from "./editorialImagesService";
-import { safeImageError } from "./openaiImagesProvider";
+import { EditorialImageError, safeImageError } from "./openaiImagesProvider";
 import { getNextSlotForWriter } from "./opinionWritersService";
 import {
   applyTextFixesToHtml,
@@ -121,14 +122,14 @@ async function loadWriterName(authorId: string | null | undefined): Promise<stri
   return name || null;
 }
 
-async function lockHeldByOther(articleId: string, actorId: string): Promise<string | null> {
+export async function lockHeldByOther(articleId: string, actorId: string): Promise<string | null> {
   const [lock] = await db
     .select({ userName: articleEditLocks.userName })
     .from(articleEditLocks)
     .where(and(
       eq(articleEditLocks.articleId, articleId),
       ne(articleEditLocks.userId, actorId),
-      gt(articleEditLocks.expiresAt, new Date()),
+      liveDeskEditLock(),
     ))
     .limit(1);
   return lock ? lock.userName || "زميل" : null;
@@ -151,6 +152,8 @@ export async function startOpinionPrep(input: {
   if (stripHtmlToText(article.content || "").length < MIN_TEXT_CHARS) {
     throw new StaffOpinionDeskError(409, "conflict", "نص المقال قصير جداً للتجهيز");
   }
+  const draftLock = await draftLockMessageFor(article.id, input.actorId);
+  if (draftLock) throw new StaffOpinionDeskError(409, "conflict", draftLock);
   const holder = await lockHeldByOther(article.id, input.actorId);
   if (holder) {
     throw new StaffOpinionDeskError(409, "conflict", `المقال مفتوح للتحرير عند ${holder} الآن`);
@@ -268,7 +271,19 @@ async function generateEnrichment(
 }
 
 /** صورة بنفس مسار محرر الويب (مفتاح الصور المخصص، سجل ai_image_generations، R2). */
-async function generateImage(prompt: string, actorId: string): Promise<string> {
+export async function generateOpinionImage(
+  prompt: string,
+  actorId: string,
+  options: {
+    /**
+     * مسار الصور يسمح بصورة واحدة قيد التوليد لكل مستخدم (already_processing).
+     * إن مُرّرت مدة، ننتظر انتهاء الصورة الأخرى ونعيد المحاولة بدل الفشل فوراً.
+     */
+    waitForBusyMs?: number;
+    busyPollMs?: number;
+    onWait?: () => Promise<void>;
+  } = {},
+): Promise<string> {
   const input = {
     requestId: randomUUID(),
     prompt,
@@ -276,14 +291,25 @@ async function generateImage(prompt: string, actorId: string): Promise<string> {
     size: "1536x864" as const,
     quality: "medium" as const,
   };
-  await createEditorialImageJob(actorId, input);
+  const deadline = Date.now() + (options.waitForBusyMs ?? 0);
+  for (;;) {
+    try {
+      await createEditorialImageJob(actorId, input);
+      break;
+    } catch (error) {
+      const busy = error instanceof EditorialImageError && error.code === "already_processing";
+      if (!busy || Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, options.busyPollMs ?? 15_000));
+      await options.onWait?.();
+    }
+  }
   await runEditorialImageJob(actorId, input);
   const job = await getEditorialImageJob(actorId, input.requestId);
   if (job?.status === "completed" && job.imageUrl) return job.imageUrl;
   throw new Error(job?.error || "تعذر توليد الصورة");
 }
 
-function imageFailureDetail(error: unknown): string {
+export function imageFailureDetail(error: unknown): string {
   const safe = safeImageError(error);
   return safe.code === "generation_failed" && error instanceof Error && /[\u0600-\u06FF]/.test(error.message)
     ? error.message
@@ -409,7 +435,7 @@ async function runOpinionPrep(initial: StoredJob, scheduledAt?: string): Promise
     let imageNote: string | null = null;
     if (!before.imageUrl) {
       try {
-        updates.imageUrl = await generateImage(
+        updates.imageUrl = await generateOpinionImage(
           buildOpinionImagePrompt({ title: newTitle, summary: enrichment.summary }),
           job.actorId,
         );
@@ -434,7 +460,7 @@ async function runOpinionPrep(initial: StoredJob, scheduledAt?: string): Promise
         eq(articles.id, before.id),
         ne(articles.status, "published"),
         matchesArticleVersion(new Date(before.updatedAt)),
-        articleLockAllowsWriter(job.actorId),
+        deskLockAllowsWriter(job.actorId),
       ))
       .returning();
     if (!row) {

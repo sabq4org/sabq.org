@@ -115,19 +115,19 @@ export async function slugRedirectMiddleware(
     if (categoryMatch) {
       const [, slug] = categoryMatch;
       const decodedSlug = safeDecode(slug);
-      
-      if (containsArabic(decodedSlug)) {
-        const category = await db
-          .select({ englishSlug: categories.englishSlug })
-          .from(categories)
-          .where(eq(categories.slug, decodedSlug))
-          .limit(1);
-        
-        if (category.length > 0 && category[0].englishSlug) {
-          const newPath = `/category/${category[0].englishSlug}`;
-          res.redirect(301, redirectTargetWithSearch(newPath, req.originalUrl || req.url));
-          return;
-        }
+      const where = containsArabic(decodedSlug)
+        ? eq(categories.slug, decodedSlug)
+        : or(eq(categories.englishSlug, decodedSlug), eq(categories.slug, decodedSlug));
+      const category = await db
+        .select({ englishSlug: categories.englishSlug })
+        .from(categories)
+        .where(where!)
+        .limit(1);
+
+      if (category.length > 0 && category[0].englishSlug && category[0].englishSlug !== decodedSlug) {
+        const newPath = `/category/${encodeURIComponent(category[0].englishSlug)}`;
+        res.redirect(301, redirectTargetWithSearch(newPath, req.originalUrl || req.url));
+        return;
       }
     }
     

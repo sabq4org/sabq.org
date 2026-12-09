@@ -18,9 +18,13 @@ struct DeskPreviewTransport: HTTPTransport {
         switch url.path {
         case "/api/v1/staff/inbox": body = emptyInbox ? Self.emptyInboxJSON : Self.inboxJSON
         case "/api/v1/staff/unread-counts": body = #"{"tickets":2,"social":3,"total":5}"#
+        case "/api/v1/staff/counts":
+            body = #"{"inbox":{"tickets":2,"social":3,"total":5},"news":{"all":3,"reporters":1,"editRequests":1,"email":1},"badge":8}"#
         case "/api/v1/staff/system/health": body = Self.systemHealthJSON
         case "/api/v1/staff/alerts": body = Self.alertsJSON
         case "/api/v1/staff/me/alert-prefs": body = #"{"aiAlerts":true,"adminAlerts":true}"#
+        case "/api/v1/staff/notifications": body = Self.notificationsJSON
+        case "/api/v1/staff/notifications/unread": body = #"{"unreadCount":3,"latest":null}"#
         case "/api/v1/staff/system/balances": body = Self.balancesJSON
         case "/api/v1/staff/opinion/board": body = Self.opinionBoardJSON(empty: emptyOpinion)
         case let path where path.hasPrefix("/api/v1/staff/opinion/"):
@@ -29,6 +33,8 @@ struct DeskPreviewTransport: HTTPTransport {
         case "/api/v1/staff/news/categories": body = #"{"categories":[{"id":"c1","name":"محليات"},{"id":"c2","name":"اقتصاد"}]}"#
         case let path where path.hasPrefix("/api/v1/staff/news/edit-requests/"): body = Self.editRequestJSON
         case let path where path.hasPrefix("/api/v1/staff/news/"): body = Self.newsPreviewJSON
+        case let path where path.hasPrefix("/api/v1/staff/agents/") || path.hasPrefix("/api/v1/staff/agent-studio/agents/"):
+            body = Self.agentShotJSON(path: path)
         case let path where path.hasPrefix("/api/v1/staff/system/balances/"):
             // GET …/balances/<p>, POST …/<p>/topup and PUT …/<p>/threshold all answer the detail.
             let provider = path.dropFirst("/api/v1/staff/system/balances/".count).split(separator: "/").first
@@ -447,6 +453,28 @@ extension View {
     }
 }
 
+extension DeskPreviewTransport {
+    /// «التنبيهات»: one row of each new kind (2026-11-10), times relative to now.
+    static var notificationsJSON: String {
+        func at(_ minutes: Double) -> String {
+            ISO8601DateFormatter().string(from: Date().addingTimeInterval(-minutes * 60))
+        }
+        return """
+        {"items":[
+          {"id":"n1","kind":"news_draft","category":"news","label":"خبر من مراسل","actionLabel":"مراجعة الخبر","title":"الاستخبارات السورية تفكك خلية تابعة لتنظيم داعش في ريف دمشق","detail":"","actorName":"منصور الشلاقي","targetId":"preview-news-1","linkUrl":null,"deeplink":"sabqdesk://news/preview-news-1","createdAt":"\(at(3))","isUnread":true,"actorKind":"person","needsDecision":true,"source":"","actorAvatarUrl":null,"actorRole":"مراسل","trail":"أُرسل 7:44","stageCount":2},
+          {"id":"n2","kind":"news_published","category":"news","label":"خبر جديد عبر بوت النشر","actionLabel":"فتح الخبر","title":"«إنفيديا» تعلن استقالة جينسن هوانغ.. وكوليت كريس رئيسة تنفيذية","detail":"","actorName":"قروك بوت","targetId":"preview-n2","linkUrl":"https://sabq.org/article/preview","deeplink":"sabqdesk://notifications","createdAt":"\(at(40))","isUnread":true,"actorKind":"bot","needsDecision":false,"source":"","actorAvatarUrl":null,"actorRole":"بوت","trail":"مسودة 5:02 ← نُشر 5:03","stageCount":2},
+          {"id":"n3","kind":"tweet_published","category":"tweet","label":"نُشرت تغريدة","actionLabel":"فتح التغريدة","title":"«تريند إيه آي» تدمج نماذج «نيموترون» الذكية من إنفيديا في منصتها","detail":"","actorName":"شركة عنوان العقارية","targetId":"preview-social-3","linkUrl":null,"deeplink":"sabqdesk://social/preview-social-3","createdAt":"\(at(95))","isUnread":true,"actorKind":"agency","needsDecision":false,"source":"","actorAvatarUrl":"https://sabq.org/branding/sabq-logo.png","actorRole":"وكالة","trail":"مقترحة 1:44 ← نشرها مكتب سبق 1:46","stageCount":2},
+          {"id":"n4","kind":"ticket_message","category":"message","label":"رسالة من كاتب","actionLabel":"فتح الرسالة","title":"استفسار عن موعد نشر مقال الأسبوع","detail":"","actorName":"نورة القحطاني","targetId":"preview-ticket-1","linkUrl":null,"deeplink":"sabqdesk://ticket/preview-ticket-1","createdAt":"\(at(130))","isUnread":false,"actorKind":"person","needsDecision":true,"source":"","actorAvatarUrl":null,"actorRole":"كاتب","trail":"رسالتان · آخرها 11:50","stageCount":2},
+          {"id":"n5","kind":"tweet_published","category":"tweet","label":"نُشرت تغريدة","actionLabel":"فتح التغريدة","title":"مسائل لا يستغني عنها محامٍ في قضايا غسل الأموال","detail":"","actorName":"سلطان بن ناصر","targetId":"preview-social-1","linkUrl":null,"deeplink":"sabqdesk://social/preview-social-1","createdAt":"\(at(170))","isUnread":false,"actorKind":"person","needsDecision":false,"source":"","actorAvatarUrl":"https://sabq.org/apple-touch-icon.png","actorRole":null,"trail":"مقترحة 11:29 ← نُشرت 11:33","stageCount":2},
+          {"id":"n6","kind":"tweet_published","category":"tweet","label":"نُشرت تغريدة","actionLabel":"فتح التغريدة","title":"أعلنت الشركة السعودية للصناعات المتطورة «سامي» توقيع اتفاقية جديدة","detail":"","actorName":"نشر سبق","targetId":"preview-social-2","linkUrl":null,"deeplink":"sabqdesk://social/preview-social-2","createdAt":"\(at(210))","isUnread":false,"actorKind":"bot","needsDecision":false,"source":"","actorAvatarUrl":null,"actorRole":"بوت","trail":"مقترحة 9:04 ← نُشرت 9:04","stageCount":2},
+          {"id":"n7","kind":"tweet_published","category":"tweet","label":"نُشرت تغريدة","actionLabel":"فتح التغريدة","title":"إنجاز دولي جديد لـ«مغربي الصحية»","detail":"","actorName":null,"targetId":"preview-social-4","linkUrl":null,"deeplink":"sabqdesk://social/preview-social-4","createdAt":"\(at(1500))","isUnread":false,"actorKind":"system","needsDecision":false,"source":"","actorAvatarUrl":null,"actorRole":null,"trail":"نُشرت تلقائيًا 11:45","stageCount":2},
+          {"id":"n8","kind":"opinion_scheduled","category":"opinion","label":"جُدول مقال رأي","actionLabel":"معاينة المقال","title":"المدن الذكية وأسئلة الخصوصية","detail":"","actorName":"خالد الحربي","targetId":"preview-op-4","linkUrl":null,"deeplink":"sabqdesk://opinion/preview-op-4","createdAt":"\(at(1560))","isUnread":false,"actorKind":"person","needsDecision":false,"source":"","actorAvatarUrl":null,"actorRole":"كاتب رأي","trail":"وصل أمس 2:10 ← يُنشر غدًا 9:00 ص","stageCount":2}
+        ],"nextCursor":null,"categories":["tweet","opinion","news","message"],
+         "counts":{"all":8,"tweet":4,"opinion":1,"news":2,"message":1},"unreadCount":3,"seenAt":null}
+        """
+    }
+}
+
 /// Simulator screenshots with the preview fixtures: launch a Debug build with
 /// `SIMCTL_CHILD_DESK_SHOT=<scene>` and the app opens the tabs on canned data
 /// instead of the real session. Release builds never compile this.
@@ -459,6 +487,10 @@ enum DeskScreenshotScene: String {
     case opinionnoslot
     /// «الأخبار» list, the news preview and the edit-request review (2026-10-31).
     case news, newspreview, editrequest
+    /// «التنبيهات» with the clear buttons, and the alert switches (2026-11-10).
+    case notifications, notifprefs
+    /// Agents room V2 (2026-12-01): one agent's sheet each, and two bots' run cards.
+    case agentpublisher, agentduty, agentschedule, agenttranslator, chatserver, chatcomments
 
     static let current = ProcessInfo.processInfo.environment["DESK_SHOT"].flatMap(Self.init(rawValue:))
 
@@ -471,9 +503,11 @@ enum DeskScreenshotScene: String {
         // Focusing the scheduled card scrolls past the first two slots.
         case .opinionmid: return .opinion(id: "preview-op-4")
         case .opinionnoslot: return .opinion(id: "preview-op-3")
-        case .news: return nil
+        case .news, .notifprefs: return nil
+        case .notifications: return .notifications
         case .newspreview: return .news(id: "preview-news-1")
         case .editrequest: return .editRequest(id: "preview-req-1")
+        case .agentpublisher, .agentduty, .agentschedule, .agenttranslator, .chatserver, .chatcomments: return nil
         }
     }
 
@@ -501,9 +535,19 @@ private struct DeskScreenshotRouter: View {
     let scene: DeskScreenshotScene
 
     var body: some View {
-        MainTabView(initialTab: scene.tab)
-            .background(DeskTheme.background)
-            .task { if let link = scene.link { model.pendingLink = link } }
+        if scene == .notifprefs {
+            NavigationStack { NotificationPrefsView() }
+        } else if let agent = DeskAgentShots.agent(for: scene) {
+            DeskAgentSheetShot(agent: agent)
+        } else if let bot = DeskAgentShots.bot(for: scene) {
+            NavigationStack {
+                BotChatView(bot: bot, home: StaffAgentStudioHome(capabilities: .init(view: true, chat: true, manage: true))) {}
+            }
+        } else {
+            MainTabView(initialTab: scene.tab)
+                .background(DeskTheme.background)
+                .task { if let link = scene.link { model.pendingLink = link } }
+        }
     }
 }
 #endif

@@ -9,8 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Clock, Eye, Newspaper, Zap, Flame } from "lucide-react";
 import { Link } from "wouter";
 import type { UrCategory, UrArticle } from "@shared/schema";
-import { formatDistanceToNow } from "date-fns";
-import { arSA } from "date-fns/locale";
+import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 import { UrduFooter } from "@/components/ur/UrduFooter";
 import { NewsArticleCard } from "@/components/NewsArticleCard";
 import type { ArticleWithDetails } from "@shared/schema";
@@ -131,7 +130,7 @@ export default function UrduCategoryPage() {
                   <div className="divide-y divide-border/50 dark:divide-border">
                     {articles.map((article) => {
                       const timeAgo = article.publishedAt
-                        ? formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true, locale: arSA })
+                        ? formatUrduTimeAgo(new Date(article.publishedAt))
                         : null;
 
                       return (
@@ -279,7 +278,7 @@ export default function UrduCategoryPage() {
                             <div className="flex items-center gap-1">
                               <Clock className="h-3 w-3" />
                               <span>
-                                {formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true, locale: arSA })}
+                                {formatUrduTimeAgo(new Date(article.publishedAt))}
                               </span>
                             </div>
                           )}

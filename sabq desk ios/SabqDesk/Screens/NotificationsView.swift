@@ -1,10 +1,12 @@
 import SabqDeskDesign
 import SabqDeskKit
 import SwiftUI
+import UserNotifications
 
-/// «التنبيهات» (approved mockup 2026-10-29): the bell's timeline of tweets,
-/// opinion articles and news published from «نشر سبق», grouped by day, with
-/// filter tabs and one button per row that opens the item.
+/// «التنبيهات» (approved mockup 2026-11-12): one timeline split by day only.
+/// Each row is one item (a tweet, a news story, an article, a ticket) with all
+/// its stages on one line; the sender's photo or logo sits on the rail. A tap
+/// opens the item and a swipe clears it.
 struct NotificationsView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -19,10 +21,11 @@ struct NotificationsView: View {
     @State private var isLoadingMore = false
     @State private var loadError: String?
     @State private var openedArticle: DeskWebPage?
+    @State private var confirmsClear = false
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+        List {
+            VStack(alignment: .leading, spacing: 16) {
                 header
                 if filters.count > 2 {
                     SectionChipBar(sections: filters, selection: $filter, title: \.title,
@@ -32,12 +35,15 @@ struct NotificationsView: View {
                 if let loadError {
                     ErrorLine(message: loadError)
                 }
-                content
             }
-            .padding(.horizontal, DeskLayout.pageMargin + 4)
             .padding(.top, 8)
-            .padding(.bottom, 32)
+            .listRowInsets(EdgeInsets(top: 0, leading: NotifLayout.margin, bottom: 0, trailing: NotifLayout.margin))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            content
         }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 1)
         .scrollContentBackground(.hidden)
         .background(NotifInk.page.ignoresSafeArea())
         .refreshable { await load() }
@@ -45,6 +51,17 @@ struct NotificationsView: View {
         .fullScreenCover(item: $openedArticle) { page in
             SafariView(url: page.url).ignoresSafeArea()
         }
+        .confirmationDialog(clearPrompt, isPresented: $confirmsClear, titleVisibility: .visible) {
+            Button("مسح", role: .destructive) { Task { await clearAll() } }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("تُمسح من قائمتك أنت فقط، ولا يتأثر زملاؤك.")
+        }
+    }
+
+    private var clearPrompt: String {
+        if let category = filter.category { return "مسح تنبيهات «\(category.title)»؟" }
+        return "مسح كل التنبيهات؟"
     }
 
     // MARK: - Header
@@ -74,6 +91,18 @@ struct NotificationsView: View {
                     .buttonStyle(.plain)
                     .frame(minHeight: DeskLayout.touchTarget)
                 }
+                if !items.isEmpty {
+                    Button { confirmsClear = true } label: {
+                        Text("مسح الكل")
+                            .deskText(DeskType.metaEmphasis)
+                            .foregroundStyle(DeskInk.strong)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(Color.white, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: DeskLayout.touchTarget)
+                }
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(newSinceLine)
@@ -93,25 +122,54 @@ struct NotificationsView: View {
         if !hasLoaded && items.isEmpty {
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 200)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
         } else if items.isEmpty {
             DeskEmptyState(title: filter.emptyTitle, message: filter.emptyMessage)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
         } else {
             ForEach(StaffNotificationTimeline.days(items)) { day in
-                NotificationDayGroup(day: day) { item in open(item) }
+                NotificationDayTitle(day: day)
+                    .listRowInsets(EdgeInsets(top: 18, leading: NotifLayout.margin + 6, bottom: 8, trailing: NotifLayout.margin))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                ForEach(Array(day.items.enumerated()), id: \.element.id) { index, item in
+                    let isFirst = index == 0
+                    let isLast = index == day.items.count - 1
+                    NotificationTimelineRow(item: item, isFirst: isFirst, isLast: isLast) { open(item) }
+                        .listRowInsets(EdgeInsets(top: 0, leading: NotifLayout.margin + 14,
+                                                  bottom: 0, trailing: NotifLayout.margin + 14))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(
+                            UnevenRoundedRectangle(topLeadingRadius: isFirst ? 20 : 0, bottomLeadingRadius: isLast ? 20 : 0,
+                                                   bottomTrailingRadius: isLast ? 20 : 0, topTrailingRadius: isFirst ? 20 : 0,
+                                                   style: .continuous)
+                                .fill(Color.white)
+                                .padding(.horizontal, NotifLayout.margin)
+                        )
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button("مسح", role: .destructive) { clear(item) }
+                        }
+                }
             }
-            if nextCursor != nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .task { await loadMore() }
-            } else {
-                Text("نحتفظ بتنبيهات آخر 30 يومًا")
-                    .deskText(DeskType.timestamp)
-                    .foregroundStyle(DeskTheme.textTertiary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 4)
+            Group {
+                if nextCursor != nil {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .task { await loadMore() }
+                } else {
+                    Text("نحتفظ بتنبيهات آخر 30 يومًا · اسحب التنبيه لمسحه")
+                        .deskText(DeskType.timestamp)
+                        .foregroundStyle(DeskTheme.textTertiary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                }
             }
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
         }
     }
 
@@ -128,11 +186,11 @@ struct NotificationsView: View {
 
     private func open(_ item: StaffNotification) {
         markRead(item)
-        if item.category == .news {
+        // Published news has no screen in the app: it opens the live page.
+        guard let link = item.link else {
             if let url = item.articleURL { openedArticle = DeskWebPage(url: url) }
             return
         }
-        guard let link = item.link else { return }
         dismiss()
         // Routed after the sheet closes, so the tab switch and push are clean.
         Task {
@@ -147,6 +205,43 @@ struct NotificationsView: View {
         unread = max(unread - 1, 0)
         app.setNotificationsUnread(unread)
         Task { try? await app.client.markNotificationRead(id: item.id) }
+    }
+
+    /// «مسح» on one row: gone at once, restored if the server refuses.
+    private func clear(_ item: StaffNotification) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let before = (items, unread, counts)
+        items.remove(at: index)
+        if item.isUnread { unread = max(unread - 1, 0) }
+        counts.all = max(counts.all - 1, 0)
+        app.setNotificationsUnread(unread)
+        Task {
+            do {
+                try await app.client.clearNotification(id: item.id)
+            } catch {
+                (items, unread, counts) = before
+                app.setNotificationsUnread(unread)
+                if !app.handle(error) {
+                    loadError = (error as? StaffAPIError)?.userMessage ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// «مسح الكل» in the open tab; «الكل» also clears the phone's Notification Center.
+    private func clearAll() async {
+        let requested = filter
+        do {
+            try await app.client.clearNotifications(category: requested.category)
+            if requested.category == nil {
+                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            }
+            await load()
+        } catch {
+            if !app.handle(error) {
+                loadError = (error as? StaffAPIError)?.userMessage ?? error.localizedDescription
+            }
+        }
     }
 
     private func markAllSeen() async {
@@ -229,12 +324,14 @@ private enum NotificationFilter: Hashable, Identifiable {
         case .tweet?: return "لا تنبيهات تغريدات"
         case .opinion?: return "لا تنبيهات مقالات رأي"
         case .news?: return "لا أخبار جديدة"
+        case .message?: return "لا رسائل جديدة"
         }
     }
 
     var emptyMessage: String {
         switch category {
-        case .news?: return "حين ينشر زميل أو شريك خبرًا عبر «نشر سبق» يظهر هنا مع اسم الناشر."
+        case .news?: return "يظهر هنا خبر المراسل ومسودة البوت وطلب التعديل، وكل خبر يُنشر عبر «نشر سبق»."
+        case .message?: return "حين يرسل كاتب استفسارًا أو ردًا يظهر هنا."
         default: return "يظهر هنا كل ما يُضاف أو يُجدول أو يُنشر، بترتيب زمني."
         }
     }
@@ -251,6 +348,7 @@ enum NotifInk {
         case .tweet: return DeskTheme.softBlue
         case .opinion: return Color(red: 0xFF / 255, green: 0xF6 / 255, blue: 0xE5 / 255)
         case .news: return Color(red: 0xE8 / 255, green: 0xF6 / 255, blue: 0xEF / 255)
+        case .message: return DeskTheme.chipGrey
         }
     }
 
@@ -259,146 +357,268 @@ enum NotifInk {
         case .tweet: return DeskTheme.link
         case .opinion: return Color(red: 0x94 / 255, green: 0x60 / 255, blue: 0x00 / 255)
         case .news: return Color(red: 0x13 / 255, green: 0x73 / 255, blue: 0x4E / 255)
+        case .message: return DeskTheme.textSecondary
         }
     }
 }
 
-/// One day: «اليوم · الخميس 29 أكتوبر», then its rows in a white group on a rail.
-private struct NotificationDayGroup: View {
+enum NotifLayout {
+    static let margin: CGFloat = DeskLayout.pageMargin
+    static let avatar: CGFloat = 36
+}
+
+/// The three text sizes of a row: a small grey sender line, a large dark
+/// title, and a small status line (approved 2026-11-12).
+private enum NotifType {
+    static let by = DeskTextRole(size: 12, weight: .regular, style: .caption, lineSpacing: 0)
+    static let byName = DeskTextRole(size: 12, weight: .medium, style: .caption, lineSpacing: 0)
+    static let titleNew = DeskTextRole(size: 16, weight: .semibold, style: .callout, lineSpacing: 2)
+    static let titleRead = DeskTextRole(size: 16, weight: .medium, style: .callout, lineSpacing: 2)
+    static let status = DeskTextRole(size: 12, weight: .regular, style: .caption, lineSpacing: 0)
+    static let statusStrong = DeskTextRole(size: 12, weight: .semibold, style: .caption, lineSpacing: 0)
+}
+
+/// «اليوم · الخميس 12 نوفمبر» above a day's rows.
+private struct NotificationDayTitle: View {
     let day: StaffNotificationDay
-    let open: (StaffNotification) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(day.title)
-                    .deskText(DeskType.metaEmphasis)
-                    .foregroundStyle(DeskInk.strong)
-                if day.title != day.date {
-                    Text(day.date)
-                        .deskText(DeskType.meta)
-                        .foregroundStyle(DeskTheme.textSecondary)
-                }
+        HStack(spacing: 4) {
+            Text(day.title)
+                .deskText(DeskType.metaEmphasis)
+                .foregroundStyle(DeskInk.strong)
+            if day.title != day.date {
+                // The dot is its own Text: leading a string, a neutral mark
+                // would drift to the far end of a right-to-left line.
+                Text(verbatim: "·")
+                    .deskText(DeskType.meta)
+                    .foregroundStyle(DeskTheme.textTertiary)
+                Text(day.date)
+                    .deskText(DeskType.meta)
+                    .foregroundStyle(DeskTheme.textSecondary)
             }
-            .padding(.horizontal, 6)
-            .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) {
-                ForEach(Array(day.items.enumerated()), id: \.element.id) { index, item in
-                    NotificationRow(item: item, isFirst: index == 0, isLast: index == day.items.count - 1) {
-                        open(item)
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-private struct NotificationRow: View {
+/// One item on the timeline: who sent it (small, grey), what it is (large,
+/// dark), and where it stands (type in its colour, then its stages, or
+/// «بانتظار قرارك» in red with the way in).
+private struct NotificationTimelineRow: View {
     let item: StaffNotification
     let isFirst: Bool
     let isLast: Bool
     let open: () -> Void
 
+    private var hasAction: Bool { item.link != nil || item.articleURL != nil }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            tile
+            NotificationAvatar(item: item)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(item.label)
-                        .deskText(DeskType.tag)
-                        .foregroundStyle(NotifInk.ink(item.category))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    LTRText(text: StaffNotificationTimeline.time(item.createdAt))
-                    if item.isUnread {
-                        Circle()
-                            .fill(DeskInk.action)
-                            .frame(width: 8, height: 8)
-                            .accessibilityLabel("جديد")
-                    }
-                }
+                byLine
                 Text(item.title)
-                    .deskText(item.isUnread ? DeskRowType.subjectStrong : DeskRowType.subjectPlain)
+                    .deskText(item.isUnread ? NotifType.titleNew : NotifType.titleRead)
                     .foregroundStyle(DeskInk.strong)
                     .lineLimit(2)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                if !item.detail.isEmpty {
-                    Text(item.detail)
-                        .deskText(DeskType.meta)
-                        .foregroundStyle(DeskTheme.textSecondary)
-                        .lineLimit(1)
-                }
-                if hasAction {
-                    Button(action: open) {
-                        HStack(spacing: 4) {
-                            Text(item.actionLabel)
-                            Image(systemName: "chevron.backward")
-                                .font(.system(size: 10, weight: .bold))
-                                .accessibilityHidden(true)
-                        }
-                        .deskText(DeskType.tag)
-                        .foregroundStyle(NotifInk.ink(item.category))
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 32)
-                        .background(NotifInk.tint(item.category), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 4)
-                }
+                statusLine
             }
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(alignment: .leading) { rail }
         .overlay(alignment: .bottom) {
-            if !isLast {
-                Rectangle().fill(DeskTheme.hairline).frame(height: 1).padding(.leading, 52)
-            }
+            if !isLast { Rectangle().fill(DeskTheme.hairline).frame(height: 1) }
         }
         .contentShape(Rectangle())
         .onTapGesture { if hasAction { open() } }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(hasAction ? .isButton : [])
         .accessibilityAction(named: Text(item.actionLabel)) { if hasAction { open() } }
     }
 
-    private var hasAction: Bool {
-        item.category == .news ? item.articleURL != nil : item.link != nil
-    }
-
-    /// The timeline rail runs through the tiles, from the first row to the last.
-    private var rail: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(isFirst ? Color.clear : NotifInk.rail).frame(width: 2, height: 14)
-            Spacer(minLength: 40)
-            Rectangle().fill(isLast ? Color.clear : NotifInk.rail).frame(width: 2)
-        }
-        .frame(width: 40)
-        .accessibilityHidden(true)
-    }
-
-    private var tile: some View {
-        Group {
-            switch item.kind {
-            case "tweet_draft":
-                Image(systemName: "square.and.pencil")
-            case "tweet_scheduled", "opinion_scheduled":
-                Image(systemName: "clock")
-            case "tweet_published":
-                Text(verbatim: "X").font(.system(size: 16, weight: .bold))
-            case "opinion_draft":
-                Image(systemName: "doc.text")
-            default:
-                Image(systemName: "newspaper")
+    private var byLine: some View {
+        HStack(spacing: 4) {
+            Text(item.actorName?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? fallbackName)
+                .deskText(NotifType.byName)
+                .foregroundStyle(DeskTheme.textSecondary)
+                .lineLimit(1)
+            if let role = shownRole {
+                Text(verbatim: "·")
+                    .deskText(NotifType.by)
+                    .foregroundStyle(DeskTheme.textTertiary)
+                Text(role)
+                    .deskText(NotifType.by)
+                    .foregroundStyle(DeskTheme.textTertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            Spacer(minLength: 6)
+            LTRText(text: StaffNotificationTimeline.time(item.createdAt))
+                .fixedSize()
+            if item.isUnread {
+                Circle()
+                    .fill(DeskInk.action)
+                    .frame(width: 7, height: 7)
+                    .accessibilityLabel("جديد")
             }
         }
-        .font(.system(size: 16, weight: .semibold))
-        .foregroundStyle(NotifInk.ink(item.category))
-        .frame(width: 40, height: 40)
-        .background(NotifInk.tint(item.category), in: Circle())
-        .overlay(Circle().strokeBorder(Color.white, lineWidth: 3))
+    }
+
+    /// «قروك بوت · بوت» says it twice: the role is dropped when the name already holds it.
+    private var shownRole: String? {
+        guard let role = item.roleLabel else { return nil }
+        return (item.actorName ?? "").contains(role) ? nil : role
+    }
+
+    private var fallbackName: String {
+        item.actor == .system ? "نشر آلي" : item.category.tag
+    }
+
+    @ViewBuilder private var statusLine: some View {
+        HStack(spacing: 6) {
+            Text(item.category.tag)
+                .deskText(NotifType.statusStrong)
+                .foregroundStyle(NotifInk.ink(item.category))
+                .fixedSize()
+            if item.waitsForDecision {
+                Text("بانتظار قرارك")
+                    .deskText(NotifType.statusStrong)
+                    .foregroundStyle(DeskTheme.danger)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if hasAction {
+                    Text(item.actionLabel)
+                        .deskText(NotifType.statusStrong)
+                        .foregroundStyle(DeskInk.link)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            } else {
+                Text(item.statusLine)
+                    .deskText(NotifType.status)
+                    .foregroundStyle(DeskTheme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.top, 1)
+    }
+
+    /// The rail runs through the avatars, from the day's first row to its last.
+    private var rail: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(isFirst ? Color.clear : NotifInk.rail).frame(width: 2, height: 13)
+            Spacer(minLength: NotifLayout.avatar)
+            Rectangle().fill(isLast ? Color.clear : NotifInk.rail).frame(width: 2)
+        }
+        .frame(width: NotifLayout.avatar)
         .accessibilityHidden(true)
     }
+}
+
+/// Every sender is a circle of one size on white: a person's photo, an
+/// agency's logo shown whole, a bot's glyph on light grey, or a clock for the
+/// scheduler. Initials stand in when there is no picture.
+private struct NotificationAvatar: View {
+    let item: StaffNotification
+    private let size = NotifLayout.avatar
+
+    var body: some View {
+        content
+            .frame(width: size, height: size)
+            .background(Color.white)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(DeskTheme.separator, lineWidth: 1))
+            .background(Circle().fill(Color.white).padding(-3))
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch item.actor {
+        case .bot:
+            if let art = NotifBotArt.image(for: item.actorName) {
+                art.resizable().scaledToFill()
+            } else {
+                Image(systemName: "cpu")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(DeskInk.strong)
+                    .frame(width: size, height: size)
+                    .background(DeskTheme.chipGrey)
+            }
+        case .system:
+            Image(systemName: "clock")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(NotifInk.ink(item.category))
+                .frame(width: size, height: size)
+                .background(NotifInk.tint(item.category))
+        case .agency:
+            remote(fit: true) { initials(ink: DeskTheme.warning, fill: NotifInk.tint(.opinion)) }
+        case .person, .unknown:
+            remote(fit: false) { initials(ink: DeskTheme.link, fill: DeskTheme.softBlue) }
+        }
+    }
+
+    @ViewBuilder
+    private func remote<Fallback: View>(fit: Bool, @ViewBuilder fallback: @escaping () -> Fallback) -> some View {
+        if let url = item.actorAvatarURL {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    if fit {
+                        image.resizable().scaledToFit().padding(5)
+                    } else {
+                        image.resizable().scaledToFill()
+                    }
+                } else {
+                    fallback()
+                }
+            }
+        } else {
+            fallback()
+        }
+    }
+
+    private func initials(ink: Color, fill: Color) -> some View {
+        Group {
+            if let name = item.actorName?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
+                Text(verbatim: DeskInitials.of(name))
+                    .font(DeskFonts.app(size: 13, weight: .bold, relativeTo: .caption))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            } else {
+                Image(systemName: item.actor == .agency ? "building.2.fill" : "person.fill")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+        }
+        .foregroundStyle(ink)
+        .frame(width: size, height: size)
+        .background(fill)
+    }
+}
+
+/// A bot's own picture, when one ships in the asset catalog: «BotNashrSabq»
+/// for «نشر سبق», «BotGrok» for «قروك بوت». Without art the grey glyph stands in.
+enum NotifBotArt {
+    static func assetName(for botName: String?) -> String? {
+        let name = (botName ?? "").lowercased()
+        if name.contains("قروك") || name.contains("grok") { return "BotGrok" }
+        if name.contains("نشر سبق") || name.contains("nashr") { return "BotNashrSabq" }
+        return nil
+    }
+
+    static func image(for botName: String?) -> Image? {
+        guard let asset = assetName(for: botName), UIImage(named: asset) != nil else { return nil }
+        return Image(asset)
+    }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }
 
 /// The bell in the home headers: a white circle with a blue count badge.

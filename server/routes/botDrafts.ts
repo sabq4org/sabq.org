@@ -1,3 +1,5 @@
+import { botDraftImageInput } from "../services/mcp/botDraftImageInput";
+import { bridgeBotIdentity } from "../services/mcp/botApiIdentity";
 // ----------------------------------------------------------------------------
 // «مسودات البوتات» — Bot Drafts API (HTTP فقط؛ البيانات في botDraftsService)
 //
@@ -13,6 +15,7 @@
 // PATCH /api/internal/bot-drafts/:id/schedule تغيير موعد مادة مجدولة
 // DELETE /api/internal/bot-drafts/:id/schedule إلغاء الجدولة والعودة إلى draft
 // POST  /api/internal/bot-drafts/:id/archive  أرشفة ناعمة لمادة منشورة (لا حذف نهائي)
+// POST  /api/internal/bot-drafts/:id/restore  استعادة مادة مؤرشفة إلى draft (لا نشر)
 // PATCH /api/internal/bot-drafts/:id/visibility مميز / عاجل / إخفاء الرئيسية
 //
 // المصادقة: Authorization: Bearer <token> من BOT_DRAFTS_API_TOKENS (لكل بوت اسم
@@ -23,6 +26,9 @@
 // ----------------------------------------------------------------------------
 
 import { Router, type NextFunction, type Request, type Response } from "express";
+import { choicesFor, listPublisherChoices } from "../services/publisherOnBehalfService";
+import { z } from "zod";
+import { botNewsEditor } from "./botNewsEditor";
 import rateLimit from "express-rate-limit";
 import multer from "multer";
 import {
@@ -39,6 +45,7 @@ import {
   botDraftRegenerateExtrasSchema,
   botDraftVerdictSchema,
   botDraftReadySchema,
+  botDraftRestoreSchema,
   botDraftScheduleSchema,
   botDraftUnscheduleSchema,
   botDraftUpdateSchema,
@@ -67,12 +74,18 @@ import {
   recordBotReviewerVerdict,
   regenerateBotDraftExtras,
   rescheduleBotDraft,
+  restoreBotDraft,
   scheduleBotDraft,
   unscheduleBotDraft,
   updateBotDraft,
   updateBotDraftVisibility,
   type BotIdentity,
+  botAllowedPublishers,
+  setBotArticlePublisher,
 } from "../services/botDraftsService";
+import { isLegacyNashr } from "../services/botEditorLegacyAudit";
+import { NASHR_ACTION_CAPABILITY, isLegacyLifecycleBody, nashrArticleScope, runNashrAction } from "../services/botEditorLifecycle";
+import { assertEditorCapability, blockProtectedWrite } from "../services/botEditorCapabilityGuard";
 
 import { authenticatePublisherToken } from "../services/botPublisherTokenService";
 
@@ -92,19 +105,25 @@ function sendError(res: Response, status: number, body: BotDraftErrorBody): void
 async function requireBotToken(req: BotRequest, res: Response, next: NextFunction) {
   res.setHeader("Cache-Control", "private, no-store");
   try {
+    if ((req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge) {
+      const resolved = await bridgeBotIdentity(req, "drafts");
+      if ("code" in resolved) return res.status(403).json(resolved);
+      req.bot = resolved.identity;
+      return blockProtectedWrite(req, res, next);
+    }
     const raw = /^Bearer\s+(.+)$/i.exec(req.headers.authorization?.trim() ?? "")?.[1]?.trim();
     if (raw?.startsWith("botpub_")) {
       const personal = await authenticatePublisherToken(raw);
       if (personal) {
         req.bot = { name: `publisher-${personal.userId}`, personal };
-        return next();
+        return blockProtectedWrite(req, res, next);
       }
     } else {
       if (!isBotDraftsConfigured()) {
         return sendError(res, 503, { code: "not_configured", message: "واجهة مسودات البوتات غير مفعّلة على هذا الخادم" });
       }
       const legacy = authenticateBotToken(req.headers.authorization);
-      if (legacy) { req.bot = legacy; return next(); }
+      if (legacy) { req.bot = legacy; return blockProtectedWrite(req, res, next); }
     }
     res.setHeader("WWW-Authenticate", 'Bearer realm="sabq-bot-drafts"');
     return sendError(res, 401, { code: "unauthorized", message: "توكن غير صالح أو منتهي أو ملغى" });
@@ -176,7 +195,23 @@ function handleError(res: Response, error: unknown, action: string): void {
 }
 
 function requestContext(req: Request) {
-  return { ip: req.ip, userAgent: req.get("user-agent") };
+  return { ip: req.ip, userAgent: (req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge ? "MCP bridge" : req.get("user-agent") };
+}
+
+async function forNashr(req: BotRequest, res: Response, action: Parameters<typeof runNashrAction>[1], label: string): Promise<boolean> {
+  if (!req.bot || !isLegacyNashr(req.bot)) return false;
+  try { assertEditorCapability(NASHR_ACTION_CAPABILITY[action]); } catch (error) { handleError(res, error, label); return true; }
+  if (isLegacyLifecycleBody(action, req.body ?? {})) {
+    if (await nashrArticleScope("ar", req.params.id) !== "other") return false;
+    sendError(res, 422, { code: "validation_error", message: "updateReason و expectedUpdatedAt مطلوبان للمواد التي لم ينشئها البوت" });
+    return true;
+  }
+  try {
+    res.json(await runNashrAction("ar", action, req.params.id, req.body ?? {}));
+  } catch (error) {
+    handleError(res, error, label);
+  }
+  return true;
 }
 
 const botImageUpload = multer({
@@ -246,13 +281,7 @@ router.post(
   },
 );
 
-router.post(
-  BOT_DRAFTS_IMAGES_PATH,
-  requireBotToken,
-  botWriteLimiter,
-  requireUploadCapability,
-  parseBotImageUpload,
-  async (req: BotRequest, res: Response) => {
+const handleBotImage = async (req: BotRequest, res: Response) => {
     const file = req.file;
     if (!file) {
       return sendError(res, 400, {
@@ -308,8 +337,11 @@ router.post(
     } catch (error) {
       handleError(res, error, "upload-image");
     }
-  },
-);
+  };
+
+router.post(BOT_DRAFTS_IMAGES_PATH, requireBotToken, botWriteLimiter, requireUploadCapability, parseBotImageUpload, handleBotImage);
+router.post(BOT_DRAFTS_IMAGES_PATH + "/from-url", requireBotToken, botWriteLimiter, requireUploadCapability, botDraftImageInput, handleBotImage);
+router.post(BOT_DRAFTS_IMAGES_PATH + "/inline", requireBotToken, botWriteLimiter, requireUploadCapability, botDraftImageInput, handleBotImage);
 
 router.get(`${BOT_DRAFTS_BASE_PATH}/me`, requireBotToken, async (req: BotRequest, res: Response) => {
   const principal = req.bot?.personal;
@@ -319,6 +351,44 @@ router.get(`${BOT_DRAFTS_BASE_PATH}/me`, requireBotToken, async (req: BotRequest
     tokenId: principal.tokenId, expiresAt: principal.expiresAt, capabilities: principal.capabilities,
   });
 });
+
+// «لمن هذا الخبر؟»: الناشرون المسموحون لصاحب التوكن الشخصي (نفس قائمة محرر اللوحة)،
+// وكل الناشرين للبوتات المشتركة المسموحة (grok-bot وnashr-sabq افتراضيًا).
+router.get(`${BOT_DRAFTS_BASE_PATH}/publishers`, requireBotToken, async (req: BotRequest, res: Response) => {
+  try {
+    const principal = req.bot?.personal;
+    if (principal) return res.json(await listPublisherChoices(principal.userId));
+    const allowed = await botAllowedPublishers(req.bot!);
+    if (!allowed) return sendError(res, 403, { code: "forbidden_action", message: "هذا البوت لا يملك اختيار الناشر" });
+    res.json(await choicesFor(allowed));
+  } catch (error) {
+    handleError(res, error, "publishers");
+  }
+});
+
+const publisherChangeSchema = z.object({ onBehalfPublisherId: z.string().trim().max(64).nullable() }).strict();
+
+// تغيير ناشر مادة في أي حالة (مسودة، مجدولة، منشورة). المنشور يُنقل خصمه.
+router.patch(
+  `${BOT_DRAFTS_BASE_PATH}/:id/publisher`,
+  requireBotToken,
+  botWriteLimiter,
+  async (req: BotRequest, res: Response) => {
+    const parsed = publisherChangeSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return sendError(res, 400, {
+        code: "validation_error",
+        message: "أرسل onBehalfPublisherId: معرّف الناشر، أو null لخبر سبق",
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      res.json(await setBotArticlePublisher(req.bot!, req.params.id, parsed.data.onBehalfPublisherId, requestContext(req)));
+    } catch (error) {
+      handleError(res, error, "publisher");
+    }
+  },
+);
 
 const HISTORY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const HISTORY_MAX_IDS = 100;
@@ -358,6 +428,8 @@ router.get(`${BOT_DRAFTS_BASE_PATH}/by-public-id/:publicId`, requireBotToken, as
     handleError(res, error, "by-public-id");
   }
 });
+
+router.use(BOT_DRAFTS_BASE_PATH, botNewsEditor("ar", requireBotToken, botWriteLimiter));
 
 router.get(`${BOT_DRAFTS_BASE_PATH}/:id`, requireBotToken, async (req: BotRequest, res: Response) => {
   const includeContent = req.query.includeContent === undefined
@@ -428,6 +500,7 @@ router.patch(
   botWriteLimiter,
   rejectForbiddenFields,
   async (req: BotRequest, res: Response) => {
+    if (await forNashr(req, res, "ready", "ready")) return;
     const parsed = botDraftReadySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return sendError(res, 400, {
@@ -451,6 +524,7 @@ router.post(
   botWriteLimiter,
   rejectForbiddenFields,
   async (req: BotRequest, res: Response) => {
+    if (await forNashr(req, res, "publish", "publish")) return;
     const parsed = botDraftPublishSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return sendError(res, 400, {
@@ -502,7 +576,9 @@ router.post(
       });
     }
     try {
-      const verdict = await recordBotReviewerVerdict(req.params.id, parsed.data);
+      const verdict = req.bot?.name === "nashr-sabq" && !req.bot.personal
+        ? await recordBotReviewerVerdict(req.params.id, parsed.data, req.bot)
+        : await recordBotReviewerVerdict(req.params.id, parsed.data);
       res.status(201).json(verdict);
     } catch (error) {
       handleError(res, error, "verdict");
@@ -516,6 +592,7 @@ router.post(
   botWriteLimiter,
   rejectForbiddenFields,
   async (req: BotRequest, res: Response) => {
+    if (await forNashr(req, res, "schedule", "schedule")) return;
     const parsed = botDraftScheduleSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return sendError(res, 400, {
@@ -543,6 +620,7 @@ router.patch(
   botWriteLimiter,
   rejectForbiddenFields,
   async (req: BotRequest, res: Response) => {
+    if (await forNashr(req, res, "reschedule", "reschedule")) return;
     const parsed = botDraftScheduleSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return sendError(res, 400, {
@@ -570,6 +648,7 @@ router.delete(
   botWriteLimiter,
   rejectForbiddenFields,
   async (req: BotRequest, res: Response) => {
+    if (await forNashr(req, res, "unschedule", "unschedule")) return;
     const parsed = botDraftUnscheduleSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return sendError(res, 400, {
@@ -610,6 +689,29 @@ router.post(
   },
 );
 
+router.post(
+  `${BOT_DRAFTS_BASE_PATH}/:id/restore`,
+  requireBotToken,
+  botWriteLimiter,
+  rejectForbiddenFields,
+  async (req: BotRequest, res: Response) => {
+    const parsed = botDraftRestoreSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return sendError(res, 400, {
+        code: "validation_error",
+        message: "الاستعادة لا تقبل حقولاً — أرسل جسماً فارغاً",
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      const draft = await restoreBotDraft(req.bot!, req.params.id, requestContext(req));
+      res.json(draft);
+    } catch (error) {
+      handleError(res, error, "restore");
+    }
+  },
+);
+
 router.patch(
   `${BOT_DRAFTS_BASE_PATH}/:id/visibility`,
   requireBotToken,
@@ -638,14 +740,14 @@ router.all(`${BOT_DRAFTS_BASE_PATH}/:id/:action`, requireBotToken, (_req: Reques
   sendError(res, 403, {
     code: "forbidden_action",
     message:
-      "هذا الفعل غير متاح. النشر POST /publish، الجدولة POST /schedule، تغيير الموعد PATCH /schedule، إلغاء الجدولة DELETE /schedule، الأرشفة POST /archive، الظهور PATCH /visibility، الجاهزية PATCH /ready، الملحقات POST /regenerate-extras",
+      "هذا الفعل غير متاح. النشر POST /publish، الجدولة POST /schedule، تغيير الموعد PATCH /schedule، إلغاء الجدولة DELETE /schedule، الأرشفة POST /archive، الاستعادة POST /restore، الظهور PATCH /visibility، الجاهزية PATCH /ready، الملحقات POST /regenerate-extras",
   });
 });
 router.all(`${BOT_DRAFTS_BASE_PATH}/:id`, requireBotToken, (_req: Request, res: Response) => {
   res.setHeader("Allow", "GET, PATCH");
   sendError(res, 405, {
     code: "forbidden_action",
-    message: "المسموح: GET و PATCH. أرشفة المادة المنشورة عبر POST /archive ولا يوجد حذف نهائي",
+    message: "المسموح: GET و PATCH. أرشفة المادة المنشورة عبر POST /archive ولا يوجد حذف نهائي (DELETE /:id مخصص لنشر سبق كأرشفة ناعمة بسبب إلزامي)",
   });
 });
 

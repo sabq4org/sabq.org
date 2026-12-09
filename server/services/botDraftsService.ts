@@ -9,7 +9,9 @@
 // ----------------------------------------------------------------------------
 
 import crypto from "node:crypto";
+import { isLegacyNashr, legacyArabicWrite, recordLegacyArabicAudit } from "./botEditorLegacyAudit";
 import { and, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { draftLockBlocksUser, draftLockedMessage } from "@shared/draftLock";
 import { db } from "../db";
 import { articleEditLocks, articlePublishOperations, articles, categories, enArticles, users } from "@shared/schema";
 import { SABQ_NEWSPAPER_ACCOUNT_ID } from "@shared/sabqNewspaper";
@@ -36,7 +38,10 @@ import {
   type BotDraftVisibilityInput,
 } from "@shared/botDrafts";
 import { resolveUniqueArticleSlug } from "./articleSlugService";
+import { arabicSlugFromTitle } from "@shared/arabicSlug";
 import { logArticleEvent } from "./articleEventsService";
+import { chargePublishInTx, publisherHasUsableCredit, PUBLISHER_NO_CREDITS_MESSAGE } from "./publisherCreditService";
+import { allowedPublisherIds, assertCanChoosePublisher, assertPublisherUsable, changeArticlePublisher, PublisherChangeError } from "./publisherOnBehalfService";
 import { recordArticleSave } from "./articleHistoryService";
 import { matchesArticleVersion } from "./articleWriteVersion";
 import {
@@ -49,6 +54,7 @@ import {
 } from "./breakingNewsService";
 import { generateEnglishSlug } from "../utils/slugTransliterator";
 import { sanitizeArticleHtml } from "../utils/sanitizeArticleHtml";
+import { cleanBotArticleHtml } from "../utils/botArticleHtml";
 import { buildEditorialMetadataUpdate } from "../utils/editorialDatesSql";
 import { logActivity, getUserRoleNames } from "../rbac";
 import { memoryCache } from "../memoryCache";
@@ -173,14 +179,7 @@ export function authenticateBotToken(authorizationHeader: string | undefined): B
 
 /** نفس منطق `client/src/lib/slug.ts` في لوحة التحكم — يحافظ على العربية. */
 export function generateArabicSlug(text: string): string {
-  if (!text || typeof text !== "string") return "";
-  return text
-    .toLowerCase()
-    .replace(/[^؀-ۿa-z0-9\s-]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .substring(0, 150);
+  return arabicSlugFromTitle(text);
 }
 
 function escapeHtml(value: string): string {
@@ -359,11 +358,13 @@ export function normalizeDraftContent(
   content: string,
   format?: "html" | "text",
   imageUrls?: string[],
+  options: { rtl?: boolean } = {},
 ): string {
   const trimmed = (content ?? "").trim();
   const isHtml = format ? format === "html" : HTML_TAG_RE.test(trimmed);
   if (isHtml) {
-    const rewritten = transformImgTags(sanitizeArticleHtml(trimmed), rewriteImgTag);
+    // فقرات فارغة و`text-align: right` لا تُحفظ من البوت (انظر utils/botArticleHtml). rtl=false للإنجليزية.
+    const rewritten = transformImgTags(cleanBotArticleHtml(sanitizeArticleHtml(trimmed), options), rewriteImgTag);
     return appendBotDraftBodyImages(rewritten, imageUrls);
   }
   const paragraphs = trimmed
@@ -503,7 +504,7 @@ export function buildBotDraftScheduleUpdate(publishAt: Date, now: Date): BotDraf
 
 export type BotDraftLifecycleBlock = {
   httpStatus: 404 | 409;
-  code: "not_found" | "not_published" | "not_scheduled";
+  code: "not_found" | "not_published" | "not_scheduled" | "not_archived";
   message: string;
   details?: { status: string };
 };
@@ -550,6 +551,24 @@ export function botDraftScheduledBlock(
   return null;
 }
 
+/** استعادة مادة `source=bot` المؤرشفة فقط. غيرها 404 أو 409. */
+export function botDraftArchivedBlock(
+  row: { source?: string | null; status: string } | null,
+): BotDraftLifecycleBlock | null {
+  if (!row || row.source !== BOT_DRAFT_SOURCE) {
+    return { httpStatus: 404, code: "not_found", message: "المسودة غير موجودة" };
+  }
+  if (row.status !== "archived") {
+    return {
+      httpStatus: 409,
+      code: "not_archived",
+      message: "الاستعادة تعمل على مادة مؤرشفة فقط",
+      details: { status: row.status },
+    };
+  }
+  return null;
+}
+
 /**
  * أرشفة ناعمة مثل `POST /api/admin/articles/:id/archive`:
  * `status=archived` و`reviewStatus=null`. الصف يبقى ويمكن للمحرر استعادته لمسودة.
@@ -585,6 +604,25 @@ export function buildBotDraftRescheduleUpdate(
  * حتى لا يلتقطها `publishScheduledArticles`.
  */
 export function buildBotDraftUnscheduleUpdate(now: Date): {
+  status: "draft";
+  publishType: "instant";
+  scheduledAt: null;
+  updatedAt: Date;
+} {
+  return {
+    status: "draft",
+    publishType: "instant",
+    scheduledAt: null,
+    updatedAt: now,
+  };
+}
+
+/**
+ * استعادة المؤرشف مثل `POST /api/admin/articles/:id/restore`: تعود `draft` دائمًا
+ * ولو كانت منشورة قبل الأرشفة، فالنشر من جديد قرار صريح. `scheduledAt` يُصفَّر
+ * حتى لا يلتقطها `publishScheduledArticles`.
+ */
+export function buildBotDraftRestoreUpdate(now: Date): {
   status: "draft";
   publishType: "instant";
   scheduledAt: null;
@@ -678,6 +716,7 @@ export function buildPublishedBotContentPatch(
     patch.aiBulletsGeneratedAt = null;
   }
   if (input.imageUrl !== undefined) patch.imageUrl = input.imageUrl;
+  if (input.infographicBannerUrl !== undefined) patch.infographicBannerUrl = input.infographicBannerUrl;
   if (input.sourceUrl !== undefined) patch.sourceUrl = input.sourceUrl;
   if (input.keywords !== undefined) {
     patch.seo = { ...(existing.seo ?? {}), keywords: input.keywords };
@@ -717,6 +756,7 @@ function publishedChangeLabels(input: BotDraftUpdateInput): string[] {
   if (input.categoryId !== undefined || input.categorySlug !== undefined) labels.push("التصنيف");
   if (input.excerpt !== undefined) labels.push("الملخص");
   if (input.imageUrl !== undefined) labels.push("الصورة");
+  if (input.infographicBannerUrl !== undefined) labels.push("بانر الإنفوجرافيك");
   if (input.sourceUrl !== undefined) labels.push("المصدر");
   if (input.keywords !== undefined) labels.push("الكلمات المفتاحية");
   if (input.seoTitle !== undefined) labels.push("عنوان SEO");
@@ -792,6 +832,8 @@ export function toBotDraftResponse(
     categoryId: row.categoryId ?? null,
     categorySlug,
     imageUrl: row.imageUrl ?? null,
+    articleType: row.articleType || "news",
+    infographicBannerUrl: row.infographicBannerUrl ?? null,
     bodyImageUrls: extractBodyImageUrls(row.content),
     sourceUrl: row.sourceUrl ?? null,
     keywords: Array.isArray(row.seo?.keywords) ? row.seo!.keywords! : [],
@@ -914,8 +956,57 @@ export function personalOwnershipWhere(bot?: BotIdentity): SQL | undefined {
   if (!bot?.personal) return undefined;
   return and(
     sql`${articles.sourceMetadata}->>'publisherUserId' = ${bot.personal.userId}`,
-    bot.personal.publisherId ? eq(articles.publisherId, bot.personal.publisherId) : isNull(articles.publisherId),
+    bot.personal.publisherId
+      ? eq(articles.publisherId, bot.personal.publisherId)
+      // محرر سبق: خبر سبق، أو خبر ختمه بنفسه لناشر اختاره («لمن هذا الخبر؟»).
+      : or(isNull(articles.publisherId), sql`${articles.sourceMetadata}->>'onBehalfPublisherId' = ${articles.publisherId}`),
   );
+}
+
+/** البوتات المشتركة التي تختار من كل الناشرين افتراضيًا. */
+export const DEFAULT_PUBLISHER_CHOICE_BOTS = ["grok-bot", "nashr-sabq"] as const;
+
+/** يضيف متغير البيئة أسماء إلى الافتراضيات، ولا يستبدلها. */
+export function sharedBotsWithPublisherChoice(raw = process.env.BOT_DRAFTS_PUBLISHER_CHOICE_BOTS): Set<string> {
+  const names = (raw ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+  return new Set([...DEFAULT_PUBLISHER_CHOICE_BOTS, ...names]);
+}
+
+/**
+ * البوتات المشتركة المسموحة تختار من كل الناشرين، والتوكن الشخصي من قائمة صاحبه،
+ * والبوتات المشتركة الأخرى لا تملك الاختيار (null).
+ */
+export async function botAllowedPublishers(bot: BotIdentity): Promise<"all" | Set<string> | null> {
+  if (bot.personal) {
+    if (bot.personal.publisherId) return null;
+    return allowedPublisherIds(bot.personal.userId);
+  }
+  return sharedBotsWithPublisherChoice().has(bot.name) ? "all" : null;
+}
+
+/**
+ * «لمن هذا الخبر؟»: undefined = لم يُرسل، null = خبر سبق، وإلا ناشر يتحقق
+ * الخادم أنه مسموح لهذا البوت.
+ */
+async function resolveBotOnBehalfPublisher(bot: BotIdentity, requested: string | null | undefined): Promise<string | null | undefined> {
+  if (requested === undefined) return undefined;
+  if (bot.personal?.publisherId) {
+    throw new BotDraftError(422, "validation_error", "حسابك مرتبط بوكالة، فأخبارك تُحسب لها تلقائيًا.");
+  }
+  const allowed = await botAllowedPublishers(bot);
+  if (!allowed) throw new BotDraftError(403, "forbidden_action", "هذا البوت لا يملك اختيار الناشر");
+  const id = requested?.trim() || null;
+  if (!id) return null;
+  const check = bot.personal ? await assertCanChoosePublisher(bot.personal.userId, id) : await assertPublisherUsable(id);
+  if (!check.ok) throw new BotDraftError(check.httpStatus, check.httpStatus === 422 ? "validation_error" : "forbidden_action", check.message);
+  return id;
+}
+
+/** قبل النشر أو الجدولة: الناشر الذي ختمه محرر سبق ما زال مسموحًا له وصالحًا. */
+async function assertBotOnBehalfStillAllowed(bot: BotIdentity, row: { publisherId: string | null } | null | undefined): Promise<void> {
+  if (!bot.personal || bot.personal.publisherId || !row?.publisherId) return;
+  const check = await assertCanChoosePublisher(bot.personal.userId, row.publisherId);
+  if (!check.ok) throw new BotDraftError(403, "forbidden_action", check.message);
 }
 
 export function assertPersonalCapability(bot: BotIdentity, capability: import("@shared/botPublisherTokens").BotPublisherCapability): void {
@@ -933,7 +1024,7 @@ export function isPersonalBotNewspaperNews(
   bot: BotIdentity | null | undefined,
   row: Pick<ArticleRow, "articleType" | "authorId" | "reporterId">,
 ): boolean {
-  if (!bot?.personal || row.articleType !== "news") return false;
+  if (!bot?.personal || (row.articleType !== "news" && row.articleType !== "infographic")) return false;
   return (row.reporterId || row.authorId) === SABQ_NEWSPAPER_ACCOUNT_ID;
 }
 
@@ -951,7 +1042,19 @@ async function findBotArticle(articleId: string, bot?: BotIdentity): Promise<Art
   return row ?? null;
 }
 
-async function findActiveEditLock(articleId: string): Promise<{ userName: string; expiresAt: Date } | null> {
+/**
+ * قفل يمنع البوت: قفل التحرير المؤقت لأي محرر، أو «قفل المسودات» الدائم
+ * إلا إن كان صاحب القفل هو صاحب التوكن الشخصي نفسه.
+ */
+async function findActiveEditLock(
+  articleId: string,
+  bot?: BotIdentity,
+  row?: Pick<ArticleRow, "status" | "draftLockedBy" | "draftLockedByName"> | null,
+): Promise<{ userName: string; expiresAt: Date | null; draftLock?: true } | null> {
+  // «قفل المسودات»: من صف المادة المحمّل أصلًا، فلا استعلام إضافي
+  if (row && draftLockBlocksUser(row, bot?.personal?.userId)) {
+    return { userName: row.draftLockedByName || "محرر", expiresAt: null, draftLock: true };
+  }
   const [lock] = await db
     .select({ userName: articleEditLocks.userName, expiresAt: articleEditLocks.expiresAt })
     .from(articleEditLocks)
@@ -1083,6 +1186,20 @@ async function ensurePublishReceiptPrivileges(tx: any, needsReceipt: boolean): P
 // العمليات
 // ────────────────────────────────────────────────────────────────────
 
+/** مركز تنبيهات «مكتب سبق» + إشعار: مسودة بوت بانتظار قرار. مرة واحدة لكل مسودة، ولا يؤخّر الرد. */
+function notifyDeskOfBotDraft(bot: BotIdentity, row: { id: string; title: string }): void {
+  void import("./staffDeskEventsService")
+    .then(({ recordBotNewsDraftEvent }) =>
+      recordBotNewsDraftEvent({
+        articleId: row.id,
+        title: row.title,
+        botName: bot.personal?.name?.trim() || bot.personal?.label?.trim() || botDraftsPublisherDisplayName(bot.name),
+        actorUserId: bot.personal?.userId ?? null,
+      }),
+    )
+    .catch((error) => console.error("[BotDrafts] desk draft event failed:", error));
+}
+
 export async function createBotDraft(
   bot: BotIdentity,
   input: BotDraftCreateInput,
@@ -1095,8 +1212,11 @@ export async function createBotDraft(
   const slug = await resolveUniqueArticleSlug(generateArabicSlug(input.title) || `bot-${Date.now()}`);
   const now = new Date();
   const normalizedExcerpt = input.excerpt?.trim() || null;
+  const onBehalfId = await resolveBotOnBehalfPublisher(bot, input.onBehalfPublisherId);
+  const stampedPublisherId = bot.personal?.publisherId ?? onBehalfId ?? null;
 
-  const [row] = await db
+  const create = async (executor: typeof db) => {
+  const [created] = await executor
     .insert(articles)
     .values({
       title: input.title,
@@ -1118,11 +1238,18 @@ export async function createBotDraft(
       reporterId,
       ...(bot.personal ? {
         submitterId: bot.personal.userId,
-        publisherId: bot.personal.publisherId ?? null,
-        isPublisherNews: Boolean(bot.personal.publisherId),
-        publisherSubmittedAt: bot.personal.publisherId ? now : null,
+        publisherId: stampedPublisherId,
+        isPublisherNews: Boolean(stampedPublisherId),
+        publisherSubmittedAt: stampedPublisherId ? now : null,
+      } : stampedPublisherId ? {
+        // Grok بطلب المالك: الخبر لناشر اختاره.
+        publisherId: stampedPublisherId,
+        isPublisherNews: true,
+        publisherSubmittedAt: now,
       } : {}),
-      articleType: "news",
+      articleType: input.infographic ? "infographic" : "news",
+      ...(input.infographic ? { infographicType: "image" } : {}),
+      infographicBannerUrl: input.infographicBannerUrl ?? null,
       newsType: "regular",
       publishType: "instant",
       status: BOT_DRAFT_STATUS,
@@ -1141,6 +1268,7 @@ export async function createBotDraft(
           publisherTokenId: bot.personal.tokenId,
           publisherOwnerUserId: bot.personal.publisherOwnerUserId,
         } : {}),
+        ...(onBehalfId ? { onBehalfPublisherId: onBehalfId } : {}),
         clientReference: input.clientReference,
         notes: input.notes ?? undefined,
         receivedAt: now.toISOString(),
@@ -1149,10 +1277,22 @@ export async function createBotDraft(
       displayOrder: Math.floor(now.getTime() / 1000),
     })
     .returning();
+  return created;
+  };
+  const row = isLegacyNashr(bot) ? await db.transaction(async tx => {
+    const created = await create(tx as unknown as typeof db);
+    await recordLegacyArabicAudit(tx, null, created, "created");
+    return created;
+  }) : await create(db);
 
   invalidateAdminListCaches();
   await recordEvent(row.id, authorId, "created", `أنشأ البوت «${bot.name}» مسودة`, bot, input.clientReference, ctx, row);
   console.log(`[BotDrafts] created draft ${row.id} by bot=${bot.name}`);
+  // بوت لا ينشر بنفسه (توكن البيئة مثل قروك، أو توكن شخصي بلا صلاحية نشر): المسودة
+  // تنتظر محرراً، فيُنبَّه المكتب الآن. من يملك النشر ينشر بعد لحظات ويصل إشعار النشر.
+  if (!bot.personal || !bot.personal.capabilities.includes("publish")) {
+    notifyDeskOfBotDraft(bot, row);
+  }
   return toBotDraftResponse(row, category?.slug ?? null);
 }
 
@@ -1348,6 +1488,15 @@ export async function updateBotDraft(
   }
   if (guard && !sameArticleVersion(existing.updatedAt, guard.expectedUpdatedAt)) throw botDraftChangedError();
   await assertBotSubtitle(input.subtitle);
+  if (existing.status === "published" && input.onBehalfPublisherId !== undefined) {
+    // تغيير ناشر خبر منشور: مسار مستقل ينقل الخصم، ثم يكمل باقي التعديل إن وُجد.
+    // الترتيب: تحقق من تغيير الناشر دون كتابة، ثم تعديل المحتوى (قد يرفض 422 أو
+    // كلمات محظورة)، ثم نقل الناشر والخصم. فلا يغيّر طلبٌ فاشل الناشرَ أو الأرصدة.
+    const { onBehalfPublisherId, ...rest } = input;
+    await setBotArticlePublisher(bot, articleId, onBehalfPublisherId, ctx, { dryRun: true });
+    if (Object.keys(rest).length > 0) await updateBotDraft(bot, articleId, rest, ctx, guard);
+    return setBotArticlePublisher(bot, articleId, onBehalfPublisherId, ctx);
+  }
   if (existing.status === "published") {
     const disallowed = findDisallowedPublishedContentFields(input);
     if (disallowed.length > 0) {
@@ -1359,7 +1508,7 @@ export async function updateBotDraft(
       );
     }
   }
-  await throwIfEditLocked(articleId);
+  await throwIfEditLocked(articleId, bot, existing);
   const category = await resolveCategory(input);
   if (existing.status === "published") {
     return updatePublishedArticle(bot, existing, input, ctx, category, guard);
@@ -1383,6 +1532,11 @@ export async function updateBotDraft(
     patch.aiBulletsGeneratedAt = null;
   }
   if (input.imageUrl !== undefined) patch.imageUrl = input.imageUrl;
+  if (input.infographic !== undefined) {
+    patch.articleType = input.infographic ? "infographic" : "news";
+    if (input.infographic) patch.infographicType = "image";
+  }
+  if (input.infographicBannerUrl !== undefined) patch.infographicBannerUrl = input.infographicBannerUrl;
   if (input.sourceUrl !== undefined) patch.sourceUrl = input.sourceUrl;
   if (category) patch.categoryId = category.id;
   if (input.keywords !== undefined) {
@@ -1403,6 +1557,18 @@ export async function updateBotDraft(
       ...(input.clientReference !== undefined ? { clientReference: input.clientReference } : {}),
       ...(input.notes !== undefined ? { notes: input.notes ?? undefined } : {}),
     };
+  }
+
+  const onBehalfId = await resolveBotOnBehalfPublisher(bot, input.onBehalfPublisherId);
+  if (onBehalfId !== undefined && onBehalfId !== (existing.publisherId ?? null)) {
+    // نقل خبر من ناشر لا يملكه صاحب التوكن غير مسموح (لا يصل إليه أصلًا عبر الملكية).
+    patch.publisherId = onBehalfId;
+    patch.isPublisherNews = Boolean(onBehalfId);
+    patch.publisherSubmittedAt = onBehalfId ? new Date() : null;
+    const metadata: Record<string, unknown> = { ...((patch.sourceMetadata ?? existing.sourceMetadata ?? { type: "bot" }) as Record<string, unknown>), type: "bot" };
+    if (onBehalfId) metadata.onBehalfPublisherId = onBehalfId;
+    else delete metadata.onBehalfPublisherId;
+    patch.sourceMetadata = metadata as typeof patch.sourceMetadata;
   }
 
   // الحالة والإسناد لا يأتيان من الطلب — حتى لو تسرّبا من مكان ما.
@@ -1433,6 +1599,95 @@ export async function updateBotDraft(
 }
 
 /**
+ * «لمن هذا الخبر؟» لمادة قائمة في أي حالة: مسودة البوت أو المجدولة أو
+ * الجاهزة، أو أي خبر منشور (كتعديل المنشور). المنشور يُنقل خصمه: يعود للناشر
+ * القديم ويُخصم من الجديد، ويُرفض إن لم يكن للجديد رصيد (قرار المالك 2026-12-01).
+ * التوكن الشخصي لمحرر غير مسؤول نظام لا يغيّر ناشر خبر منشور (409 PUBLISHER_LOCKED).
+ */
+export async function setBotArticlePublisher(
+  bot: BotIdentity,
+  articleId: string,
+  requested: string | null,
+  ctx: BotRequestContext = {},
+  options: { dryRun?: boolean } = {},
+): Promise<BotDraftResponse> {
+  assertPersonalCapability(bot, "edit");
+  if (bot.personal?.publisherId) {
+    throw new BotDraftError(422, "validation_error", "حسابك مرتبط بوكالة، فأخبارك تُحسب لها تلقائيًا.");
+  }
+  const allowed = await botAllowedPublishers(bot);
+  if (!allowed) throw new BotDraftError(403, "forbidden_action", "هذا البوت لا يملك اختيار الناشر");
+  const scope = and(
+    or(eq(articles.status, "published"), eq(articles.source, BOT_DRAFT_SOURCE)),
+    personalOwnershipWhere(bot),
+  );
+  const [existing] = await db.select().from(articles).where(and(eq(articles.id, articleId), scope)).limit(1);
+  if (!existing) throw new BotDraftError(404, "not_found", "المادة غير موجودة");
+  if (["archived", "deleted"].includes(existing.status)) {
+    throw new BotDraftError(409, "not_a_draft", "المادة مؤرشفة أو محذوفة", { status: existing.status });
+  }
+  if (!["news", "infographic"].includes(existing.articleType ?? "news")) {
+    throw new BotDraftError(422, "validation_error", "الناشر للأخبار والإنفوجرافيك فقط، لا لمقالات الرأي");
+  }
+  await throwIfEditLocked(articleId, bot, existing);
+
+  let result: Awaited<ReturnType<typeof changeArticlePublisher>>;
+  try {
+    result = await changeArticlePublisher({
+      articleId,
+      requested,
+      allowed,
+      performedBy: bot.personal?.userId ?? null,
+      actorLabel: bot.personal ? "نشر سبق" : `بوت ${bot.name}`,
+      extraWhere: scope,
+      dryRun: options.dryRun,
+      extraPatch: (row, publisherId) => {
+        if (row.source !== BOT_DRAFT_SOURCE) return {};
+        const metadata: Record<string, unknown> = { ...((row.sourceMetadata ?? { type: "bot" }) as Record<string, unknown>), type: "bot" };
+        if (publisherId) metadata.onBehalfPublisherId = publisherId;
+        else delete metadata.onBehalfPublisherId;
+        return {
+          sourceMetadata: metadata as typeof row.sourceMetadata,
+          ...(row.status !== "published" ? { publisherSubmittedAt: publisherId ? new Date() : null } : {}),
+        };
+      },
+    });
+  } catch (error) {
+    if (error instanceof PublisherChangeError) {
+      const code: BotDraftErrorCode = error.httpStatus === 404 ? "not_found"
+        : error.httpStatus === 422 ? "validation_error"
+        : error.code === "state_changed" ? "draft_changed"
+        : "forbidden_action";
+      throw new BotDraftError(error.httpStatus, code, error.message, { reason: error.code });
+    }
+    throw error;
+  }
+  const row = result.row;
+  if (result.changed) {
+    invalidateAdminListCaches();
+    if (row.status === "published") {
+      const { queueBotDraftPublishedContentEffects } = await import("./botDraftPublishEffects");
+      queueBotDraftPublishedContentEffects(row, bot.name);
+    }
+    await recordEvent(
+      row.id,
+      row.authorId,
+      "updated",
+      `غيّر البوت «${bot.name}» ناشر المادة`,
+      bot,
+      existing.sourceMetadata?.clientReference,
+      ctx,
+      row,
+      existing,
+      undefined,
+      { changedFields: ["الناشر"], previousPublisherId: result.previousPublisherId, publisherId: row.publisherId },
+    );
+    console.log(`[BotDrafts] publisher ${result.previousPublisherId ?? "sabq"} -> ${row.publisherId ?? "sabq"} on ${row.id} (${row.status}) by bot=${bot.name}`);
+  }
+  return toBotDraftResponse(row, await categorySlugFor(row.categoryId));
+}
+
+/**
  * تعديل خبر منشور أياً كان مصدره (`source=bot` أو محرر أو وكيل). الحالة وتاريخ
  * النشر والرابط العام والمصدر لا تتغير.
  * لا إشعار دفع ولا IndexNow ولا إعادة نشر — الإبطال فقط مثل حفظ المحرر.
@@ -1458,6 +1713,20 @@ async function updatePublishedArticle(
   if (patch.categoryId !== undefined) contentPatch.categoryId = patch.categoryId;
   if (input.imageUrl !== undefined) contentPatch.imageUrl = input.imageUrl;
   if (input.riskLabel !== undefined) contentPatch.riskLabel = input.riskLabel;
+  // تعديل خبر منشور: يُمنع فقط ما أدخله هذا التعديل من الكلمات المحظورة.
+  const { denyBannedWords } = await import("./publishBannedWordsService");
+  const banned = await denyBannedWords({
+    userId: bot.personal?.userId ?? null,
+    nextStatus: "published",
+    content: { ...existing, ...patch },
+    previous: existing,
+    articleId: existing.id,
+    actorLabel: bot.personal ? "نشر سبق" : `bot:${bot.name}`,
+    surface: "bot",
+  });
+  if (banned) {
+    throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", bannedWords: banned.bannedWords });
+  }
   const plan = await maybePlanPublishedRevision({
     existingStatus: existing.status,
     existing,
@@ -1594,7 +1863,7 @@ export async function regenerateBotDraftExtras(
     );
   }
   // قبل نداء الذكاء: لا ندفع كلفة توليد لن يُحفظ.
-  await throwIfEditLocked(articleId);
+  await throwIfEditLocked(articleId, bot, existing);
 
   const content = existing.content ?? "";
   if (plainTextOf(content).length < BOT_DRAFT_EXTRAS_MIN_CONTENT_CHARS) {
@@ -1683,19 +1952,17 @@ export async function markBotDraftReady(
       status: existing.status,
     });
   }
-  const lock = await findActiveEditLock(articleId);
-  if (lock) {
-    throw new BotDraftError(409, "locked_by_editor", "محرر يعمل على المسودة الآن — أعد المحاولة لاحقاً", {
-      editor: lock.userName,
-      lockExpiresAt: lock.expiresAt.toISOString(),
-    });
-  }
+  const lock = await findActiveEditLock(articleId, bot, existing);
+  if (lock) throw editLockError(lock);
 
-  const [row] = await db
+  const row = await legacyArabicWrite(bot, articleId, "ready", async executor => {
+    const [saved] = await executor
     .update(articles)
     .set({ status: BOT_DRAFT_READY_STATUS, updatedAt: new Date() })
     .where(and(eq(articles.id, articleId), eq(articles.status, BOT_DRAFT_STATUS), eq(articles.source, BOT_DRAFT_SOURCE), personalOwnershipWhere(bot)))
     .returning();
+    return saved;
+  });
   if (!row) {
     throw new BotDraftError(409, "not_a_draft", "تغيّرت حالة المادة أثناء التعليم", { status: "unknown" });
   }
@@ -1713,6 +1980,8 @@ export async function markBotDraftReady(
     existing,
   );
   console.log(`[BotDrafts] marked ready ${row.id} by bot=${bot.name}`);
+  // «جاهزة للنشر» تسليم صريح للمحرر: يُنبَّه المكتب إن لم يُنبَّه عند الإنشاء (منع التكرار في الحدث).
+  notifyDeskOfBotDraft(bot, row);
   return toBotDraftResponse(row, await categorySlugFor(row.categoryId));
 }
 
@@ -1723,13 +1992,26 @@ function throwIfNotReleasable(row: ArticleRow | null): asserts row is ArticleRow
   }
 }
 
-async function throwIfEditLocked(articleId: string): Promise<void> {
-  const lock = await findActiveEditLock(articleId);
-  if (!lock) return;
-  throw new BotDraftError(409, "locked_by_editor", "محرر يعمل على المسودة الآن — أعد المحاولة لاحقاً", {
+function editLockError(lock: { userName: string; expiresAt: Date | null; draftLock?: true }): BotDraftError {
+  if (lock.draftLock) {
+    return new BotDraftError(409, "locked_by_editor", draftLockedMessage(lock.userName), {
+      editor: lock.userName,
+      draftLock: true,
+    });
+  }
+  return new BotDraftError(409, "locked_by_editor", "محرر يعمل على المسودة الآن — أعد المحاولة لاحقاً", {
     editor: lock.userName,
-    lockExpiresAt: lock.expiresAt.toISOString(),
+    lockExpiresAt: lock.expiresAt?.toISOString() ?? null,
   });
+}
+
+async function throwIfEditLocked(
+  articleId: string,
+  bot?: BotIdentity,
+  row?: Pick<ArticleRow, "status" | "draftLockedBy" | "draftLockedByName"> | null,
+): Promise<void> {
+  const lock = await findActiveEditLock(articleId, bot, row);
+  if (lock) throw editLockError(lock);
 }
 
 /**
@@ -1738,6 +2020,20 @@ async function throwIfEditLocked(articleId: string): Promise<void> {
  * ونافذة الوكالة. تفويض البوت هو توكن Bearer على صف `source=bot` فقط.
  */
 async function assertBotDraftBylineMayPublish(bot: BotIdentity, row: ArticleRow): Promise<void> {
+  // الكلمات المحظورة من النشر تسبق كل استثناء: الرسالة نفسها التي في اللوحة.
+  const { denyBannedWords } = await import("./publishBannedWordsService");
+  const banned = await denyBannedWords({
+    userId: bot.personal?.userId ?? null,
+    nextStatus: "published",
+    content: row,
+    articleId: row.id,
+    actorLabel: bot.personal ? "نشر سبق" : `bot:${bot.name}`,
+    surface: "bot",
+    hold: { language: "ar" },
+  });
+  if (banned) {
+    throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", held: banned.held, bannedWords: banned.bannedWords });
+  }
   if (isPersonalBotNewspaperNews(bot, row)) return;
   const [{ assertMediaLicenseAllowsSubmission }, { resolveContentBylineUserId }] = await Promise.all([
     import("./mediaLicenseService"),
@@ -1770,12 +2066,13 @@ function releasableWhere(articleId: string, bot: BotIdentity) {
 export async function recordBotReviewerVerdict(
   articleId: string,
   input: { verdict: string; reviewerName: string; note?: string | null },
+  bot?: BotIdentity,
 ) {
   const existing = await findBotArticle(articleId);
   if (!existing) throw new BotDraftError(404, "not_found", "المسودة غير موجودة");
-  const saved = await recordReviewerVerdict({ articleId, ...input });
+  const saved = await recordReviewerVerdict({ articleId, ...input }, !!bot && isLegacyNashr(bot));
   if (!saved.ok) {
-    throw new BotDraftError(saved.notFound ? 404 : 422, "validation_error", saved.message);
+    throw new BotDraftError("notFound" in saved && saved.notFound ? 404 : 422, "validation_error", saved.message);
   }
   return {
     articleId,
@@ -1784,6 +2081,11 @@ export async function recordBotReviewerVerdict(
     note: saved.verdict.note,
     verdictAt: saved.verdict.verdictAt.toISOString(),
   };
+}
+
+/** رصيد الوكالة منتهٍ: الرسالة نفسها التي تعرضها لوحة الناشر. */
+function publisherNoCreditsError(): BotDraftError {
+  return new BotDraftError(403, "forbidden_action", PUBLISHER_NO_CREDITS_MESSAGE, { reason: "no_credits" });
 }
 
 export async function publishBotDraft(
@@ -1795,6 +2097,7 @@ export async function publishBotDraft(
   assertPersonalCapability(bot, "publish");
   const existing = await findBotArticle(articleId, bot);
   if (!existing) throwIfNotReleasable(existing);
+  await assertBotOnBehalfStillAllowed(bot, existing);
 
   let claimedOperation: PublishOperationRow | undefined;
   if (options.operationId) {
@@ -1809,7 +2112,7 @@ export async function publishBotDraft(
   let transactionCommitted = false;
   try {
   throwIfNotReleasable(existing);
-  await throwIfEditLocked(articleId);
+  await throwIfEditLocked(articleId, bot, existing);
   await assertBotDraftBylineMayPublish(bot, existing);
   const now = new Date();
   let row: ArticleRow;
@@ -1841,7 +2144,7 @@ export async function publishBotDraft(
     if (!lockedArticle) {
       throw new BotDraftError(409, "not_a_draft", "تغيّرت حالة المادة أثناء النشر", { status: "unknown" });
     }
-    await throwIfEditLocked(articleId);
+    await throwIfEditLocked(articleId, bot, lockedArticle);
     await assertBotDraftBylineMayPublish(bot, lockedArticle);
     // Check only the writes this operation will perform, after the row lock.
     // This preserves legacy calls before the receipt migration.
@@ -1851,8 +2154,20 @@ export async function publishBotDraft(
     articleWriteStarted = true;
     const [updated] = await tx.update(articles).set(publishPatch).where(eq(articles.id, articleId)).returning();
     if (!updated) throw new BotDraftError(409, "not_a_draft", "تغيّرت حالة المادة أثناء النشر", { status: "unknown" });
+    if (isLegacyNashr(bot)) await recordLegacyArabicAudit(tx, lockedArticle, updated, "published");
     if (isBreakingNewsType(updated.newsType)) {
       clearedBreaking = await clearOtherBreakingArticles(updated.id, tx);
+    }
+    // خبر وكالة: الخصم داخل معاملة النشر نفسها كما في اللوحة. بلا رصيد تتراجع
+    // المعاملة كلها ولا يُنشر الخبر. الخصم اللاحق في آثار النشر يجد «already_charged».
+    if (updated.publisherId) {
+      const charge = await chargePublishInTx(tx, {
+        publisherId: updated.publisherId,
+        articleId,
+        performedBy: bot.personal?.userId ?? null,
+        note: updated.title,
+      });
+      if (charge === "no_credits") throw publisherNoCreditsError();
     }
     row = updated;
     const [category] = await tx.select({ slug: categories.slug }).from(categories).where(eq(categories.id, row.categoryId ?? "")).limit(1);
@@ -1901,7 +2216,7 @@ export async function publishBotDraft(
         article: row!,
         publisherName: bot.personal?.name?.trim() || bot.personal?.label?.trim() || botDraftsPublisherDisplayName(bot.name),
         publisherUserId: bot.personal?.userId ?? null,
-        publisherId: bot.personal?.publisherId ?? null,
+        publisherId: row!.publisherId ?? null,
       }),
     )
     .catch((error) => console.error("[BotDrafts] desk timeline event failed:", error));
@@ -1976,8 +2291,13 @@ export async function scheduleBotDraft(
 
   const existing = await findBotArticle(articleId, bot);
   throwIfNotReleasable(existing);
-  await throwIfEditLocked(articleId);
+  await throwIfEditLocked(articleId, bot, existing);
   await assertBotDraftBylineMayPublish(bot, existing);
+  await assertBotOnBehalfStillAllowed(bot, existing);
+  // خبر وكالة بلا رصيد صالح الآن لا يُجدول. الفحص لا يحجز رصيداً؛ الخصم الفعلي عند موعد النشر.
+  if (existing!.publisherId) {
+    if (!await publisherHasUsableCredit(existing!.publisherId)) throw publisherNoCreditsError();
+  }
 
   const now = new Date();
   const patch: BotDraftScheduleUpdate & { englishSlug?: string } = buildBotDraftScheduleUpdate(publishAt, now);
@@ -1989,7 +2309,10 @@ export async function scheduleBotDraft(
     sourceMetadata: { ...existing!.sourceMetadata, publisherTokenId: bot.personal.tokenId, scheduleFailure: undefined },
   });
 
-  const [row] = await db.update(articles).set(patch).where(releasableWhere(articleId, bot)).returning();
+  const row = await legacyArabicWrite(bot, articleId, "scheduled", async executor => {
+    const [saved] = await executor.update(articles).set(patch).where(releasableWhere(articleId, bot)).returning();
+    return saved;
+  });
   if (!row) {
     throw new BotDraftError(409, "not_a_draft", "تغيّرت حالة المادة أثناء الجدولة", { status: "unknown" });
   }
@@ -2031,7 +2354,7 @@ export async function archiveBotDraft(
   const existing = await findBotArticle(articleId, bot);
   const archivable = bot.personal && existing && ["draft", "ready_to_publish", "scheduled", "published"].includes(existing.status);
   if (!archivable) throwLifecycleBlock(botDraftPublishedBlock(existing));
-  await throwIfEditLocked(articleId);
+  await throwIfEditLocked(articleId, bot, existing);
 
   const now = new Date();
   const patch = buildBotDraftArchiveUpdate(now, input.reason);
@@ -2086,7 +2409,7 @@ export async function rescheduleBotDraft(
 
   const existing = await findBotArticle(articleId, bot);
   throwLifecycleBlock(botDraftScheduledBlock(existing));
-  await throwIfEditLocked(articleId);
+  await throwIfEditLocked(articleId, bot, existing);
   await assertBotDraftBylineMayPublish(bot, existing!);
 
   const now = new Date();
@@ -2095,11 +2418,14 @@ export async function rescheduleBotDraft(
     sourceMetadata: { ...existing!.sourceMetadata, publisherTokenId: bot.personal.tokenId, scheduleFailure: undefined },
   });
 
-  const [row] = await db
+  const row = await legacyArabicWrite(bot, articleId, "rescheduled", async executor => {
+    const [saved] = await executor
     .update(articles)
     .set(patch)
     .where(and(eq(articles.id, articleId), eq(articles.source, BOT_DRAFT_SOURCE), eq(articles.status, "scheduled"), personalOwnershipWhere(bot)))
     .returning();
+    return saved;
+  });
   if (!row) {
     throw new BotDraftError(409, "not_scheduled", "تغيّرت حالة المادة أثناء تغيير الموعد", { status: "unknown" });
   }
@@ -2133,15 +2459,18 @@ export async function unscheduleBotDraft(
   assertPersonalCapability(bot, "cancelSchedule");
   const existing = await findBotArticle(articleId, bot);
   throwLifecycleBlock(botDraftScheduledBlock(existing));
-  await throwIfEditLocked(articleId);
+  await throwIfEditLocked(articleId, bot, existing);
 
   const now = new Date();
   const patch = buildBotDraftUnscheduleUpdate(now);
-  const [row] = await db
+  const row = await legacyArabicWrite(bot, articleId, "unscheduled", async executor => {
+    const [saved] = await executor
     .update(articles)
     .set(patch)
     .where(and(eq(articles.id, articleId), eq(articles.source, BOT_DRAFT_SOURCE), eq(articles.status, "scheduled"), personalOwnershipWhere(bot)))
     .returning();
+    return saved;
+  });
   if (!row) {
     throw new BotDraftError(409, "not_scheduled", "تغيّرت حالة المادة أثناء إلغاء الجدولة", { status: "unknown" });
   }
@@ -2165,6 +2494,49 @@ export async function unscheduleBotDraft(
 }
 
 /**
+ * استعادة مادة مؤرشفة إلى `draft`. نفس صلاحية الأرشفة، ولا تنشر شيئًا.
+ */
+export async function restoreBotDraft(
+  bot: BotIdentity,
+  articleId: string,
+  ctx: BotRequestContext = {},
+): Promise<BotDraftResponse> {
+  assertPersonalCapability(bot, "archive");
+  const existing = await findBotArticle(articleId, bot);
+  throwLifecycleBlock(botDraftArchivedBlock(existing));
+  await throwIfEditLocked(articleId, bot, existing);
+
+  const now = new Date();
+  const patch = buildBotDraftRestoreUpdate(now);
+  const [row] = await db
+    .update(articles)
+    .set(patch)
+    .where(and(eq(articles.id, articleId), eq(articles.source, BOT_DRAFT_SOURCE), eq(articles.status, "archived"), personalOwnershipWhere(bot)))
+    .returning();
+  if (!row) {
+    throw new BotDraftError(409, "not_archived", "تغيّرت حالة المادة أثناء الاستعادة", { status: "unknown" });
+  }
+
+  invalidateAdminListCaches();
+  const { queueBotDraftRestoreEffects } = await import("./botDraftPublishEffects");
+  queueBotDraftRestoreEffects(row, bot.name);
+  await recordEvent(
+    row.id,
+    row.authorId,
+    "updated",
+    `استعاد البوت «${bot.name}» الخبر من الأرشيف وأعاده مسودة`,
+    bot,
+    existing!.sourceMetadata?.clientReference,
+    ctx,
+    row,
+    existing!,
+    "restored",
+  );
+  console.log(`[BotDrafts] restored ${row.id} by bot=${bot.name}`);
+  return toBotDraftResponse(row, await categorySlugFor(row.categoryId));
+}
+
+/**
  * مميز / عاجل / إخفاء الرئيسية لمادة منشورة. الأعمدة نفسها التي يكتبها المحرر.
  * تعليم العاجل هنا لا يرسل إشعار القرّاء: زر اللوحة `toggle-breaking` لا يرسله أيضاً.
  */
@@ -2179,7 +2551,7 @@ export async function updateBotDraftVisibility(
   if (input.hideFromHomepage !== undefined) assertPersonalCapability(bot, input.hideFromHomepage ? "hide" : "show");
   const existing = await findBotArticle(articleId, bot);
   throwLifecycleBlock(botDraftPublishedBlock(existing));
-  await throwIfEditLocked(articleId);
+  await throwIfEditLocked(articleId, bot, existing);
 
   const now = new Date();
   const patch = buildBotDraftVisibilityUpdate(input, now);
@@ -2251,16 +2623,23 @@ async function recordEvent(
   extraMetadata?: Record<string, unknown>,
 ): Promise<void> {
   actorId = bot.personal?.userId ?? actorId;
+  // حساب شخصي (توكن أو موصل): الوصف باسم الحساب المقروء بدل المعرّف التقني publisher-<id>.
+  const displayName = bot.personal?.name?.trim() || bot.personal?.label?.trim();
+  if (displayName) summary = summary.split(`«${bot.name}»`).join(`«${displayName}»`);
   const metadata = {
     ...(bot.personal ? { userId: bot.personal.userId, tokenId: bot.personal.tokenId } : {}),
     bot: bot.name,
+    ...(displayName ? { botDisplayName: displayName } : {}),
     clientReference: clientReference ?? null,
-    channel: "bot-drafts-api",
+    channel: ctx.userAgent === "MCP bridge" ? "mcp" : "bot-drafts-api",
     ...extraMetadata,
   };
   // تعديلات البوت تمر بسجل النسخ نفسه الذي يمر به المحرر: نسخة كاملة وقيم قبل وبعد
   // لكل حقل (الصورة ومصدرها والمتن…)، لا وصف الحدث وحده. الحذف يبقى حدثًا فقط.
-  const history =
+  const alreadyAudited = isLegacyNashr(bot) && (action === "created" || action === "published"
+    || summary.includes("المسودة جاهزة للنشر") || summary.includes("جدول البوت")
+    || summary.includes("موعد النشر") || summary.includes("الجدولة وأعاد"));
+  const history = alreadyAudited ? Promise.resolve(null) :
     action === "deleted" && activityAction !== "archived"
       ? logArticleEvent({ articleId, eventType: action, actorId, summary, metadata })
       : recordArticleSave({ before: oldValue ?? null, after: newValue, actorId, summary, metadata });

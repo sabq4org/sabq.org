@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import crypto from "crypto";
+import { MCP_ENDPOINT_PATH } from "@shared/mcpDashboard";
+import { isMcpBridgeRequest } from "./services/mcp/bridge";
 
 declare module "express-session" {
   interface SessionData {
@@ -81,6 +83,7 @@ const EXEMPT_PATHS = [
   "/api/email-agent/webhook",  // SendGrid inbound parse webhook
   "/api/correspondent-applications",  // Public reporter registration form
   "/api/opinion-author-applications",  // Public opinion author registration form
+  "/api/publisher-applications",  // Public publisher (agency) registration form
   "/api/accessibility/track",  // Accessibility tracking for anonymous users
   // NOTE: Do NOT add a broad "/api/articles/" prefix here. EXEMPT_PATHS uses
   // startsWith matching, so a prefix would silently disable CSRF on every
@@ -155,6 +158,9 @@ const EXEMPT_REGEX = [
   // Muqtarab public topic view counter only; the signed-in topic comment POST
   // under the same /topics/:id/ prefix stays protected.
   /^\/api\/muqtarab\/topics\/[^/]+\/view$/,
+  // «أعرِب»: إعراب جملة للعموم. لا يقرأ الجلسة ولا يغيّر بيانات مستخدم، والحماية
+  // من الإسراف بحد لكل IP وسقف يومي في irabService.
+  /^\/api\/irab$/,
 ];
 
 export function isCsrfExemptRequest(
@@ -193,6 +199,15 @@ export function isCsrfExemptRequest(
 
 export const validateCsrfToken: RequestHandler = (req, res, next) => {
   if (SAFE_METHODS.includes(req.method)) {
+    return next();
+  }
+
+  // موصل MCP: الطلب الداخلي تحقق برمز لمرة واحدة بدل الكوكي (server/services/mcp/bridge.ts).
+  if (isMcpBridgeRequest(req)) {
+    return next();
+  }
+  // نقطة الموصل نفسها تتحقق بـBearer botpub_ لا بكوكي (server/routes/mcp.ts). مطابقة تامة.
+  if (req.originalUrl.split("?", 1)[0] === MCP_ENDPOINT_PATH) {
     return next();
   }
 

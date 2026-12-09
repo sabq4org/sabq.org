@@ -7,6 +7,12 @@ const ai = vi.hoisted(() => ({ generate: vi.fn() }));
 const cron = vi.hoisted(() => ({ schedule: vi.fn() }));
 const cycle = vi.hoisted(() => ({ runRadarCycle: vi.fn() }));
 
+// الرادار القديم مقفل إجباريًا منذ 2026-12-02 (RADAR_FORCE_DISABLED=true)؛ هذه
+// الاختبارات تتحقق من سلوك مفتاح التشغيل نفسه فتفترض القفل مرفوعًا.
+vi.mock("../../server/services/radar/flags", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../server/services/radar/flags")>()),
+  isRadarForceDisabled: () => false,
+}));
 vi.mock("../../server/db", () => ({
   db: {
     select: () => ({

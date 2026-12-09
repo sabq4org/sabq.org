@@ -16,9 +16,11 @@ import {
 } from "./opinionTicketNotice";
 import {
   buildDeskTicketAlertEmail,
+  clipDeskAlertExcerpt,
   getDeskBotAlertRecipients,
+  sendDeskAlertWebhook,
 } from "./deskBotAlerts";
-import { SABQ_DESK_BUNDLE_ID, sendPushToUserApp } from "./userAppPushService";
+import { SABQ_DESK_BUNDLE_ID, sendPushToSabqReaderApps, sendPushToUserApp } from "./userAppPushService";
 import { applyStaffDeskPrefs, loadStaffDeskPrefs } from "./staffAppPushService";
 
 const NOTIFY_ROLE_NAMES = [...OPINION_TICKET_NOTIFY_ROLE_NAMES];
@@ -75,6 +77,17 @@ export async function notifyDeskOfWriterInquiry(input: {
   occurredAt?: Date;
 }): Promise<void> {
   const notice = buildOpinionTicketStaffNotice(input);
+  // أثر في تبويب «رسائل» بمركز تنبيهات «مكتب سبق» (2026-11-10). لا يؤخّر ولا يُفشل التنبيه.
+  void import("./staffDeskEventsService")
+    .then(({ recordTicketMessageEvent }) =>
+      recordTicketMessageEvent({
+        ticketId: input.ticketId,
+        title: input.title?.trim() || input.message,
+        writerName: input.writerName?.trim() || null,
+        senderId: input.senderId,
+        at: input.occurredAt,
+      }))
+    .catch((err) => console.error("[opinion-tickets] desk timeline event failed", err));
   let recipients: Array<{ id: string; email: string | null }> = [];
   try {
     recipients = await listOpinionDeskRecipients(input.senderId);
@@ -121,32 +134,76 @@ export async function notifyDeskOfWriterInquiry(input: {
     );
   }
 
+  const origin = (process.env.FRONTEND_URL || "https://sabq.org").replace(/\/$/, "");
+  const deeplinkUrl = `${origin}${notice.deeplink}`;
+  const occurredAt = input.occurredAt ?? new Date();
+
+  const webhookPromise = sendDeskAlertWebhook(
+    {
+      type: "ticket",
+      id: input.ticketId,
+      title: clipDeskAlertExcerpt(input.title || "استفسار", 80),
+      author: input.writerName?.trim() || null,
+      url: deeplinkUrl,
+      sentAt: occurredAt,
+    },
+    { logPrefix: "[opinion-tickets]" },
+  ).catch((err) => {
+    console.warn("[opinion-tickets] webhook notify failed", err);
+    return false;
+  });
+
   const emailRecipients = await getDeskBotAlertRecipients({
     extraEmails: recipients.map((r) => r.email),
   });
-  if (emailRecipients.length === 0) return;
-
-  const origin = (process.env.FRONTEND_URL || "https://sabq.org").replace(/\/$/, "");
-  const deeplinkUrl = `${origin}${notice.deeplink}`;
-  const emailPayload = buildDeskTicketAlertEmail({
-    ticketId: input.ticketId,
-    kind: input.kind,
-    title: input.title,
-    senderName: input.writerName,
-    senderRole: input.writerRole || "writer",
-    message: input.message,
-    deeplinkUrl,
-    occurredAt: input.occurredAt,
-  });
-
-  for (const to of emailRecipients) {
-    void sendEmailNotification({
-      to,
-      subject: emailPayload.subject,
-      text: emailPayload.text,
-      html: emailPayload.html,
-    }).catch((err) => {
-      console.error("[opinion-tickets] email notify failed", err);
+  if (emailRecipients.length > 0) {
+    const emailPayload = buildDeskTicketAlertEmail({
+      ticketId: input.ticketId,
+      kind: input.kind,
+      title: input.title,
+      senderName: input.writerName,
+      senderRole: input.writerRole || "writer",
+      message: input.message,
+      deeplinkUrl,
+      occurredAt,
     });
+
+    for (const to of emailRecipients) {
+      void sendEmailNotification({
+        to,
+        subject: emailPayload.subject,
+        text: emailPayload.text,
+        html: emailPayload.html,
+      }).catch((err) => {
+        console.error("[opinion-tickets] email notify failed", err);
+      });
+    }
+  }
+
+  await webhookPromise;
+}
+
+/**
+ * ردّ التحرير يصل الكاتب إشعارًا في تطبيق سبق (iOS وأندرويد) ويفتح
+ * المحادثة نفسها (`sabq://writer/tickets/<id>`). لا يرمي أبدًا.
+ */
+export async function notifyWriterOfDeskReply(input: {
+  ticketId: string;
+  writerId: string;
+  title: string;
+  message: string;
+}): Promise<void> {
+  try {
+    const excerpt = input.message.replace(/\s+/g, " ").trim();
+    await sendPushToSabqReaderApps(input.writerId, {
+      title: "ردّ من فريق التحرير",
+      body: excerpt.length > 140 ? `${excerpt.slice(0, 139)}…` : excerpt || input.title,
+      type: "writer.ticket_reply",
+      deeplink: `sabq://writer/tickets/${input.ticketId}`,
+      collapseId: `ticket-${input.ticketId}`,
+      data: { ticket_id: input.ticketId },
+    });
+  } catch (err) {
+    console.error("[opinion-tickets] writer push failed", err);
   }
 }

@@ -42,6 +42,17 @@ public enum RiyadhTime {
         return formatter.string(from: date)
     }
 
+    /// `nil` for today, `أمس` for yesterday, otherwise `29/11` (Riyadh days, Latin digits).
+    public static func dayLabel(_ date: Date, relativeTo now: Date = Date()) -> String? {
+        let calendar = calendar
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        if days == 0 { return nil }
+        if days == -1 { return "أمس" }
+        if days == 1 { return "غدًا" }
+        let parts = calendar.dateComponents([.day, .month], from: date)
+        return "\(parts.day ?? 0)/\(parts.month ?? 0)"
+    }
+
     public static func shortString(_ date: Date, relativeTo now: Date = Date()) -> String {
         let formatter = DateFormatter()
         formatter.locale = locale

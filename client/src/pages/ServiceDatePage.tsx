@@ -11,6 +11,7 @@ import {
   HeartHandshake,
   Home,
   Landmark,
+  MapPin,
   Newspaper,
   Share2,
   ShieldCheck,
@@ -239,7 +240,12 @@ function ServiceDateBody({
   const jsonLd = JSON.stringify(model.jsonLd).replace(/</g, "\\u003c");
   const laterRows = model.rows.filter((row) => !row.isNext);
   const nextTitle = model.next ? compactServiceOccurrenceTitle(model.next.title, model.next.startsOn, model.tone) : "";
-  const nextHeading = model.tone === "school" ? "الإجازة القادمة" : "الصرف القادم";
+  const nextHeading = model.tone === "school"
+    ? (model.next?.isOngoing ? "الإجازة الجارية" : "الإجازة القادمة")
+    : (model.next?.isOngoing ? "الصرف الجاري" : "الصرف القادم");
+  const activeRegionLabel = model.tone === "school"
+    ? model.regions.find((item) => item.id === model.region)?.label ?? null
+    : null;
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
@@ -268,11 +274,26 @@ function ServiceDateBody({
             <section className="service-next-panel" aria-label="بطاقة الموعد القادم">
               <span className="service-next-mark" aria-hidden="true"><ToneIcon tone={model.tone} /></span>
               <div className="service-next-header">
-                <p className="service-next-kicker">
+                <div className="service-next-kicker">
                   <span className="service-tone-chip"><ToneIcon tone={model.tone} /></span>
-                  <span>{model.tone === "school" && nextTitle ? nextTitle : `${nextHeading}${nextTitle ? ` · ${nextTitle}` : ""}`}</span>
-                </p>
-                <span className={statusBadgeClass(model.next.certainty)}>{model.next.certaintyLabel}</span>
+                  {model.tone === "school" ? (
+                    <div className="service-next-heading-stack">
+                      <span className="service-next-eyebrow">{nextHeading}</span>
+                      {nextTitle ? <span className="service-next-title">{nextTitle}</span> : null}
+                    </div>
+                  ) : (
+                    <span>{`${nextHeading}${nextTitle ? ` · ${nextTitle}` : ""}`}</span>
+                  )}
+                </div>
+                <div className="service-next-badges">
+                  {activeRegionLabel ? (
+                    <span className="service-region-pill" data-testid="service-active-region">
+                      <MapPin aria-hidden="true" />
+                      <span>تعليم {activeRegionLabel}</span>
+                    </span>
+                  ) : null}
+                  <span className={statusBadgeClass(model.next.certainty)}>{model.next.certaintyLabel}</span>
+                </div>
               </div>
               <div className="service-date-grid">
                 <div className="service-date-cell">
@@ -286,7 +307,7 @@ function ServiceDateBody({
                   <p className="service-date-value">{model.next.hijriLabel}</p>
                 </div>
               </div>
-              {live.parts && (
+              {live.parts ? (
                 <div className="service-countdown-bar" aria-hidden="true">
                   <p className="service-countdown-label">
                     <i className="service-live-dot" />
@@ -309,7 +330,14 @@ function ServiceDateBody({
                     </div>
                   </div>
                 </div>
-              )}
+              ) : model.next.countdownText ? (
+                <div className="service-countdown-bar service-countdown-status">
+                  <p className="service-countdown-label">
+                    <i className="service-live-dot" />
+                    <span>{live.text || model.next.countdownText}</span>
+                  </p>
+                </div>
+              ) : null}
               <div className="service-actions-bar">
                 {model.calendarHref && (
                   <Button asChild className="service-cta">
@@ -462,6 +490,15 @@ function ServiceDateBody({
   );
 }
 
+const QUICK_REGION_IDS: ReadonlySet<RegionId> = new Set([
+  "riyadh",
+  "makkah",
+  "jeddah",
+  "sharqia",
+  "madinah",
+  "qassim",
+]);
+
 /** شريط المنطقة التعليمية في صفحة المدارس: يغيّر ?region= ويحفظ الاختيار كما تفعل /mawaeed. */
 function RegionPicker({
   current,
@@ -473,28 +510,54 @@ function RegionPicker({
   notice: string | null;
 }) {
   const [location, navigate] = useLocation();
+  const selectRegion = useCallback(
+    (value: string) => {
+      const region = normalizeRegion(value);
+      try {
+        window.localStorage.setItem(REGION_PREF_ID, region);
+      } catch {
+        /* التخزين قد يكون محجوباً؛ الاستعلام يكفي */
+      }
+      navigate(`${location}?region=${region}`, { replace: true });
+    },
+    [location, navigate],
+  );
+  const quickRegions = useMemo(() => {
+    const picked = regions.filter((item) => QUICK_REGION_IDS.has(item.id) || item.id === current);
+    return picked.length > 0 ? picked : regions.slice(0, 6);
+  }, [regions, current]);
+
   return (
     <div className="service-region">
-      <label className="service-region-label" htmlFor="service-region-select">
-        إدارة التعليم
-        <span>الإجازات الرسمية موحّدة، والإضافية حسب المنطقة</span>
-      </label>
-      <select
-        id="service-region-select"
-        className="service-region-select"
-        value={current}
-        onChange={(event) => {
-          const region = normalizeRegion(event.currentTarget.value);
-          try {
-            window.localStorage.setItem(REGION_PREF_ID, region);
-          } catch {
-            /* التخزين قد يكون محجوباً؛ الاستعلام يكفي */
-          }
-          navigate(`${location}?region=${region}`, { replace: true });
-        }}
-      >
-        {regions.map((region) => <option key={region.id} value={region.id}>{region.label}</option>)}
-      </select>
+      <div className="service-region-top">
+        <label className="service-region-label" htmlFor="service-region-select">
+          إدارة التعليم
+          <span>الإجازات الرسمية موحّدة، والإضافية حسب المنطقة</span>
+        </label>
+        <select
+          id="service-region-select"
+          className="service-region-select"
+          value={current}
+          onChange={(event) => selectRegion(event.currentTarget.value)}
+        >
+          {regions.map((region) => <option key={region.id} value={region.id}>{region.label}</option>)}
+        </select>
+      </div>
+      {quickRegions.length > 1 ? (
+        <div className="service-region-segs" role="group" aria-label="اختيار سريع لإدارة التعليم">
+          {quickRegions.map((region) => (
+            <button
+              key={region.id}
+              type="button"
+              className="service-region-seg"
+              aria-pressed={region.id === current}
+              onClick={() => selectRegion(region.id)}
+            >
+              {region.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {notice ? <p className="service-region-notice">{notice}</p> : null}
     </div>
   );

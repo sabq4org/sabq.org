@@ -4,7 +4,18 @@ import SwiftUI
 /// يعرض أهم مباراة سعودية أو كبرى جارية أو قادمة اليوم، وإلا عدّاد أقرب بطولة.
 struct SportsPortalStrip: View {
     @Environment(\.homeSideColumn) private var compactType
-    @State private var headline: SportsHeadline.Headline?
+    @State private var fixtures: [SpTodayFixture]?
+    @State private var competitions: [SpCompetitionInfo] = []
+
+    /// بطاقة روشن تحت هذا الشريط تعرض مباراة الدوري، فلا نكررها هنا.
+    /// محسوب لا مخزّن: يتبدّل فور وصول بيانات روشن بعد هذا الشريط.
+    private var headline: SportsHeadline.Headline? {
+        guard let fixtures else { return nil }
+        let candidates = RoshnHomeStore.shared.showsHomeCard
+            ? fixtures.filter { $0.competitionSlug != "pro-league" }
+            : fixtures
+        return SportsHeadline.pick(candidates, competitions: competitions)
+    }
     /// عمود Duo: بطاقة بهوامش الصفحة وإطار بطاقات العمود (كشريط النشرة) بدل
     /// الشريط الممتد من حافة إلى حافة الذي يناسب الهاتف — بطلب المالك
     /// 2026-10-18 («يحتاج توازن مع بقية العناصر»).
@@ -27,10 +38,10 @@ struct SportsPortalStrip: View {
                 } else {
                     Text("الرياضة")
                         .font(SabqType.tag.scaled(compactType).font)
-                        .foregroundStyle(SabqTheme.primary)
+                        .foregroundStyle(SabqTheme.teal)
                         .padding(.horizontal, SabqLayout.space8)
-                        .padding(.vertical, 2)
-                        .background(SabqTheme.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous))
+                        .padding(.vertical, 2.5)
+                        .background(SabqTheme.teal.opacity(0.10), in: RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous))
                 }
 
                 if let match = headline?.match {
@@ -55,8 +66,10 @@ struct SportsPortalStrip: View {
                 }
                 Spacer(minLength: SabqLayout.space4)
                 Image(systemName: "chevron.left")
-                    .font(SabqType.metaEmphasis.scaled(compactType).font)
-                    .foregroundStyle(SabqTheme.textTertiary)
+                    .font(SabqType.meta.scaled(compactType).font.weight(.semibold))
+                    .foregroundStyle(SabqTheme.textSecondary)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(SabqTheme.surface))
             }
             .frame(minHeight: SabqLayout.controlHeight)
             .padding(.horizontal, SabqLayout.space16)
@@ -71,9 +84,10 @@ struct SportsPortalStrip: View {
             while !Task.isCancelled {
                 async let today = try? APIClient.shared.fetchSportsToday()
                 async let comps = try? APIClient.shared.fetchSportsCompetitions()
-                let fixtures = await today?.today ?? []
-                headline = SportsHeadline.pick(fixtures, competitions: await comps ?? [])
-                try? await Task.sleep(for: .seconds(fixtures.isEmpty ? 300 : 60))
+                let loaded = await today?.today ?? []
+                competitions = await comps ?? []
+                fixtures = loaded
+                try? await Task.sleep(for: .seconds(loaded.isEmpty ? 300 : 60))
             }
         }
     }
@@ -93,12 +107,9 @@ private struct StripSurface: ViewModifier {
     let card: Bool
 
     func body(content: Content) -> some View {
-        if card {
-            content.sabqSkyCardSurface()
-        } else {
-            // بطاقة بيضاء بهوامش الصفحة كبقية بلوكات الرئيسية؛ الشريط الممتد من
-            // حافة إلى حافة كان يختفي على الخلفية الرمادية ويترك فراغًا حوله.
-            content.sabqBlockSurface()
-        }
+        // خلفية سماوية هادئة تفصل شريط الرياضة بصريًا عن البطاقات البيضاء
+        // المحيطة (الهيرو والاقتصاد) في الهاتف وعمود Duo معًا.
+        let _ = card
+        content.sabqSkyCardSurface()
     }
 }

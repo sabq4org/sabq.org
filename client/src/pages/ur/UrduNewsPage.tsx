@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { UrduLayout } from "@/components/ur/UrduLayout";
+import { UrduFooter } from "@/components/ur/UrduFooter";
 import { useAnalyticsPageMetadata } from "@/hooks/use-analytics";
 import { UrduNewsAnalyticsHero } from "@/components/ur/UrduNewsAnalyticsHero";
 import { UrduAIInsightsPanel } from "@/components/ur/UrduAIInsightsPanel";
@@ -12,8 +13,6 @@ import { Badge } from "@/components/ui/badge";
 import { ChevronRight, ChevronLeft, Clock, Eye, Zap, Flame, Sparkles } from "lucide-react";
 import { Link } from "wouter";
 import type { EnArticle, EnCategory } from "@shared/schema";
-import { formatDistanceToNow } from "date-fns";
-import { arSA } from "date-fns/locale";
 import { filterAICategories } from "@/utils/filterAICategories";
 import { NewsArticleCard } from "@/components/NewsArticleCard";
 import type { ArticleWithDetails } from "@shared/schema";
@@ -60,7 +59,7 @@ export default function UrduNewsPage() {
 
   // Fetch articles
   const { data: articlesRaw, isLoading: articlesLoading } = useQuery<EnArticle[]>({
-    queryKey: ["/api/ur/articles"],
+    queryKey: ["/api/ur/articles", { limit: 60 }],
   });
   const articles = Array.isArray(articlesRaw) ? articlesRaw : [];
 
@@ -309,6 +308,7 @@ export default function UrduNewsPage() {
           </>
         )}
       </main>
+      <UrduFooter />
     </UrduLayout>
   );
 }

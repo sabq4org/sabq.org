@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const fixture = vi.hoisted(() => ({ path: '' }));
 vi.mock('node:module', () => ({ createRequire: () => ({ resolve: () => fixture.path }) }));
-import { pcmToWav, splitHumainText, synthesizeHumain, isContentRejection, HumainTtsError } from '../../server/services/humainTts';
+import { pcmToWav, splitHumainText, synthesizeHumain, isContentRejection, HumainTtsError, withNewsStyle } from '../../server/services/humainTts';
 let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'humain-worker-test-')); fixture.path = join(dir, 'sdk.mjs');
@@ -20,6 +20,11 @@ describe('HUMAIN bounded worker', () => {
     expect(wav.subarray(0, 4).toString()).toBe('RIFF'); expect(wav.subarray(8, 12).toString()).toBe('WAVE');
     expect(wav.readUInt32LE(24)).toBe(24000); expect(wav.readUInt16LE(22)).toBe(1); expect(wav.readUInt16LE(34)).toBe(16);
     expect(wav.readUInt32LE(40)).toBe(4); expect(wav.subarray(44)).toEqual(Buffer.from([1,0,2,0]));
+  });
+  it('sends every chunk in the news speaking style', async () => {
+    await sdk(`async *synthesizeStream(text) { if (text !== '<emotion value="news">نشرة أخبار</emotion>') throw Error('TTS_WRONG_MARKUP'); yield {audio: new Uint8Array([1,0]), is_last: true}; }`);
+    expect((await synthesizeHumain('نشرة أخبار', 'voice', 2000)).length).toBe(46);
+    expect(withNewsStyle('أ<b>ب')).toBe('<emotion value="news">أ b ب</emotion>');
   });
   it('loads the official SDK CommonJS entry exposed as a default export', async () => {
     fixture.path = join(dir, 'sdk.cjs');
@@ -56,14 +61,23 @@ describe('HUMAIN bounded worker', () => {
   });
 });
 describe('Arabic text and PCM validation', () => {
-  it('splits normalized code points without losing news text or splitting emoji surrogates', () => {
-    const text = 'أخبار الرياض 📻 اليوم. '.repeat(65).trim();
+  it('splits code points at 1400 without losing news text or splitting emoji surrogates', () => {
+    const text = 'أخبار الرياض 📻 اليوم. '.repeat(150).trim();
     const chunks = splitHumainText(text);
-    expect(chunks.every(c => Array.from(c).length <= 450)).toBe(true);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every(c => Array.from(c).length <= 1400)).toBe(true);
     expect(chunks.join(' ')).toBe(text);
   });
-  it('counts expanded number words and rejects empty/oversized text without truncation', () => {
-    expect(splitHumainText('بلغت النسبة 25%').join(' ')).not.toMatch(/25/);
+  it('keeps a typical summary in one request', () => {
+    const summary = 'خبر قصير عن الرياض. '.repeat(30).trim();
+    expect(Array.from(summary).length).toBeGreaterThan(450);
+    expect(splitHumainText(summary)).toHaveLength(1);
+  });
+  it('sends numbers, years with م/هـ and units as written, only removing markup', () => {
+    const text = '<p>زيادة 7.2% عن عام 2024م وفي 1447هـ على أرض مساحتها 15 ألف م²</p>';
+    expect(splitHumainText(text)).toEqual(['زيادة 7.2% عن عام 2024م وفي 1447هـ على أرض مساحتها 15 ألف م²']);
+  });
+  it('rejects empty/oversized text without truncation', () => {
     expect(() => splitHumainText(' ')).toThrow(); expect(() => splitHumainText('س'.repeat(4001))).toThrow();
   });
   it('rejects malformed PCM', () => { expect(() => pcmToWav(Buffer.from([1]))).toThrow(); expect(() => pcmToWav(Buffer.alloc(0))).toThrow(); });

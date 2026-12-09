@@ -304,6 +304,55 @@ actor APIClient {
         return try await perform(request, as: type)
     }
 
+    // MARK: - Opinion reader extras (/api/v1/opinion-extras)
+    //
+    // «جملة المقال» وبطاقتها و«أوافق / لا أوافق». القارئ غير المسجّل يُعرَّف
+    // بمعرّف ثابت للجهاز في X-Session-Id، فلا يتكرر صوته ولا يضيع اختياره.
+
+    func opinionExtras(articleId: String) async throws -> APIOpinionExtras {
+        let url = try buildURL(path: "/opinion-extras/\(articleId)")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        applyHeaders(&request)
+        request.setValue(OpinionVoterIdentity.current, forHTTPHeaderField: "X-Session-Id")
+        return try await perform(request, as: APIOpinionExtras.self)
+    }
+
+    func voteOpinion(articleId: String, agree: Bool) async throws -> APIOpinionAgreeState {
+        struct Body: Encodable { let choice: String }
+        struct Response: Decodable { let agree: APIOpinionAgreeState }
+        let url = try buildURL(path: "/opinion-extras/\(articleId)/vote")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        applyHeaders(&request)
+        request.setValue(OpinionVoterIdentity.current, forHTTPHeaderField: "X-Session-Id")
+        request.httpBody = try JSONEncoder().encode(Body(choice: agree ? "agree" : "disagree"))
+        return try await perform(request, as: Response.self).agree
+    }
+
+    /// الكاتب (أو التحرير) يحفظ الجملة ومفتاح التصويت. جملة فارغة تحذفها.
+    func saveOpinionExtras(articleId: String, pullQuote: String, agreeVoteEnabled: Bool) async throws {
+        struct Body: Encodable {
+            let pullQuote: String?
+            let agreeVoteEnabled: Bool
+            enum CodingKeys: String, CodingKey { case pullQuote, agreeVoteEnabled }
+            // null صريح: الحذف يحتاجه، وEncodable يُسقط المفتاح إن كان nil.
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(pullQuote, forKey: .pullQuote)
+                try c.encode(agreeVoteEnabled, forKey: .agreeVoteEnabled)
+            }
+        }
+        struct OK: Decodable {}
+        let trimmed = pullQuote.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try await put(
+            OK.self,
+            path: "/opinion-extras/\(articleId)",
+            body: Body(pullQuote: trimmed.isEmpty ? nil : trimmed, agreeVoteEnabled: agreeVoteEnabled)
+        )
+    }
+
     func deleteRequest<T: Decodable>(_ type: T.Type, path: String, body: Encodable? = nil) async throws -> T {
         let url = try buildURL(path: path)
         var request = URLRequest(url: url)
@@ -658,9 +707,9 @@ actor APIClient {
 
     // MARK: - Paginated News
 
-    func fetchPaginatedNews(page: Int = 1, ignoreCache: Bool = false) async throws -> APIPaginatedList<APIArticle> {
+    func fetchPaginatedNews(page: Int = 1, limit: Int = 20, ignoreCache: Bool = false) async throws -> APIPaginatedList<APIArticle> {
         try await get(APIPaginatedList<APIArticle>.self, path: "/news/paginated", query: [
-            "page": "\(page)"
+            "page": "\(page)", "limit": "\(limit)"
         ], ignoreCache: ignoreCache)
     }
 
@@ -1944,6 +1993,8 @@ nonisolated struct ArticleDraftPayload: Decodable {
     let id: String
     let title: String
     let body: String
+    /// النص المنسّق كما هو مخزن (معقّم) — يفتحه المحرر المنسّق بتنسيقه.
+    let bodyHtml: String?
     let excerpt: String
     let imageURL: String?
     let albumImages: [String]?
@@ -1960,7 +2011,7 @@ nonisolated struct ArticleDraftPayload: Decodable {
     let updatedAt: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, excerpt
+        case id, title, body, bodyHtml, excerpt
         case imageURL = "imageUrl"
         case albumImages, kind, reviewNotes, requestedAt, reviewStatus, status, updatedAt
     }
@@ -2045,6 +2096,13 @@ extension APIUser {
     /// superadmin) — excludes editors. Gates the in-app admin dashboard.
     var isPlatformAdmin: Bool {
         allRoleKeys.contains { APIUser.platformAdminRoleIdentifiers.contains($0) }
+    }
+
+    /// أي دور غير «قارئ»: يستحق سؤال الخادم عن قدراته التحريرية (/editorial/me)
+    /// حتى تظهر اللوحة لأدوار مخصصة لا تعرفها القوائم أعلاه (12-07).
+    var mayHaveEditorialAccess: Bool {
+        let readerKeys: Set<String> = ["reader", "user", "member", "subscriber", "guest"]
+        return allRoleKeys.contains { !readerKeys.contains($0) } || canSubmitContent
     }
 
     /// True when the user has a role that lets them submit content from the

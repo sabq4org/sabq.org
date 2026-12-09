@@ -411,8 +411,10 @@ fun SportsPortalStrip(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surface)
+            .then(
+                if (com.sabq.smart.ui.components.LocalSabqFlatSurface.current) Modifier
+                else Modifier.clip(RoundedCornerShape(16.dp)).background(colors.surface),
+            )
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = SportsTodayText.stripA11y(headline) }
             .padding(horizontal = 16.dp),

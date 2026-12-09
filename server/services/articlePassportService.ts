@@ -648,6 +648,47 @@ function mergeAndSortTimelines(
  * old timeline card shows a date instead of an empty state. Field shapes are
  * unchanged so older app decoders keep working.
  */
+/**
+ * Public passport pages and APIs must not reveal the newsroom's publisher
+ * agency (name, logo, id) or the «ناشر» inbound-channel label. Staff
+ * viewers keep the full payload so the dashboard can still audit intake.
+ * Inbound channel falls back to source / sourceUrl once publisherId is
+ * ignored, matching deriveInboundChannel. Field shapes stay unchanged so
+ * older app decoders keep working (`publisher: null`).
+ */
+export function hidePublisherFromPublicPassport(
+  passport: PassportResponse,
+  viewerIsStaff: boolean,
+): PassportResponse {
+  if (viewerIsStaff) return passport;
+  const channel =
+    passport.source?.channel === "publisher"
+      ? deriveInboundChannel({
+          source: passport.source.rawSource,
+          publisherId: null,
+          sourceUrl: passport.source.sourceUrl,
+        })
+      : passport.source?.channel;
+  return {
+    ...passport,
+    publisher: null,
+    source: passport.source
+      ? { ...passport.source, channel: channel ?? passport.source.channel }
+      : passport.source,
+  };
+}
+
+export function omitPublicArticlePublisher<T>(
+  article: T,
+): T {
+  if (article == null || typeof article !== "object") return article;
+  if (!("publisher" in article) || (article as { publisher?: unknown }).publisher == null) {
+    return article;
+  }
+  const { publisher: _omitted, ...rest } = article as T & { publisher?: unknown };
+  return rest as T;
+}
+
 export function hidePassportContributors(passport: PassportResponse): PassportResponse {
   // Audit/legacy rows may say "publish" (any case); the synthetic milestone
   // is skipped when one exists, so match every alias milestoneKey accepts.
@@ -673,7 +714,9 @@ export async function buildArabicPassport(
   viewerIsStaff: boolean = false,
 ): Promise<PassportResponse | null> {
   const passport = await buildArabicPassportFull(slug, viewerIsStaff);
-  return passport ? hidePassportContributors(passport) : null;
+  return passport
+    ? hidePublisherFromPublicPassport(hidePassportContributors(passport), viewerIsStaff)
+    : null;
 }
 
 async function buildArabicPassportFull(
@@ -1088,7 +1131,9 @@ export async function buildEnglishPassport(
   viewerIsStaff: boolean = false,
 ): Promise<PassportResponse | null> {
   const passport = await buildLocalizedPassport(slug, "en", viewerIsStaff);
-  return passport ? hidePassportContributors(passport) : null;
+  return passport
+    ? hidePublisherFromPublicPassport(hidePassportContributors(passport), viewerIsStaff)
+    : null;
 }
 
 export async function buildUrduPassport(
@@ -1096,5 +1141,7 @@ export async function buildUrduPassport(
   viewerIsStaff: boolean = false,
 ): Promise<PassportResponse | null> {
   const passport = await buildLocalizedPassport(slug, "ur", viewerIsStaff);
-  return passport ? hidePassportContributors(passport) : null;
+  return passport
+    ? hidePublisherFromPublicPassport(hidePassportContributors(passport), viewerIsStaff)
+    : null;
 }

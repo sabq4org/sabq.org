@@ -29,6 +29,7 @@ import { formatDistanceToNow } from "date-fns";
 import { arSA } from "date-fns/locale";
 
 import { InfographicViewerDialog } from "@/components/infographic/InfographicViewerDialog";
+import { ArticleSummary } from "@/components/public/ArticleSummary";
 
 interface InfographicDetailProps {
   article: ArticleWithDetails;
@@ -37,6 +38,13 @@ interface InfographicDetailProps {
   hasReacted?: boolean;
   isBookmarked?: boolean;
   shortLink?: { shortCode: string } | null;
+  /** صوت الموجز من صفحة الخبر (useArticleSummaryAudio) — نفس زر «استمع» في الأخبار. */
+  summaryAudio?: {
+    provider: string | null;
+    isLoadingAudio: boolean;
+    isPlaying: boolean;
+    onPlayAudio: () => void;
+  };
 }
 
 function getInitials(firstName?: string | null, lastName?: string | null, email?: string | null): string {
@@ -56,6 +64,7 @@ export function InfographicDetail({
   hasReacted,
   isBookmarked,
   shortLink,
+  summaryAudio,
 }: InfographicDetailProps) {
   const { toast } = useToast();
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -127,6 +136,7 @@ export function InfographicDetail({
 
   const imageUrl = getCacheBustedImageUrl(article.imageUrl, article.updatedAt);
   const keywords: string[] = article.seo?.keywords || [];
+  const summaryText = article.aiSummary?.trim() || article.excerpt?.trim() || "";
 
   const resolvedAuthor = article.articleType === 'opinion' ? article.opinionAuthor : article.author;
   const authorName = resolvedAuthor?.firstName && resolvedAuthor?.lastName
@@ -152,7 +162,7 @@ export function InfographicDetail({
             <span className="text-muted-foreground/50">|</span>
             {article.category && (
               <>
-                <Link href={`/category/${article.category.slug}`} className="hover:text-foreground transition-colors font-medium" data-testid="link-breadcrumb-category">
+                <Link href={`/category/${article.category.englishSlug || article.category.slug}`} className="hover:text-foreground transition-colors font-medium" data-testid="link-breadcrumb-category">
                   {article.category.nameAr}
                 </Link>
                 <span className="text-muted-foreground/50">|</span>
@@ -171,6 +181,12 @@ export function InfographicDetail({
             {/* Article Header Card - Same as ArticleDetail */}
             <div className="bg-card border rounded-lg p-6 space-y-4">
               <div className="flex flex-wrap items-center gap-2">
+                {article.category && (
+                  <Badge variant="outline" className="bg-muted/50 gap-1" data-testid="badge-article-category">
+                    {article.category.icon} {article.category.nameAr}
+                  </Badge>
+                )}
+                
                 {/* Infographic Type Badge */}
                 <Badge 
                   variant="outline" 
@@ -180,12 +196,6 @@ export function InfographicDetail({
                   <BarChart3 className="h-3 w-3" />
                   إنفوجرافيك
                 </Badge>
-                
-                {article.category && (
-                  <Badge variant="outline" className="bg-muted/50 gap-1" data-testid="badge-article-category">
-                    {article.category.icon} {article.category.nameAr}
-                  </Badge>
-                )}
                 
                 {article.aiGenerated && (
                   <Badge variant="secondary" className="gap-1" data-testid="badge-article-ai">
@@ -241,6 +251,18 @@ export function InfographicDetail({
                 </div>
               )}
             </div>
+
+            {/* الموجز الذكي و«استمع» قبل الإنفوجرافيك، كما في صفحة الخبر */}
+            {summaryText && (
+              <ArticleSummary
+                key={article.id}
+                text={summaryText}
+                audioProvider={summaryAudio?.provider ?? null}
+                isLoadingAudio={summaryAudio?.isLoadingAudio ?? false}
+                isPlaying={summaryAudio?.isPlaying ?? false}
+                onPlayAudio={summaryAudio?.onPlayAudio ?? (() => {})}
+              />
+            )}
 
             {/* Infographic Image - Clickable to open lightbox */}
             {imageUrl && (
@@ -309,23 +331,6 @@ export function InfographicDetail({
                       <Download className="h-4 w-4" />
                       <span className="hidden sm:inline">تحميل</span>
                     </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Smart Summary - Compact (Same pattern as ArticleDetail) */}
-            {(article.aiSummary || article.excerpt) && (
-              <div className="bg-muted/30 border rounded-lg p-4">
-                <div className="flex items-start gap-2">
-                  <div className="w-6 h-6 rounded-full bg-primary/10 flex items-center justify-center shrink-0 mt-0.5">
-                    <Sparkles className="h-3 w-3 text-primary" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="text-sm font-bold mb-2">الموجز الذكي</h3>
-                    <p className="text-sm text-muted-foreground leading-relaxed" data-testid="text-ai-summary">
-                      {article.aiSummary || article.excerpt}
-                    </p>
                   </div>
                 </div>
               </div>

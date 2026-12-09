@@ -2,6 +2,9 @@ package com.sabq.smart.feature.home
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -151,6 +154,8 @@ fun HomeFeedScreen(
     onHajjArticleClick: (com.sabq.smart.data.HajjArticle) -> Unit = {},
     onMuqtarabAllClick: () -> Unit = {},
     onMuqtarabTopicClick: (angleSlug: String, topicSlug: String) -> Unit = { _, _ -> },
+    /** «Reels» بجانب «آخر الأخبار» — يفتح تصفّح الأخبار بالصور (iOS NewsReelsView). */
+    onReelsClick: ((List<Article>) -> Unit)? = null,
 ) {
     val uiState by viewModel.state.collectAsStateWithLifecycle()
     // Quiet live refresh while Home is resumed (iOS 30s polling parity).
@@ -224,6 +229,7 @@ fun HomeFeedScreen(
                 onHajjArticleClick = onHajjArticleClick,
                 onMuqtarabAllClick = onMuqtarabAllClick,
                 onMuqtarabTopicClick = onMuqtarabTopicClick,
+                onReelsClick = onReelsClick,
                 onToggleDarkMode = {
                     // Mirrors iOS: tapping the header sun/moon flips the
                     // user's explicit darkMode flag. If the user was in
@@ -278,6 +284,7 @@ private fun LoadedFeed(
     onHajjArticleClick: (com.sabq.smart.data.HajjArticle) -> Unit,
     onMuqtarabAllClick: () -> Unit,
     onMuqtarabTopicClick: (angleSlug: String, topicSlug: String) -> Unit,
+    onReelsClick: ((List<Article>) -> Unit)?,
     onToggleDarkMode: () -> Unit,
     onEndReached: () -> Unit,
     onRefresh: () -> Unit,
@@ -319,6 +326,23 @@ private fun LoadedFeed(
         onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
     ) {
+    // «آخر الأخبار» مقسومة كما في iOS: أحدث ثلاثة لم تُقرأ تحت الكاروسيل، والباقي
+    // في «بقية الأخبار» بفواصل الوقت. الاختيار يُحفظ مع بصمة القائمة فلا يتبدل
+    // الخبر العلوي لمجرد قراءته والرجوع (iOS leadCache).
+    val latestAll = state.visibleLatest
+    val splitFeed = state.selectedSlug == null
+    val leadSignature = latestAll.take(12).map { it.id }
+    val leadIds = remember(leadSignature) {
+        if (splitFeed) HomeLatestLayout.leadIds(latestAll) { com.sabq.smart.data.OpenedArticlesStore.isOpened(it) } else emptyList()
+    }
+    val leadSet = leadIds.toSet()
+    val leadRows = latestAll.filter { it.id in leadSet }
+    val restRows = latestAll.filterNot { it.id in leadSet }
+    val restDividers = remember(restRows.map { it.id }) {
+        if (splitFeed) HomeLatestLayout.dividerLabels(restRows.map(HomeLatestLayout::publishedInstant), java.time.Instant.now())
+        else restRows.map { null }
+    }
+
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -423,104 +447,50 @@ private fun LoadedFeed(
             }
         }
 
-        // شريط البوابة الرياضية تحت الهيرو — أهم مباراة جارية أو قادمة اليوم،
-        // وإلا عدّاد أقرب بطولة (iOS HomeFeedView.swift:196 SportsPortalStrip).
-        sectionItem(key = "sports-portal") {
-            com.sabq.smart.feature.sports.SportsPortalStrip(onClick = onSportsTodayClick)
-        }
-
-        // الاقتصاد الحي: بطاقة برقم واحد بعد الهيرو وقبل أشرطة البطولات (قرار
-        // المالك #1641/#1642)؛ تختفي بلا بيانات (نقل الويب #1493–#1506).
-        if (com.sabq.smart.feature.economy.EconomyFormat.homeMode(state.economySnapshot) != com.sabq.smart.feature.economy.EconomyFormat.HomeMode.Hidden) {
-            sectionItem {
-                com.sabq.smart.feature.economy.EconomyHomeBlock(snapshot = state.economySnapshot, onClick = onEconomyClick)
-            }
-        }
-        // شريط كأس العالم 2026 — يختفي كليًا عند غياب البيانات.
-        // (خليجي 27 غير معروض في الرئيسية مطابقةً لتطبيق iOS.)
-        sectionItem {
-            com.sabq.smart.feature.worldcup.WorldCupHomeStrip(onClick = onWorldCupClick)
-        }
-
-        // شريط كأس آسيا — مقيّد بالخادم: يختفي عند blockHidden أو قبل
-        // وصول overview (انظر AsianCupHomeStrip).
-        sectionItem {
-            com.sabq.smart.feature.asiancup.AsianCupHomeStrip(onClick = onAsianCupClick)
-        }
-
-        // شريط كأس الملك — بعد كأس آسيا وقبل روشن (ترتيب iOS): يختفي كليًا
-        // عند blockHidden أو غياب البطل والمباراة القادمة معًا.
-        sectionItem {
-            com.sabq.smart.feature.kingscup.KingsCupHomeStrip(onClick = onKingsCupClick)
-        }
-
-        // شريط دوري روشن — نفس ترتيب iOS (بعد كأس آسيا): يختفي كليًا عند
-        // blockHidden أو غياب البيانات (انظر RoshnHomeStrip).
-        sectionItem {
-            com.sabq.smart.feature.roshn.RoshnHomeStrip(onClick = onRoshnClick)
-        }
-
-        // "رحلتك المعرفية اليوم" — auth-gated personal-journey block.
-        // 1:1 port of iOS HomeFeedView.personalJourneyBlock (lines
-        // 1011-1187). Hidden for signed-out viewers because the
-        // backend's /api/v1/insights/today 401s without a member
-        // session.
-        if (currentUser != null) {
-            sectionItem {
-                PersonalJourneyBlock(
-                    insights = state.journeyInsights,
-                    currentUser = currentUser,
-                    loyaltyLifetimePoints = state.loyaltySummary?.lifetimePoints ?: 0,
-                    onLoyaltyTap = onLoyaltyClick,
-                )
-            }
-        }
-
-        // الكتل الثانوية (ستوريز، صدى الحج، التقويم، النشرة الصوتية،
-        // الترند) انتقلت إلى إفصاح «المزيد اليوم» أسفل الصفحة — مطابقة
-        // iOS moreTodaySection (HomeFeedView.swift:690).
-
-        // Category chips removed from Home per user direction
-        // (2026-05-19) — categories live in the Explore tab. State +
-        // filter logic kept in HomeFeedViewModel so we can re-introduce
-        // them in a sheet later without re-wiring everything. iOS
-        // HomeFeedView.swift line 162-165 mirrors this decision.
-
-        // Latest list — header + list inside SurfaceCard + explicit
-        // "تحميل المزيد" button (ports iOS HomeFeedView.swift:834-883).
-        // «آخر الأخبار» — iOS HomeSectionCard: الرأس الموحّد على خلفية الصفحة،
-        // ثم الصفوف على سطح أبيض واحد بظل خفيف وفواصل رفيعة. كل صف عنصر
-        // كسول مستقل، فيُرسم السطح شرائح: الأولى بتقويس علوي والأخيرة بسفلي.
-        item(key = "latest-header", contentType = "header") {
-            HomeSectionHeader(
+        // ترتيب iOS (#2350): الكاروسيل ← 3 أخبار ← كتلة «اليوم» ← «بقية الأخبار»
+        // ← رحلتك المعرفية. مع قسم مختار تبقى القائمة كاملة كما كانت.
+        if (splitFeed) {
+            latestBlock(
+                key = "lead",
                 title = "آخر الأخبار",
-                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                rows = leadRows,
+                dividers = leadRows.map { null },
+                bookmarkedIds = state.bookmarkedIds,
+                onBookmark = onBookmark,
+                onArticleClick = onArticleClick,
+                onReels = onReelsClick?.takeIf { latestAll.isNotEmpty() }?.let { open -> { open(latestAll) } },
             )
         }
-        itemsIndexed(
-            items = state.articles,
-            key = { _, article -> "latest-${article.id}" },
-            contentType = { _, _ -> "latest-row" },
-        ) { index, article ->
-            val isFirst = index == 0
-            val isLast = index == state.articles.lastIndex
-            LatestSurfaceSlice(isFirst = isFirst, isLast = isLast) {
-                if (!isFirst) SabqRowDivider()
-                CompactArticleRow(
-                    article = article,
-                    isBookmarked = article.bookmarkKey in state.bookmarkedIds,
-                    onBookmark = { onBookmark(article.bookmarkKey) },
-                    onClick = { onArticleClick(article) },
-                )
+
+        // «اليوم»: الرياضة والاقتصاد والبطولات وروشن في سطح واحد بفواصل رفيعة
+        // بدل بطاقات متتالية (iOS HomeTodayGroup، اعتماد المالك 2026-11-24).
+        sectionItem(key = "today-group") {
+            HomeTodayGroup {
+                com.sabq.smart.feature.sports.SportsPortalStrip(onClick = onSportsTodayClick)
+                if (com.sabq.smart.feature.economy.EconomyFormat.homeMode(state.economySnapshot) != com.sabq.smart.feature.economy.EconomyFormat.HomeMode.Hidden) {
+                    com.sabq.smart.feature.economy.EconomyHomeBlock(snapshot = state.economySnapshot, onClick = onEconomyClick)
+                }
+                com.sabq.smart.feature.worldcup.WorldCupHomeStrip(onClick = onWorldCupClick)
+                com.sabq.smart.feature.asiancup.AsianCupHomeStrip(onClick = onAsianCupClick)
+                com.sabq.smart.feature.kingscup.KingsCupHomeStrip(onClick = onKingsCupClick)
+                com.sabq.smart.feature.roshn.RoshnHomeStrip(onClick = onRoshnClick)
             }
         }
 
-        // Explicit "تحميل المزيد" button — replaces the previous
-        // auto-paginate-on-scroll behavior so the feed has a clear stop
-        // point matching iOS (HomeFeedView.swift:863-879).
-        if (state.hasMore && state.selectedSlug == null) {
+        latestBlock(
+            key = "rest",
+            title = if (splitFeed) "بقية الأخبار" else "آخر الأخبار",
+            rows = restRows,
+            dividers = restDividers,
+            bookmarkedIds = state.bookmarkedIds,
+            onBookmark = onBookmark,
+            onArticleClick = onArticleClick,
+            onReels = if (splitFeed) null else onReelsClick?.takeIf { latestAll.isNotEmpty() }?.let { open -> { open(latestAll) } },
+        )
+
+        // «تحميل المزيد» خارج سطح القائمة: كل ضغطة تضيف 15 خبرًا (iOS).
+        if (state.hasMore) {
             sectionItem {
-                // فجوة علوية يدوية: تباعد القائمة صفر والكتلة فوقه ملتصقة.
                 Box(Modifier.padding(top = SabqTheme.dimens.sectionGap)) {
                     LoadMoreButton(
                         isLoading = state.isLoadingMore,
@@ -528,13 +498,26 @@ private fun LoadedFeed(
                     )
                 }
             }
-        } else if (!state.hasMore && state.articles.isNotEmpty()) {
+        } else if (latestAll.isNotEmpty()) {
             sectionItem {
                 Text(
                     text = "وصلت إلى نهاية الأخبار",
                     style = SabqTheme.typography.meta,
                     color = SabqTheme.colors.tertiaryInk,
                     modifier = Modifier.fillMaxWidth().padding(8.dp),
+                )
+            }
+        }
+
+        // "رحلتك المعرفية اليوم" — بعد «بقية الأخبار» كما في iOS؛ للمسجّلين فقط
+        // (/api/v1/insights/today يرد 401 للزائر).
+        if (currentUser != null) {
+            sectionItem {
+                PersonalJourneyBlock(
+                    insights = state.journeyInsights,
+                    currentUser = currentUser,
+                    loyaltyLifetimePoints = state.loyaltySummary?.lifetimePoints ?: 0,
+                    onLoyaltyTap = onLoyaltyClick,
                 )
             }
         }
@@ -751,6 +734,7 @@ private fun FeaturedSlide(
                 SabqCategoryPill(title = "عاجل", tint = SabqTheme.colors.breaking, fillAlpha = 0.1f)
             } else {
                 SabqCategoryPill(title = article.categoryLabel.ifBlank { article.category.title })
+                if (article.isInfographic) SabqCategoryPill(title = "إنفوجرافيك", fillAlpha = 0.12f)
             }
             Text(
                 text = article.dateFormatted,
@@ -1239,14 +1223,14 @@ private fun OpinionsPreviewRail(
     onArticleClick: (Article) -> Unit,
     onSeeAllClick: () -> Unit = {},
 ) {
-    // «آراء تستحق القراءة» — iOS opinionsPreviewSection: خمسة صفوف متساوية
-    // يقودها الكاتب (صورته، اسمه والوقت، ثم العنوان في سطرين) على سطح واحد.
+    // «آراء تستحق القراءة» — iOS opinionsPreviewSection (#2350): ثمانية صفوف
+    // متساوية، صورة الكاتب ثم العنوان ثم «الاسم · الوقت» على سطح واحد.
     HomeSectionCard(
         title = "آراء تستحق القراءة",
         modifier = Modifier.padding(top = 8.dp),
         link = { HomeSectionLink(onClick = onSeeAllClick) },
     ) {
-        opinions.take(5).forEachIndexed { index, opinion ->
+        opinions.take(8).forEachIndexed { index, opinion ->
             if (index > 0) SabqRowDivider()
             OpinionListRow(opinion = opinion, onClick = { onArticleClick(opinion) })
         }
@@ -1375,7 +1359,8 @@ private fun OpinionMiniTile(opinion: Article, onClick: () -> Unit) {
 
 @Composable
 private fun OpinionListRow(opinion: Article, onClick: () -> Unit) {
-    // «الاسم · الوقت» ثم العنوان في سطرين، وصورة الكاتب 52 على الطرف الآخر.
+    // iOS OpinionWriterRow (2026-12-05): صورة الكاتب 64 على الطرف القائد، ثم
+    // العنوان في سطرين، ثم «الاسم · الوقت» تحته.
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1384,10 +1369,22 @@ private fun OpinionListRow(opinion: Article, onClick: () -> Unit) {
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Box(
+            Modifier
+                .size(64.dp)
+                .border(2.dp, SabqTheme.colors.surface, CircleShape),
+        ) { OpinionAuthorAvatar(opinion = opinion, size = 64.dp) }
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            Text(
+                text = opinion.title,
+                style = SabqTheme.typography.compactCardTitle,
+                color = SabqTheme.colors.ink,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
             val name = opinion.authorName?.takeIf { it.isNotBlank() }
             val time = com.sabq.smart.util.formatRelativeDateAr(opinion.publishedAtIso).ifBlank { opinion.dateFormatted }
             Text(
@@ -1406,16 +1403,7 @@ private fun OpinionListRow(opinion: Article, onClick: () -> Unit) {
                 maxLines = 2,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
-            Text(
-                text = opinion.title,
-                style = SabqTheme.typography.compactCardTitle,
-                color = SabqTheme.colors.ink,
-                maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
         }
-        // صورة الكاتب يسارًا — ملاحظة المالك 2026-11-01.
-        OpinionAuthorAvatar(opinion = opinion, size = 52.dp)
     }
 }
 
@@ -1930,5 +1918,94 @@ object HomeHeaderCompact {
         y > 72f -> true
         y <= 16f -> false
         else -> current
+    }
+}
+
+/**
+ * قائمة أخبار على سطح أبيض واحد بفواصل رفيعة — iOS `HomeSectionCard` + صفوف
+ * `CompactArticleRow(thumbnailFirst:)` مع فواصل الفترة (`LatestPeriodDivider`).
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.latestBlock(
+    key: String,
+    title: String,
+    rows: List<Article>,
+    dividers: List<String?>,
+    bookmarkedIds: Set<String>,
+    onBookmark: (String) -> Unit,
+    onArticleClick: (Article) -> Unit,
+    onReels: (() -> Unit)? = null,
+) {
+    if (rows.isEmpty()) return
+    item(key = "$key-header", contentType = "header") {
+        HomeSectionHeader(
+            title = title,
+            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+            link = if (onReels != null) ({ ReelsChip(onClick = onReels) }) else null,
+        )
+    }
+    itemsIndexed(
+        items = rows,
+        key = { _, article -> "$key-${article.id}" },
+        contentType = { _, _ -> "latest-row" },
+    ) { index, article ->
+        LatestSurfaceSlice(isFirst = index == 0, isLast = index == rows.lastIndex) {
+            val label = dividers.getOrNull(index)
+            if (label != null) {
+                LatestPeriodDivider(label = label, isFirst = index == 0)
+            } else if (index > 0) {
+                SabqRowDivider()
+            }
+            CompactArticleRow(
+                article = article,
+                isBookmarked = article.bookmarkKey in bookmarkedIds,
+                onBookmark = { onBookmark(article.bookmarkKey) },
+                onClick = { onArticleClick(article) },
+                thumbnailFirst = true,
+                plainTags = true,
+            )
+        }
+    }
+}
+
+/** فاصل الفترة داخل «بقية الأخبار» — iOS `LatestPeriodDivider`. */
+@Composable
+private fun LatestPeriodDivider(label: String, isFirst: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (isFirst) 16.dp else 12.dp, bottom = 4.dp)
+            .semantics { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold),
+            color = SabqTheme.colors.secondaryInk,
+            maxLines = 1,
+        )
+        Box(Modifier.weight(1f).height(1.dp).background(SabqTheme.colors.separator))
+    }
+}
+
+/** زر «Reels» بجانب «آخر الأخبار» — iOS home.newsReels. */
+@Composable
+private fun ReelsChip(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable(onClickLabel = "Reels، تصفّح آخر الأخبار بالصور", onClick = onClick)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.PlayCircleFilled,
+            contentDescription = null,
+            tint = SabqTheme.colors.primaryEnd,
+            modifier = Modifier.size(16.dp),
+        )
+        Text("Reels", style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold), color = SabqTheme.colors.primaryEnd)
     }
 }

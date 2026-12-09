@@ -38,19 +38,25 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Edit, Trash2, Send, Star, Bell, Plus, Archive, Trash, GripVertical, Sparkles, Newspaper, Clock, FilePenLine, Brain, MessageCircle, Mail, ChevronLeft, ChevronRight, Camera, BarChart3, Images, Building2, Languages, Loader2, Smartphone, Share2, BookOpen, HeartPulse, Zap, UserRound, ImageOff, AlertTriangle, Eye, EyeOff, Bot, Video, Undo2 } from "lucide-react";
 import { BOT_DRAFT_READY_STATUS } from "@shared/botDrafts";
 import { buildCloudflareUrl, normalizeImageSrc } from "@/lib/cdnImage";
-import { OpinionWeekBoard } from "@/components/admin/OpinionWeekBoard";
 import { SocialPublishDialog } from "@/components/social/SocialPublishDialog";
 import { ViewsCount } from "@/components/ViewsCount";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { useIsTouchTablet } from "@/hooks/use-touch-tablet";
 import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader";
+import DutyRail from "@/components/dashboard/content-duty/DutyRail";
 import { DashboardPageShell } from "@/components/dashboard/DashboardPageShell";
 import { BreakingSwitch } from "@/components/admin/BreakingSwitch";
 import { RowActions } from "@/components/admin/RowActions";
+import { TranslateArticleDialog } from "@/components/admin/TranslateArticleDialog";
 import { EditorialDraftReviewCue } from "@/components/admin/EditorialDraftReviewCue";
 import { isAwaitingContributorRevision, isResubmittedAfterRevision } from "@/lib/articleRevision";
 import { fmtSocialDateTime } from "@/components/social/socialFormat";
 import { cn } from "@/lib/utils";
+import { DraftLockBadge, DraftLockButton, DraftLockFilterChip, useDraftLockSummary } from "@/components/articles/DraftLockControls";
+import { HeldFilterChip, PublishHoldBadge, usePendingHoldCount, usePublishHoldMap } from "@/components/articles/PublishHoldBadge";
+import { ArchiveReasonLine, useArchiverMap } from "@/components/articles/ArchiveReasonLine";
+import { TitleCheckBadge, useTitleCheckFlags } from "@/components/articles/TitleCheckBadge";
+import { draftLockBlocksUser } from "@shared/draftLock";
 import { EditRequestLabel, EditRequestsFilter, RequestEditButton, RequestEditDialog, ReviewEditRequestDialog, useArticleEditRequests } from "@/components/articles/ArticleEditRequests";
 import { articleAcceptsEditRequests, isEditRequestOwner } from "@shared/articleEditRequests";
 import {
@@ -70,6 +76,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { displayTimeZone } from "@/lib/displayTimeZone";
 
 type Article = {
   id: string;
@@ -133,6 +140,10 @@ type Article = {
     companyName: string | null;
   } | null;
   authorId?: string | null;
+  draftLockedBy?: string | null;
+  draftLockedByName?: string | null;
+  draftLockedAt?: string | null;
+  draftLockNote?: string | null;
 };
 
 type Category = {
@@ -258,7 +269,7 @@ function parseArticleDate(value: string | Date | null | undefined) {
 
 function riyadhParts(date: Date) {
   const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Riyadh",
+    timeZone: displayTimeZone(),
     year: "numeric",
     month: "numeric",
     day: "numeric",
@@ -1111,6 +1122,8 @@ export default function ArticlesManagement() {
   const canViewArticles = user && hasAnyPermission(user, "articles.view", "articles.create", "articles.edit", "articles.edit_any", "articles.edit_own");
   const canCreateArticle = user && hasAnyPermission(user, "articles.create");
   const canEditAny = user && hasAnyPermission(user, "articles.edit", "articles.edit_any");
+  // فك قفل مسودة زميل لمسؤول النظام وحده (صلاحية «*»)، مثل الخادم
+  const isSystemAdmin = !!user?.permissions?.includes("*");
   const canEditOwn = user && hasAnyPermission(user, "articles.edit_own");
   const canDeleteArticle = user && hasAnyPermission(user, "articles.delete");
   const canPublishArticle = user && hasAnyPermission(user, "articles.publish");
@@ -1143,7 +1156,7 @@ export default function ArticlesManagement() {
   }, []);
   const renderEditRequestRow = (article: Article) => {
     const items = editRequests.byArticle.get(article.id);
-    const canRequest = !!user?.id && !canEditAny && articleAcceptsEditRequests(article.status)
+    const canRequest = !!user?.id && !canEditAny && articleAcceptsEditRequests(article)
       && [article.authorId, article.author?.id, article.enteredBy?.id].some((id) => isEditRequestOwner({ authorId: id }, user.id));
     if (!items?.length && !canRequest) return null;
     return (
@@ -1173,6 +1186,7 @@ export default function ArticlesManagement() {
 
   // State for dialogs and filters
   const [deletingArticle, setDeletingArticle] = useState<Article | null>(null);
+  const [quickPublishing, setQuickPublishing] = useState<Article | null>(null);
   const [revisionArticle, setRevisionArticle] = useState<Article | null>(null);
   const [socialPublishArticle, setSocialPublishArticle] = useState<Article | null>(null);
   const [notifyArticle, setNotifyArticle] = useState<Article | null>(null);
@@ -1270,7 +1284,21 @@ export default function ArticlesManagement() {
   }, [user?.id, searchTerm, activeStatus, typeFilter, categoryFilter, currentPage]);
 
   // Fetch articles with filters and pagination
-  const articlesQueryKey = ["/api/admin/articles", user?.id, listParams.search, activeStatus, typeFilter, categoryFilter, currentPage];
+  const [draftLockedOnly, setDraftLockedOnly] = useState(false);
+  const draftLockSummary = useDraftLockSummary(!!canViewArticles);
+  const { data: titleCheckFlags } = useTitleCheckFlags(!!user && hasAnyPermission(user, "articles.view"));
+  // «موقوفة عندي» (12-07): المسودات المحجوزة لكلمة محظورة، لصاحب الاعتماد.
+  const [heldOnly, setHeldOnly] = useState(false);
+  const canApproveHeld = !!user && hasAnyPermission(user, "articles.approve_held");
+  const pendingHoldCount = usePendingHoldCount(!!canViewArticles && canApproveHeld);
+  useEffect(() => {
+    if (activeStatus !== "draft") {
+      setDraftLockedOnly(false);
+      setHeldOnly(false);
+    }
+  }, [activeStatus]);
+  const draftChip = draftLockedOnly ? "locked" : heldOnly ? "held" : "all";
+  const articlesQueryKey = ["/api/admin/articles", user?.id, listParams.search, activeStatus, typeFilter, categoryFilter, currentPage, draftChip];
   const { data: articlesData, isLoading: articlesLoading, isFetching: articlesFetching, isPlaceholderData, isError: articlesError, refetch: refetchArticles } = useQuery<ArticlesPage>({
     queryKey: articlesQueryKey,
     queryFn: async ({ signal }) => {
@@ -1281,6 +1309,8 @@ export default function ArticlesManagement() {
       if (categoryFilter && categoryFilter !== "all") params.append("categoryId", categoryFilter);
       params.append("page", currentPage.toString());
       params.append("limit", "30");
+      if (draftLockedOnly) params.append("draftLocked", "true");
+      else if (heldOnly) params.append("held", "true");
       
       const url = `/api/admin/articles?${params.toString()}`;
       const response = await fetch(apiUrl(url), { credentials: "include", signal });
@@ -1307,6 +1337,23 @@ export default function ArticlesManagement() {
     () => (canViewArticles && Array.isArray(articlesData?.articles) ? articlesData.articles : []),
     [canViewArticles, articlesData?.articles],
   );
+  const publishHolds = usePublishHoldMap(rawArticles);
+  // «نشر» من القائمة: مسودة خبر عربية لمن يملك النشر. المحجوزة لرئيس التحرير
+  // يراها بزر النشر صاحب الاعتماد فقط؛ غيره يرى الشارة.
+  const canQuickPublishDraft = (article: Article) =>
+    !!canPublishArticle &&
+    article.status === "draft" &&
+    article.articleType !== "opinion" &&
+    !draftLockBlocksUser(article, user?.id) &&
+    (publishHolds[article.id]?.status !== "pending" || canApproveHeld);
+  const missingForPublish = (article: Article): string[] => {
+    const missing: string[] = [];
+    if (!article.title?.trim()) missing.push("العنوان");
+    if (!article.category?.id) missing.push("التصنيف");
+    if (article.articleType === "news" && !article.imageUrl && !article.thumbnailUrl) missing.push("الصورة البارزة");
+    return missing;
+  };
+  const archivers = useArchiverMap(rawArticles);
 
   const sourceCounts = useMemo(() => {
     const counts = {
@@ -1354,7 +1401,17 @@ export default function ArticlesManagement() {
   const deskList = useMemo(() => buildDeskList(articles, activeStatus, now), [articles, activeStatus, now]);
 
   // نفس أزرار الصف في الموضعين: عمود «الإجراءات» على الديسكتوب، وسطر تحت العنوان على الآيباد.
-  const renderRowActions = (article: Article, wireAlign: "start" | "end") => (
+  const renderRowActions = (article: Article, wireAlign: "start" | "end") => draftLockBlocksUser(article, user?.id) ? (
+    // «قفل المسودات»: لا أزرار على مسودة زميل مقفلة (الخادم يرفض على أي حال)
+    <div className={cn("flex flex-wrap items-center gap-2", wireAlign === "end" ? "justify-end" : "justify-start")} data-testid={`draft-locked-actions-${article.id}`}>
+      <span className="text-xs leading-5 text-amber-900 dark:text-amber-100">لا تعديل ولا نشر ولا حذف حتى يُفك القفل</span>
+      <DraftLockButton article={article} userId={user?.id} canLock={false} isSystemAdmin={isSystemAdmin} />
+    </div>
+  ) : (
+    <div className={cn("flex flex-wrap items-center gap-2", wireAlign === "end" ? "justify-end" : "justify-start")}>
+    {article.status === "draft" && canEditArticle(article) && (
+      <DraftLockButton article={article} userId={user?.id} canLock isSystemAdmin={isSystemAdmin} />
+    )}
     <RowActions
       variant="wire"
       wireAlign={wireAlign}
@@ -1373,6 +1430,7 @@ export default function ArticlesManagement() {
           : undefined
       }
       onSocialPublish={() => setSocialPublishArticle(article)}
+      onPublishDraft={canQuickPublishDraft(article) ? () => setQuickPublishing(article) : undefined}
       canEdit={canEditArticle(article)}
       canDelete={!!(canDeleteArticle || canArchiveArticle)}
       canFeature={!!canFeatureArticle}
@@ -1381,8 +1439,8 @@ export default function ArticlesManagement() {
       canTranslate={!!canPublishArticle}
       canSocialPublish={!!canSocialPublish}
     />
+    </div>
   );
-  const canSeeWeekBoard = !!user && hasAnyPermission(user, "opinion.review", "articles.schedule");
   const displayedPage = articlesData?.page ?? currentPage;
   const totalPages = articlesData?.totalPages || 1;
 
@@ -1759,26 +1817,8 @@ export default function ArticlesManagement() {
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 5000),
   });
 
-  const translateMutation = useMutation({
-    mutationFn: async (articleId: string) => {
-      return await apiRequest<{ message: string; enArticleId: string; enArticleTitle: string }>(`/api/admin/articles/${articleId}/translate-to-english`, {
-        method: "POST",
-      });
-    },
-    onSuccess: (data) => {
-      toast({
-        title: "تمت الترجمة بنجاح",
-        description: `تم نشر الخبر في النسخة الإنجليزية: "${data.enArticleTitle}"`,
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "خطأ في الترجمة",
-        description: error.message || "فشلت عملية الترجمة",
-        variant: "destructive",
-      });
-    },
-  });
+  // نافذة «ترجمة» (إنجليزي أو أوردو) لبطاقات الجوال
+  const [translateTarget, setTranslateTarget] = useState<{ id: string; title: string } | null>(null);
 
   const resurfaceMutation = useMutation({
     mutationFn: async (articleId: string) => {
@@ -1924,7 +1964,8 @@ export default function ArticlesManagement() {
 
   return (
     <DashboardLayout>
-      <DashboardPageShell maxWidthClassName="max-w-[1600px]" contentClassName="overflow-x-hidden px-4 pb-10 sm:px-6 space-y-4">
+      {/* overflow-clip لا overflow-hidden: الأخير يمنع شريط المناوبة من الثبات أعلى الصفحة عند التمرير. */}
+      <DashboardPageShell className="overflow-clip" maxWidthClassName="max-w-[1600px]" contentClassName="overflow-x-clip px-4 pb-10 sm:px-6 space-y-4">
         {/* Header */}
         <DashboardPageHeader
           icon={Newspaper}
@@ -1944,7 +1985,32 @@ export default function ArticlesManagement() {
           ) : undefined}
         />
 
-        <EditRequestsFilter pending={editRequests.reviewer ? editRequests.pending : []} onOpen={setReviewRequestId} />
+        <DutyRail />
+
+        <div className="flex flex-wrap items-start gap-2">
+          <EditRequestsFilter pending={editRequests.reviewer ? editRequests.pending : []} onOpen={setReviewRequestId} />
+          <DraftLockFilterChip
+            total={draftLockSummary.data?.total ?? 0}
+            active={draftLockedOnly}
+            onToggle={() => {
+              const next = !draftLockedOnly;
+              setDraftLockedOnly(next);
+              if (next) setHeldOnly(false);
+              // القفل للمسودات فقط: الشريحة تفتح تبويب «مسودة»
+              setListParams((previous) => ({ ...previous, ...(next ? { status: "draft" as const } : {}), page: 1 }));
+            }}
+          />
+          <HeldFilterChip
+            total={pendingHoldCount}
+            active={heldOnly}
+            onToggle={() => {
+              const next = !heldOnly;
+              setHeldOnly(next);
+              if (next) setDraftLockedOnly(false);
+              setListParams((previous) => ({ ...previous, ...(next ? { status: "draft" as const } : {}), page: 1 }));
+            }}
+          />
+        </div>
 
         {/* Status KPIs — compact selectable chips */}
         {metricsLoading ? (
@@ -2286,11 +2352,6 @@ export default function ArticlesManagement() {
             </div>
           )}
 
-          {/* لوحة أسبوع كتّاب الرأي لسطح المكتب فقط؛ على الجوال لا تُعرض ولا تُجلب بياناتها. */}
-          {!isMobile && activeStatus === "draft" && canSeeWeekBoard && (typeFilter === "all" || typeFilter === "opinion") && !listParams.search && (
-            <OpinionWeekBoard onOpenArticle={(id) => setLocation(`/dashboard/articles/${id}`)} />
-          )}
-
           {/* Articles Table - Desktop View */}
           {!isMobile && (
           <div className="overflow-x-auto rounded-xl border border-border/80 bg-card shadow-sm"
@@ -2411,6 +2472,9 @@ export default function ArticlesManagement() {
                                 testId={`banner-review-desktop-${article.id}`}
                               />
                               {renderEditRequestRow(article)}
+                              <DraftLockBadge article={article} userId={user?.id} testId={`draft-lock-badge-desktop-${article.id}`} />
+                              <PublishHoldBadge hold={publishHolds[article.id]} testId={`publish-hold-badge-desktop-${article.id}`} />
+                              {article.status === "published" && <TitleCheckBadge articleId={article.id} flags={titleCheckFlags} testId={`badge-title-check-desktop-${article.id}`} />}
                               {article.status === "draft" && (
                                 <EditorialDraftReviewCue
                                   article={article}
@@ -2418,17 +2482,13 @@ export default function ArticlesManagement() {
                                   testId={`meta-review-desktop-${article.id}`}
                                 />
                               )}
-                              {article.status === "archived" && (article as any).reviewNotes && (
-                                <div
+                              {article.status === "archived" && (
+                                <ArchiveReasonLine
+                                  reason={(article as any).reviewNotes}
+                                  archiver={archivers[article.id]}
                                   className="flex items-start gap-1 text-sm text-red-600 dark:text-red-400"
-                                  data-testid={`archive-reason-desktop-${article.id}`}
-                                >
-                                  <Archive className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                                  <span>
-                                    <span className="font-semibold">سبب الأرشفة:</span>{" "}
-                                    {(article as any).reviewNotes}
-                                  </span>
-                                </div>
+                                  testId={`archive-reason-desktop-${article.id}`}
+                                />
                               )}
                             </div>
                           </td>
@@ -2513,18 +2573,17 @@ export default function ArticlesManagement() {
                         testId={`banner-review-mobile-${article.id}`}
                       />
                       {renderEditRequestRow(article)}
+                      <DraftLockBadge article={article} userId={user?.id} testId={`draft-lock-badge-mobile-${article.id}`} />
+                      <PublishHoldBadge hold={publishHolds[article.id]} testId={`publish-hold-badge-mobile-${article.id}`} />
+                      {article.status === "published" && <TitleCheckBadge articleId={article.id} flags={titleCheckFlags} testId={`badge-title-check-mobile-${article.id}`} />}
 
-                      {article.status === "archived" && (article as any).reviewNotes && (
-                        <div
+                      {article.status === "archived" && (
+                        <ArchiveReasonLine
+                          reason={(article as any).reviewNotes}
+                          archiver={archivers[article.id]}
                           className="text-xs text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/20 rounded-md p-2 flex items-start gap-1 mt-1"
-                          data-testid={`archive-reason-${article.id}`}
-                        >
-                          <Archive className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
-                          <span>
-                            <span className="font-semibold">سبب الأرشفة:</span>{" "}
-                            {(article as any).reviewNotes}
-                          </span>
-                        </div>
+                          testId={`archive-reason-${article.id}`}
+                        />
                       )}
                     </div>
                     {(article.thumbnailUrl || article.imageUrl) ? (
@@ -2573,8 +2632,17 @@ export default function ArticlesManagement() {
                     />
                   </div>
                   
-                  {/* Action Buttons - Permission-based visibility */}
+                  {/* «قفل المسودات»: مسودة زميل مقفلة = بلا أزرار، مع فك القفل لمسؤول النظام */}
+                  {draftLockBlocksUser(article, user?.id) ? (
+                    <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2" data-testid={`draft-locked-actions-mobile-${article.id}`}>
+                      <span className="text-xs text-amber-900 dark:text-amber-100">لا تعديل ولا نشر ولا حذف حتى يُفك القفل</span>
+                      <DraftLockButton article={article} userId={user?.id} canLock={false} isSystemAdmin={isSystemAdmin} />
+                    </div>
+                  ) : (
                   <div className="space-y-1.5 pt-2 border-t border-border/60">
+                    {article.status === "draft" && canEditArticle(article) && (
+                      <DraftLockButton article={article} userId={user?.id} canLock isSystemAdmin={isSystemAdmin} />
+                    )}
                     {/* Primary Action Buttons Grid */}
                     <div className="grid grid-cols-2 gap-1.5">
                       {canEditArticle(article) && (
@@ -2590,10 +2658,10 @@ export default function ArticlesManagement() {
                         </Button>
                       )}
 
-                      {canPublishArticle && article.status === BOT_DRAFT_READY_STATUS && (
+                      {canPublishArticle && (article.status === BOT_DRAFT_READY_STATUS || canQuickPublishDraft(article)) && (
                         <Button
                           size="sm"
-                          onClick={() => publishMutation.mutate(article.id)}
+                          onClick={() => (article.status === "draft" ? setQuickPublishing(article) : publishMutation.mutate(article.id))}
                           disabled={publishMutation.isPending}
                           className="h-9 font-medium text-xs sm:text-sm"
                           data-testid={`button-publish-mobile-${article.id}`}
@@ -2683,16 +2751,11 @@ export default function ArticlesManagement() {
                             size="icon"
                             variant="ghost"
                             className="h-8 w-8"
-                            onClick={() => translateMutation.mutate(article.id)}
-                            disabled={translateMutation.isPending}
+                            onClick={() => setTranslateTarget({ id: article.id, title: article.title })}
                             data-testid={`button-translate-mobile-${article.id}`}
-                            title="ترجم للإنجليزية"
+                            title="ترجمة"
                           >
-                            {translateMutation.isPending ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
-                            ) : (
-                              <Languages className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                            )}
+                            <Languages className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                           </Button>
                         )}
 
@@ -2757,6 +2820,7 @@ export default function ArticlesManagement() {
                       </div>
                     </div>
                   </div>
+                  )}
                 </div>
               ))
             )}
@@ -2840,6 +2904,57 @@ export default function ArticlesManagement() {
           </div>
         </div>
       )}
+
+      {/* «نشر» من القائمة: تأكيد، أو النواقص مع «افتح في المحرر». النشر نفسه
+          بمسار النشر السريع (الصلاحية، القفل، الكلمات المحظورة). */}
+      <AlertDialog open={!!quickPublishing} onOpenChange={(open) => !open && setQuickPublishing(null)}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>نشر «{quickPublishing?.title || "المادة"}» الآن؟</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-1 text-sm">
+                {quickPublishing && missingForPublish(quickPublishing).length === 0 ? (
+                  <p className="text-[#55667A]">✓ العنوان والصورة والتصنيف مكتملة.</p>
+                ) : (
+                  <>
+                    <p className="font-semibold text-[#BF3038]">ينقصها قبل النشر:</p>
+                    <ul className="list-inside list-disc text-[#1B2B3A]">
+                      {quickPublishing && missingForPublish(quickPublishing).map((item) => <li key={item}>{item}</li>)}
+                    </ul>
+                  </>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>تراجع</AlertDialogCancel>
+            {quickPublishing && missingForPublish(quickPublishing).length === 0 ? (
+              <AlertDialogAction
+                disabled={publishMutation.isPending}
+                onClick={() => {
+                  const article = quickPublishing;
+                  setQuickPublishing(null);
+                  if (article) publishMutation.mutate(article.id);
+                }}
+                data-testid="button-confirm-quick-publish"
+              >
+                انشر الآن
+              </AlertDialogAction>
+            ) : (
+              <AlertDialogAction
+                onClick={() => {
+                  const article = quickPublishing;
+                  setQuickPublishing(null);
+                  if (article) handleEdit(article);
+                }}
+                data-testid="button-quick-publish-open-editor"
+              >
+                افتح في المحرر
+              </AlertDialogAction>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Archive Confirmation Dialog — captures the reason that's pushed
           back to the author/reporter as a notification body. */}
@@ -3116,6 +3231,15 @@ export default function ArticlesManagement() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {translateTarget && (
+        <TranslateArticleDialog
+          articleId={translateTarget.id}
+          articleTitle={translateTarget.title}
+          open
+          onOpenChange={(open) => { if (!open) setTranslateTarget(null); }}
+        />
+      )}
 
       {/* AI Classification Results Dialog */}
       <Dialog open={showClassificationDialog} onOpenChange={setShowClassificationDialog}>

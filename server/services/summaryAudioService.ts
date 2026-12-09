@@ -5,6 +5,7 @@ import { getElevenLabsService, isElevenLabsQuotaCoolingDown } from './elevenlabs
 import { getGoogleTTSService } from './googleTts';
 import { loadSummaryAudioSettings, type SummaryAudioSettings } from './summaryAudioSettings';
 import { readStoredSummaryAudio, storeSummaryAudio } from './summaryAudioStore';
+import { hasLame, wavToMp3 } from '../utils/lameMp3';
 
 export type SummaryAudio = { buffer: Buffer; provider: 'gemini' | 'humain' | 'elevenlabs' | 'google'; contentType: 'audio/wav' | 'audio/mpeg' };
 export const SUMMARY_AUDIO_SAMPLE = 'أهلاً بكم في موجز الأخبار من سبق. من الرياض، نتابع أبرز المستجدات المحلية، ونستعرض أهم الأخبار الاقتصادية والرياضية. قراءة واضحة، ومعلومة موثوقة، ومتابعة مستمرة على مدار الساعة.';
@@ -118,7 +119,9 @@ async function attemptHumain(text: string, voiceId: string, next: string): Promi
   } catch (error) {
     if (isContentRejection(error)) throw error;
     humainUnavailableUntil = Date.now() + 60_000;
-    console.warn(`[summary-audio] HUMAIN unavailable; ${next}`);
+    // HUMAIN's code (TTS_EMOTION_MARKUP_INVALID, CHARACTER_COUNT_EXCEEDED, ...) says why.
+    const code = error instanceof Error ? error.message : 'unknown';
+    console.warn(`[summary-audio] HUMAIN unavailable (${code}); ${next}`);
     return null;
   }
 }
@@ -154,9 +157,24 @@ async function attemptPrimary(text: string, settings: SummaryAudioSettings): Pro
   catch { return null; }
 }
 
+/**
+ * Gemini and HUMAIN return 24 kHz PCM16 WAV (2.9 MB a minute); stored and served clips
+ * become 64 kbps mono MP3 (about 0.5 MB). Without `lame`, or if encoding fails, the
+ * WAV is kept: the reader still gets audio.
+ */
+async function compact(audio: SummaryAudio): Promise<SummaryAudio> {
+  if (audio.contentType !== 'audio/wav' || !(await hasLame())) return audio;
+  try {
+    return { ...audio, buffer: await wavToMp3(audio.buffer, 64), contentType: 'audio/mpeg' };
+  } catch (error) {
+    console.warn('[summary-audio] MP3 encoding failed; keeping WAV:', error instanceof Error ? error.message : error);
+    return audio;
+  }
+}
+
 /** Bump `summary-vN` when a change should re-voice clips already kept in R2 (they never expire). */
 export function summaryAudioCacheKey(articleId: string, text: string, settings: SummaryAudioSettings): string {
-  return createHash('sha256').update(JSON.stringify(['summary-v5', GEMINI_TTS_CONFIG_VERSION, articleId, text, settings])).digest('hex');
+  return createHash('sha256').update(JSON.stringify(['summary-v6', GEMINI_TTS_CONFIG_VERSION, articleId, text, settings])).digest('hex');
 }
 
 export type SummaryAudioOptions = {
@@ -210,13 +228,13 @@ async function resolveSummaryAudio(key: string, text: string, settings: SummaryA
   }
   if (known) {
     const upgraded = synthesizing < MAX_SYNTHESES ? await synthesize(() => attemptPrimary(text, settings)) : null;
-    if (upgraded) return keep(key, upgraded, settings, options);
+    if (upgraded) return keep(key, await compact(upgraded), settings, options);
     remember(key, known, FALLBACK_TTL_MS, persistIfNeeded(key, known, durable, options));
     return { ...known, cache: label };
   }
   if (synthesizing >= MAX_SYNTHESES) throw new Error('TTS_BUSY');
   if (options.takeSynthesisSlot && !options.takeSynthesisSlot()) throw new Error('TTS_RATE_LIMITED');
-  return keep(key, await synthesize(() => generateSummaryAudio(text, settings)), settings, options);
+  return keep(key, await compact(await synthesize(() => generateSummaryAudio(text, settings))), settings, options);
 }
 
 /** Shared by all existing web/iOS/Android article and opinion audio consumers. */

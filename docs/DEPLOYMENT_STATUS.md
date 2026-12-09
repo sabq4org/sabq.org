@@ -53,7 +53,7 @@ Workspace واحد (`sabq@me.com`) في منطقة **Virginia**. كل خدمة �
 
 | الخدمة | النوع والخطة | المصدر | ملاحظات |
 |--------|---------------|--------|---------|
-| `sabq.org` (`sabq-api-virginia.onrender.com`) | Web، `2c-8g`، autoscaling 1–2 نسخة (CPU 70% / ذاكرة 60%) | جذر المستودع، `Dockerfile` | هذا هو `api.sabq.org`. فعلياً نسخة واحدة طوال الوقت (مراجعة 2026-11-02)؛ health على `/health` بمهلة 5 ثوانٍ |
+| `sabq.org` (`sabq-api-virginia.onrender.com`) | Web، `2c-8g`، نسختان (autoscaling min 2 / max 2، CPU 70% / ذاكرة 60%) | جذر المستودع، `Dockerfile` | هذا هو `api.sabq.org`. كان الحد الأدنى نسخة واحدة عند مراجعة 2026-11-02 ثم رُفع إلى 2 (مؤكد من Render في 2026-12-09)؛ health على `/health` بمهلة 5 ثوانٍ |
 | `sabq-web-next-virginia` | Web، `1c-2g` | `web-next/`، `Dockerfile` | SSR العام؛ يعتمد على `seo-bundle` من الـ API، ويرد **500** للزواحف إن رد الـ API 503 |
 | `sabq-newsletter-worker` | Background worker، `1c-2g` | جذر المستودع، أمر `node dist/newsletter-worker.js` | يبنيه `build:server` نفسه |
 | `sabq-meetings-agent` | Background worker، `1c-2g` | `meetings-agent/`، `Dockerfile` خاص | لا يبنيه CI الجذر |
@@ -68,10 +68,12 @@ Workspace واحد (`sabq@me.com`) في منطقة **Virginia**. كل خدمة �
 
 ### ثغرات تشغيل مفتوحة بعد الهجرة (مراجعة 2026-11-02)
 
+> لقطة بتاريخ 2026-11-02. لم يُعَد فحص بنود TheSports وTwilio وweb-next والذاكرة عند دمج `main` في 2026-12-09؛ تحقّق من السجلات قبل الاعتماد عليها.
+
 - **TheSports:** الـ API يرد «IP is not authorized» وMQTT يُرفض كل دقيقة؛ IP خروج Render غير مسجّل عند المزوّد. `/api/sports/summary` يرد 502 بعد انتظار 20 ثانية. العلاج: تسجيل IPs خروج Render الثابتة عند TheSports، أو `THESPORTS_MQTT_ENABLED=false` مؤقتاً لإيقاف الضجيج.
 - **Twilio/WhatsApp:** كل إرسال يفشل بـ 401 ورمز 20003 (مصادقة)؛ `TWILIO_ACCOUNT_SID`/`TWILIO_AUTH_TOKEN` على Render غير صحيحة أو غائبة، فتنبيهات المحررين عبر واتساب لا تصل.
 - **web-next:** صفحات `/article/*` ترد 500 لـ Googlebot وBingbot عند 503 من `seo-bundle` (نحو 45 حالة يومياً).
-- **نسخة واحدة:** الحد الأدنى 1 بينما كان الإنتاج على Railway بنسختين منذ 2026-10-13. القرار عند المالك.
+- ~~**نسخة واحدة:** الحد الأدنى 1 بينما كان الإنتاج على Railway بنسختين.~~ **أُغلق:** الحد الأدنى صار 2 (مؤكد من Render في 2026-12-09).
 - **ذاكرة الـ API:** ترتفع تدريجياً بين النشرات (1.6 → 1.9 GB في 18 ساعة من حد 8 GB)؛ نمط التسرب القديم لم يُحسم.
 
 ---

@@ -189,7 +189,92 @@ data class AdminTicketReplyBody(val message: String, val parentMessageId: String
 @Serializable
 data class AdminActionResult(val success: Boolean? = null, val message: String? = null, val emailSent: Boolean? = null)
 
+// ── المحرر الكامل (المرحلة ٥ج، 12-07) — مرآة iOS AdminArticleEditorView ──
+
+@Serializable
+data class AdminSeo(val metaTitle: String = "", val metaDescription: String = "", val keywords: List<String> = emptyList())
+
+@Serializable
+data class AdminArticleDetail(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val excerpt: String = "",
+    val content: String = "",
+    val slug: String = "",
+    val status: String = "draft",
+    val articleType: String = "news",
+    val newsType: String = "regular",
+    val categoryId: String? = null,
+    val categoryName: String? = null,
+    val reporterId: String? = null,
+    val reporterName: String? = null,
+    val authorId: String? = null,
+    val authorName: String? = null,
+    val isFeatured: Boolean = false,
+    val isReading: Boolean = false,
+    val hideFromHomepage: Boolean = false,
+    val aiSummary: String = "",
+    val imageUrl: String = "",
+    val seo: AdminSeo = AdminSeo(),
+    val scheduledAt: String? = null,
+    val publishedAt: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class AdminArticleDetailEnvelope(val article: AdminArticleDetail? = null)
+
+@Serializable
+data class AdminCreateResponse(val id: String? = null)
+
+@Serializable
+data class AdminContentBody(val content: String)
+
+@Serializable
+data class AdminSummaryResponse(val summary: String? = null)
+
+@Serializable
+data class AdminSeoBody(val title: String, val content: String, val excerpt: String)
+
+@Serializable
+data class AdminSeoResponse(val seo: AdminSeo? = null)
+
+@Serializable
+data class AdminUploadBody(val image: String)
+
+@Serializable
+data class AdminUploadResponse(val url: String? = null)
+
+@Serializable
+data class AdminUser(val id: String = "", val name: String = "")
+
+@Serializable
+data class AdminUsersResponse(val items: List<AdminUser> = emptyList())
+
 interface AdminApi {
+    @GET("api/v1/admin/articles/{id}")
+    suspend fun articleDetail(@Path("id") id: String): AdminArticleDetailEnvelope
+
+    /** الجسم JsonObject ليُرسل `scheduledAt: null` صراحة عند مسح الموعد (Json المشترك يحذف null). */
+    @PATCH("api/v1/admin/articles/{id}")
+    suspend fun saveArticle(@Path("id") id: String, @Body body: kotlinx.serialization.json.JsonObject): AdminArticleDetailEnvelope
+
+    @POST("api/v1/admin/articles")
+    suspend fun createArticle(@Body body: kotlinx.serialization.json.JsonObject): AdminCreateResponse
+
+    @POST("api/v1/admin/ai/summarize")
+    suspend fun summarize(@Body body: AdminContentBody): AdminSummaryResponse
+
+    @POST("api/v1/admin/seo/generate")
+    suspend fun generateSeo(@Body body: AdminSeoBody): AdminSeoResponse
+
+    @POST("api/v1/admin/media/upload")
+    suspend fun uploadMedia(@Body body: AdminUploadBody): AdminUploadResponse
+
+    @GET("api/v1/admin/users")
+    suspend fun users(@Query("role") role: String, @Query("query") query: String? = null): AdminUsersResponse
+
     @GET("api/v1/admin/dashboard/counts")
     suspend fun counts(): AdminCounts
 
@@ -266,7 +351,7 @@ enum class AdminWorkflowAction(
     val destructive: Boolean,
 ) {
     RequestRevision(
-        "طلب تعديل",
+        "أعده للمراسل للتعديل",
         "يُرسل للكاتب/المراسل مع الملاحظات، ويعود المحتوى لمسوداته ليعدّله ثم يُرسله.",
         "الملاحظات",
         "إرسال طلب التعديل",

@@ -21,7 +21,7 @@ export function CategoryPills({
             {(categories || []).map((category) => (
               <Link
                 key={category.id}
-                href={`/category/${category.slug}`}
+                href={`/category/${category.englishSlug || category.slug}`}
                 className={cn("category-navigation-link", selectedCategory === category.id && "is-active")}
                 aria-current={selectedCategory === category.id ? "page" : undefined}
                 data-testid={`badge-category-${category.slug}`}

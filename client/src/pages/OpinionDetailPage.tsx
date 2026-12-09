@@ -10,7 +10,6 @@ import { NavigationBar } from "@/components/NavigationBar";
 import { Footer } from "@/components/Footer";
 import { CommentSection } from "@/components/CommentSection";
 import { RecommendationsWidget } from "@/components/RecommendationsWidget";
-import { AIRecommendationsBlock } from "@/components/AIRecommendationsBlock";
 import { RecentNewsSection } from "@/components/RecentNewsSection";
 import { ImageWithCaption } from "@/components/ImageWithCaption";
 import { SocialShareBar } from "@/components/SocialShareBar";
@@ -62,9 +61,13 @@ import { formatDistanceToNow, format } from "date-fns";
 import { arSA } from "date-fns/locale";
 import type { ArticleWithDetails, CommentWithUser } from "@shared/schema";
 import { useEffect, useState, useRef, useMemo } from "react";
-import DOMPurify from "isomorphic-dompurify";
+import { INTERACTIVE_EMBED_ATTRS, sanitizeArticleBodyHtml, useInteractiveEmbedHeights } from "@/lib/articleEmbeds";
 import { formatArticleTimestamp } from "@/lib/formatTime";
 import { cleanOpinionAuthorBio } from "@/components/public/OpinionCard";
+import { displayTimeZone } from "@/lib/displayTimeZone";
+import { OpinionQuoteCard } from "@/components/opinion/OpinionQuoteCard";
+import { OpinionAgreeVote } from "@/components/opinion/OpinionAgreeVote";
+import { useOpinionExtras } from "@/components/opinion/opinionExtrasApi";
 
 type FontSizeOption = "small" | "medium" | "large" | "xlarge";
 type ReadingSurfaceOption = "default" | "paper" | "calm";
@@ -139,6 +142,7 @@ export default function OpinionDetailPage() {
     queryKey: ["/api/opinion", slug],
     enabled: !!slug,
   });
+  const { data: opinionExtras } = useOpinionExtras(article?.id);
 
   const { data: bylineProfile } = useQuery<{ title?: string | null }>({
     queryKey: ["/api/reporters", article?.staff?.slug],
@@ -315,11 +319,11 @@ export default function OpinionDetailPage() {
 
   const sanitizedArticleHtml = useMemo(() => {
     if (!article?.content) return "";
-    const sanitized = DOMPurify.sanitize(article.content, {
+    const sanitized = sanitizeArticleBodyHtml(article.content, {
       ADD_TAGS: ['iframe', 'blockquote', 'img', 'figure', 'figcaption'],
       ADD_ATTR: [
         'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'src',
-        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url',
+        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url', ...INTERACTIVE_EMBED_ATTRS,
         'data-whatsapp-cta', 'data-phone', 'data-phrase', 'data-message',
         'data-align', 'data-width', 'data-caption',
         'class', 'alt', 'loading', 'width', 'height', 'srcset', 'sizes',
@@ -332,6 +336,7 @@ export default function OpinionDetailPage() {
   }, [article?.content]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
+  useInteractiveEmbedHeights();
   useAnalyticsReadingEngagement({
     articleId: article?.id || "",
     contentRef: articleBodyRef,
@@ -659,8 +664,8 @@ export default function OpinionDetailPage() {
     const locale = "ar-SA-u-ca-gregory-nu-latn";
     return {
       iso: date.toISOString(),
-      date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Riyadh" }).format(date),
-      time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Riyadh" }).format(date),
+      date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: displayTimeZone() }).format(date),
+      time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: displayTimeZone() }).format(date),
     };
   })();
   const editorialModifiedAt = (article as any)?.seoMetadata?.editorialModifiedAt as string | undefined;
@@ -1057,6 +1062,10 @@ export default function OpinionDetailPage() {
                 />
               </div>
 
+              {/* جملة المقال بطاقةً قابلة للمشاركة، ثم «هل توافق الكاتب؟» — يفعّلهما الكاتب */}
+              <OpinionQuoteCard extras={opinionExtras} articleUrl={typeof window !== "undefined" ? window.location.href.split("?")[0] : ""} />
+              {article.id && <OpinionAgreeVote articleId={article.id} extras={opinionExtras} />}
+
               {/* Keywords follow the body, matching the public news detail. */}
               {((article.seo?.keywords && article.seo.keywords.length > 0) || articleTags.length > 0) && (
                 <div className="article-detail-keywords">
@@ -1362,9 +1371,6 @@ export default function OpinionDetailPage() {
                   </div>
                 </section>
               )}
-
-              {/* AI-Powered Smart Recommendations */}
-              {slug && <AIRecommendationsBlock articleSlug={slug} />}
 
               {/* Recent News - Not opinions */}
               <RecentNewsSection

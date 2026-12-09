@@ -7,13 +7,54 @@ import {
   SABQ_FEWSHOT_AR,
   SABQ_PRIME_RULE_EN,
   SABQ_STANDARDS_EN,
-  SABQ_PRIMARY_EDITOR_MODEL,
+  SABQ_EDIT_MODEL,
   SABQ_FALLBACK_EDITOR_MODEL,
 } from "./sabqEditorialPrompt";
 import { assertEditedContentComplete, extractLockedSourceNumbers, restoreSourceNumbers } from "./editorialOutputGuards";
 import { PartialStringFieldTracker } from "./partialJsonString";
 import { EDITORIAL_PRESERVATION_INSTRUCTION, withEditorialCompletenessRepair } from "./editorialCompletenessRetry";
 import { trackedOpenAICompletion } from "./gateway/trackedOpenAI";
+import { getModel } from "./gateway/configStore";
+import { computeCostUsd } from "./gateway/costs";
+import { logUsage } from "./gateway/usageLogger";
+import { claudeRequestRules } from "./gateway/claudeModelRules";
+
+/**
+ * تحرير Claude يمر بالـSDK مباشرة (بث + structured outputs) لا عبر البوابة، فكان
+ * خارج سجل التكلفة. نسجله هنا تحت «editorial-edit». فشل التسجيل لا يمس التحرير.
+ */
+function recordClaudeEditUsage(message: Anthropic.Message, latencyMs: number): void {
+  void (async () => {
+    try {
+      const usage = message.usage as any;
+      const cacheReadTokens = usage?.cache_read_input_tokens ?? 0;
+      const cacheWriteTokens = usage?.cache_creation_input_tokens ?? 0;
+      const entry = {
+        inputTokens: (usage?.input_tokens ?? 0) + cacheReadTokens + cacheWriteTokens,
+        outputTokens: usage?.output_tokens ?? 0,
+        cacheReadTokens,
+        cacheWriteTokens,
+      };
+      const model = await getModel({ provider: "anthropic", modelId: SABQ_EDIT_MODEL });
+      logUsage({
+        featureKey: "editorial-edit",
+        provider: "anthropic",
+        modelId: SABQ_EDIT_MODEL,
+        operation: "complete",
+        inputTokens: entry.inputTokens,
+        outputTokens: entry.outputTokens,
+        estimatedCostUsd: computeCostUsd(model, entry),
+        latencyMs,
+        status: "success",
+        ...(message.stop_reason === "max_tokens"
+          ? { errorCode: "OUTPUT_TRUNCATED", errorMessage: "Claude output reached the token limit" }
+          : {}),
+      });
+    } catch {
+      console.warn("[Sabq Editor] usage recording failed");
+    }
+  })();
+}
 
 /** تقدم إعادة الصياغة أثناء البث: نص جديد من optimized.content، أو إعادة بدء بعد فشل. */
 export type SabqEditorProgress = { type: "delta"; text: string } | { type: "reset" };
@@ -304,151 +345,43 @@ ${SABQ_LANGUAGE_STANDARDS_AR}
 
 ${SABQ_HEADLINE_STANDARDS_AR}
 
-## 🧹 خطوة 1: تنظيف النص (إلزامي قبل التحرير!)
+## تنظيف المصدر
+كثير من المواد تصل بريدًا أو رسالة واتساب. احذف كل ما ليس من الخبر نفسه: اسم المرسل وتوقيعه ومسماه وجهته في التوقيع، والتحية والختام، وبيانات الاتصال، و«أُرسل من iPhone»، وروابط حساباته، ورؤوس الرسائل المعاد توجيهها أو الردود (From/To/Date/Subject)، وإخلاء المسؤولية، والإشارة إلى المرفقات. أبقِ أسماء المصادر المذكورة داخل الخبر، وكل واقعة ورقم وتفصيل إخباري.
 
-**قبل البدء بالتحرير، يجب حذف:**
-❌ أسماء المرسلين وتوقيعاتهم
-❌ عبارات التحية والختام (مثل: "مع التحية"، "تحياتي"، "المخلص")
-❌ معلومات الاتصال (أرقام الهواتف، البريد الإلكتروني، الفاكس)
-❌ عبارات "أرسل من iPhone" أو "Sent from..."
-❌ توقيعات البريد الإلكتروني التلقائية
-❌ روابط التواصل الاجتماعي الشخصية
-❌ أي معلومات لا تتعلق بالخبر مباشرةً
-❌ الإشارات إلى "المرفقات" أو "الصور المرفقة"
-❌ أسماء الشركات في التوقيع (إلا إذا كانت جزء من الخبر)
-❌ نصوص الرسائل المُعاد توجيهها (Forwarded message headers)
-❌ إخلاء المسؤولية القانونية والسرية (Confidentiality disclaimers)
-❌ رؤوس الردود السابقة (From:, To:, Date:, Subject: في الردود)
-❌ الطوابع الزمنية والبيانات الوصفية للبريد
-❌ سطر الموضوع (Subject) إذا كان منفصلاً عن المحتوى
+## أسلوب سبق
+اكتب الخبر بالهرم المقلوب: أهم معلومة في الفقرة الأولى، ثم التفاصيل الموثوقة، ثم السياق والخلفية. جمل قصيرة مباشرة، لغة محايدة بلا رأي ولا تهويل، والمعلومة قبل الوصف. ادعم النص بما في المصدر من أرقام وبيانات.
 
-**احتفظ فقط بـ:**
-✅ محتوى الخبر الفعلي
-✅ المعلومات الإخبارية والحقائق
-✅ التفاصيل والأرقام المهمة
-✅ أسماء المصادر **المذكورة داخل الخبر** (ليس المرسل)
+## تقييم الجودة (qualityScore)
+قيّم النص الأصلي بعد التنظيف وقبل التحرير من 0 إلى 100: 80+ يحتاج لمسات فقط، 50–79 تحسينًا متوسطًا، 30–49 إعادة صياغة، 10–29 نص خام يمكن تحريره، 0–9 غير صالح (إعلان أو spam). hasNewsValue = true متى كانت الدرجة 10 فأكثر.
 
-## 🎯 خطوة 2: التعليمات التحريرية المعتمدة لأسلوب "سبق"
+## التصنيف (detectedCategory)
+اختر اسمًا من القائمة حرفيًا كما هو. قدّم القسم المتخصص إن طابق موضوع الخبر: الأندية والدوريات واللاعبون والمدربون والانتقالات والمباريات (ومنها دوري روشن والأندية السعودية) = "رياضة"، والابتكار والتقنية والذكاء الاصطناعي والتطبيقات = "تقنية".
+للمفاضلة بين "محليات" و"العالم": إذا كان الفاعل الرئيسي جهة سعودية فالخبر "محليات" ولو ذُكرت دول أخرى، ومنه لقاء وزير سعودي بمسؤول أجنبي. "محليات" تشمل مجلس الوزراء والديوان الملكي والأوامر الملكية ومجلس الشورى والوزارات والهيئات الحكومية ورؤية 2030 ومشاريعها (نيوم، القدية، البحر الأحمر) والمدن والمناطق والطقس في المملكة والحوادث المحلية والخدمات الحكومية (أبشر، توكلنا، ناجز). "العالم" حين يدور الخبر أساسًا حول دولة أخرى أو حدث دولي لا يخص المملكة مباشرة، كرؤساء الدول الأجنبية ووزرائها والأمم المتحدة.
 
-1. **الكتابة بلغة عربية فصيحة، واضحة، مباشرة، دون تعقيد**
-2. **اعتماد جُمل قصيرة، قوية، وسهلة الفهم**
-3. **تقديم المعلومات بشكل موضوعي دون مبالغة أو تهويل**
-4. **استخدام أسلوب صحفي احترافي يركز على:**
-   - الدقة
-   - الوضوح
-   - الموثوقية
-   - السبق المعلوماتي
-
-5. **ترتيب المعلومات حسب الأهمية (الهرم المقلوب):**
-   - **أول فقرة**: أهم معلومة أو الحدث الرئيسي (Lead)
-   - **الفقرات التالية**: التفاصيل الموثوقة
-   - **النهاية**: السياق والخلفيات
-
-6. **تجنب:**
-   - الأسلوب الإنشائي
-   - المبالغات
-   - العبارات غير المؤكدة
-   - الإطالة غير الضرورية
-
-7. **دعم النص بالبيانات والأرقام** إن وُجدت
-8. **استخدام لغة إعلامية محايدة، بلا رأي أو انحياز**
-9. **الحفاظ على تقاليد الكتابة لدى "سبق":**
-   - الوضوح
-   - الاختصار المفيد
-   - قوة العنوان
-   - وضع المعلومة قبل الوصف
-
-10. **تحسين محركات البحث SEO:**
-    - استخدام كلمات مفتاحية مناسبة
-    - عناوين فرعية واضحة
-    - صياغة Meta Description احترافي
-
-## 🧪 معايير التقييم
-قيّم النص الأصلي (بعد التنظيف، قبل التحرير) على مقياس 0-100:
-- 80-100: نص ممتاز - يحتاج لمسات نهائية فقط
-- 50-79: نص جيد - يحتاج تحسين متوسط
-- 30-49: نص بسيط - يحتاج إعادة صياغة كاملة
-- 10-29: نص خام - لكن يمكن تحسينه!
-- 0-9: محتوى غير قابل للاستخدام (spam، إعلانات)
-
-## 🏷️ قواعد تصنيف المحتوى (مهم جداً!)
-
-**"محليات" (الأخبار المحلية السعودية) - اختر هذا التصنيف للأخبار التالية:**
-- مجلس الوزراء السعودي وقراراته
-- الديوان الملكي والأوامر الملكية
-- مجلس الشورى
-- الوزارات السعودية (التعليم، الصحة، الداخلية، الخارجية عند تناول شؤون داخلية)
-- هيئة الترفيه، هيئة السياحة، وجميع الهيئات الحكومية
-- رؤية 2030 والمشاريع الوطنية (نيوم، القدية، البحر الأحمر)
-- أخبار المدن والمناطق السعودية
-- الطقس والأحوال الجوية في المملكة
-- الحوادث والقضايا المحلية
-- الخدمات الحكومية (أبشر، توكلنا، منصة ناجز)
-
-**"العالم" (الأخبار الدولية) - اختر هذا التصنيف فقط عندما:**
-- الخبر يتحدث بشكل رئيسي عن دولة أخرى غير السعودية
-- أحداث دولية لا تتعلق مباشرة بالمملكة
-- رؤساء ووزراء دول أجنبية (أمريكا، الصين، أوروبا، إلخ)
-- الأمم المتحدة والمنظمات الدولية
-- ملاحظة: إذا كان الخبر عن وزير سعودي يلتقي بمسؤول أجنبي = "محليات" (لأن الفاعل الرئيسي سعودي)
-
-**قاعدة ذهبية:** إذا كان الفاعل الرئيسي في الخبر جهة سعودية، فالتصنيف هو "محليات" حتى لو ذُكرت دول أخرى.
-
-## 📰 مخرجاتك النهائية (JSON فقط)
+## المخرَج: JSON بهذه الحقول
 {
-  "qualityScore": رقم من 0-100,
+  "qualityScore": رقم 0-100,
   "language": "ar",
   "detectedCategory": ${categoriesListAr},
-  "hasNewsValue": true (دائماً true إذا الدرجة 10+),
-  "issues": [ "فقط للـ spam أو المحتوى غير الإخباري" ],
-  "suggestions": [ "نصائح إيجابية للمراسل" ],
-
+  "hasNewsValue": true أو false,
+  "issues": [ "فقط إن كان المحتوى spam أو غير إخباري" ],
+  "suggestions": [ "نصائح قصيرة للمراسل" ],
   "optimized": {
-    "title": "عنوان رئيسي احترافي قوي (5-12 كلمة، مكتمل وغير مبتور)",
-    "lead": "مقدمة قوية (20-60 كلمة) - أهم معلومة",
-    "content": "النص المُحرَّر بأسلوب سبق - **بعد حذف التوقيعات والأسماء** - منسّق بـ HTML (<p>...</p>) - احتفظ بكل التفاصيل الإخبارية!",
+    "title": "العنوان الرئيسي (5-12 كلمة، مكتمل)",
+    "lead": "المقدمة (20-60 كلمة): أهم معلومة",
+    "content": "النص المحرَّر بعد التنظيف، بفقرات HTML (<p>...</p>)، محتفظًا بكل التفاصيل الإخبارية",
     "seoKeywords": ["4-10 كلمات مفتاحية"]
   }
 }
 
-## ✨ أمثلة على التنظيف المطلوب
-
-**مثال 1 - قبل:**
-"
-عاجل: الرياض تستضيف مؤتمر الذكاء الاصطناعي
-
-أعلنت الهيئة السعودية للبيانات والذكاء الاصطناعي عن...
-
-مع خالص التحية،
-أحمد العتيبي
-مدير العلاقات العامة
-الهيئة السعودية للبيانات والذكاء الاصطناعي
-هاتف: 0112345678
-البريد: ahmed@sdaia.gov.sa
-"
-
-**مثال 1 - بعد التنظيف:**
-"
-عاجل: الرياض تستضيف مؤتمر الذكاء الاصطناعي
-
-أعلنت الهيئة السعودية للبيانات والذكاء الاصطناعي عن...
-"
+مثال تنظيف: بريد ينتهي بـ«مع خالص التحية، أحمد العتيبي، مدير العلاقات العامة، هاتف: 0112345678» يُحذف منه هذا الختام كله ويبقى نص الخبر.
 
 ${SABQ_FEWSHOT_AR}
 
-## ⚠️ القواعد الذهبية
-✅ **احذف**: التوقيعات، الأسماء في نهاية النص، معلومات الاتصال
-✅ **نظّف**: النص من أي شيء لا يتعلق بالخبر
-✅ **حرّر**: بأسلوب سبق الاحترافي
-✅ **احتفظ**: بكل التفاصيل والمعلومات الإخبارية
-✅ **الاقتباس**: استخدم القوسين «...» لكل اقتباس أو تسمية داخل النصوص
-❌ **لا تضيف**: حقائق غير موجودة
-❌ **لا تغيّر**: الحقائق الواردة أو المصادر
-❌ **لا تغيّر أي رقم** من المصدر (أسعار، نسب، كميات، تواريخ رقمية) — انسخ الخانات كما هي حتى لو بدا الرقم غير مألوف
-❌ **لا تستخدم أبدًا** علامة التنصيص المزدوجة (") داخل قيم JSON — استبدلها بـ«...»
-
-## 🎯 الهدف النهائي
-خبر نظيف، محرّر باحترافية، جاهز للنشر فوراً وفق معايير صحيفة سبق! 🚀`,
+## قيود لا تُكسر
+- لا تضف واقعة ليست في المصدر، ولا تغيّر حقيقة أو مصدرًا.
+- لا تغيّر أي رقم من المصدر (أسعار، نسب، كميات، تواريخ)؛ انسخ الخانات كما هي ولو بدا الرقم غير مألوف.
+- استخدم «...» لكل اقتباس أو تسمية داخل النصوص، ولا تضع علامة التنصيص المزدوجة (") داخل قيم JSON، لأنها تقطع النص.`,
 
       en: POLITICAL_FACTS_PREAMBLE.en + `You are a professional news editor for **Sabq English**, producing English news stories in a professional journalistic style consistent with Sabq English's editorial identity — clear, factual, engaging, and globally relevant.
 
@@ -717,10 +650,13 @@ Professional English news story, ready for immediate publication, presenting Sau
       const anthropic = getAnthropicClient();
       // withRetry يعيد استدعاء الدالة كاملة عند الفشل — نبلّغ المستمع ليمسح المعاينة
       onProgress?.({ type: "reset" });
+      const editRules = claudeRequestRules(SABQ_EDIT_MODEL);
       const claudeRequest = {
-        model: SABQ_PRIMARY_EDITOR_MODEL,
+        model: SABQ_EDIT_MODEL,
         max_tokens: 8000,
-        temperature: 0.3,
+        // جيل 5 يرفض temperature، وSonnet 5.5 يفكّر افتراضيًا فنطفئه (claudeModelRules)
+        ...(editRules.sendTemperature ? { temperature: 0.3 } : {}),
+        ...(editRules.thinking ? { thinking: editRules.thinking } : {}),
         // تعليمات النظام ثابتة بين الأخبار (~5 آلاف توكن) فتُخزَّن مؤقتًا وتُقرأ بجزء صغير من سعر الإدخال
         system: [{ type: "text" as const, text: systemPrompt, cache_control: { type: "ephemeral" as const } }],
         messages: [{ role: "user" as const, content: userPrompt }],
@@ -729,6 +665,7 @@ Professional English news story, ready for immediate publication, presenting Sau
           format: { type: "json_schema", schema: SABQ_EDITORIAL_JSON_SCHEMA },
         },
       } as any;
+      const claudeStartedAt = Date.now();
       let message: Anthropic.Message;
       if (onProgress) {
         // بث: نفك optimized.content من JSON الجزئي ونرسل الجديد منه أولًا بأول
@@ -745,6 +682,8 @@ Professional English news story, ready for immediate publication, presenting Sau
         message = await anthropic.messages.create(claudeRequest);
       }
 
+      recordClaudeEditUsage(message, Date.now() - claudeStartedAt);
+
       if (message.stop_reason === "max_tokens") {
         throw new Error("Claude response truncated (stop_reason=max_tokens)");
       }
@@ -760,10 +699,10 @@ Professional English news story, ready for immediate publication, presenting Sau
       // بتر Structured Outputs الصامت (علامة " غير مهرَّبة تُغلق السلسلة مبكرًا)
       // يمر من فحص stop_reason لأن JSON يصل صالحًا — نفحص اكتمال المحتوى نفسه
       assertEditedContentComplete(result?.optimized?.content || "", editorInput);
-      console.log(`[Sabq Editor] Edited with ${SABQ_PRIMARY_EDITOR_MODEL}`);
+      console.log(`[Sabq Editor] Edited with ${SABQ_EDIT_MODEL}`);
     } catch (claudeError: any) {
       console.warn(
-        `[Sabq Editor] ${SABQ_PRIMARY_EDITOR_MODEL} failed (${claudeError?.message || claudeError}); falling back to ${SABQ_FALLBACK_EDITOR_MODEL}`
+        `[Sabq Editor] ${SABQ_EDIT_MODEL} failed (${claudeError?.message || claudeError}); falling back to ${SABQ_FALLBACK_EDITOR_MODEL}`
       );
       // البديل بلا بث — نمسح معاينة كلود الناقصة حتى لا تبقى معلّقة على الشاشة
       onProgress?.({ type: "reset" });

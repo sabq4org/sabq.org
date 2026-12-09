@@ -44,6 +44,8 @@ data class ApiArticleDraft(
     val id: String = "",
     val title: String = "",
     val body: String = "",
+    /** النص المنسّق كما هو مخزّن (معقّم) — يفتحه المحرر المنسّق بتنسيقه. */
+    val bodyHtml: String? = null,
     val excerpt: String = "",
     val imageUrl: String? = null,
     val albumImages: List<String>? = null,

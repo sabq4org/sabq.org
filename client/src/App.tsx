@@ -1,6 +1,9 @@
-import { Switch, Route, useLocation, Redirect } from "wouter";
+import { Switch, Route, useLocation, useParams, Redirect } from "wouter";
+import { LiveMeetingBanner } from "@/components/meetings/LiveMeetingBanner";
+import DutyChatNotifier from "@/components/dashboard/duty-chat/DutyChatNotifier";
 import { queryClient } from "./lib/queryClient";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import type { ArticleWithDetails } from "@shared/schema";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/ThemeProvider";
@@ -200,6 +203,9 @@ const ArchivePage = lazy(() => retryImport(() => import("@/pages/ArchivePage")))
 
 // === LAZY IMPORTS (Dashboard Core) ===
 const Dashboard = lazy(() => retryImport(() => import("@/pages/Dashboard")));
+const ContentDutyPage = lazy(() => retryImport(() => import("@/pages/dashboard/ContentDutyPage")));
+const ContentDutyReportsPage = lazy(() => retryImport(() => import("@/pages/dashboard/ContentDutyReportsPage")));
+const ContentDutyReportPage = lazy(() => retryImport(() => import("@/pages/dashboard/ContentDutyReportPage")));
 const Dashboard2 = lazy(() => retryImport(() => import("@/pages/Dashboard2")));
 const AnalyticsDashboard = lazy(() => retryImport(() => import("@/pages/AnalyticsDashboard")));
 const ArticleEditor = lazy(() => retryImport(() => import("@/pages/ArticleEditor")));
@@ -209,6 +215,10 @@ const ArticlesManagementPreview = lazy(() => retryImport(() => import("@/pages/A
 const CategoriesManagement = lazy(() => retryImport(() => import("@/pages/CategoriesManagement")));
 const UsersManagement = lazy(() => retryImport(() => import("@/pages/UsersManagement")));
 const RolesManagement = lazy(() => retryImport(() => import("@/pages/RolesManagement")));
+const UsersAdminListPage = lazy(() => retryImport(() => import("@/pages/dashboard/usersAdmin/UsersAdminListPage")));
+const ReadersListPage = lazy(() => retryImport(() => import("@/pages/dashboard/usersAdmin/ReadersListPage")));
+const UserAdminProfilePage = lazy(() => retryImport(() => import("@/pages/dashboard/usersAdmin/UserAdminProfilePage")));
+const RolesAdminPage = lazy(() => retryImport(() => import("@/pages/dashboard/usersAdmin/RolesAdminPage")));
 const TagsManagement = lazy(() => retryImport(() => import("@/pages/TagsManagement")));
 
 // === LAZY IMPORTS (Profile & User) ===
@@ -293,6 +303,7 @@ const StaffProfilesDirectory = lazy(() => retryImport(() => import("@/pages/dash
 const StaffProfilePage = lazy(() => retryImport(() => import("@/pages/dashboard/StaffProfilePage")));
 const MeetingsHub = lazy(() => retryImport(() => import("@/pages/dashboard/MeetingsHub")));
 const MeetingDetailPage = lazy(() => retryImport(() => import("@/pages/dashboard/MeetingDetail")));
+const MeetingMinutesPage = lazy(() => retryImport(() => import("@/pages/dashboard/MeetingMinutes")));
 const MeetingRoomPage = lazy(() => retryImport(() => import("@/pages/dashboard/MeetingRoom")));
 const MeetingInvite = lazy(() => retryImport(() => import("@/pages/MeetingInvite")));
 const AccessibilityInsights = lazy(() => retryImport(() => import("@/pages/admin/AccessibilityInsights")));
@@ -339,15 +350,25 @@ const ShortsEditor = lazy(() => retryImport(() => import("@/pages/ShortsEditor")
 // === LAZY IMPORTS (Opinion) ===
 const OpinionManagement = lazy(() => retryImport(() => import("@/pages/dashboard/OpinionManagement")));
 const OpinionWritersPage = lazy(() => retryImport(() => import("@/pages/dashboard/OpinionWritersPage")));
+const OpinionWriterFilesAdminPage = lazy(() => retryImport(() => import("@/pages/dashboard/OpinionWriterFilesAdminPage")));
+const OpinionWriterFeedbackAdminPage = lazy(() => retryImport(() => import("@/pages/dashboard/OpinionWriterFeedbackAdminPage")));
+const OpinionWriterAnnouncementsAdminPage = lazy(() => retryImport(() => import("@/pages/dashboard/OpinionWriterAnnouncementsAdminPage")));
+const OpinionWriterAnnouncementTrackingPage = lazy(() => retryImport(() => import("@/pages/dashboard/OpinionWriterAnnouncementTrackingPage")));
 const ReportersPage = lazy(() => retryImport(() => import("@/pages/dashboard/ReportersPage")));
 const QuizManagement = lazy(() => retryImport(() => import("@/pages/dashboard/QuizManagement")));
 
 // === LAZY IMPORTS (Dashboard Tools) ===
+const PublishBannedWords = lazy(() => retryImport(() => import("@/pages/dashboard/PublishBannedWords")));
+const SmartEditorUsage = lazy(() => retryImport(() => import("@/pages/dashboard/SmartEditorUsage")));
+const SeoWeeklyReport = lazy(() => retryImport(() => import("@/pages/dashboard/SeoWeeklyReport")));
 const BreakingTickerManager = lazy(() => retryImport(() => import("@/pages/dashboard/BreakingTickerManager")));
 const WorldDaysManagement = lazy(() => retryImport(() => import("@/pages/dashboard/WorldDaysManagement")));
 const MawaeedManagement = lazy(() => retryImport(() => import("@/pages/dashboard/MawaeedManagement")));
+const PromiseTracker = lazy(() => retryImport(() => import("@/pages/dashboard/PromiseTracker")));
+const McpBotsPermissions = lazy(() => retryImport(() => import("@/pages/dashboard/McpBotsPermissions")));
 const InfathManagement = lazy(() => retryImport(() => import("@/pages/dashboard/InfathManagement")));
 const SmartRadar = lazy(() => retryImport(() => import("@/pages/dashboard/SmartRadar")));
+const NewsRadar = lazy(() => retryImport(() => import("@/pages/dashboard/NewsRadar")));
 const RssFeedsManager = lazy(() => retryImport(() => import("@/pages/dashboard/RssFeedsManager")));
 const SportmonksNewsImporter = lazy(() => retryImport(() => import("@/pages/dashboard/SportmonksNewsImporter")));
 const SportsNamesManager = lazy(() => retryImport(() => import("@/pages/dashboard/SportsNamesManager")));
@@ -378,10 +399,12 @@ const EnglishArticleDetail = lazy(() => retryImport(() => import("@/pages/en/Eng
 const EnglishKeywordPage = lazy(() => retryImport(() => import("@/pages/en/EnglishKeywordPage")));
 const EnglishArticleEditor = lazy(() => retryImport(() => import("@/pages/en/EnglishArticleEditor")));
 const EnglishDashboard = lazy(() => retryImport(() => import("@/pages/en/EnglishDashboard")));
+const EnglishDashboardAnalytics = lazy(() => retryImport(() => import("@/pages/en/EnglishDashboardAnalytics")));
 const EnglishNewsPage = lazy(() => retryImport(() => import("@/pages/en/EnglishNewsPage")));
 const EnglishCategoriesPage = lazy(() => retryImport(() => import("@/pages/en/EnglishCategoriesPage")));
 const EnglishCategoriesListPage = lazy(() => retryImport(() => import("@/pages/en/EnglishCategoriesListPage")));
 const EnglishCategoryPage = lazy(() => retryImport(() => import("@/pages/en/EnglishCategoryPage")));
+const EnglishSearchPage = lazy(() => retryImport(() => import("@/pages/en/EnglishSearchPage")));
 const EnglishUsersPage = lazy(() => retryImport(() => import("@/pages/en/EnglishUsersPage")));
 const EnglishArticlesPage = lazy(() => retryImport(() => import("@/pages/en/EnglishArticlesPage")));
 const EnglishProfile = lazy(() => retryImport(() => import("@/pages/en/EnglishProfile")));
@@ -401,6 +424,11 @@ const UrduCategoryPage = lazy(() => retryImport(() => import("@/pages/ur/Categor
 const UrduArticleDetail = lazy(() => retryImport(() => import("@/pages/ur/ArticleDetail")));
 const UrduCategoriesListPage = lazy(() => retryImport(() => import("@/pages/ur/UrduCategoriesListPage")));
 const UrduNewsPage = lazy(() => retryImport(() => import("@/pages/ur/UrduNewsPage")));
+const UrduMomentByMoment = lazy(() => retryImport(() => import("@/pages/ur/UrduMomentByMoment")));
+const UrduSearchPage = lazy(() => retryImport(() => import("@/pages/ur/UrduSearchPage")));
+const UrduAboutPage = lazy(() => retryImport(() => import("@/pages/ur/UrduAboutPage")));
+const UrduPrivacyPage = lazy(() => retryImport(() => import("@/pages/ur/UrduPrivacyPage")));
+const UrduTermsPage = lazy(() => retryImport(() => import("@/pages/ur/UrduTermsPage")));
 const UrduDashboard = lazy(() => retryImport(() => import("@/pages/ur/dashboard/Dashboard")));
 const UrduArticlesPage = lazy(() => retryImport(() => import("@/pages/ur/dashboard/ArticlesPage")));
 const UrduArticleEditor = lazy(() => retryImport(() => import("@/pages/ur/dashboard/ArticleEditor")));
@@ -443,6 +471,9 @@ const PublisherArticleReport = lazy(() => retryImport(() => import("@/pages/publ
 const PublisherReports = lazy(() => retryImport(() => import("@/pages/publisher/PublisherReports")));
 const PublisherSocialCompose = lazy(() => retryImport(() => import("@/pages/publisher/PublisherSocialCompose")));
 const PublisherSocialPosts = lazy(() => retryImport(() => import("@/pages/publisher/PublisherSocialPosts")));
+const PublisherCampaigns = lazy(() => retryImport(() => import("@/pages/publisher/PublisherCampaigns")));
+const PublisherCampaign = lazy(() => retryImport(() => import("@/pages/publisher/PublisherCampaign")));
+const AdminPublisherCampaign = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherCampaign")));
 const AdminPublisherGuide = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherGuide")));
 const AdminPublishers = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublishers")));
 const AdminPublisherDetails = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherDetails")));
@@ -452,8 +483,14 @@ const AdminPublisherAnalytics = lazy(() => retryImport(() => import("@/pages/adm
 // === LAZY IMPORTS (Correspondent & Opinion Author) ===
 const CorrespondentRegister = lazy(() => retryImport(() => import("@/pages/correspondent/CorrespondentRegister")));
 const OpinionAuthorRegister = lazy(() => retryImport(() => import("@/pages/opinion-author/OpinionAuthorRegister")));
+const PublisherRegister = lazy(() => retryImport(() => import("@/pages/publisher-register/PublisherRegister")));
+const AdminPublisherApplications = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherApplications")));
 const OpinionAuthorDashboard = lazy(() => retryImport(() => import("@/pages/opinion-author/OpinionAuthorDashboard")));
 const WriterGuidePage = lazy(() => retryImport(() => import("@/pages/opinion-author/WriterGuidePage")));
+const WriterFilesPage = lazy(() => retryImport(() => import("@/pages/opinion-author/WriterFilesPage")));
+const WriterVoicePage = lazy(() => retryImport(() => import("@/pages/opinion-author/WriterVoicePage")));
+const OpinionWriterVoicesAdminPage = lazy(() => retryImport(() => import("@/pages/dashboard/OpinionWriterVoicesAdminPage")));
+const WriterFeedbackPage = lazy(() => retryImport(() => import("@/pages/opinion-author/WriterFeedbackPage")));
 const ReporterMyArticlesPage = lazy(() => retryImport(() => import("@/pages/reporter/ReporterMyArticlesPage")));
 const OpinionTicketsList = lazy(() => retryImport(() => import("@/pages/opinion-author/OpinionTicketsList")));
 const OpinionTicketDetail = lazy(() => retryImport(() => import("@/pages/opinion-author/OpinionTicketDetail")));
@@ -482,6 +519,9 @@ const AiHubPage = lazy(() => retryImport(() => import("@/pages/dashboard/AiHub")
 const AiStaffPage = lazy(() => retryImport(() => import("@/pages/dashboard/AiStaff")));
 const AiStaffProfilePage = lazy(() => retryImport(() => import("@/pages/dashboard/AiStaff/Profile")));
 const OpsRoomPage = lazy(() => retryImport(() => import("@/pages/dashboard/OpsRoom")));
+const AgentStudioPage = lazy(() => retryImport(() => import("@/pages/dashboard/AgentStudio")));
+// «مكتب سبق» على الويب (sabq.org/desk، 2026-11-30)
+const DeskWebPage = lazy(() => retryImport(() => import("@/pages/desk")));
 const IntegrationsSettingsPage = lazy(() => retryImport(() => import("@/pages/dashboard/IntegrationsSettings")));
 const SystemsCatalogPage = lazy(() => retryImport(() => import("@/pages/dashboard/SystemsCatalogPage")));
 const ImageStudio = lazy(() => retryImport(() => import("@/pages/ifox/ImageStudio")));
@@ -609,6 +649,25 @@ function LazyRoute({ component: Component }: { component: React.LazyExoticCompon
   );
 }
 
+// Keep the query observer mounted while the lazy article module loads, so the
+// existing request and the code download run in parallel without a second fetch.
+function ArticleRoute() {
+  const { slug } = useParams<{ slug: string }>();
+  const { data: article, isLoading } = useQuery<ArticleWithDetails>({
+    queryKey: ["/api/articles", slug],
+    // Corrections must appear immediately when readers return to the tab.
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <ArticleDetail article={article} isLoading={isLoading} />
+      <AnalyticsRouteCommit />
+    </Suspense>
+  );
+}
+
 function ScrollRestoration() {
   const [location] = useLocation();
 
@@ -662,6 +721,7 @@ function Router() {
         <Route path="/en/moment-by-moment">{() => <LazyRoute component={EnglishMomentByMoment} />}</Route>
         <Route path="/en/categories">{() => <LazyRoute component={EnglishCategoriesListPage} />}</Route>
         <Route path="/en/category/:slug">{() => <LazyRoute component={EnglishCategoryPage} />}</Route>
+        <Route path="/en/search">{() => <LazyRoute component={EnglishSearchPage} />}</Route>
         <Route path="/en/keyword/:keyword">{() => <LazyRoute component={EnglishKeywordPage} />}</Route>
         <Route path="/en/article/:slug/passport">{() => <LazyRoute component={EnglishArticlePassport} />}</Route>
         <Route path="/en/article/:slug">{() => <LazyRoute component={EnglishArticleDetail} />}</Route>
@@ -672,6 +732,7 @@ function Router() {
         <Route path="/en/dashboard/smart-blocks">{() => <LazyRoute component={EnglishSmartBlocksPage} />}</Route>
         <Route path="/en/dashboard/quad-categories">{() => <LazyRoute component={EnglishQuadCategoriesBlockSettings} />}</Route>
         <Route path="/en/dashboard/users">{() => <LazyRoute component={EnglishUsersPage} />}</Route>
+        <Route path="/en/dashboard/analytics">{() => <LazyRoute component={EnglishDashboardAnalytics} />}</Route>
         <Route path="/en/dashboard">{() => <LazyRoute component={EnglishDashboard} />}</Route>
         <Route path="/en/profile">{() => <LazyRoute component={EnglishProfile} />}</Route>
         <Route path="/en/daily-brief">{() => <LazyRoute component={EnglishDailyBrief} />}</Route>
@@ -683,10 +744,18 @@ function Router() {
         {/* Urdu Version Routes */}
         <Route path="/ur">{() => <LazyRoute component={UrduHome} />}</Route>
         <Route path="/ur/news">{() => <LazyRoute component={UrduNewsPage} />}</Route>
+        <Route path="/ur/moment-by-moment">{() => <LazyRoute component={UrduMomentByMoment} />}</Route>
+        <Route path="/ur/search">{() => <LazyRoute component={UrduSearchPage} />}</Route>
         <Route path="/ur/categories">{() => <LazyRoute component={UrduCategoriesListPage} />}</Route>
         <Route path="/ur/category/:slug">{() => <LazyRoute component={UrduCategoryPage} />}</Route>
         <Route path="/ur/article/:slug/passport">{() => <LazyRoute component={UrduArticlePassport} />}</Route>
         <Route path="/ur/article/:slug">{() => <LazyRoute component={UrduArticleDetail} />}</Route>
+        <Route path="/ur/about">{() => <LazyRoute component={UrduAboutPage} />}</Route>
+        <Route path="/ur/privacy">{() => <LazyRoute component={UrduPrivacyPage} />}</Route>
+        <Route path="/ur/terms">{() => <LazyRoute component={UrduTermsPage} />}</Route>
+        <Route path="/ur/profile">{() => <Redirect to="/profile" />}</Route>
+        <Route path="/ur/settings/:section">{() => <Redirect to="/settings/notifications" />}</Route>
+        <Route path="/ur/settings">{() => <Redirect to="/settings" />}</Route>
         <Route path="/ur/dashboard/articles/new">{() => <LazyRoute component={UrduArticleEditor} />}</Route>
         <Route path="/ur/dashboard/articles/:id/edit">{() => <LazyRoute component={UrduArticleEditor} />}</Route>
         <Route path="/ur/dashboard/articles">{() => <LazyRoute component={UrduArticlesPage} />}</Route>
@@ -701,7 +770,7 @@ function Router() {
         <Route path="/category/:slug">{() => <LazyRoute component={CategoryPage} />}</Route>
         <Route path="/sponsored">{() => <LazyRoute component={SponsoredArticle} />}</Route>
         <Route path="/article/:slug/passport">{() => <LazyRoute component={ArticlePassport} />}</Route>
-        <Route path="/article/:slug">{() => <LazyRoute component={ArticleDetail} />}</Route>
+        <Route path="/article/:slug">{() => <ErrorBoundary><ArticleRoute /></ErrorBoundary>}</Route>
         <Route path="/services/:id">{() => <LazyRoute component={ServiceDatePage} />}</Route>
         <Route path="/mawaeed">{() => <LazyRoute component={MawaeedPage} />}</Route>
         <Route path="/infath">{() => <LazyRoute component={InfathPage} />}</Route>
@@ -911,6 +980,8 @@ function Router() {
         
         {/* World Days Management */}
         <Route path="/dashboard/world-days">{() => <LazyRoute component={WorldDaysManagement} />}</Route>
+        <Route path="/dashboard/promises">{() => <LazyRoute component={PromiseTracker} />}</Route>
+        <Route path="/dashboard/mcp-bots">{() => <LazyRoute component={McpBotsPermissions} />}</Route>
 
         <Route path="/dashboard/mawaeed">
           {() => (
@@ -932,8 +1003,22 @@ function Router() {
           )}
         </Route>
 
-        {/* Smart Radar — رادار سبق الذكي (مسؤول النظام فقط) */}
+        {/* رادار سبق للأخبار v2 (2026-12-02) — مسؤول النظام فقط */}
         <Route path="/dashboard/radar">
+          {() => (
+            <ProtectedRoute
+              requireStaff={true}
+              requireRoles={["system_admin", "system.admin", "superadmin", "super_admin"]}
+            >
+              <Suspense fallback={<PageLoader />}>
+                <NewsRadar />
+              </Suspense>
+            </ProtectedRoute>
+          )}
+        </Route>
+
+        {/* الرادار القديم للعرض فقط — مقفل إجباريًا (RADAR_FORCE_DISABLED) */}
+        <Route path="/dashboard/radar-legacy">
           {() => (
             <ProtectedRoute
               requireStaff={true}
@@ -946,6 +1031,9 @@ function Router() {
           )}
         </Route>
         
+        <Route path="/dashboard/content-duty">{() => <LazyRoute component={ContentDutyPage} />}</Route>
+        <Route path="/dashboard/content-duty/reports">{() => <LazyRoute component={ContentDutyReportsPage} />}</Route>
+        <Route path="/dashboard/content-duty/reports/:id">{() => <LazyRoute component={ContentDutyReportPage} />}</Route>
         <Route path="/dashboard">{() => <LazyRoute component={Dashboard} />}</Route>
         {/* مركز قيادة سبق التحريري — صفحة موازية لا تمس اللوحة الحالية */}
         <Route path="/dashboard2">{() => <LazyRoute component={Dashboard2} />}</Route>
@@ -982,6 +1070,11 @@ function Router() {
         <Route path="/dashboard/quizzes">{() => <LazyRoute component={QuizManagement} />}</Route>
         <Route path="/dashboard/opinion">{() => <LazyRoute component={OpinionManagement} />}</Route>
         <Route path="/dashboard/opinion-writers">{() => <LazyRoute component={OpinionWritersPage} />}</Route>
+        <Route path="/dashboard/opinion-writer-files">{() => <LazyRoute component={OpinionWriterFilesAdminPage} />}</Route>
+        <Route path="/dashboard/opinion-writer-voices">{() => <LazyRoute component={OpinionWriterVoicesAdminPage} />}</Route>
+        <Route path="/dashboard/opinion-writer-feedback">{() => <LazyRoute component={OpinionWriterFeedbackAdminPage} />}</Route>
+        <Route path="/dashboard/opinion-writer-announcements">{() => <LazyRoute component={OpinionWriterAnnouncementsAdminPage} />}</Route>
+        <Route path="/dashboard/opinion-writer-announcements/:id">{() => <LazyRoute component={OpinionWriterAnnouncementTrackingPage} />}</Route>
         {/* إدارة المراسلين — مسؤول النظام فقط */}
         <Route path="/dashboard/reporters">
           {() => (
@@ -1007,8 +1100,12 @@ function Router() {
             </ProtectedRoute>
           )}
         </Route>
-        <Route path="/dashboard/users">{() => <LazyRoute component={UsersManagement} />}</Route>
-        <Route path="/dashboard/staff">{() => <LazyRoute component={StaffMembers} />}</Route>
+        <Route path="/dashboard/users">{() => <LazyRoute component={UsersAdminListPage} />}</Route>
+        <Route path="/dashboard/users/:id">{() => <LazyRoute component={UserAdminProfilePage} />}</Route>
+        <Route path="/dashboard/staff">{() => <LazyRoute component={UsersAdminListPage} />}</Route>
+        <Route path="/dashboard/readers">{() => <LazyRoute component={ReadersListPage} />}</Route>
+        <Route path="/dashboard/users-legacy">{() => <LazyRoute component={UsersManagement} />}</Route>
+        <Route path="/dashboard/staff-legacy">{() => <LazyRoute component={StaffMembers} />}</Route>
         <Route path="/dashboard/staff-profiles">{() => <LazyRoute component={StaffProfilesDirectory} />}</Route>
         <Route path="/dashboard/official-letters">{() => <LazyRoute component={OfficialLetters} />}</Route>
         <Route path="/dashboard/my-services">{() => <LazyRoute component={MyServicesPage} />}</Route>
@@ -1016,8 +1113,10 @@ function Router() {
         <Route path="/dashboard/staff-profiles/:userId">{() => <LazyRoute component={StaffProfilePage} />}</Route>
         <Route path="/dashboard/meetings">{() => <LazyRoute component={MeetingsHub} />}</Route>
         <Route path="/dashboard/meetings/room/:id">{() => <LazyRoute component={MeetingRoomPage} />}</Route>
+        <Route path="/dashboard/meetings/:id/minutes">{() => <LazyRoute component={MeetingMinutesPage} />}</Route>
         <Route path="/dashboard/meetings/:id">{() => <LazyRoute component={MeetingDetailPage} />}</Route>
-        <Route path="/dashboard/roles">{() => <LazyRoute component={RolesManagement} />}</Route>
+        <Route path="/dashboard/roles">{() => <LazyRoute component={RolesAdminPage} />}</Route>
+        <Route path="/dashboard/roles-legacy">{() => <LazyRoute component={RolesManagement} />}</Route>
         <Route path="/dashboard/publisher-tokens">
           {() => (
             <ProtectedRoute requireStaff={true} requireAnyPermission={["system.manage_settings"]}>
@@ -1084,18 +1183,27 @@ function Router() {
         <Route path="/dashboard/publisher/social">{() => <LazyRoute component={PublisherSocialPosts} />}</Route>
         <Route path="/dashboard/publisher/article/new">{() => <LazyRoute component={PublisherArticleEditor} />}</Route>
         <Route path="/dashboard/publisher/article/:id/edit">{() => <LazyRoute component={PublisherArticleEditor} />}</Route>
+        <Route path="/dashboard/publisher/campaigns">{() => <LazyRoute component={PublisherCampaigns} />}</Route>
+        <Route path="/dashboard/publisher/campaigns/:id">{() => <LazyRoute component={PublisherCampaign} />}</Route>
         <Route path="/dashboard/publisher/credits">{() => <LazyRoute component={PublisherCredits} />}</Route>
         <Route path="/dashboard/publisher/guide">{() => <LazyRoute component={PublisherGuide} />}</Route>
         
         {/* Admin Publisher Management Routes */}
+        <Route path="/dashboard/admin/publisher-applications">{() => <LazyRoute component={AdminPublisherApplications} />}</Route>
         <Route path="/dashboard/admin/publishers">{() => <LazyRoute component={AdminPublishers} />}</Route>
+        {/* روابط قديمة في شريط الناشرين كانت تفتح صفحة وكالة باسم articles/analytics */}
+        <Route path="/dashboard/admin/publishers/articles">{() => <Redirect to="/dashboard/admin/publisher-articles" />}</Route>
+        <Route path="/dashboard/admin/publishers/analytics">{() => <Redirect to="/dashboard/admin/publisher-analytics" />}</Route>
+        <Route path="/dashboard/admin/publishers/guide">{() => <Redirect to="/dashboard/admin/publisher-guide" />}</Route>
         <Route path="/dashboard/admin/publishers/:id">{() => <LazyRoute component={AdminPublisherDetails} />}</Route>
         <Route path="/dashboard/admin/publisher-articles">{() => <LazyRoute component={AdminPublisherArticles} />}</Route>
         <Route path="/dashboard/admin/publisher-analytics">{() => <LazyRoute component={AdminPublisherAnalytics} />}</Route>
+        <Route path="/dashboard/admin/publisher-campaigns/:id">{() => <LazyRoute component={AdminPublisherCampaign} />}</Route>
         <Route path="/dashboard/admin/publisher-guide">{() => <LazyRoute component={AdminPublisherGuide} />}</Route>
         
         {/* Correspondent Registration Routes */}
         <Route path="/correspondent/register">{() => <LazyRoute component={CorrespondentRegister} />}</Route>
+        <Route path="/publisher/register">{() => <LazyRoute component={PublisherRegister} />}</Route>
         <Route path="/dashboard/correspondents">{() => <LazyRoute component={CorrespondentApplications} />}</Route>
         
         {/* Opinion Author Routes */}
@@ -1104,6 +1212,9 @@ function Router() {
         <Route path="/dashboard/reporter/articles">{() => <LazyRoute component={ReporterMyArticlesPage} />}</Route>
         <Route path="/dashboard/opinion-author">{() => <LazyRoute component={OpinionAuthorDashboard} />}</Route>
         <Route path="/dashboard/opinion-author/guide">{() => <LazyRoute component={WriterGuidePage} />}</Route>
+        <Route path="/dashboard/opinion-author/files">{() => <LazyRoute component={WriterFilesPage} />}</Route>
+        <Route path="/dashboard/opinion-author/voice">{() => <LazyRoute component={WriterVoicePage} />}</Route>
+        <Route path="/dashboard/opinion-author/feedback">{() => <LazyRoute component={WriterFeedbackPage} />}</Route>
         <Route path="/dashboard/opinion-author/tickets/:id">{() => <LazyRoute component={OpinionTicketDetail} />}</Route>
         <Route path="/dashboard/opinion-author/tickets">{() => <LazyRoute component={OpinionTicketsList} />}</Route>
         <Route path="/dashboard/opinion-tickets/:id">{() => <LazyRoute component={OpinionTicketAdminDetail} />}</Route>
@@ -1133,6 +1244,8 @@ function Router() {
         <Route path="/dashboard/ai/staff/:slug">{() => <LazyRoute component={AiStaffProfilePage} />}</Route>
         <Route path="/dashboard/ai/staff">{() => <LazyRoute component={AiStaffPage} />}</Route>
         <Route path="/dashboard/ops-room">{() => <LazyRoute component={OpsRoomPage} />}</Route>
+        <Route path="/dashboard/agents">{() => <LazyRoute component={AgentStudioPage} />}</Route>
+        <Route path="/desk">{() => <LazyRoute component={DeskWebPage} />}</Route>
         <Route path="/dashboard/integrations">{() => <LazyRoute component={IntegrationsSettingsPage} />}</Route>
         <Route path="/dashboard/admin/ifox/ai-tasks">{() => <LazyRoute component={IFoxAITasks} />}</Route>
         
@@ -1319,6 +1432,37 @@ function Router() {
             </ProtectedRoute>
           )}
         </Route>
+        {/* تقرير البحث الأسبوعي (Search Console) — للمسؤول ومدير النظام ("*") فقط */}
+        <Route path="/dashboard/seo-weekly">
+          {() => (
+            <ProtectedRoute requireStaff={true} requireAnyPermission={["seo_weekly.view"]}>
+              <Suspense fallback={<PageLoader />}>
+                <SeoWeeklyReport />
+              </Suspense>
+            </ProtectedRoute>
+          )}
+        </Route>
+        {/* استخدام المحرر الذكي — للمسؤول ومدير النظام ("*") فقط */}
+        <Route path="/dashboard/smart-editor-usage">
+          {() => (
+            <ProtectedRoute requireStaff={true} requireAnyPermission={["smart_edit_runs.view"]}>
+              <Suspense fallback={<PageLoader />}>
+                <SmartEditorUsage />
+              </Suspense>
+            </ProtectedRoute>
+          )}
+        </Route>
+        {/* كلمات محظورة من النشر — للمسؤول ومدير النظام ("*") فقط */}
+        <Route path="/dashboard/publish-banned-words">
+          {() => (
+            <ProtectedRoute requireStaff={true} requireAnyPermission={["publish_banned_words.manage", "articles.approve_held"]}>
+              <Suspense fallback={<PageLoader />}>
+                <PublishBannedWords />
+              </Suspense>
+            </ProtectedRoute>
+          )}
+        </Route>
+
         {/* Breaking Ticker - requires breaking_ticker.manage permission */}
         <Route path="/dashboard/breaking-ticker">
           {() => (
@@ -1392,6 +1536,8 @@ function App() {
                   <NameCompletionGuard />
                   <CapacitorDeepLinks />
                   <WebMCPProvider />
+                  <LiveMeetingBanner />
+                  <DutyChatNotifier />
                   <ErrorBoundary>
                     <div id="main-content" tabIndex={-1}>
                       <Router />

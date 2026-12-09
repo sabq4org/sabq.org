@@ -22,11 +22,16 @@ public struct StaffAPIClient: Sendable {
         public var baseURL: URL
         public var installationID: String
         public var appVersion: String?
+        /// The app's bundle id, sent with login and push registration so the
+        /// server can tell «مكتب سبق» from «ناشرو سبق».
+        public var bundleID: String
 
-        public init(baseURL: URL = StaffAPIClient.productionBaseURL, installationID: String, appVersion: String? = nil) {
+        public init(baseURL: URL = StaffAPIClient.productionBaseURL, installationID: String, appVersion: String? = nil,
+                    bundleID: String = StaffAPIClient.bundleID) {
             self.baseURL = baseURL
             self.installationID = installationID
             self.appVersion = appVersion
+            self.bundleID = bundleID
         }
     }
 
@@ -107,6 +112,11 @@ public struct StaffAPIClient: Sendable {
 
     public func unreadCounts() async throws -> StaffUnreadCounts {
         try await send("GET", "/api/v1/staff/unread-counts")
+    }
+
+    /// Every badge in one request. Older servers answer 404 (`.notFound`).
+    public func counts() async throws -> StaffDeskCounts {
+        try await send("GET", "/api/v1/staff/counts")
     }
 
     public func ticket(id: String) async throws -> StaffTicketDetail {
@@ -208,6 +218,19 @@ public struct StaffAPIClient: Sendable {
                               body: OpinionNoteBody(note: String(trimmed.prefix(2000))))
     }
 
+    /// Edits a pending opinion draft's title before scheduling (5…200 characters).
+    /// The server answers 409 once the article is scheduled, published or locked.
+    /// `expectedTitle` is the title the member started from: the server answers
+    /// 409 when a colleague changed it meanwhile, so no edit is overwritten silently.
+    public func updateOpinionTitle(id: String, title: String,
+                                   expectedTitle: String? = nil) async throws -> StaffOpinionTitleResult {
+        let cleaned = title.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        guard cleaned.count >= 5 else { throw StaffAPIError.validation(message: "العنوان قصير جداً") }
+        guard cleaned.count <= 200 else { throw StaffAPIError.validation(message: "العنوان طويل جداً") }
+        return try await send("PATCH", "/api/v1/staff/opinion/\(try pathID(id))/title",
+                              body: OpinionTitleBody(title: cleaned, expectedTitle: expectedTitle))
+    }
+
     /// «جهّز وجدول»: starts the server-side preparation (202) and returns its
     /// state. `nil` schedules at the writer's fixed slot. A second call while
     /// one is running returns the same job.
@@ -293,19 +316,35 @@ public struct StaffAPIClient: Sendable {
     public func notifications(category: StaffNotificationCategory? = nil, cursor: String? = nil,
                               limit: Int = 30) async throws -> StaffNotificationsPage {
         var query = [URLQueryItem(name: "category", value: category?.rawValue ?? "all"),
-                     URLQueryItem(name: "limit", value: String(limit))]
+                     URLQueryItem(name: "limit", value: String(limit)),
+                     Self.notificationsContract]
         if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
         return try await send("GET", "/api/v1/staff/notifications", query: query)
     }
 
     /// The bell's number and the latest notification (the home line).
     public func notificationsUnread() async throws -> StaffNotificationsUnread {
-        try await send("GET", "/api/v1/staff/notifications/unread")
+        try await send("GET", "/api/v1/staff/notifications/unread", query: [Self.notificationsContract])
     }
+
+    /// `v=2`: this build knows the «رسائل» tab, so the server may include it.
+    static let notificationsContract = URLQueryItem(name: "v", value: "2")
 
     /// «تعليم الكل كمقروء».
     public func markNotificationsSeen() async throws {
         let _: Ack = try await send("POST", "/api/v1/staff/notifications/seen", body: EmptyBody())
+    }
+
+    /// «مسح الكل»: hides everything recorded so far from this member only, in
+    /// one tab or (nil) in every tab they can see. Colleagues keep their rows.
+    public func clearNotifications(category: StaffNotificationCategory? = nil) async throws {
+        let _: Ack = try await send("POST", "/api/v1/staff/notifications/clear",
+                                    body: ClearNotificationsBody(category: category?.rawValue ?? "all", v: 2))
+    }
+
+    /// «مسح» on one row: hides it from this member only.
+    public func clearNotification(id: String) async throws {
+        let _: Ack = try await send("DELETE", "/api/v1/staff/notifications/\(try pathID(id))")
     }
 
     /// Opening one notification marks only it.
@@ -332,6 +371,57 @@ public struct StaffAPIClient: Sendable {
     /// Sends only the switches being changed; returns both as stored.
     public func updateAlertPrefs(_ update: StaffAlertPrefsUpdate) async throws -> StaffAlertPrefs {
         try await send("PUT", "/api/v1/staff/me/alert-prefs", body: update)
+    }
+
+    // MARK: - Bots network (agent studio, 2026-12-01)
+
+    /// A chat turn runs up to five model calls plus tools on the server, so it
+    /// may take well over the default 30 s.
+    public static let botTurnTimeout: TimeInterval = 120
+
+    /// «شبكة البوتات»: the studio's bots, the agents room and the task catalog. 403 without `canAgentStudio.view`.
+    public func agentStudio() async throws -> StaffAgentStudioHome {
+        try await send("GET", "/api/v1/staff/agent-studio")
+    }
+
+    public func botMessages(botID: String) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send("GET", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/messages")
+        return page.messages
+    }
+
+    /// Sends a message; the reply (and any «نفّذ» card) comes back in the whole conversation.
+    public func sendBotMessage(botID: String, text: String) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send("POST", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/messages",
+                                                       body: StudioMessageBody(text: text), timeout: Self.botTurnTimeout)
+        return page.messages
+    }
+
+    /// «شغّل الآن» for one of the bot's tasks.
+    public func runBotTask(botID: String, capabilityKey: String) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send("POST", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/run",
+                                                       body: StudioRunBody(capabilityKey: capabilityKey), timeout: Self.botTurnTimeout)
+        return page.messages
+    }
+
+    /// «نفّذ» (`confirm`) or «إلغاء» (`cancel`) on a pending action card.
+    public func decideBotAction(botID: String, actionID: String, confirm: Bool) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send(
+            "POST", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/actions/\(try pathID(actionID))/decide",
+            body: StudioDecideBody(decision: confirm ? "confirm" : "cancel"), timeout: Self.botTurnTimeout)
+        return page.messages
+    }
+
+    /// Pause or resume a bot (`canAgentStudio.manage`).
+    public func setBotPaused(botID: String, paused: Bool) async throws -> [StaffStudioMessage] {
+        let page: StaffStudioMessages = try await send("PATCH", "/api/v1/staff/agent-studio/agents/\(try pathID(botID))/status",
+                                                       body: StudioStatusBody(status: paused ? "paused" : "active"))
+        return page.messages
+    }
+
+    /// What one agent of the room did today (publisher: news and who published them;
+    /// translator: EN/UR items…). 403 when the agent belongs to a section the user cannot see.
+    public func deskAgentToday(agentID: String) async throws -> StaffDeskAgentDetail {
+        try await send("GET", "/api/v1/staff/agents/\(try pathID(agentID))/today")
     }
 
     // MARK: - Model balances (admins)
@@ -371,7 +461,7 @@ public struct StaffAPIClient: Sendable {
                                  appVersion: configuration.appVersion,
                                  locale: Locale.current.language.languageCode?.identifier ?? "ar",
                                  timezone: TimeZone.current.identifier,
-                                 bundleId: Self.bundleID,
+                                 bundleId: configuration.bundleID,
                                  installationId: configuration.installationID)
         let _: Ack = try await send("POST", "/api/v1/members/push-token", body: body)
     }
@@ -383,7 +473,7 @@ public struct StaffAPIClient: Sendable {
     // MARK: - Transport
 
     func makeRequest(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil,
-                     authorized: Bool = true) throws -> URLRequest {
+                     authorized: Bool = true, timeout: TimeInterval = 30) throws -> URLRequest {
         guard var components = URLComponents(url: configuration.baseURL.appendingPathComponent(path),
                                              resolvingAgainstBaseURL: false) else {
             throw StaffAPIError.validation(message: nil)
@@ -394,7 +484,7 @@ public struct StaffAPIClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(configuration.installationID, forHTTPHeaderField: "X-Installation-Id")
         if let body {
@@ -411,15 +501,17 @@ public struct StaffAPIClient: Sendable {
         return request
     }
 
-    private func send<Response: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [],
+    func send<Response: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [],
                                            authorized: Bool = true) async throws -> Response {
         try await perform(makeRequest(method, path, query: query, authorized: authorized), authorized: authorized)
     }
 
-    private func send<Response: Decodable, Body: Encodable>(_ method: String, _ path: String, body: Body,
-                                                             authorized: Bool = true) async throws -> Response {
+    func send<Response: Decodable, Body: Encodable>(_ method: String, _ path: String, body: Body,
+                                                             authorized: Bool = true,
+                                                             timeout: TimeInterval = 30) async throws -> Response {
         let data = try StaffJSON.makeEncoder().encode(body)
-        return try await perform(makeRequest(method, path, body: data, authorized: authorized), authorized: authorized)
+        return try await perform(makeRequest(method, path, body: data, authorized: authorized, timeout: timeout),
+                                 authorized: authorized)
     }
 
     private func perform<Response: Decodable>(_ request: URLRequest, authorized: Bool) async throws -> Response {
@@ -447,20 +539,25 @@ public struct StaffAPIClient: Sendable {
 
     /// Ids come from push payloads and URLs; anything outside the id alphabet
     /// is refused before it reaches a request path.
-    private func pathID(_ id: String) throws -> String {
+    func pathID(_ id: String) throws -> String {
         guard DeskDeepLink.isValidID(id) else { throw StaffAPIError.notFound(message: nil) }
         return id
     }
 
     private var deviceInfo: DeviceInfo {
-        DeviceInfo(platform: "ios", app: Self.bundleID, appVersion: configuration.appVersion,
+        DeviceInfo(platform: "ios", app: configuration.bundleID, appVersion: configuration.appVersion,
                    installationId: configuration.installationID)
     }
 }
 
 // MARK: - Request bodies
 
-private struct EmptyBody: Encodable {}
+struct EmptyBody: Encodable {}
+
+private struct ClearNotificationsBody: Encodable {
+    var category: String
+    var v: Int
+}
 private struct Ack: Decodable {}
 
 private struct DeviceInfo: Encodable {
@@ -499,6 +596,11 @@ private struct ScheduleBody: Encodable {
 
 private struct OpinionFixedSlotBody: Encodable {
     var mode = "fixed_slot"
+}
+
+private struct OpinionTitleBody: Encodable {
+    var title: String
+    var expectedTitle: String?
 }
 
 private struct OpinionNoteBody: Encodable {

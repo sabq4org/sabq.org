@@ -215,6 +215,15 @@ function isMostlyArabic(text: string): boolean {
   return arabic / letters.length >= 0.25;
 }
 
+/**
+ * Markup removal only, for providers whose own model reads Arabic numbers, years
+ * («2025م»), units («م²») and percentages better than our word expansion (HUMAIN).
+ */
+export function stripTextForTts(text: string): string {
+  if (!text) return text;
+  return stripHtml(text).replace(/[ \t]{2,}/g, " ").replace(/ \n/g, "\n").trim();
+}
+
 export interface NormalizeTextForTtsOptions {
   language?: TtsNormalizeLanguage | "auto";
 }

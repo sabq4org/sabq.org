@@ -4,8 +4,7 @@ import { Link } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Zap, Star, Clock, Flame } from "lucide-react";
 import type { UrArticle } from "@shared/schema";
-import { formatDistanceToNow } from "date-fns";
-import { arSA } from "date-fns/locale";
+import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 import { getObjectPosition } from "@/lib/imageUtils";
 
 // Helper function to check if article is new (published within last 30 minutes)
@@ -64,7 +63,7 @@ export function UrduHeroCarousel({ articles }: UrduHeroCarouselProps) {
 
   return (
     <>
-      <div className="relative w-full overflow-hidden rounded-lg bg-card">
+      <div className="relative w-full overflow-hidden rounded-xl border border-border/60 shadow-sm bg-card">
         <div className="embla overflow-hidden" ref={emblaRef}>
           <div className="embla__container flex">
             {articles.map((article) => (
@@ -133,7 +132,7 @@ export function UrduHeroCarousel({ articles }: UrduHeroCarouselProps) {
                         <div className="flex items-center gap-3 text-xs text-muted-foreground">
                           <div className="flex items-center gap-1">
                             <Clock className="h-3 w-3" />
-                            <span>{formatDistanceToNow(new Date(article.publishedAt), { addSuffix: true, locale: arSA })}</span>
+                            <span>{formatUrduTimeAgo(new Date(article.publishedAt))}</span>
                           </div>
                         </div>
                       )}
@@ -212,8 +211,8 @@ export function UrduHeroCarousel({ articles }: UrduHeroCarouselProps) {
                         {article.publishedAt && (
                           <div className="flex items-center gap-4 text-sm text-muted-foreground pt-2">
                             <div className="flex items-center gap-1">
-                              <Clock className="h-4 w-4" />
-                              <span>{formatPublishedDate(article.publishedAt)}</span>
+                              <Clock className="h-4 w-4" aria-hidden="true" />
+                              <span>{formatUrduTimeAgo(article.publishedAt)}</span>
                             </div>
                           </div>
                         )}
@@ -234,6 +233,8 @@ export function UrduHeroCarousel({ articles }: UrduHeroCarouselProps) {
           {articles.slice(0, 3).map((article, index) => (
             <button
               key={index}
+              type="button"
+              aria-label={`اہم خبر ${index + 1}: ${article.title}`}
               className={`relative flex-shrink-0 w-16 h-12 sm:w-20 sm:h-14 rounded-md overflow-hidden border-2 transition-all ${
                 index === selectedIndex
                   ? "border-primary"

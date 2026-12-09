@@ -56,6 +56,7 @@ import { randomBytes } from "crypto";
 import { getRealIp, originGate, signProxyHeaders } from "./utils/trustedProxyIp";
 import { isNoindexPath } from "./utils/noindexPaths";
 import { httpPressure } from "./utils/httpPressure";
+import { isMcpBridgeCandidate } from "./services/mcp/bridge";
 
 process.on('uncaughtException', (error) => {
   console.error('[CRITICAL] Uncaught Exception:', error.message);
@@ -661,6 +662,7 @@ const generalApiLimiter = rateLimit({
     if (req.path.startsWith("/health") || req.path.startsWith("/ready")) return true;
     if (req.method === "GET") return true;
     if (isTelemetryWrite(req)) return true;
+    if (isMcpBridgeCandidate(req)) return true;
     return false;
   },
 });
@@ -684,6 +686,8 @@ const writeLimiter = rateLimit({
   skip: (req) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
     if (isTelemetryWrite(req)) return true;
+    // نداءات موصل MCP الداخلية (loopback برمز صالح) لها حدودها في server/routes/mcp.ts.
+    if (isMcpBridgeCandidate(req)) return true;
     // Meetings-agent (and future M2M) posts under /api/internal/* with a
     // shared secret — all Railway egress shares one IP; don't throttle it
     // with the anonymous write bucket. Mounted at /api so req.path is
@@ -1075,6 +1079,8 @@ if (!(globalThis as any).__sabqServer) {
     // requirePermission see an unauthenticated request and return 401 Unauthorized
     // (which the dashboard treats as session expiry and kicks the admin out).
     // علامة الحفظ على الحافة لقراءات عامة (قبل كل المسارات، انظر الملف).
+    // «غرفة المناوبة»: دقيقة نشاط لأصحاب الورديات عند انتهاء كل طلب موثّق (ويب و«مكتب سبق»).
+    app.use((await import("./services/contentDuty/staffActivityRecorder")).staffActivityHook);
     const publicEdgeCacheHooks = (await import("./routes/publicEdgeCacheHooks")).default;
     app.use(publicEdgeCacheHooks);
     const mobileApiRoutes = (await import("./routes/mobileApiRoutes")).default;
@@ -1084,6 +1090,21 @@ if (!(globalThis as any).__sabqServer) {
     // رفع صورة واحدة قبل إرسال الخبر/المقال من الجوال (POST /articles/images).
     const mobileSubmissionImages = (await import("./routes/mobileSubmissionImages")).default;
     app.use("/api/v1", mobileSubmissionImages);
+    // «قفل المسودات»: يرفض الكتابة على مسودة مقفلة عند زميل قبل mobileApiRoutes.
+    const mobileDraftLockGuard = (await import("./routes/mobileDraftLockGuard")).default;
+    app.use("/api/v1", mobileDraftLockGuard);
+    // حدود مسارات AI المجهولة (POST /sports/intel/ask) قبل mobileApiRoutes.
+    const aiCostLimiters = (await import("./routes/v1/aiCostLimiters")).default;
+    app.use("/api/v1", aiCostLimiters);
+    // سجل «تحرير وتوليد شامل» من الجوال: يلتقط المدخل والناتج قبل mobileApiRoutes.
+    const mobileSmartEditRunHook = (await import("./routes/mobileSmartEditRunHook")).default;
+    app.use("/api/v1", mobileSmartEditRunHook);
+    // إضافات مقال الرأي للتطبيقات: جملة المقال و«أوافق / لا أوافق» (Bearer).
+    const mobileOpinionExtras = (await import("./routes/mobileOpinionExtras")).default;
+    app.use("/api/v1", mobileOpinionExtras);
+    // لوحة كاتب الرأي في التطبيقات: خطوتك التالية، الإعلانات، تغيير اليوم، مقترح X.
+    const mobileWriterRoutes = (await import("./routes/mobileWriterRoutes")).default;
+    app.use("/api/v1", mobileWriterRoutes);
     app.use("/api/v1", mobileApiRoutes);
     console.log("[Server] ✅ Mobile API routes registered (v1)");
 
@@ -1726,10 +1747,26 @@ if (!(globalThis as any).__sabqServer) {
           try {
             const { startArticleEditLocksCleanupJob } = await import("./jobs/articleEditLocksCleanup");
             startArticleEditLocksCleanupJob();
+            const { startStaffActivityCleanupJob } = await import("./jobs/staffActivityCleanup");
+            startStaffActivityCleanupJob();
+            const { startDutyAlertsJob } = await import("./jobs/dutyAlertsJob");
+            startDutyAlertsJob();
+            const { startMeetingRemindersJob } = await import("./jobs/meetingRemindersJob");
+            startMeetingRemindersJob();
+            const { startWriterDraftReminderJob } = await import("./jobs/writerDraftReminderJob");
+            startWriterDraftReminderJob();
+            const { startPublisherTokenExpiryJob } = await import("./jobs/publisherTokenExpiryJob");
+            startPublisherTokenExpiryJob();
+            const { startWriterVoicePurgeJob } = await import("./jobs/writerVoicePurgeJob");
+            startWriterVoicePurgeJob();
+            const { startSeoWeeklyJob } = await import("./jobs/seoWeeklyJob");
+            startSeoWeeklyJob();
             const { startDatabaseCleanupJob } = await import("./jobs/databaseCleanupJob");
             startDatabaseCleanupJob();
             const { startBreakingNewsExpiryJob } = await import("./jobs/breakingNewsExpiryJob");
             startBreakingNewsExpiryJob();
+            const { startImageRelocationJob } = await import("./jobs/imageRelocationJob");
+            startImageRelocationJob();
           } catch (error) {
             console.error("[Server] Error starting cleanup jobs:", error);
           }
@@ -1760,6 +1797,9 @@ if (!(globalThis as any).__sabqServer) {
             // غرفة عمليات سبق الذكية — نبضة التوزيع (تجريبية، القائد فقط)
             const { startOpsRoomJob } = await import("./jobs/opsRoomJob");
             startOpsRoomJob();
+            // استوديو بوتات سبق — المهام المجدولة (القائد فقط)
+            const { startAgentStudioJob } = await import("./jobs/agentStudioJob");
+            startAgentStudioJob();
           } catch (error) {
             console.error("[Server] Error starting AI Hub jobs:", error);
           }
@@ -1786,6 +1826,18 @@ if (!(globalThis as any).__sabqServer) {
           } catch (error) {
             console.error("[Server] Error starting world days reminder:", error);
           }
+          try {
+            const { startCoverageRemindersJob } = await import("./jobs/coverageReminders");
+            startCoverageRemindersJob();
+          } catch (error) {
+            console.error("[Server] Error starting coverage reminders:", error);
+          }
+          try {
+            const { startPromiseTrackerJob } = await import("./jobs/promiseTrackerJob");
+            startPromiseTrackerJob();
+          } catch (error) {
+            console.error("[Server] Error starting promise tracker:", error);
+          }
         }, BACKGROUND_JOB_DELAY + 70000);
         
         setTimeout(async () => {
@@ -1796,6 +1848,24 @@ if (!(globalThis as any).__sabqServer) {
             console.error("[Server] Error starting staff comms scheduler:", error);
           }
         }, BACKGROUND_JOB_DELAY + 80000);
+
+        setTimeout(async () => {
+          try {
+            const { startStaffMorningDigestJob } = await import("./jobs/staffMorningDigestJob");
+            startStaffMorningDigestJob();
+          } catch (error) {
+            console.error("[Server] Error starting staff morning digest job:", error);
+          }
+        }, BACKGROUND_JOB_DELAY + 82000);
+
+        setTimeout(async () => {
+          try {
+            const { startPublishersAppPushJob } = await import("./jobs/publishersAppPushJob");
+            startPublishersAppPushJob();
+          } catch (error) {
+            console.error("[Server] Error starting publishers app push job:", error);
+          }
+        }, BACKGROUND_JOB_DELAY + 83000);
 
         setTimeout(async () => {
           try {
@@ -2050,6 +2120,18 @@ if (!(globalThis as any).__sabqServer) {
             startRadarJob();
           } catch (error) {
             console.error("[Server] Error starting radar job:", error);
+          }
+        }, BACKGROUND_JOB_DELAY);
+      }
+
+      // رادار سبق للأخبار v2 — متوقف حتى يُفعَّل من اللوحة، والقيادة تُفحص داخل الدورة
+      if (enableBackgroundWorkers) {
+        setTimeout(async () => {
+          try {
+            const { startNewsRadarJob } = await import("./jobs/newsRadarJob");
+            startNewsRadarJob();
+          } catch (error) {
+            console.error("[Server] Error starting news radar job:", error);
           }
         }, BACKGROUND_JOB_DELAY);
       }

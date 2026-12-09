@@ -22,7 +22,9 @@ describe.skipIf(!local)("personal ownership predicate on PostgreSQL", () => {
       ('two', '{"publisherUserId":"u2"}', NULL),
       ('legacy', '{"bot":"old"}', NULL),
       ('agency-one', '{"publisherUserId":"u1"}', 'agency1'),
-      ('agency-peer', '{"publisherUserId":"u2"}', 'agency1')`);
+      ('agency-peer', '{"publisherUserId":"u2"}', 'agency1'),
+      ('on-behalf', '{"publisherUserId":"u1","onBehalfPublisherId":"agency1"}', 'agency1'),
+      ('on-behalf-mismatch', '{"publisherUserId":"u1","onBehalfPublisherId":"agency2"}', 'agency1')`);
   });
   afterAll(async () => { await client?.end(); });
   async function ids(bot: BotIdentity) {
@@ -30,12 +32,19 @@ describe.skipIf(!local)("personal ownership predicate on PostgreSQL", () => {
     return (await client.query(`SELECT id FROM articles WHERE ${query.sql} ORDER BY id`, query.params)).rows.map(r => r.id);
   }
   it("isolates users and quarantines legacy ownerless material", async () => {
-    expect(await ids(personal("u1"))).toEqual(["one"]);
+    expect(await ids(personal("u1"))).toEqual(["on-behalf", "one"]);
     expect(await ids(personal("u2"))).toEqual(["two"]);
   });
   it("does not expose agency colleagues or old-agency material", async () => {
-    expect(await ids(personal("u1", "agency1"))).toEqual(["agency-one"]);
+    // u1's own agency1 rows (including ones stamped earlier on behalf of agency1); never u2's.
+    expect(await ids(personal("u1", "agency1"))).toEqual(["agency-one", "on-behalf", "on-behalf-mismatch"]);
     expect(await ids(personal("u1", "agency2"))).toEqual([]);
+  });
+  it("keeps a Sabq editor's own on-behalf drafts but not a mismatched stamp", async () => {
+    const mine = await ids(personal("u1"));
+    expect(mine).toContain("on-behalf");
+    expect(mine).not.toContain("on-behalf-mismatch");
+    expect(await ids(personal("u2"))).not.toContain("on-behalf");
   });
   it("parameterizes hostile owner identifiers", async () => {
     expect(await ids(personal("u1' OR TRUE --"))).toEqual([]);

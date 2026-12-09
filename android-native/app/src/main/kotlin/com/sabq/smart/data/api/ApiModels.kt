@@ -136,6 +136,12 @@ data class ApiArticle(
 
     @JsonNames("image_url", "imageUrl", "image")
     val imageUrl: String? = null,
+    /** الإنفوجرافيك الطولي الكامل من `/api/v1` — في القوائم يحمل imageUrl صورة الواجهة. */
+    @JsonNames("infographic_image_url", "infographicImageUrl")
+    val infographicImageUrl: String? = null,
+    /** صورة واجهة الإنفوجرافيك 16:9 كما ترسلها حمولة الويب (`/api/articles`). */
+    @JsonNames("infographicBannerUrl", "infographic_banner_url")
+    val infographicBannerUrl: String? = null,
 
     @JsonNames("thumbnail_url", "thumbnailUrl")
     val thumbnailUrl: String? = null,
@@ -450,6 +456,24 @@ data class ApiAuthorPage(
     val stats: ApiAuthorStats? = null,
     val topCategories: List<ApiAuthorCategory> = emptyList(),
     val recentArticles: List<ApiArticle> = emptyList(),
+    /** كاتب الرأي فقط (#2257): يوم الكتابة، الموعد القادم، كتّاب اليوم نفسه. */
+    val writer: ApiWriterExtras? = null,
+)
+
+@Serializable
+data class ApiWriterPeer(
+    val id: String = "",
+    val name: String = "",
+    val avatarUrl: String? = null,
+)
+
+/** `weekday`: 0 الأحد … 6 السبت بتوقيت الرياض. */
+@Serializable
+data class ApiWriterExtras(
+    val weekday: Int? = null,
+    val nextDayKey: String? = null,
+    val usualCategories: List<String> = emptyList(),
+    val peers: List<ApiWriterPeer> = emptyList(),
 )
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -684,6 +708,17 @@ data class ApiWriterScheduleResponse(
     val canChoose: Boolean = false,
     @JsonNames("dayLoads", "day_loads")
     val dayLoads: List<Int> = emptyList(),
+    /** مقال الكاتب الذي يقفل الإرسال (مجدول، أو مسودة قيد المراجعة/معتمدة). */
+    @JsonNames("activeArticle", "active_article")
+    val activeArticle: ApiWriterActiveArticle? = null,
+)
+
+@Serializable
+data class ApiWriterActiveArticle(
+    val id: String = "",
+    val title: String = "",
+    val status: String? = null,
+    val reviewStatus: String? = null,
 )
 
 @Serializable
@@ -720,7 +755,23 @@ data class ApiWriterTrackingArticle(
     val publishedAt: String? = null,
     @JsonNames("updatedAt", "updated_at")
     val updatedAt: String? = null,
+    /** منشور X لهذا المقال حيّ — يخفي «اقتراح منشور X» (مثل iOS). */
+    @JsonNames("socialPostLive", "social_post_live")
+    val socialPostLive: Boolean = false,
 )
+
+/** حالة «اقتراح منشور X» — GET /api/v1/contributor/articles/:id/social-proposal */
+@Serializable
+data class ApiWriterSocialProposalStatus(
+    val eligible: Boolean = false,
+    val reason: String? = null,
+    val remainingMs: Double = 0.0,
+    val existingText: String? = null,
+    val existingStatus: String? = null,
+)
+
+@Serializable
+data class WriterSocialProposalBody(val text: String, val textSource: String)
 
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable

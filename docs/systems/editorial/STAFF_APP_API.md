@@ -1,6 +1,6 @@
 # Sabq Desk Staff Mobile API — واجهة تطبيق الديسك للمنسوبين (`/api/v1/staff/*`)
 
-> آخر مراجعة: 2026-10-31 (2FA اختيارية) | المالك: editorial + social-publishing + auth-rbac + push-notifications | الحزمة: `com.sabq.desk` | الحالة: نشط؛ جدول واحد إضافي منذ 2026-10-29 (`staff_desk_events`، §2-12).
+> آخر مراجعة: 2026-12-01 (تصميم V2 لنافذة الوكيل: `stats` و`meta`/`dot`/`section`، وأرقام بطاقات النتائج `metrics`، §16-1 و§17. وقبلها تفاصيل الوكيل اليوم `GET …/agents/:id/today`، §16-1). قبلها 2026-11-30 (نسخة الويب ‎/api/desk‎ وغرفة الوكلاء، §2-15 و§2-16). قبلها 2026-10-31 (2FA اختيارية) | المالك: editorial + social-publishing + auth-rbac + push-notifications | الحزمة: `com.sabq.desk` | الحالة: نشط؛ جدول واحد إضافي منذ 2026-10-29 (`staff_desk_events`، §2-12).
 
 ## الملخص
 
@@ -13,6 +13,7 @@
 6. **أدوات المشرفين (`ai_hub.view`) — 2026-10-25:** صحة النظام (`GET /system/health`)، تنبيهات الإدارة (`GET /alerts`)، وتفضيلات التنبيهات (`GET|PUT /me/alert-prefs`)، مع إشعارات دفع لتغيّر حالة نماذج الذكاء الاصطناعي وحدود الميزانية وفشل نشر التغريدات.
 7. **أرصدة النماذج (`ai_hub.view`، والكتابة `ai_hub.manage`) — 2026-10-25:** `GET /system/balances` و`GET /system/balances/:provider` و`POST /system/balances/:provider/topup` و`PUT /system/balances/:provider/threshold` (§2-10)، مع إشعار دفع واحد عند عبور الرصيد إلى «منخفض» أو «حرج» ورابط `sabqdesk://balances/<provider>`.
 8. **مركز التنبيهات (الجرس) — 2026-10-29:** `GET /notifications` و`GET /notifications/unread` و`POST /notifications/seen` و`POST /notifications/:id/read` (§2-12): خط زمني لأحداث التغريدات ومقالات الرأي والأخبار المنشورة عبر «نشر سبق»، مع إشعار دفع لأخبار «نشر سبق» (`desk.publisher_news`).
+   - **توسعة 2026-11-10:** أنواع جديدة في الجرس: `news_bot_draft` (مسودة خبر من بوت، مع إشعار `desk.bot_draft`)، `news_draft` و`news_edit_request` (خبر مراسل وطلب تعديل)، و`ticket_message` في فئة جديدة `message` تُرسل فقط لمن يطلب `?v=2`. مسح لكل عضو على حدة: `POST /notifications/clear` (الجسم `{category?: all|tweet|opinion|news|message, v?}`) و`DELETE /notifications/:id`؛ يُخزَّن في صف العضو بـ`system_settings` ولا يحذف من `staff_desk_events`. مفتاحان جديدان في `/me/alert-prefs`: `botNews` (افتراضي مفعّل: مسودة أو خبر أو تغريدة من بوت بتوكن البيئة) و`publishFollow` (افتراضي مطفأ: `desk.tweet_scheduled` / `desk.tweet_published` / `desk.opinion_scheduled`). إشعار `desk.publisher_news` يحمل `linkUrl` ليفتح التطبيق الخبر مباشرة.
 
 ---
 
@@ -48,6 +49,7 @@ Content-Type: application/json
 | **جدولة المقترح** | `POST /social/:id/schedule` | `social_publish.schedule` |
 | **رفض المقترح** | `POST /social/:id/reject` | `social_publish.manage_scheduled` **أو** `social_publish.create` |
 | **صحة النظام وتنبيهات الإدارة وتفضيلاتها وأرصدة النماذج** | `GET /system/health`، `GET /alerts`، `GET`/`PUT /me/alert-prefs`، `GET /system/balances[/:provider]` | `ai_hub.view` (`capabilities.canSystemHealth` / `canAdminAlerts`)؛ بدونها `403 forbidden` |
+| **شبكة البوتات (استوديو البوتات)** | `GET /agent-studio`، `GET`/`POST /agent-studio/agents/:id/messages`، `POST …/run`، `POST …/actions/:actionId/decide`، `PATCH …/status` | `agent_studio.view` للقراءة، و`agent_studio.chat` للمحادثة و«شغّل الآن» و«نفّذ / إلغاء»، و`agent_studio.manage` للإيقاف والاستئناف (`capabilities.canAgentStudio`)؛ بدونها `403 forbidden` |
 | **حفظ شحنة/ميزانية أو حد تنبيه رصيد** | `POST /system/balances/:provider/topup`، `PUT /system/balances/:provider/threshold` | `ai_hub.view` + `ai_hub.manage` (`capabilities.canManageBalances`)؛ من يملك العرض فقط يرد `403 forbidden` برسالة «تحديث الأرصدة وحدود التنبيه يتطلب صلاحية إدارة مركز الذكاء الاصطناعي» |
 
 ### د) سجل التدقيق (`activity_logs`) ومحددات المعدل
@@ -104,6 +106,7 @@ Content-Type: application/json
 - `canSystemHealth` و`canAdminAlerts` كلاهما = `ai_hub.view`.
 - `canManageBalances` = `ai_hub.view` و`ai_hub.manage` معاً (حفظ الشحنات والميزانية وحدود التنبيه في §2-10). الخوادم الأقدم لا ترسله، فيعدّه التطبيق `false`.
 - `canOpinion` (منذ 2026-10-28، `computeStaffOpinionCapabilities` في `shared/staffApp.ts`): `view` = `opinion.review` أو `articles.schedule`؛ `schedule` = `articles.schedule` أو `articles.publish`؛ `publish` = `articles.publish`؛ `returnToWriter` = `opinion.review` أو `articles.edit_any`. كل فعل يشترط `view` أيضاً. الخوادم الأقدم لا ترسله، فيعدّه التطبيق كله `false`.
+- `canAgentStudio` (منذ 2026-12-01) = `{ view, chat, manage }` من `agent_studio.view` و`agent_studio.chat` و`agent_studio.manage`، وكل فعل يشترط `view`. `view` يجعل «البوتات» أول تبويب في التطبيق مكان «النظام». الخوادم الأقدم لا ترسله فيعدّه التطبيق كله `false`.
 - `canPublisherNews` (منذ 2026-10-29) = `articles.publish`: يفتح تبويب «أخبار» في مركز التنبيهات وإشعار أخبار «نشر سبق». الخوادم الأقدم لا ترسله فيعدّه التطبيق `false`.
 - `canNews` (منذ 2026-10-31) = `articles.publish`: يمهّد لتبويب «الأخبار» (مسودات المراسلين وطلبات التعديل) في المرحلة 1. `canReport` = دور مراسل (`reporter | correspondent | journalist`) و`canWrite` = دور كاتب رأي (`opinion_author | columnist | article_author | article_writer | writer | author`)، بالقواعد نفسها في `POST /api/v1/articles/submit` (`classifyMobileSubmitter` في `shared/mobileSubmission.ts`). الخوادم الأقدم لا ترسلها فيعدّها التطبيق `false`.
 - `alertPrefs` يُعاد لكل عضو (منذ 2026-10-26): `{ aiAlerts, adminAlerts, writerMessages, socialProposals, opinionDrafts, publisherNews, quietHours }`. إن تعذّرت قراءته تُعاد القيم الافتراضية (كلها مفعّلة، `quietHours: "off"`) بدل إفشال `/me`.
@@ -263,6 +266,7 @@ Content-Type: application/json
 - **`GET`** يعيد `{ "aiAlerts": true, "adminAlerts": true }`. غياب الصف = الاثنان مفعّلان.
 - **`PUT`** الجسم: `{ "aiAlerts"?: boolean, "adminAlerts"?: boolean, "writerMessages"?: boolean, "socialProposals"?: boolean, "opinionDrafts"?: boolean, "publisherNews"?: boolean, "quietHours"?: "off" | "night" | "offhours" }` (`staffAlertPrefsUpdateSchema` صارم؛ قيمة غير صالحة ← `400 validation_error`). منذ 2026-10-26 متاح لكل عضو؛ مفتاحا `aiAlerts`/`adminAlerts` لا أثر لهما إلا لمن يملك `ai_hub.view`.
 - **الساعات الهادئة** (بتوقيت الرياض): `night` = 23:00–07:00، `offhours` = 17:00–08:00. كل إشعار ديسك خلالها يُرسل بـ `interruption-level: passive` وبلا صوت، فيبقى في مركز الإشعارات دون إزعاج. لا يُؤجَّل ولا يُجمع.
+- **موجز الصباح** (`morningDigest`، منذ 2026-11-09، الافتراضي مفعّل؛ مقبول في `PUT` ويعود في `GET`): إشعار واحد يومياً الساعة 08:00 بتوقيت الرياض بما ينتظر قرار العضو. انظر § 4 ب-4.
 - **رسائل الكتّاب** (`writerMessages`) و**مقترحات X** (`socialProposals`) و**مقالات الرأي** (`opinionDrafts`، منذ 2026-10-28، الافتراضي مفعّل) تخص إشعار الجوال فقط؛ الصندوق الداخلي والبريد لا يتغيران. يعيد التفضيلات بعد الحفظ ويُسجَّل `staff_alert_prefs_update`.
 - التخزين: صف `system_settings` بالمفتاح `staff_app.alert_prefs:<userId>` (الفئة `staff_app`) بلا تغيير مخطط. الحفظ upsert ذري يدمج الحقول المرسلة فقط في قيمة jsonb المخزنة (`stored || patch`)، فلا يعيد طلبان متزامنان يغيّر كل منهما مفتاحاً مختلفاً تفعيلَ الآخر. جسم بلا حقول منطقية لا يكتب شيئاً ويعيد القيمة الحالية.
 
@@ -339,8 +343,9 @@ Content-Type: application/json
 
 - **العنصر:** `{ writer: { id, name, avatarUrl, jobTitle, fixedSlot: { weekday, publishTime } | null }, slotAt, state, article: { id, title, status, submittedAt, scheduledAt, publishedAt } | null, deeplink }`. `status`: `new_draft` (بانتظار التحرير: `pending_review` أو مسودة موبايل قديمة)، `in_prep` (`approved` ولم يُجدول)، `scheduled`، و`published` للعرض فقط. `state`: `arrived | missing | scheduled | published | late`.
 - **التوزيع:** لكل كاتب بموعد ثابت وصلت مادته خانة في يومه (نُشر ← مجدول ← مسودة). الخانة التي لم تصل مسودتها **لا تُرسل** منذ 2026-10-28، و`counts.missing` يبقى 0 للتوافق. ترتيب `slots`: بانتظار المكتب (`new_draft`/`in_prep`) أولاً، ثم المجدول، ثم المنشور، وداخل كل مجموعة بـ`slotAt`. ومجدولات أخرى في موعدها الفعلي، ومسودة زائدة لكاتب بموعد ثابت تأخذ موعده التالي، ومسودات من لا موعد ثابت له في `unslotted`. `pendingCount` = `new_draft` + `in_prep` (شارة التبويب).
-- **الجدولة** تعيد استخدام `scheduleApprovedOpinionArticle` (ومنها قاعدة الفاصل الأسبوعي للكاتب نفسه ← `409`)، ثم إشعارات الويب نفسها. **التعارض** مع كاتب آخر في الدقيقة نفسها لا يمنع: يرد `200` مع `warnings: [{ code: "slot_clash", message, otherWriterName, otherArticleId }]`.
+- **الجدولة** تعيد استخدام `scheduleApprovedOpinionArticle` (ومنها قاعدة الفاصل الأسبوعي للكاتب نفسه ← `409`)، ثم إشعارات الويب نفسها. **التعارض** مع كاتب آخر في الدقيقة نفسها لا يمنع: يرد `200` مع `warnings: [{ code: "slot_clash", message, otherWriterName, otherArticleId }]`. يقبل جسم الجدولة `overrideWeeklyGap: true` لتخطي قاعدة الفاصل الأسبوعي بقرار المحرر (يرد `overrodeWeeklyGap`)، و`slot-check` يعيد أيضاً تحذير `writer_gap` (`blocking: true`) والحقل `weeklyGapConflict` ليتفق مع رفض `409`.
 - **إعادة التنبيه (اختبار):** `curl -X POST https://api.sabq.org/api/v1/staff/opinion/<articleId>/renotify -H "Authorization: Bearer <member_session>" -H "X-Installation-Id: <id>"`. التنبيه الأصلي يطلقه `notifyOpinionArticleSubmittedForReview` عند كل إرسال (الويب، `POST /api/v1/articles/submit`، ومنذ 2026-10-28 `PUT /api/v1/articles/:id/resubmit` من الجوال عند عودة مقال رأي إلى `pending_review`).
+- **تعديل العنوان قبل الجدولة (منذ 2026-11-09):** `PATCH /api/v1/staff/opinion/:id/title` بالجسم `{ "title": string, "expectedTitle"?: string }` (`expectedTitle` هو العنوان الذي بدأ العضو التعديل منه؛ إن غيّره زميل منذئذٍ ← `409`) (5–200 حرفاً بعد توحيد المسافات؛ `staffOpinionTitleSchema` في `shared/staffOpinionTitle.ts`)، بصلاحية `canOpinion.schedule` ومحدد إجراءات الرأي. يكتب العنوان فقط على مسودة رأي (`status=draft`)؛ المجدول والمنشور ← `409 conflict`، وكذلك قفل التحرير/قفل المسودات أو تغيّر المقال بين القراءة والكتابة. لا يغيّر `slug` ولا الحالة، ويحدّث `seo.metaTitle` فقط إن كان مطابقاً للعنوان القديم، ويسجّل نسخة في تاريخ المقال و`staff_opinion_edit_title` في سجل التدقيق. الرد `{ "article": { id, title, titleEdited } }`. علامة «عُدّل العنوان» تُحفظ في `system_settings` بالمفتاح `staff_app.opinion_title_edit:<articleId>` (مع عنوان الكاتب الأصلي) بلا تغيير مخطط، وتظهر في اللوحة والعنصر المفرد كحقل اختياري `article.titleEdited: true`. الملفات: `server/routes/staffOpinionTitle.ts`، `server/services/staffOpinionTitleService.ts`، `staffOpinionTitleFlags.ts`.
 - **«جهّز وجدول»** (`server/services/staffOpinionPrepareService.ts`، والمنطق الخالص في `opinionPrepareText.ts`): (1) تدقيق العنوان والنص بـ`proofreadTitle`/`proofreadContent` وتطبيق التصحيحات على النص المرئي فقط؛ (2) نداء واحد عبر البوابة (الميزة `opinion-desk-prepare`) يولّد الموجز والنقاط الثلاث والكلمات المفتاحية وSEO والنشرة، ويختار التصنيف الأنسب من التصنيفات الظاهرة للقرّاء (بلا iFox ولا `ai-*`) ويضبط `categoryId` (منذ 2026-10-28؛ يبقى تصنيف الكاتب إن لم يطابق slug)، ويحترم `seoMetadata.manualOverride`، ولا يمس `excerpt` إن كتبه الكاتب؛ (3) صورة `gpt-image-2.5-sunburst` بمقاس 1536x864 وجودة medium عبر مسار صور محرر الويب، ووصفها بصيغة نافذة «صور GPT» نفسها (العنوان والموجز + نمط «تعبيري رمزي»، بلا مشهد يكتبه النموذج لأنه كان يغيّر أسلوب سبق كلياً — 2026-10-28)، **فقط إن لم تكن للمقال صورة**، مع `isAiGeneratedImage=true`؛ (4) حفظ واحد مشروط بنسخة المقال (`updatedAt`) وقفل التحرير، ونسخة في سجل المادة، ثم الجدولة بمنطق `POST /schedule` نفسه وإشعاراته. إن تعذرت الصورة يُجدول المقال بلا صورة (`image: failed`) ويذكر `message` السبب. الحالة `job = { articleId, status: running|done|failed, step: proofread|enrich|image|schedule, stepLabel, startedAt, finishedAt, scheduledAt, titleChanged, contentFixes, image: generated|kept|failed|null, categoryName, message }` محفوظة في `system_settings` (`staff_app.opinion_prep:<articleId>`) لتخدم أي نسخة من الخادم؛ عملية جارية لم تتقدم 8 دقائق تُعد منقطعة. عند الانتهاء يصل من ضغط الزر إشعار `desk.opinion_prepared` إلى `sabqdesk://opinion/<id>`.
 - **النشر والإعادة** يكرران منطق `/api/dashboard/opinion/:id/publish` و`request-revision` في `routes.ts` (الذي بقي دون تعديل) بالدوال نفسها: إبطال الكاش، `createNotification`، `sendOpinionAuthorPublishEmail`/`sendOpinionAuthorRevisionEmail`، `notifyArticleStakeholders`.
 
@@ -387,6 +392,122 @@ Content-Type: application/json
 
 - **التعارض:** كل كتابة مشروطة بقفل التحرير ونسخة المادة. خبر نُشر أو أُرشف، أو مقفل لمحرر آخر، أو حُفظ بعد فتح المعاينة ← `409` (`already_published` / `ARTICLE_LOCKED` / `ARTICLE_CHANGED`).
 - **قبل SQL طلبات التعديل:** `editRequestsReady: false` وتختفي الطلبات من القائمة، ومساراتها ترد `503 EDIT_REQUESTS_NOT_READY`.
+
+#### 13-1. الأخبار المحجوزة «بانتظار قرارك» `/api/v1/staff/holds*` (منذ 2026-12-07)
+
+خبر طُلب نشره وفيه كلمة محظورة يُحفظ مسودة ويُحجز لرئيس التحرير (`publish_banned_word_holds`، الخدمة `server/services/publishHoldService.ts`، المسارات `server/routes/staffPublishHolds.ts`). القائمة لمن يملك `canNews`، والقرار لمن يملك `articles.approve_held` أو «*» (وإلا `403 forbidden`).
+
+| المسار | الوصف |
+|---|---|
+| `GET /holds` | `{ canApprove, pending[] }`: الحجوزات المفتوحة للأخبار العربية (مقالات الرأي لا تظهر، قرارها من المحرر). |
+| `POST /holds/:id/decide` | `{ action: "publish" \| "schedule" \| "delete" }`. النشر والجدولة بمسار المكتب نفسه، والجدولة للموعد الذي طلبه المحرر فقط، والحذف أرشفة قابلة للاسترجاع. `404` إن حُسم قبلك، `409` لمقال رأي أو خبر حُذف. |
+| `POST /holds/:id/return` | `{ note? }`: يبقى مسودة ويصل المحرر تنبيه بالسبب. |
+
+`GET /news/:id` يعيد أيضًا `publishHold` (`{ id, words, requestedScheduledAt, actorName, createdAt, canApprove }` أو `null`)، فيعرض التطبيق شريط الحجز وأزرار القرار بدل أزرار النشر. الإشعار `desk.publish_hold` (`sabqdesk://news/<articleId>`، مفتاح `newsDrafts`) يتبع اختيار «تصلني على» (`editorial.push_target`) كإشعار الخبر الجديد: مكتب سبق أو تطبيق «سبق» (`sabq://editorial/news/<id>`، نسخ iOS ≥ 10.5.0 وأندرويد ≥ 168) أو الاثنان.
+
+### 14. العدّادات في طلب واحد `GET /api/v1/staff/counts` (منذ 2026-11-09)
+طلب واحد عند فتح التطبيق بدل `/unread-counts` و`/alerts` و`/opinion/board` و`/news` و`/notifications/unread` لمجرد العدّ. استعلامات `COUNT` فقط بلا تحميل اللوحات، تعمل بالتوازي. المصادقة نفسها (`requireStaffAuth`) بلا شرط صلاحية على المسار: **كل عدّاد محجوب بصلاحية مساره الأصلي، وبلا صلاحية يعود `0`** (و`latest: null`). مصدر يفشل يعود `0` ويُسجَّل، ولا يُسقط الرد. لا تخزين مؤقت (`Cache-Control: private, no-store`). المسار في `server/routes/staffDeskCounts.ts`، الاستعلامات في `server/services/staffDeskCountsService.ts`، والمنطق الخالص في `shared/staffDeskCounts.ts`.
+
+```json
+{
+  "inbox": { "tickets": 2, "social": 3, "total": 5 },
+  "opinionPending": 4,
+  "news": { "all": 8, "reporters": 5, "editRequests": 2, "email": 1 },
+  "notifications": { "unreadCount": 7, "latest": null },
+  "urgentAlerts": 1,
+  "badge": 20,
+  "generatedAt": "2026-11-09T07:00:00.000Z"
+}
+```
+
+| الحقل | يطابق | الصلاحية |
+|---|---|---|
+| `inbox.tickets` | `tickets` في `/unread-counts` | `canTickets` |
+| `inbox.social` | `social` في `/unread-counts` (مقترحات `draft`، حد 200) | `canSocial.view` |
+| `opinionPending` | `pendingCount` في `/opinion/board` (جديدة + قيد التجهيز، آخر 45 يوماً) | `canOpinion.view` |
+| `news.*` | `counts` في `/news` (المسودات حد 100، طلبات التعديل حد 200) | `canNews` |
+| `notifications` | `/notifications/unread` (`unreadCount` حد 99، و`latest` بشكل عنصر الجرس) | أي تبويب من مركز التنبيهات |
+| `urgentAlerts` | `urgentCount` في `/alerts` | `canAdminAlerts` |
+
+- **`badge` (رقم أيقونة التطبيق):** كل ما ينتظر قرار العضو = `inbox.tickets + inbox.social + opinionPending + news.all +` غير المقروء في الجرس **دون** نوعَي `tweet_draft` و`opinion_draft` (العنصر نفسه محسوب من مصدره، فلا يُعدّ مرتين). `urgentAlerts` خارج الرقم (له شارته على «النظام»).
+- **مع الإشعار:** كل دفع إلى حزمة الديسك وحدها على iOS (`desk.*` وتنبيهات المشرفين والتذاكر) يحمل `aps.badge` بالمجموع نفسه للمستلم (`getStaffDeskBadgeForUser`، يُحسب داخل `sendPushToUserApp`). فشل الحساب أو تجاوزه 3 ثوانٍ = إرسال بلا رقم. تطبيق القارئ وأندرويد لا يتأثران.
+- **قبل SQL طلبات التعديل:** `news.editRequests = 0`.
+
+### 15. نسخة الويب: `/api/desk/*` بجلسة لوحة التحكم (منذ 2026-11-30)
+
+صفحة `sabq.org/desk` (`client/src/pages/desk/`) هي «مكتب سبق» في المتصفح. تستخدم **الموجّه نفسه** (`subRouter` في `server/routes/staffAppMobile.ts`) مركّبًا مرة ثانية على `/api/desk` (`deskWebRouter` في `splitRoutesIndex.ts`)، فكل مسار في هذا الملف متاح بالشكل نفسه تحت `/api/desk` بالصلاحيات والردود ذاتها.
+
+- **المصادقة لا تختلط:** `deskWebRouter` يضع علامة `staffWebSession` على الطلب، فيتحقق `requireStaffAuth` من **جلسة Passport** (`req.isAuthenticated()` + `getStaffUserAccount`) ويتجاهل ترويسة `Authorization`. وعلى `/api/v1/staff` يبقى `Bearer` وحده ولا تُقبل جلسة الويب.
+- **CSRF:** `/api/desk` غير معفى في `server/csrf.ts` (الإعفاء لـ `/api/v1/*` فقط)، فكل طلب كتابة من المتصفح يحمل `x-csrf-token` (يتكفل به `apiRequest`).
+- **السجل:** كتابات الويب تُسجَّل في `activity_logs` بقناة `desk-web` بدل `staff-app`.
+- **الفهرسة:** `/desk` ضمن `NOINDEX_PREFIXES` في `server/utils/noindexPaths.ts` و`functions/_middleware.js` (‏`private, no-store` و`noindex`).
+- **لا SQL:** لا جداول ولا أعمدة جديدة.
+
+### 16. غرفة الوكلاء `GET /api/desk/agents` (و`/api/v1/staff/agents`) — منذ 2026-11-30
+
+قراءة فقط، لمن يملك قسم عمل واحدًا على الأقل (`canSeeDeskAgents`: `canSocial.view || canNews || canOpinion.view || canSystemHealth || canTickets`، وإلا 403). المنطق الخالص في `shared/deskAgents.ts` (يختبره `tests/unit/deskAgents.test.ts`)، والاستعلامات في `server/services/deskAgentsService.ts`، والمسار في `server/routes/deskAgents.ts`.
+
+لا يوجد سجل تشغيل موحد للوظائف، فحالة كل وكيل مشتقة من **أثر عمله في جداوله** (COUNT وMAX فقط، بلا عناوين مواد ولا بيانات أشخاص)، عن يوم الرياض الحالي (`riyadhDayRange`):
+
+| الوكيل | الشخصية | المصدر |
+| --- | --- | --- |
+| `tweets` بوت التغريدات | cloud | `social_posts` (المنشأ اليوم، و`draft` بانتظار القرار) |
+| `schedule` مراقب الجدولة | sun | `articles` و`social_posts` بحالة `scheduled` قادمة |
+| `push` مرسل الإشعارات | flame | `push_notification_logs` (الدفعات والمواضيع، دون `send_to_device`). قد لا يشمل إرسال APNs المباشر |
+| `publisher` بوت النشر | drop | `articles` بمصدر `bot` نُشرت اليوم |
+| `opinionPrep` مجهّز الرأي | star | مفاتيح `system_settings` ‏`staff_app.opinion_prep:*` المحدثة اليوم |
+| `translator` المترجم | sprout | `en_articles` و`ur_articles` المربوطة بخبر عربي (`seo_metadata.sourceArticleId`) |
+| `email` وكيل البريد | blob | `email_agent_processed` (المعالج اليوم، ومنه ما صار مسودة) |
+| `duty` عين المناوبة | ghost | `content_duty_alerts` |
+
+- **الحالة:** `working` إن كان آخر أثر خلال 10 دقائق، `waiting` إن كان له موعد قادم خلال 6 ساعات، وإلا `idle`. فشل استعلام وكيل يعيد `today=null` فتظهر حالته `unknown` («تعذّرت القراءة») ولا يسقط الرد.
+- **الرد:** `{ generatedAt, agents: [{ id, name, mascot, role, state, now, today, lastAt, nextAt?, extra?, errors? }] }` مع `Cache-Control: private, no-store`. نسخة لكل نسخة خادم لمدة 20 ثانية (single-flight)، وهي قراءة غير مشتركة فلا تحتاج Redis.
+
+#### 16-1. ماذا فعل الوكيل اليوم `GET …/agents/:id/today` — منذ 2026-12-01
+
+الضغط على وكيل في التطبيق أو الويب يفتح نافذة بما فعله اليوم صفًّا صفًّا. الاستعلامات في `server/services/deskAgentDetailsService.ts` (قراءة فقط، حد 100 صف)، والصلاحية والملخص والتجميع في `shared/deskAgents.ts` (`canSeeDeskAgentDetail`، `summarizeDeskAgentDetail`).
+
+| الوكيل | الصفوف | من يراها |
+| --- | --- | --- |
+| `publisher` | أخبار `source=bot` نُشرت اليوم، والناشر من `article_publish_operations.actor_key` (`personal:<userId>`) وإلا `submitter_id`؛ شرائح لكل ناشر | `canNews` أو `canPublisherNews` |
+| `translator` | صفوف `en_articles`/`ur_articles` اليوم مع عنوان الخبر العربي، «آلي» أو «يدوي» (`seo_metadata.trigger` و`generatedBy`)؛ مربعا English/اردو | `canNews` أو `canPublisherNews` |
+| `tweets` | `social_posts` المنشأة اليوم وحالتها (نُشرت، تنتظرك، رُفضت…) ومن نشرها أو رفضها | `canSocial.view` |
+| `schedule` | المجدول القادم: الأخبار والرأي حسب صلاحية القارئ، والتغريدات لمن يرى التواصل | `canNews` أو `canOpinion.view` أو `canSocial.view` |
+| `push` | دفعات الإشعارات اليوم ونتيجتها، والمرسل من `push_campaigns.created_by` | `canNews` أو `canSystemHealth` |
+| `email` | رسائل `email_agent_processed` اليوم، وما صار منها مسودة | `canNews` أو `canPublisherNews` |
+| `opinionPrep` | عمليات «جهّز وجدول» اليوم، والكاتب ومن طلبها والموعد | `canOpinion.view` |
+| `duty` | تنبيهات `content_duty_alerts` اليوم ونصها | المسؤول يرى الكل، ومدير المحتوى تنبيهاته فقط، وغيرهما 403 |
+
+- **الرد:** `{ id, name, mascot, role, generatedAt, summary, groupStyle: "chips" | "tiles" | null, groups: [{ key, label, count }], items: [{ id, title, subtitle, person, at, tag: { label, tone: ok | wait | bad | neutral } | null, group, url }], truncated }`.
+- **تصميم V2 (2026-12-01، إضافات متوافقة):** `stats: [{ value, label, tone: "bad" | null }]` ثلاث خانات أعلى النافذة (`deskAgentStats`)، ولكل صف `meta` (السطر الرمادي جاهزًا، مثل «العالم · حساب البوت العام» أو «رأي · بقلم …»، ويضم الحالة إن احتاجت انتباهًا) و`metaTone: bad | wait | null` و`dot: blue | green | purple | red` (أحمر للفشل، أخضر لبداية العمل، بنفسجي للرأي) و`section` (عنوان القسم: «صباحًا»/«مساءً»، أو «اليوم»/«غدًا» للجدولة، أو null للمترجم). الحقول القديمة `summary` و`tag` باقية للنسخ السابقة من التطبيق.
+- `person` اسم الموظف فقط (الأول والأخير)، بلا بريد. `url` رابط الصفحة على سبق للمادة المنشورة فقط، والتطبيق يفتح `https` وحده.
+- معرّف مجهول → 404، ووكيل خارج قسم المستخدم → 403. بلا ذاكرة مؤقتة (`private, no-store`).
+
+### 17. شبكة البوتات `/api/v1/staff/agent-studio/*` (و`/api/desk/agent-studio/*`) — منذ 2026-12-01
+
+غلاف رفيع فوق خدمة الاستوديو نفسها (`server/services/agentStudio`)، في `server/routes/staffAgentStudio.ts`، ويختبره `tests/unit/staffAgentStudio.test.ts`. لا منطق جديد ولا جداول جديدة.
+
+- `GET /agent-studio` (`view`): `{ capabilities, studio, room, catalog, models }` في طلب واحد. `studio` = نظرة الاستوديو (البوتات وحالاتها وعداداتها وتكلفتها)، و`room` = غرفة الوكلاء (§16) لمن يملكها أو `null` إن تعذرت قراءتها، و`catalog` = `{ key, labelAr, sampleQuestionAr }` لكل قدرة، و`models` = `{ modelId, label }`.
+- `GET …/agents/:id/messages` (`view`) → `{ messages }`. بطاقة التشغيل `run` فيها منذ 2026-12-01 (اختياريًا) `metrics: [{ label, value, unit?, tone?: "warn" }]` تُعرض شبكة 2×2، و`callout: { text, tone: warn | bad } | null`، و`note` قبل التكلفة في الذيل. تملؤها بطاقات صحة الخادم وطابور التعليقات والمسودات؛ التشغيلات القديمة بلا أرقام تبقى على `lines`.
+- `POST …/agents/:id/messages { text }` و`POST …/agents/:id/run { capabilityKey }` (`chat`) → `{ messages }` بعد الرد أو التشغيل، بهوية الموظف نفسه.
+- `POST …/agents/:id/actions/:actionId/decide { decision: confirm | cancel }` (`chat`) → `{ action, messages }`. الخدمة لا تقبله إلا ممن طلبه (403 لغيره). التطبيق يطلب Face ID قبل «نفّذ».
+- `PATCH …/agents/:id/status { status: active | paused }` (`manage`) → `{ messages }`. إنشاء البوتات وتعديلها وحذفها والميزانيات وإيقاف الاستوديو كله تبقى في لوحة التحكم.
+- معرّف غير UUID = `404` قبل الخدمة، وحقل غير معروف = `400` (zod `.strict()`)، وأخطاء الخدمة تصل برسالتها وحالتها (`not_found | forbidden | conflict | validation_error`). الكتابة محدودة بـ20 طلبًا في الدقيقة لكل موظف (`STAFF_AGENT_STUDIO_WRITE_RATE_LIMIT`).
+
+### 18. الناشرون (الوكالات) `/api/v1/staff/publishers/*` — منذ 2026-12-05
+
+لتطبيق iOS المستقل «ناشرو سبق» (`sabq publishers ios/`، حزمة `com.sabq.publishers`)، ويشارك `SabqDeskKit` مع «مكتب سبق». أغلفة Bearer فوق خدمات لوحة الناشرين القائمة، بلا جداول جديدة (`server/routes/staffPublishers.ts` + `server/services/staffPublishersService.ts` + `shared/staffPublishers.ts`).
+
+- **القدرة:** `capabilities.canPublishers = { view, decide }`. القراءة لمن يملك `publishers.manage` أو `articles.review` (كحراسة `requirePublisherManagement` في الويب) أو دور مدير. القرار لدور `admin` أو أحد `SUPERUSER_ROLE_NAMES` (كحراسة `requireRole('admin')` في الويب). غير ذلك `403`.
+- **القراءة:** `GET /publishers/home` (طابور موحّد الأقدم أولًا: أخبار بانتظار التعميد، تغريدات بانتظار الموافقة، طلبات الوكالات وقبول العروض من `getAdminActionQueue`، وطلبات الانضمام؛ مع `impact` لأثر التعميد على الباقة و`agencyLogoUrl` لشعار الوكالة. منذ 2026-12-06 أيضًا `decided` «حُسم اليوم»: أخبار الوكالات وتغريداتها المنشورة أو المجدولة أو المعادة أو المرفوضة منذ منتصف ليل الرياض، الأحدث أولًا، بحالة `outcome` ونص `statusLabel` و`tone` و`agencyLogoUrl`؛ و`summary.publishedToday`. خبر الوكالة = المختوم `publisher_id` أو غير المختوم الذي خُصم من رصيدها أو كتبه مالكها أو عضو مرتبط بها، وهي نفس قاعدة الإشعارات)، `GET /publishers/agencies`، `GET /publishers/agencies/:id` (الملف: الباقة، منشور الشهر، متوسط القراءات 30 يومًا، الحملات، محررو سبق، آخر 15 خبرًا؛ كلها بقاعدة خبر الوكالة نفسها منذ 2026-12-06)، `GET /publishers/articles/:id`، `GET /publishers/requests` (الطلبات المفتوحة والانضمام؛ لا يُرسل بريد المتقدّم)، `GET /publishers/requests/history` (تبويب «السجل»، منذ build 2026120503: طلبات الوكالات المحسومة `closed|rejected` أو المعروضة بانتظار الوكالة، وطلبات الانضمام المقبولة أو المعتذر عنها، مع الحالة والسبب `adminNote|reviewNotes` ومن حسمها ومتى؛ الأحدث أولًا، 150 على الأكثر).
+- **القرار (`decide`، حد 60 طلبًا/5 دقائق لكل عضو، `STAFF_APP_PUBLISHERS_RATE_LIMIT`، وكل كتابة في سجل التدقيق):** `POST /publishers/articles/:id/approve` (`409` إن لم يكن مسودة `publisherStatus=pending` أو لا رصيد؛ يخصم عبر `approvePublisherArticle` بالـ`publisherId` المختوم على الخبر)، `POST …/articles/:id/return` (`notes` 5 أحرف فأكثر)، `POST /publishers/requests/:id/close|reject|offer|activate`، `POST /publishers/applications/:id/approve|reject` (`reason` 3 أحرف فأكثر). القبول ينشئ الحساب بالنشر التلقائي مطفأً ويرسل بريد الدخول كالويب.
+- **التغريدات:** يستعمل التطبيق `/social/:id` و`/publish` و`/reject` الحالية بقدرات `canSocial`.
+- **الإشعارات (منذ 1.0.0 build 2026120502):** الحزمة `com.sabq.publishers` في `ALLOWED_MEMBER_PUSH_BUNDLE_IDS`، فيسجّل التطبيق جهازه عبر `POST /api/v1/members/push-token`. مهمة القائد `server/jobs/publishersAppPushJob.ts` كل دقيقة (`server/services/publishersAppPushService.ts`): كل خبر وكالة نُشر خلال آخر 30 دقيقة (بتعميد سبق أو مباشرة؛ «خبر وكالة» = `publisher_id` مختوم، أو خصم `credit_used` في سجل الرصيد، أو كاتبه مالك وكالة أو عضو مرتبط بها، لأن النشر من اللوحة أو البوت قد يترك `publisher_id` فارغًا ويخصم عبر الكاتب، «نُشر خبر من {الوكالة}» والعنوان)، وكل عنصر جديد في طابور سبق (خبر ينتظر التعميد، تغريدة، طلب، قبول تجديد، طلب انضمام). المستلمون: أعضاء نشطون لديهم جهاز مفعّل لهذه الحزمة و`canPublishers.view` الآن، وصاحب القرار نفسه منهم. منع التكرار في صف `system_settings` واحد `publishers_app.push_state` (مفتاح كل حدث، والطابور يضم وقت الانتظار فيُبلَّغ عن خبر أُعيد ثم أُرسل من جديد)؛ أول تشغيل يسجّل الموجود بلا إرسال، وعناصر الانتظار الأقدم من 24 ساعة لا تُرسل، وأكثر من 4 أحداث للعضو في دورة واحدة = إشعار ملخّص واحد. لمس إشعار خبر يفتح «مراجعة خبر» (`articleId`)، والبقية تفتح «اليوم» أو «الطلبات» (`kind`). الإيقاف: `PUBLISHERS_APP_PUSH=off`.
+- **مفاتيح «حسابي»:** `GET /publishers/prefs` و`PUT /publishers/prefs` (`view`؛ جسم صارم `{ published?, pending?, tweets?, requests? }` منطقية) تعيدان `{ prefs }`. الحفظ في `system_settings` بمفتاح `publishers_app.prefs:<userId>`، وكل مفتاح غائب = مفعّل.
+- **طلب الانضمام كاملًا (منذ build 2026120701):** `GET /publishers/requests` يعيد لكل طلب انضمام أيضًا `ref` والاسم الإنجليزي ومسؤول التواصل الإنجليزي والبريد والجوال والرقم الضريبي وبيانات حساب الدخول (`loginFirstName|loginLastName|loginEmail`)، ويفتح التطبيق شاشة الطلب قبل القبول. `POST /publishers/applications/:id/approve` يقبل إعدادات القبول كالويب: `publishingEndsAt` (يوم أو `null` للنشر المفتوح) و`autoPublish` و`isActive` و`notes`.
+- **أرشيف الأخبار (`view`):** `GET /publishers/news?status=all|published|scheduled|pending|returned|deleted&period=all|today|week|month&publisherId&q&cursor&limit` (حد 50، الافتراضي 30). كل أخبار الوكالات بقاعدة خبر الوكالة نفسها، الأحدث أولًا (النشر للمنشور والمجدول، والإرسال أو آخر تعديل لغيرهما)، بلا المسودات غير المرسلة. المؤشر `تاريخ|معرّف`، و`total` في الصفحة الأولى فقط، و`enteredBy` اسم كاتب الخبر (موظف الوكالة غالبًا؛ يعيده أيضًا كل عنصر في `decided` للخبر وكاتب التغريدة). ملف الوكالة يعيد أيضًا `stats.totalArticles` لسطر «كل أخبار الوكالة».
+- **إدارة الوكالة (`decide`، كل كتابة في سجل التدقيق):** `GET /publishers/agencies/:id/manage` (البيانات القابلة للتعديل، كل الباقات بحالتها `active|upcoming|exhausted|expired|disabled`، الموظفون، محررو سبق). `PATCH /publishers/agencies/:id` بجسم صارم جزئي (البيانات، `publishingEndsAt`، `autoPublish`، `isActive` للتعليق والتفعيل، `socialPublishMode`) ويعيد `{ message, manage }`. الباقات: `POST /agencies/:id/credits` (قواعد الويب نفسها: المفتوحة تحتاج تاريخ انتهاء) و`PATCH /agencies/:id/credits/:creditId` (`expiryDate` أو `isActive:false`). الموظفون: `POST /agencies/:id/members` (`mode: link` ببريد حساب قائم أو `create` بحساب جديد) و`DELETE …/members/:userId`. محررو سبق: `GET …/editor-candidates?q` و`POST …/editors` و`DELETE …/editors/:userId`. الشعار يبقى من الويب فقط.
+- **لم يُبنَ بعد:** قفل Face ID.
 
 ## 3) صيغة الأخطاء الموحدة (Error Format)
 
@@ -473,6 +594,9 @@ Content-Type: application/json
 |---|---|---|---|---|
 | مراسل أرسل خبراً للمراجعة | `desk.news_draft` | `sabqdesk://news/<articleId>` | `{ articleId }` | `desk-news-draft-<articleId>` |
 | طلب تعديل جديد | `desk.edit_request` | `sabqdesk://news/edit-request/<id>` | `{ articleId, editRequestId }` | `desk-edit-request-<id>` |
+
+### ب-4) موجز الصباح (`runMorningDigest` في `server/services/staffMorningDigestService.ts`، منذ 2026-11-09)
+مهمة `server/jobs/staffMorningDigestJob.ts` (cron `0 8 * * *` بتوقيت الرياض، على القائد فقط؛ الإيقاف `STAFF_MORNING_DIGEST=off`) ترسل لكل عضو نشط لديه جهاز ديسك مفعّل إشعاراً واحداً: العنوان «صباح الخير، بانتظار قرارك» والنص يعدّ غير الصفري فقط (تغريدات، مقالات رأي، رسائل، أخبار، طلبات تعديل) بصياغة العدد العربية (`shared/staffMorningDigest.ts`). الأعداد من `getStaffDeskCounts` بصلاحيات العضو الحية؛ لا شيء ينتظره ← لا إشعار. `type=desk.morning_digest`، `deeplink=sabqdesk://morning-digest` (يفتح التطبيق على الرئيسية)، `aps.badge` = شارة العدّادات، `collapseId=desk-morning-digest-<YYYY-MM-DD>`. يمر على `applyStaffDeskPrefs` (مفتاح `morningDigest` والساعات الهادئة). مرة على الأكثر يومياً: يوم الإرسال يُحجز ذرياً في `system_settings` (`staff_app.morning_digest_last:<userId>`) قبل الإرسال، فلا تكرار عند إعادة التشغيل، وفشل الإرسال لا يُعاد في اليوم نفسه؛ وإن كان الخادم متوقفاً عند 08:00 فلا موجز ذلك اليوم.
 
 ### ج) عزل إشعارات القارئ عن أجهزة الديسك
 تم تحديث `notifyEditorialEvent` في `server/services/editorialNotifications.ts` لفلترة أجهزة iOS حسب حزمة تطبيق القارئ (`bundleId = 'com.sabq.sabqorg'`) وتمرير `topic: 'com.sabq.sabqorg'` إلى APNs، مما يضمن عدم إرسال إشعارات القارئ/الكاتب إلى أجهزة `com.sabq.desk`.

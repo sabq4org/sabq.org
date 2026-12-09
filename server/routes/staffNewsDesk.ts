@@ -13,6 +13,7 @@ import {
   staffNewsBoardQuerySchema,
   staffNewsPublishSchema,
   staffNewsReturnSchema,
+  staffNewsQuickEditSchema,
   staffNewsScheduleSchema,
 } from "@shared/staffNews";
 import type { StaffAuthContext } from "../services/staffAppService";
@@ -22,6 +23,7 @@ import {
   getStaffNewsPreview,
   listStaffNewsCategories,
   publishNewsFromDesk,
+  quickEditNewsFromDesk,
   returnNewsToReporterFromDesk,
   scheduleNewsFromDesk,
 } from "../services/staffNewsDeskService";
@@ -253,7 +255,16 @@ export function registerStaffNewsRoutes(router: Router, deps: StaffNewsRouteDeps
 
   router.get("/news/:id", requireStaffAuth, requireNews, requireId("id"), async (req: StaffRequest, res: Response) => {
     try {
-      res.json({ article: await getStaffNewsPreview(req.params.id, req.staffAuth!.user.id) });
+      const userId = req.staffAuth!.user.id;
+      const article = await getStaffNewsPreview(req.params.id, userId);
+      // الحجز معلومة إضافية: فشله لا يمنع عرض الخبر.
+      const publishHold = await (await import("../services/publishHoldService"))
+        .publishHoldForArticle(article.id, userId)
+        .catch((error: unknown) => {
+          console.error("[StaffNews] publish hold lookup failed:", error);
+          return null;
+        });
+      res.json({ article: { ...article, publishHold } });
     } catch (error) {
       handle(res, error, "تعذر جلب الخبر");
     }
@@ -349,6 +360,40 @@ export function registerStaffNewsRoutes(router: Router, deps: StaffNewsRouteDeps
         res.json({ article: result.article });
       } catch (error) {
         handle(res, error, "تعذر إعادة الخبر للمراسل");
+      }
+    },
+  );
+
+  // تعديل المحرر السريع قبل القرار (12-07): العنوان والفرعي والشارات.
+  router.post(
+    "/news/:id/quick-edit",
+    requireStaffAuth,
+    requireNews,
+    requireId("id"),
+    actionLimiter,
+    async (req: StaffRequest, res: Response) => {
+      const body = parseBody(res, staffNewsQuickEditSchema, req.body);
+      if (!body) return;
+      const { expectedUpdatedAt, ...changes } = body;
+      try {
+        const result = await quickEditNewsFromDesk({
+          articleId: req.params.id,
+          actorId: req.staffAuth!.user.id,
+          changes,
+          expectedUpdatedAt,
+        });
+        if (Object.keys(result.previous).length > 0) {
+          await audit(req, {
+            action: "staff_app.news.quick_edit",
+            entityType: "article",
+            entityId: req.params.id,
+            oldValue: result.previous,
+            newValue: changes,
+          });
+        }
+        res.json({ article: result.article });
+      } catch (error) {
+        handle(res, error, "تعذر حفظ التعديل");
       }
     },
   );

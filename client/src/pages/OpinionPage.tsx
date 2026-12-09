@@ -1,72 +1,175 @@
-import { useState, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Header } from "@/components/Header";
 import { NavigationBar } from "@/components/NavigationBar";
 import { Footer } from "@/components/Footer";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
-import {
-  ChevronLeft,
-  ChevronRight,
-  BookOpen,
-  Search,
-  Sparkles,
-  Flame,
-  Eye,
-  Bookmark,
-  LayoutGrid,
-  Rows3,
-  Clock,
-  Quote,
-  User,
-  X,
-  ArrowLeft,
-  Share2,
-  PenTool,
-} from "lucide-react";
+import { OptimizedImage } from "@/components/OptimizedImage";
 import { DmsLeaderboardAd, DmsMpuAd, useAdTracking } from "@/components/DmsAdSlot";
-import {
-  OpinionCard,
-  type OpinionCardArticle,
-  getOpinionAuthorName,
-  cleanOpinionAuthorBio,
-} from "@/components/public/OpinionCard";
-import { formatNumber } from "@/lib/format";
+import { cleanOpinionAuthorBio, getOpinionAuthorName, type OpinionCardArticle } from "@/components/public/OpinionCard";
+import { apiUrl } from "@/lib/queryClient";
+import { getObjectPosition } from "@/lib/imageUtils";
 import { formatArticleTimestamp } from "@/lib/formatTime";
-import { useToast } from "@/hooks/use-toast";
+import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, X } from "lucide-react";
 
-type OpinionArticle = OpinionCardArticle & {
+// صفحة الرأي (/opinion): أحدث المقالات افتراضيًا مع «عرض المزيد» للأقدم،
+// وشريط تقويم علوي يتيح التصفية بأي يوم وتحميل دفعات أيام أقدم.
+// القواعد في shared/opinionFront.ts، والبيانات من GET /api/opinion-front و /api/opinion-front/days.
+
+const FEED_PAGE_SIZE = 12;
+const OLDER_DAYS_BATCH = 14;
+
+type FrontArticle = OpinionCardArticle & { readMinutes?: number; imageFocalPoint?: unknown };
+type FrontDay = { key: string; count: number; isToday: boolean; isFuture: boolean };
+type FrontWriter = {
   id: string;
-  title: string;
-  slug: string;
-  views: number;
+  name: string;
+  profileImageUrl: string | null;
+  bio: string | null;
+  gender: string | null;
+  articleCount: number;
+};
+type FrontPayload = {
+  today: string;
+  days: FrontDay[];
+  latestDay: string | null;
+  articlesByDay: Record<string, FrontArticle[]>;
+  hot: FrontArticle[];
+  spotlight: { writer: FrontWriter; article: FrontArticle | null } | null;
+  roster: { total: number; writers: FrontWriter[] };
+};
+type DaysWindowPayload = {
+  days: FrontDay[];
+  articlesByDay: Record<string, FrontArticle[]>;
+  hasMore: boolean;
 };
 
-type SortMode = "latest" | "trending" | "views" | "saved";
-type ViewMode = "grid" | "digest";
+const LOCALE = "ar-u-ca-gregory-nu-latn";
+const dayDate = (key: string) => new Date(`${key}T12:00:00Z`);
+const weekdayName = (key: string) => dayDate(key).toLocaleDateString(LOCALE, { weekday: "long", timeZone: "UTC" });
+const monthName = (key: string) => dayDate(key).toLocaleDateString(LOCALE, { month: "long", timeZone: "UTC" });
+const dayNumber = (key: string) => String(Number(key.slice(8, 10)));
+const authorHref = (name: string) => (name && name !== "كاتب رأي" ? `/author/${encodeURIComponent(name)}` : null);
 
-const SAVED_OPINIONS_STORE_NAME = "sabq-saved-opinions-v1";
+/** صيغة العدد العربية: 1 مقال، مقالان، 3–10 مقالات، 11+ مقالًا. */
+function countLabel(n: number) {
+  if (n === 0) return "لا مقالات";
+  if (n === 1) return "مقال واحد";
+  if (n === 2) return "مقالان";
+  if (n <= 10) return `${n} مقالات`;
+  return `${n} مقالًا`;
+}
 
-function loadSavedOpinions(): OpinionArticle[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(SAVED_OPINIONS_STORE_NAME);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+function readLabel(n: number) {
+  if (n === 1) return "دقيقة قراءة";
+  if (n === 2) return "دقيقتان قراءة";
+  if (n <= 10) return `${n} دقائق قراءة`;
+  return `${n} دقيقة قراءة`;
+}
+
+function timeLabel(iso?: string | null, showDate = false) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString(LOCALE, { hour: "numeric", minute: "2-digit" });
+  if (!showDate) return time;
+  const date = d.toLocaleDateString(LOCALE, { day: "numeric", month: "long" });
+  return `${date} · ${time}`;
+}
+
+function WriterAvatar({ name, src, size = "h-11 w-11" }: { name: string; src?: string | null; size?: string }) {
+  return (
+    <Avatar className={`${size} shrink-0`}>
+      <AvatarImage src={src || undefined} alt="" className="object-cover" />
+      <AvatarFallback className="bg-primary/10 text-primary font-bold">{name.replace(/^(أ\.د\.|د\.)\s*/, "").charAt(0)}</AvatarFallback>
+    </Avatar>
+  );
+}
+
+function OpinionRow({ article, eager, showDate }: { article: FrontArticle; eager?: boolean; showDate?: boolean }) {
+  const name = getOpinionAuthorName(article);
+  const role = cleanOpinionAuthorBio(article.author?.bio, name);
+  const href = `/opinion/${article.englishSlug || article.slug}`;
+  const writerHref = authorHref(name);
+  const image = article.imageUrl || article.thumbnailUrl;
+  const summary = article.excerpt || article.aiSummary || "";
+  return (
+    <article
+      className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_240px] gap-x-6 gap-y-3 px-4 py-5 sm:px-7 sm:py-6 border-t border-border/60 first:border-t-0"
+      data-testid={`opinion-row-${article.id}`}
+    >
+      <div className="flex items-center gap-3 sm:col-start-1">
+        {writerHref ? (
+          <Link href={writerHref} aria-hidden="true" tabIndex={-1} className="shrink-0">
+            <WriterAvatar name={name} src={article.author?.profileImageUrl} />
+          </Link>
+        ) : (
+          <WriterAvatar name={name} src={article.author?.profileImageUrl} />
+        )}
+        <div className="flex-1 min-w-0">
+          {writerHref ? (
+            <Link href={writerHref} className="no-min-touch-size block text-[15px] leading-6 font-semibold truncate text-foreground hover:text-primary" data-testid={`link-opinion-writer-${article.id}`}>
+              {name}
+            </Link>
+          ) : (
+            <div className="text-[15px] font-semibold truncate">{name}</div>
+          )}
+          <div className="text-[13px] leading-5 text-muted-foreground truncate">{role}</div>
+        </div>
+        <time className="text-[13px] text-muted-foreground shrink-0" dateTime={article.publishedAt || undefined}>
+          {timeLabel(article.publishedAt, showDate)}
+        </time>
+      </div>
+      {image && (
+        <Link
+          href={href}
+          className="block overflow-hidden rounded-2xl aspect-video sm:aspect-[3/2] sm:col-start-2 sm:row-start-1 sm:row-span-4 sm:self-center"
+          tabIndex={-1}
+          aria-hidden="true"
+        >
+          <OptimizedImage
+            src={image}
+            alt=""
+            className="h-full w-full object-cover"
+            wrapperClassName="h-full w-full"
+            objectPosition={getObjectPosition(article, "center top")}
+            width={480}
+            eager={eager}
+          />
+        </Link>
+      )}
+      <h3 className="m-0 text-[19px] sm:text-2xl font-bold leading-relaxed sm:col-start-1">
+        <Link href={href} className="text-foreground hover:text-primary">
+          {article.title}
+        </Link>
+      </h3>
+      {summary && (
+        <p className="m-0 text-sm sm:text-base leading-8 text-muted-foreground line-clamp-3 sm:col-start-1">{summary}</p>
+      )}
+      <div className="flex items-center gap-4 text-[13px] text-muted-foreground sm:col-start-1">
+        {article.readMinutes ? <span className="inline-flex items-center min-h-[44px]">{readLabel(article.readMinutes)}</span> : null}
+        <Link href={href} className="inline-flex items-center min-h-[44px] font-semibold text-primary">
+          اقرأ المقال
+        </Link>
+        {writerHref && (
+          <Link href={writerHref} className="hidden sm:inline-flex items-center min-h-[44px] text-primary">
+            مقالات الكاتب
+          </Link>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function RowsSkeleton() {
+  return (
+    <div className="rounded-[22px] bg-card shadow-sm overflow-hidden">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="h-48 m-5 rounded-2xl animate-pulse bg-muted/60" />
+      ))}
+    </div>
+  );
 }
 
 export default function OpinionPage() {
@@ -75,255 +178,231 @@ export default function OpinionPage() {
     document.title = "الرأي — سبق";
   }, []);
   useAdTracking("رأي");
-  const { toast } = useToast();
-
-  const [currentPage, setCurrentPage] = useState(1);
-  const [sortMode, setSortMode] = useState<SortMode>("latest");
-  const [viewMode, setViewMode] = useState<ViewMode>("grid");
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [selectedAuthorId, setSelectedAuthorId] = useState<string | null>(null);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
-  const [previewArticle, setPreviewArticle] = useState<OpinionCardArticle | null>(null);
-  const [savedOpinions, setSavedOpinions] = useState<OpinionArticle[]>(() => loadSavedOpinions());
-
-  const limit = 12;
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedSearch(searchInput.trim());
-      setCurrentPage(1);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
-
-  const savedIds = useMemo(
-    () => new Set(savedOpinions.map((item) => item.id)),
-    [savedOpinions]
-  );
-
-  const handleToggleSave = (article: OpinionCardArticle) => {
-    setSavedOpinions((prev) => {
-      const exists = prev.some((item) => item.id === article.id);
-      const next = exists
-        ? prev.filter((item) => item.id !== article.id)
-        : [
-            {
-              ...article,
-              views: article.views ?? 0,
-            } as OpinionArticle,
-            ...prev,
-          ].slice(0, 50);
-      try {
-        window.localStorage.setItem(SAVED_OPINIONS_STORE_NAME, JSON.stringify(next));
-      } catch {
-        // ignore storage quota errors
-      }
-      toast({
-        title: exists ? "أُزيل من محفوظات الرأي" : "حُفظ في قائمتك للقراءة",
-        description: exists
-          ? "تمت إزالة المقال من قائمة مقالات الرأي المحفوظة"
-          : "يمكنك الرجوع إليه في أي وقت عبر تبويب «محفوظاتي»",
-      });
-      return next;
-    });
-  };
 
   const { data: user } = useQuery<{ id: string; name?: string; email?: string; role?: string }>({
     queryKey: ["/api/auth/user"],
     retry: false,
   });
 
-  const apiSortQuery =
-    sortMode === "trending"
-      ? "&sort=trending"
-      : sortMode === "views"
-        ? "&sort=views"
-        : "";
-  const apiAuthorQuery = selectedAuthorId
-    ? `&authorId=${encodeURIComponent(selectedAuthorId)}`
-    : "";
-  const apiSearchQuery = debouncedSearch
-    ? `&search=${encodeURIComponent(debouncedSearch)}`
-    : "";
-
-  const { data, isLoading } = useQuery<{
-    articles: OpinionArticle[];
-    pagination: {
-      page: number;
-      limit: number;
-      total: number;
-      totalPages: number;
-    };
-  }>({
-    queryKey: [
-      `/api/opinion?page=${currentPage}&limit=${limit}${apiSortQuery}${apiAuthorQuery}${apiSearchQuery}`,
-    ],
-    enabled: sortMode !== "saved",
+  const { data: front, isLoading, isError, refetch } = useQuery<FrontPayload>({
+    queryKey: ["/api/opinion-front"],
+    staleTime: 60 * 1000,
+    // التناوب كل ساعة ومقالات اليوم الجديدة تصل دون إعادة تحميل الصفحة.
+    refetchInterval: 5 * 60 * 1000,
   });
 
-  // Fetch trending opinion articles for the spotlight sidebar rail on page 1
-  const { data: trendingData } = useQuery<{
-    articles: OpinionArticle[];
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [extraDays, setExtraDays] = useState<FrontDay[]>([]);
+  const [extraArticlesByDay, setExtraArticlesByDay] = useState<Record<string, FrontArticle[]>>({});
+  const [hasMoreDays, setHasMoreDays] = useState(true);
+  const [loadingMoreDays, setLoadingMoreDays] = useState(false);
+
+  const [extraPastShown, setExtraPastShown] = useState(0);
+  const [archiveArticles, setArchiveArticles] = useState<FrontArticle[]>([]);
+  const [archiveNextPage, setArchiveNextPage] = useState<number | null>(null);
+  const [hasMoreArchive, setHasMoreArchive] = useState(true);
+  const [loadingMoreFeed, setLoadingMoreFeed] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [searchPage, setSearchPage] = useState(1);
+  const [showAllWriters, setShowAllWriters] = useState(false);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setSearch(searchInput.trim());
+      setSearchPage(1);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  const { data: searchData, isLoading: searchLoading } = useQuery<{
+    articles: FrontArticle[];
+    pagination?: { page: number; totalPages: number; total: number };
   }>({
-    queryKey: ["/api/opinion?page=1&limit=5&sort=trending"],
-    staleTime: 2 * 60 * 1000,
+    queryKey: [`/api/opinion?page=${searchPage}&limit=20&search=${encodeURIComponent(search)}`],
+    enabled: search.length >= 2,
   });
+  const searchResults = Array.isArray(searchData?.articles) ? searchData!.articles : [];
+  const searchTotalPages = searchData?.pagination?.totalPages ?? 1;
 
-  // Extract unique columnists & categories from available feeds for discovery
-  const discoveryPool = useMemo(() => {
-    const map = new Map<string, OpinionArticle>();
-    for (const a of data?.articles ?? []) map.set(a.id, a);
-    for (const a of trendingData?.articles ?? []) {
-      if (!map.has(a.id)) map.set(a.id, a);
+  const today = front?.today ?? null;
+  const frontDays = useMemo(() => (Array.isArray(front?.days) ? front!.days : []), [front?.days]);
+  const days = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: FrontDay[] = [];
+    for (const d of [...frontDays, ...extraDays]) {
+      if (seen.has(d.key)) continue;
+      seen.add(d.key);
+      merged.push(d);
     }
-    return Array.from(map.values());
-  }, [data?.articles, trendingData?.articles]);
+    return merged;
+  }, [frontDays, extraDays]);
 
-  const columnists = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        id: string;
-        name: string;
-        avatar: string | null;
-        bio: string;
-        fullBio: string | null;
-        articleCount: number;
-      }
-    >();
-    for (const article of discoveryPool) {
-      const authorId = article.author?.id;
-      const name = getOpinionAuthorName(article);
-      if (!authorId || name === "كاتب رأي") continue;
-      const existing = map.get(authorId);
-      if (existing) {
-        existing.articleCount += 1;
-      } else {
-        map.set(authorId, {
-          id: authorId,
-          name,
-          avatar: article.author?.profileImageUrl || null,
-          bio: cleanOpinionAuthorBio(article.author?.bio, name),
-          fullBio: article.author?.bio || null,
-          articleCount: 1,
-        });
-      }
-    }
-    return Array.from(map.values());
-  }, [discoveryPool]);
-
-  const categories = useMemo(() => {
-    const map = new Map<
-      string,
-      { id: string; nameAr: string; icon?: string | null; color?: string | null; count: number }
-    >();
-    for (const article of discoveryPool) {
-      const cat = article.category;
-      if (!cat?.id || !cat?.nameAr) continue;
-      const existing = map.get(cat.id);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        map.set(cat.id, {
-          id: cat.id,
-          nameAr: cat.nameAr,
-          icon: cat.icon,
-          color: cat.color,
-          count: 1,
-        });
-      }
-    }
-    return Array.from(map.values());
-  }, [discoveryPool]);
-
-  const selectedWriter = useMemo(
-    () => columnists.find((w) => w.id === selectedAuthorId) || null,
-    [columnists, selectedAuthorId]
+  const allArticlesByDay = useMemo(
+    () => ({ ...(front?.articlesByDay ?? {}), ...extraArticlesByDay }),
+    [front?.articlesByDay, extraArticlesByDay],
   );
 
-  const rawArticles = sortMode === "saved" ? savedOpinions : data?.articles ?? [];
+  const todayArticles = useMemo(
+    () => (today ? allArticlesByDay[today] || [] : []),
+    [today, allArticlesByDay],
+  );
 
-  const displayedArticles = useMemo(() => {
-    let list = rawArticles;
-    if (selectedCategoryId) {
-      list = list.filter((a) => a.category?.id === selectedCategoryId);
-    }
-    if (sortMode === "saved" && debouncedSearch) {
-      const q = debouncedSearch.toLowerCase();
-      list = list.filter(
-        (a) =>
-          a.title.toLowerCase().includes(q) ||
-          (a.excerpt && a.excerpt.toLowerCase().includes(q)) ||
-          getOpinionAuthorName(a).toLowerCase().includes(q)
+  const allPastArticles = useMemo(() => {
+    const seen = new Set<string>(todayArticles.map((a) => a.id));
+    const list: FrontArticle[] = [];
+    for (const d of days) {
+      if (d.key === today) continue;
+      const dayItems = [...(allArticlesByDay[d.key] || [])].sort((a, b) =>
+        (b.publishedAt || "").localeCompare(a.publishedAt || ""),
       );
+      for (const a of dayItems) {
+        if (seen.has(a.id)) continue;
+        seen.add(a.id);
+        list.push(a);
+      }
     }
-    if (sortMode === "saved" && selectedAuthorId) {
-      list = list.filter((a) => a.author?.id === selectedAuthorId);
+    for (const a of archiveArticles) {
+      if (seen.has(a.id)) continue;
+      seen.add(a.id);
+      list.push(a);
     }
     return list;
-  }, [rawArticles, selectedCategoryId, sortMode, debouncedSearch, selectedAuthorId]);
+  }, [todayArticles, days, today, allArticlesByDay, archiveArticles]);
 
-  // Show editorial spotlight on page 1 when browsing unfiltered latest articles and at least 4 exist
-  const hasActiveFilter = Boolean(
-    debouncedSearch || selectedAuthorId || selectedCategoryId || sortMode !== "latest"
-  );
-  const showEditorialSpotlight =
-    !isLoading && currentPage === 1 && !hasActiveFilter && displayedArticles.length >= 4;
-  const leadArticle = showEditorialSpotlight ? displayedArticles[0] : null;
-  const trendingRailArticles = useMemo(() => {
-    const pool =
-      trendingData?.articles && trendingData.articles.length > 0
-        ? trendingData.articles
-        : [...displayedArticles].sort((a, b) => (b.views ?? 0) - (a.views ?? 0));
-    return pool.filter((a) => a.id !== leadArticle?.id).slice(0, 3);
-  }, [trendingData?.articles, displayedArticles, leadArticle?.id]);
-  const gridArticles = leadArticle
-    ? displayedArticles.filter((a) => a.id !== leadArticle.id)
-    : displayedArticles;
+  const initialPastCount = todayArticles.length > 0 ? Math.max(FEED_PAGE_SIZE - todayArticles.length, 6) : FEED_PAGE_SIZE;
+  const pastTargetCount = initialPastCount + extraPastShown;
+  const visiblePastArticles = allPastArticles.slice(0, pastTargetCount);
+  const hasMoreFeed = allPastArticles.length > visiblePastArticles.length || hasMoreArchive;
 
-  const handlePageChange = (page: number) => {
-    setCurrentPage(page);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+  const selectedDayArticles = selectedDay ? allArticlesByDay[selectedDay] || [] : [];
+  const hot = Array.isArray(front?.hot) ? front!.hot : [];
+  const writers = Array.isArray(front?.roster?.writers) ? front!.roster.writers : [];
+  const visibleWriters = showAllWriters ? writers : writers.slice(0, 10);
+
+  const selectedHeading = useMemo(() => {
+    if (!selectedDay) return "أحدث المقالات";
+    if (selectedDay === today) return "مقالات اليوم";
+    return `مقالات ${weekdayName(selectedDay)} ${dayNumber(selectedDay)} ${monthName(selectedDay)}`;
+  }, [selectedDay, today]);
+
+  // الشريط: «الكل» ثم اليوم في أقصى اليمين والأيام السابقة إلى اليسار (تمرير باللمس أو بالأسهم).
+  // في RTL يبدأ scrollLeft من 0 ويصبح سالبًا كلما اتجهنا للأيام الأقدم.
+  const stripRef = useRef<HTMLElement | null>(null);
+  const [stripEdges, setStripEdges] = useState({ newer: false, older: false });
+  const updateStripEdges = useCallback(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const offset = Math.abs(el.scrollLeft);
+    const max = el.scrollWidth - el.clientWidth;
+    setStripEdges({ newer: offset > 2, older: max - offset > 2 });
+  }, []);
+  useEffect(() => {
+    updateStripEdges();
+    window.addEventListener("resize", updateStripEdges);
+    return () => window.removeEventListener("resize", updateStripEdges);
+  }, [updateStripEdges, days.length, search, hasMoreDays]);
+
+  const loadOlderDays = useCallback(async () => {
+    const oldestKey = days[days.length - 1]?.key;
+    if (!oldestKey || loadingMoreDays || !hasMoreDays) return;
+    setLoadingMoreDays(true);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/opinion-front/days?before=${encodeURIComponent(oldestKey)}&count=${OLDER_DAYS_BATCH}`),
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json()) as DaysWindowPayload;
+      if (Array.isArray(payload.days) && payload.days.length > 0) {
+        setExtraDays((prev) => {
+          const seen = new Set(prev.map((d) => d.key));
+          const added = payload.days.filter((d) => !seen.has(d.key));
+          return [...prev, ...added];
+        });
+      }
+      if (payload.articlesByDay) {
+        setExtraArticlesByDay((prev) => ({ ...prev, ...payload.articlesByDay }));
+      }
+      setHasMoreDays(Boolean(payload.hasMore));
+      window.requestAnimationFrame(() => {
+        const el = stripRef.current;
+        if (!el) return;
+        const step = Math.max(el.clientWidth * 0.75, 220);
+        el.scrollBy({ left: -step, behavior: "smooth" });
+      });
+    } catch {
+      // نبقي الزر متاحًا للمحاولة مجددًا دون تعطيل الصفحة.
+    } finally {
+      setLoadingMoreDays(false);
+    }
+  }, [days, loadingMoreDays, hasMoreDays]);
+
+  const scrollStrip = (dir: "newer" | "older") => {
+    const el = stripRef.current;
+    if (!el) return;
+    if (dir === "older" && !stripEdges.older && hasMoreDays) {
+      void loadOlderDays();
+      return;
+    }
+    const step = Math.max(el.clientWidth * 0.8, 200);
+    el.scrollBy({ left: dir === "older" ? -step : step, behavior: "smooth" });
   };
 
-  const getPageNumbers = () => {
-    const totalPages = data?.pagination.totalPages || 0;
-    const pages: (number | string)[] = [];
+  const handleLoadMoreFeed = useCallback(async () => {
+    const nextTarget = pastTargetCount + FEED_PAGE_SIZE;
+    setExtraPastShown((prev) => prev + FEED_PAGE_SIZE);
+    setLoadMoreError(false);
 
-    if (totalPages <= 7) {
-      for (let i = 1; i <= totalPages; i++) {
-        pages.push(i);
-      }
-    } else {
-      if (currentPage <= 3) {
-        for (let i = 1; i <= 5; i++) pages.push(i);
-        pages.push("...");
-        pages.push(totalPages);
-      } else if (currentPage >= totalPages - 2) {
-        pages.push(1);
-        pages.push("...");
-        for (let i = totalPages - 4; i <= totalPages; i++) pages.push(i);
-      } else {
-        pages.push(1);
-        pages.push("...");
-        for (let i = currentPage - 1; i <= currentPage + 1; i++) pages.push(i);
-        pages.push("...");
-        pages.push(totalPages);
-      }
+    if (allPastArticles.length >= nextTarget || !hasMoreArchive || loadingMoreFeed) {
+      return;
     }
 
-    return pages;
-  };
+    setLoadingMoreFeed(true);
+    try {
+      const existingIds = new Set<string>([
+        ...todayArticles.map((a) => a.id),
+        ...allPastArticles.map((a) => a.id),
+      ]);
+      const collected: FrontArticle[] = [];
+      let page =
+        archiveNextPage ??
+        Math.max(1, Math.floor((todayArticles.length + allPastArticles.length) / FEED_PAGE_SIZE) + 1);
+      let more = true;
 
-  const resetFilters = () => {
-    setSearchInput("");
-    setDebouncedSearch("");
-    setSelectedAuthorId(null);
-    setSelectedCategoryId(null);
-    setSortMode("latest");
-    setCurrentPage(1);
-  };
+      for (let attempt = 0; attempt < 4 && collected.length < FEED_PAGE_SIZE && more; attempt++) {
+        const res = await fetch(apiUrl(`/api/opinion?page=${page}&limit=${FEED_PAGE_SIZE}`));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as {
+          articles?: FrontArticle[];
+          pagination?: { page: number; totalPages: number };
+        };
+        const batch = Array.isArray(json.articles) ? json.articles : [];
+        for (const a of batch) {
+          if (existingIds.has(a.id)) continue;
+          existingIds.add(a.id);
+          collected.push(a);
+        }
+        const totalPages = json.pagination?.totalPages ?? page;
+        more = batch.length > 0 && page < totalPages;
+        page += 1;
+      }
+
+      if (collected.length > 0) {
+        setArchiveArticles((prev) => [...prev, ...collected]);
+      }
+      setArchiveNextPage(page);
+      setHasMoreArchive(more);
+    } catch {
+      setLoadMoreError(true);
+    } finally {
+      setLoadingMoreFeed(false);
+    }
+  }, [pastTargetCount, allPastArticles, hasMoreArchive, loadingMoreFeed, todayArticles, archiveNextPage]);
+
+  const spotlight = front?.spotlight ?? null;
+  const spotlightFemale = spotlight?.writer.gender === "female";
 
   return (
     <div className="public-page min-h-screen overflow-x-clip bg-background flex flex-col" dir="rtl">
@@ -331,843 +410,415 @@ export default function OpinionPage() {
       <NavigationBar />
 
       {/* DMS: الليدربورد مباشرة تحت القائمة الرئيسية (طلب DMS 2026-09-29) */}
-      <div className="container mx-auto px-4 sm:px-6 lg:px-8 pt-4 max-w-7xl empty:hidden">
+      <div className="container mx-auto px-4 sm:px-6 lg:px-8 pt-4 max-w-6xl empty:hidden">
         <DmsLeaderboardAd />
       </div>
 
-      <main className="flex-1">
-        {/* Hero Section — رأس القسم */}
-        <section
-          className="public-page-header relative overflow-hidden pt-5 pb-5 sm:pt-8 sm:pb-7 px-3.5 sm:px-4"
-          data-testid="section-hero"
-        >
-          <div className="container max-w-7xl mx-auto relative">
-            <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 sm:gap-6">
-              <div className="text-right max-w-2xl lg:mx-0">
-                <div className="inline-flex items-center gap-1.5 sm:gap-2 px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full bg-primary/10 text-primary text-xs sm:text-sm font-semibold mb-2.5 sm:mb-4">
-                  <PenTool className="w-3.5 h-3.5" />
-                  <span>منبر الرأي والتحليل</span>
-                  {data?.pagination?.total ? (
-                    <>
-                      <span className="opacity-40">·</span>
-                      <span className="tabular-nums">
-                        {formatNumber(data.pagination.total)} مقال منشور
-                      </span>
-                    </>
-                  ) : null}
-                </div>
-
-                <h1 className="public-page-title mb-1.5 sm:mb-2" data-testid="text-page-title">
-                  مقالات الرأي
-                </h1>
-
-                <p
-                  className="text-xs sm:text-base md:text-lg text-muted-foreground leading-relaxed"
-                  data-testid="text-page-tagline"
+      <main className="flex-1 container mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-6 pb-16 flex flex-col gap-7 sm:gap-8">
+        <section className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5" data-testid="section-hero">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[13px] text-muted-foreground">
+              {today ? `${weekdayName(today)} ${dayNumber(today)} ${monthName(today)} ${today.slice(0, 4)}` : "صفحة الرأي"}
+            </span>
+            <h1 className="m-0 text-[32px] sm:text-[44px] font-bold" data-testid="text-page-title">
+              الرأي
+            </h1>
+            <p className="m-0 text-[15px] sm:text-[17px] text-muted-foreground" data-testid="text-page-tagline">
+              مقالات اليوم أولًا، وكل كاتب يظهر في يومه.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="relative flex items-center gap-2 bg-card border border-border rounded-full h-[46px] px-4 flex-1 lg:w-80 lg:flex-none">
+              <Search className="h-[18px] w-[18px] text-muted-foreground shrink-0" aria-hidden="true" />
+              <label htmlFor="opinion-search" className="sr-only">
+                ابحث في مقالات الرأي
+              </label>
+              <input
+                id="opinion-search"
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="ابحث بعنوان أو اسم كاتب"
+                className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px]"
+                data-testid="input-opinion-search"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput("")}
+                  className="no-min-touch-size text-muted-foreground hover:text-foreground"
+                  aria-label="مسح البحث"
                 >
-                  آراء وتحليلات معمّقة من كتّابنا المتميزين حول قضايا المجتمع، الاقتصاد، التقنية، والحياة
-                </p>
-              </div>
-
-              {/* Search Box & View Mode Switcher */}
-              <div className="w-full lg:w-auto flex flex-row items-center gap-2 max-w-xl lg:mx-0">
-                <div className="relative flex-1 min-w-0 sm:w-72 md:w-80">
-                  <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    type="search"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="ابحث بعنوان المقال أو الفكرة..."
-                    className="h-9 sm:h-10 rounded-xl bg-background pr-9 pl-8 text-xs sm:text-sm border-border/80"
-                    data-testid="input-opinion-search"
-                  />
-                  {searchInput && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchInput("");
-                        setDebouncedSearch("");
-                      }}
-                      className="no-min-touch-size absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      aria-label="مسح البحث"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                <div
-                  className="inline-flex items-center shrink-0 rounded-xl border border-border/80 bg-background p-0.5 sm:p-1 text-[11px] sm:text-xs"
-                  role="group"
-                  aria-label="طريقة عرض المقالات"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("grid")}
-                    className={`no-min-touch-size inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
-                      viewMode === "grid"
-                        ? "bg-primary text-primary-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                    data-testid="button-opinion-view-grid"
-                    title="عرض البطاقات"
-                  >
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                    <span>بطاقات</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("digest")}
-                    className={`no-min-touch-size inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
-                      viewMode === "digest"
-                        ? "bg-primary text-primary-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                    data-testid="button-opinion-view-digest"
-                    title="عرض القراءة المعمّقة مع خلاصة كل مقال كاملة"
-                  >
-                    <Rows3 className="h-3.5 w-3.5" />
-                    <span>الخلاصات</span>
-                  </button>
-                </div>
-              </div>
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
-
-            {/* Columnists Ribbon — منبر الكتّاب */}
-            {columnists.length > 1 && (
-              <div className="mt-4 pt-3.5 sm:mt-6 sm:pt-5 border-t border-border/60" data-testid="opinion-writers-strip">
-                <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <span className="text-[11px] sm:text-xs font-bold text-muted-foreground flex items-center gap-1.5">
-                    <User className="h-3.5 w-3.5 text-primary" />
-                    كتّاب الرأي (اضغط للتصفية حسب الكاتب):
-                  </span>
-                  {selectedAuthorId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedAuthorId(null);
-                        setCurrentPage(1);
-                      }}
-                      className="no-min-touch-size text-xs font-semibold text-primary hover:underline flex items-center gap-1"
-                      data-testid="button-clear-author-filter"
-                    >
-                      <X className="h-3 w-3" />
-                      عرض الجميع
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-                  {columnists.map((writer) => {
-                    const isSelected = selectedAuthorId === writer.id;
-                    return (
-                      <button
-                        key={writer.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedAuthorId(isSelected ? null : writer.id);
-                          setCurrentPage(1);
-                        }}
-                        className={`no-min-touch-size group flex items-center gap-2 shrink-0 rounded-full border pl-3 pr-1.5 py-1 text-right transition-all ${
-                          isSelected
-                            ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                            : "border-border/80 bg-background hover:border-primary/50 hover:bg-background/90"
-                        }`}
-                        data-testid={`button-filter-writer-${writer.id}`}
-                        title={
-                          writer.fullBio
-                            ? `${writer.name} — ${writer.fullBio.replace(/[*•➢▪▫]/g, "").replace(/\s+/g, " ").trim()}`
-                            : writer.name
-                        }
-                      >
-                        <Avatar className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 border border-border/50">
-                          <AvatarImage
-                            src={writer.avatar || undefined}
-                            alt={writer.name}
-                            className="object-cover"
-                            loading="lazy"
-                          />
-                          <AvatarFallback className="text-xs font-bold">
-                            {writer.name.slice(0, 2)}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0 max-w-[135px] sm:max-w-[150px]">
-                          <p
-                            className={`text-xs font-bold truncate ${
-                              isSelected ? "text-primary-foreground" : "text-foreground"
-                            }`}
-                          >
-                            {writer.name}
-                          </p>
-                          <p
-                            className={`text-[10px] sm:text-[11px] truncate ${
-                              isSelected ? "text-primary-foreground/80" : "text-muted-foreground"
-                            }`}
-                          >
-                            {writer.bio}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            <a
+              href="#opinion-writers"
+              className="h-[46px] hidden sm:inline-flex items-center px-5 rounded-full bg-primary/10 text-primary font-semibold text-[15px] shrink-0"
+            >
+              دليل الكتّاب
+            </a>
           </div>
         </section>
 
-        <section className="border-y border-[#e3ebf2] bg-[#f4f8fb] dark:border-border dark:bg-[#171e29]">
-          <div className="container max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
-            {/* Editorial Lead Spotlight + Trending Rail on Page 1 */}
-            {showEditorialSpotlight && leadArticle && (
-              <div
-                className="mb-7 sm:mb-10 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch"
-                data-testid="opinion-editorial-stage"
-              >
-                {/* Lead Opinion Piece */}
-                <article
-                  className="lg:col-span-7 xl:col-span-8 relative flex flex-col justify-between rounded-2xl sm:rounded-3xl border border-[#d6e4ef] dark:border-border bg-card p-4 sm:p-8 shadow-sm overflow-hidden"
-                  data-testid="opinion-lead-spotlight"
-                >
-                  <Quote
-                    className="pointer-events-none absolute left-4 top-4 sm:left-6 sm:top-6 h-14 w-14 sm:h-20 sm:w-20 text-primary/10"
-                    aria-hidden="true"
-                  />
-
-                  <div className="relative z-10 space-y-3 sm:space-y-4">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge className="bg-primary text-primary-foreground gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 text-xs font-bold">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        مقال العدد
-                      </Badge>
-                      {leadArticle.category?.nameAr && (
-                        <Badge variant="secondary" className="text-xs font-semibold">
-                          {leadArticle.category.icon} {leadArticle.category.nameAr}
-                        </Badge>
-                      )}
-                      {leadArticle.publishedAt && (
-                        <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5" />
-                          {formatArticleTimestamp(new Date(leadArticle.publishedAt))}
-                        </span>
-                      )}
-                    </div>
-
-                    <h2 className="text-xl sm:text-3xl font-extrabold leading-snug text-foreground hover:text-primary transition-colors">
-                      <Link href={`/opinion/${leadArticle.slug}`}>{leadArticle.title}</Link>
-                    </h2>
-
-                    {(leadArticle.excerpt || leadArticle.aiSummary) && (
-                      <div className="rounded-xl sm:rounded-2xl border-r-4 border-primary bg-muted/40 p-3.5 sm:p-5">
-                        <p className="text-xs font-bold text-primary mb-1 flex items-center gap-1.5">
-                          <Sparkles className="h-3.5 w-3.5" />
-                          خلاصة الفكرة
-                        </p>
-                        <p className="text-xs sm:text-base text-foreground/90 leading-relaxed line-clamp-3 sm:line-clamp-none">
-                          {leadArticle.excerpt || leadArticle.aiSummary}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="relative z-10 mt-4 pt-4 sm:mt-6 sm:pt-5 border-t border-border/70 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Link
-                        href={`/author/${encodeURIComponent(getOpinionAuthorName(leadArticle))}`}
-                        className="no-min-touch-size shrink-0"
-                      >
-                        <Avatar className="h-11 w-11 sm:h-14 sm:w-14 border-2 border-primary/20 shadow-sm">
-                          <AvatarImage
-                            src={leadArticle.author?.profileImageUrl || undefined}
-                            alt={getOpinionAuthorName(leadArticle)}
-                            className="object-cover"
-                          />
-                          <AvatarFallback>
-                            <User className="h-5 w-5 sm:h-6 sm:w-6" />
-                          </AvatarFallback>
-                        </Avatar>
-                      </Link>
-                      <div className="min-w-0">
-                        <Link
-                          href={`/author/${encodeURIComponent(getOpinionAuthorName(leadArticle))}`}
-                          className="no-min-touch-size font-bold text-sm sm:text-base text-foreground hover:text-primary transition-colors block truncate"
-                        >
-                          {getOpinionAuthorName(leadArticle)}
-                        </Link>
-                        <p className="text-xs text-muted-foreground line-clamp-1">
-                          {cleanOpinionAuthorBio(leadArticle.author?.bio, getOpinionAuthorName(leadArticle))}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                      <span
-                        className="text-xs text-muted-foreground inline-flex items-center gap-1 tabular-nums px-1.5"
-                        data-testid={`opinion-spotlight-views-${leadArticle.id}`}
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        {formatNumber(leadArticle.views ?? 0)} مشاهدة
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleToggleSave(leadArticle)}
-                        className="no-min-touch-size h-8 px-2.5 text-xs gap-1.5 rounded-xl"
-                      >
-                        <Bookmark
-                          className={`h-3.5 w-3.5 ${
-                            savedIds.has(leadArticle.id) ? "fill-current text-primary" : ""
-                          }`}
-                        />
-                        <span>{savedIds.has(leadArticle.id) ? "محفوظ" : "حفظ"}</span>
-                      </Button>
-                      <Button asChild size="sm" className="no-min-touch-size h-8 px-3 text-xs gap-1.5 rounded-xl">
-                        <Link href={`/opinion/${leadArticle.slug}`}>
-                          <span>اقرأ المقال</span>
-                          <ArrowLeft className="h-3.5 w-3.5" />
-                        </Link>
-                      </Button>
-                    </div>
-                  </div>
-                </article>
-
-                {/* Trending Opinion Rail */}
-                {trendingRailArticles.length > 0 && (
-                  <aside
-                    className="lg:col-span-5 xl:col-span-4 rounded-2xl sm:rounded-3xl border border-[#d6e4ef] dark:border-border bg-card p-4 sm:p-6 flex flex-col justify-between"
-                    aria-label="ترند المقالات هذا الأسبوع"
-                    data-testid="opinion-trending-rail"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 pb-3 mb-3 sm:pb-4 sm:mb-4 border-b border-border/70">
-                        <h2 className="text-sm sm:text-lg font-extrabold flex items-center gap-2 text-foreground">
-                          <span className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                            <Flame className="h-4 w-4" />
-                          </span>
-                          ترند مقالات الأسبوع
-                        </h2>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSortMode("trending");
-                            setCurrentPage(1);
-                          }}
-                          className="no-min-touch-size text-xs font-semibold text-primary hover:underline"
-                        >
-                          عرض الكل
-                        </button>
-                      </div>
-
-                      <div className="divide-y divide-border/60">
-                        {trendingRailArticles.map((item, idx) => {
-                          const writerName = getOpinionAuthorName(item);
-                          return (
-                            <div
-                              key={item.id}
-                              className="py-3 first:pt-0 last:pb-0 flex items-start gap-2.5 sm:gap-3 group"
-                            >
-                              <span className="flex h-6 w-6 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg bg-muted text-xs font-extrabold tabular-nums text-muted-foreground group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
-                                {idx + 1}
-                              </span>
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <Link
-                                  href={`/opinion/${item.slug}`}
-                                  className="no-min-touch-size font-bold text-xs sm:text-sm leading-snug text-foreground group-hover:text-primary transition-colors line-clamp-2 block"
-                                >
-                                  {item.title}
-                                </Link>
-                                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                                  <span className="truncate font-medium">{writerName}</span>
-                                  <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
-                                    <Eye className="h-3 w-3" />
-                                    {formatNumber(item.views ?? 0)}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="mt-3 pt-2.5 sm:mt-4 sm:pt-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
-                      <span>مرتبة حسب التفاعل والقراءة الكاملة</span>
-                      <Sparkles className="h-3.5 w-3.5 text-primary" />
-                    </div>
-                  </aside>
-                )}
-              </div>
-            )}
-
-            {/* Active Writer Banner when filtering by a specific columnist */}
-            {selectedWriter && (
-              <div
-                className="mb-5 rounded-2xl border border-primary/30 bg-card p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-sm"
-                data-testid="banner-selected-writer"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <Avatar className="h-12 w-12 sm:h-14 sm:w-14 border-2 border-primary/20 shrink-0">
-                    <AvatarImage
-                      src={selectedWriter.avatar || undefined}
-                      alt={selectedWriter.name}
-                      className="object-cover"
-                    />
-                    <AvatarFallback className="font-bold">
-                      {selectedWriter.name.slice(0, 2)}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-bold text-base sm:text-lg text-foreground">{selectedWriter.name}</h2>
-                      <Badge variant="secondary" className="text-xs">
-                        كاتب رأي
-                      </Badge>
-                    </div>
-                    {selectedWriter.fullBio && (
-                      <p className="text-xs sm:text-sm text-muted-foreground line-clamp-2 leading-relaxed">
-                        {selectedWriter.fullBio}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button asChild variant="outline" size="sm" className="no-min-touch-size h-8 text-xs rounded-xl">
-                    <Link href={`/author/${encodeURIComponent(selectedWriter.name)}`}>
-                      صفحة الكاتب الكاملة
-                    </Link>
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setSelectedAuthorId(null)}
-                    className="no-min-touch-size h-8 text-xs rounded-xl text-muted-foreground"
-                  >
-                    <X className="h-3.5 w-3.5 ml-1" />
-                    إلغاء
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {/* Filter & Sort Controls Bar */}
-            <div className="mb-5 sm:mb-6 flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-4">
-              {/* Sort Buttons — شريط أفقي قابل للتمرير على الهاتف بدون التفاف */}
-              <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                <Button
-                  variant={sortMode === "latest" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => {
-                    setSortMode("latest");
-                    setCurrentPage(1);
-                  }}
-                  data-testid="button-opinion-sort-latest"
-                  className="no-min-touch-size h-8 px-3 text-xs shrink-0"
-                >
-                  الأحدث
-                </Button>
-                <Button
-                  variant={sortMode === "trending" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => {
-                    setSortMode("trending");
-                    setCurrentPage(1);
-                  }}
-                  data-testid="button-opinion-sort-trending"
-                  className="no-min-touch-size h-8 px-3 text-xs gap-1.5 shrink-0"
-                >
-                  <Flame className="h-3.5 w-3.5" />
-                  الأكثر تداولاً
-                </Button>
-                <Button
-                  variant={sortMode === "views" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => {
-                    setSortMode("views");
-                    setCurrentPage(1);
-                  }}
-                  data-testid="button-opinion-sort-views"
-                  className="no-min-touch-size h-8 px-3 text-xs gap-1.5 shrink-0"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  الأعلى قراءة
-                </Button>
-                <Button
-                  variant={sortMode === "saved" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => {
-                    setSortMode("saved");
-                    setCurrentPage(1);
-                  }}
-                  data-testid="button-opinion-sort-saved"
-                  className="no-min-touch-size h-8 px-3 text-xs gap-1.5 shrink-0"
-                >
-                  <Bookmark className="h-3.5 w-3.5" />
-                  <span>محفوظاتي</span>
-                  {savedOpinions.length > 0 && (
-                    <span className="rounded-full bg-primary/15 px-1.5 py-0.2 text-[11px] font-bold tabular-nums">
-                      {savedOpinions.length}
-                    </span>
-                  )}
-                </Button>
-              </div>
-
-              {/* Category Filter Pills */}
-              {categories.length > 1 && (
-                <div
-                  className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar justify-start md:justify-end"
-                  role="group"
-                  aria-label="تصفية حسب المجال"
-                  data-testid="opinion-category-filters"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategoryId(null)}
-                    className={`no-min-touch-size shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                      selectedCategoryId === null
-                        ? "bg-foreground text-background"
-                        : "bg-background/80 text-muted-foreground hover:text-foreground border border-border/70"
-                    }`}
-                    data-testid="button-opinion-category-all"
-                  >
-                    كل المجالات
-                  </button>
-                  {categories.map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() =>
-                        setSelectedCategoryId(selectedCategoryId === cat.id ? null : cat.id)
-                      }
-                      className={`no-min-touch-size shrink-0 inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                        selectedCategoryId === cat.id
-                          ? "bg-foreground text-background"
-                          : "bg-background/80 text-muted-foreground hover:text-foreground border border-border/70"
-                      }`}
-                      data-testid={`button-opinion-category-${cat.id}`}
-                    >
-                      {cat.icon && <span>{cat.icon}</span>}
-                      <span>{cat.nameAr}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <DmsMpuAd topSlot />
-
-            {isLoading && sortMode !== "saved" ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {[...Array(6)].map((_, i) => (
-                  <div key={i} className="h-96 rounded-2xl animate-pulse bg-muted/50" />
+        {search.length >= 2 ? (
+          <section className="flex flex-col gap-3" data-testid="opinion-search-results">
+            <h2 className="m-0 text-xl sm:text-2xl font-bold">نتائج «{search}»</h2>
+            {searchLoading ? (
+              <RowsSkeleton />
+            ) : searchResults.length ? (
+              <div className="rounded-[22px] bg-card shadow-sm overflow-hidden">
+                {searchResults.map((a) => (
+                  <OpinionRow key={a.id} article={a} showDate />
                 ))}
               </div>
-            ) : displayedArticles.length > 0 ? (
-              <>
-                {viewMode === "grid" ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {gridArticles.map((article) => (
-                      <OpinionCard
-                        key={article.id}
-                        article={article}
-                        variant="grid"
-                        onQuickPreview={setPreviewArticle}
-                        isSaved={savedIds.has(article.id)}
-                        onToggleSave={handleToggleSave}
-                      />
-                    ))}
+            ) : (
+              <p className="text-muted-foreground">لا توجد مقالات تطابق البحث.</p>
+            )}
+            {searchTotalPages > 1 && (
+              <nav aria-label="صفحات نتائج البحث" className="flex items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  disabled={searchPage <= 1}
+                  onClick={() => setSearchPage((p) => Math.max(1, p - 1))}
+                  className="h-11 px-5 rounded-full border border-border bg-card font-semibold disabled:opacity-40"
+                  data-testid="button-opinion-search-prev"
+                >
+                  السابق
+                </button>
+                <span className="text-sm text-muted-foreground">
+                  {searchPage} من {searchTotalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={searchPage >= searchTotalPages}
+                  onClick={() => setSearchPage((p) => Math.min(searchTotalPages, p + 1))}
+                  className="h-11 px-5 rounded-full border border-border bg-card font-semibold disabled:opacity-40"
+                  data-testid="button-opinion-search-next"
+                >
+                  التالي
+                </button>
+              </nav>
+            )}
+          </section>
+        ) : (
+          <>
+            <div className="relative" data-testid="opinion-week-strip-wrap">
+              <section
+                ref={stripRef}
+                onScroll={updateStripEdges}
+                aria-label="أيام المقالات، الأحدث أولًا"
+                className="flex gap-2 sm:gap-2.5 overflow-x-auto no-scrollbar scroll-smooth -mx-4 px-4 sm:mx-0 sm:px-0 pb-1"
+                data-testid="opinion-week-strip"
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedDay(null)}
+                  aria-pressed={selectedDay === null}
+                  className={`flex flex-col items-center justify-center gap-0.5 shrink-0 w-[82px] sm:w-[112px] min-h-[78px] sm:min-h-[86px] rounded-[20px] border transition-colors ${
+                    selectedDay === null
+                      ? "bg-primary border-primary text-primary-foreground shadow-[0_6px_18px_rgba(30,155,230,0.28)]"
+                      : "bg-card border-border text-foreground hover:border-primary/50"
+                  }`}
+                  data-testid="button-opinion-day-all"
+                >
+                  <span className="text-xs sm:text-sm font-semibold">الكل</span>
+                  <span className="text-[17px] sm:text-[19px] font-bold">الأحدث</span>
+                  <span className="text-[11px] sm:text-xs opacity-85">كل الأيام</span>
+                </button>
+                {days.map((d) => {
+                  const on = d.key === selectedDay;
+                  return (
+                    <button
+                      key={d.key}
+                      type="button"
+                      disabled={d.isFuture}
+                      onClick={() => setSelectedDay((prev) => (prev === d.key ? null : d.key))}
+                      aria-pressed={on}
+                      className={`flex flex-col items-center justify-center gap-0.5 shrink-0 w-[86px] sm:w-[118px] min-h-[78px] sm:min-h-[86px] rounded-[20px] border transition-colors ${
+                        on
+                          ? "bg-primary border-primary text-primary-foreground shadow-[0_6px_18px_rgba(30,155,230,0.28)]"
+                          : d.isFuture || d.count === 0
+                            ? "bg-muted/40 border-border/50 text-muted-foreground/70"
+                            : "bg-card border-border text-foreground hover:border-primary/50"
+                      }`}
+                      data-testid={`button-opinion-day-${d.key}`}
+                    >
+                      <span className="text-xs sm:text-sm font-semibold">
+                        {d.isToday ? "اليوم" : weekdayName(d.key)}
+                      </span>
+                      <span className="inline-flex items-baseline gap-1">
+                        <span className="text-[19px] sm:text-[22px] font-bold">{dayNumber(d.key)}</span>
+                        <span className="text-[11px] sm:text-xs font-medium opacity-80">{monthName(d.key)}</span>
+                      </span>
+                      <span className="text-[11px] sm:text-xs opacity-85">
+                        {d.isFuture ? "قريبًا" : countLabel(d.count)}
+                      </span>
+                    </button>
+                  );
+                })}
+                {hasMoreDays && days.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={loadingMoreDays}
+                    onClick={() => void loadOlderDays()}
+                    className="flex flex-col items-center justify-center gap-1 shrink-0 w-[86px] sm:w-[112px] min-h-[78px] sm:min-h-[86px] rounded-[20px] border border-dashed border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 transition-colors disabled:opacity-60"
+                    data-testid="button-opinion-load-older-days"
+                  >
+                    {loadingMoreDays ? (
+                      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                    )}
+                    <span className="text-xs sm:text-[13px] font-semibold">أيام أقدم</span>
+                  </button>
+                )}
+              </section>
+              {stripEdges.newer && (
+                <button
+                  type="button"
+                  onClick={() => scrollStrip("newer")}
+                  aria-label="أيام أحدث"
+                  className="hidden sm:flex absolute top-1/2 -translate-y-1/2 -right-4 h-9 w-9 items-center justify-center rounded-full bg-card border border-border shadow-sm text-primary hover:border-primary/50"
+                  data-testid="button-opinion-days-newer"
+                >
+                  <ChevronRight className="h-5 w-5" aria-hidden="true" />
+                </button>
+              )}
+              {(stripEdges.older || hasMoreDays) && days.length > 0 && (
+                <button
+                  type="button"
+                  disabled={loadingMoreDays}
+                  onClick={() => scrollStrip("older")}
+                  aria-label="أيام سابقة"
+                  className="hidden sm:flex absolute top-1/2 -translate-y-1/2 -left-4 h-9 w-9 items-center justify-center rounded-full bg-card border border-border shadow-sm text-primary hover:border-primary/50 disabled:opacity-60"
+                  data-testid="button-opinion-days-older"
+                >
+                  {loadingMoreDays ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-7 lg:gap-8 items-start">
+              <section className="flex flex-col gap-6 min-w-0" data-testid="opinion-day-list">
+                {isLoading ? (
+                  <RowsSkeleton />
+                ) : isError ? (
+                  <div className="rounded-[22px] bg-card shadow-sm p-8 text-center flex flex-col items-center gap-3">
+                    <p className="m-0 text-muted-foreground">تعذر تحميل مقالات الرأي.</p>
+                    <button type="button" onClick={() => refetch()} className="rounded-full bg-primary text-primary-foreground px-5 h-11 font-semibold">
+                      إعادة المحاولة
+                    </button>
+                  </div>
+                ) : selectedDay !== null ? (
+                  <div className="flex flex-col gap-3.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <h2 className="m-0 text-[21px] sm:text-2xl font-bold">{selectedHeading}</h2>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDay(null)}
+                          className="text-xs sm:text-[13px] font-semibold text-primary hover:underline"
+                          data-testid="button-opinion-clear-day"
+                        >
+                          عرض كل الأيام
+                        </button>
+                      </div>
+                      <span className="flex items-center gap-1.5 text-xs sm:text-[13px] text-muted-foreground">
+                        <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        {selectedDay === today ? "الترتيب يتناوب كل ساعة، فيأخذ كل مقال دوره في الأعلى" : "بترتيب وقت النشر"}
+                      </span>
+                    </div>
+                    {selectedDayArticles.length ? (
+                      <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
+                        {selectedDayArticles.map((a, i) => (
+                          <OpinionRow key={a.id} article={a} eager={i < 2} />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="rounded-[22px] bg-card shadow-sm p-8 text-center text-muted-foreground">لا توجد مقالات في هذا اليوم.</div>
+                    )}
                   </div>
                 ) : (
-                  /* Digest View Mode — قراءة الخلاصات كاملة */
-                  <div
-                    className="grid grid-cols-1 lg:grid-cols-2 gap-6"
-                    data-testid="opinion-digest-list"
-                  >
-                    {gridArticles.map((article) => {
-                      const writerName = getOpinionAuthorName(article);
-                      const writerRole = cleanOpinionAuthorBio(article.author?.bio, writerName);
-                      const summaryText = article.excerpt || article.aiSummary || "";
-                      const isArticleSaved = savedIds.has(article.id);
-                      return (
-                        <article
-                          key={article.id}
-                          className="rounded-3xl border border-border/80 bg-card p-6 flex flex-col justify-between gap-4 shadow-sm hover:border-primary/40 transition-all"
-                          data-testid={`opinion-card-${article.id}`}
-                        >
-                          <div className="space-y-4">
-                            <div className="flex items-start justify-between gap-3">
-                              <Link
-                                href={`/author/${encodeURIComponent(writerName)}`}
-                                className="flex items-center gap-3 min-w-0 group"
-                              >
-                                <Avatar className="h-12 w-12 border border-border shrink-0">
-                                  <AvatarImage
-                                    src={article.author?.profileImageUrl || undefined}
-                                    alt={writerName}
-                                    className="object-cover"
-                                    loading="lazy"
-                                  />
-                                  <AvatarFallback>
-                                    <User className="h-5 w-5" />
-                                  </AvatarFallback>
-                                </Avatar>
-                                <div className="min-w-0">
-                                  <p className="font-bold text-sm text-foreground group-hover:text-primary transition-colors truncate">
-                                    {writerName}
-                                  </p>
-                                  <p className="text-xs text-muted-foreground truncate">
-                                    {writerRole}
-                                  </p>
-                                </div>
-                              </Link>
-                              {article.category?.nameAr && (
-                                <Badge variant="secondary" className="text-xs shrink-0">
-                                  {article.category.icon} {article.category.nameAr}
-                                </Badge>
-                              )}
-                            </div>
-
-                            <h3 className="text-xl font-bold leading-snug text-foreground hover:text-primary transition-colors">
-                              <Link href={`/opinion/${article.slug}`}>{article.title}</Link>
-                            </h3>
-
-                            {summaryText && (
-                              <div className="rounded-2xl bg-muted/40 border border-border/50 p-4">
-                                <p className="text-sm sm:text-[15px] text-foreground/90 leading-relaxed">
-                                  {summaryText}
-                                </p>
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="pt-3 border-t border-border/60 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                            <div className="flex items-center gap-3">
-                              {article.publishedAt && (
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="h-3.5 w-3.5" />
-                                  {formatArticleTimestamp(new Date(article.publishedAt))}
-                                </span>
-                              )}
-                              <span
-                                className="inline-flex items-center gap-1 tabular-nums"
-                                data-testid={`opinion-views-${article.id}`}
-                              >
-                                <Eye className="h-3.5 w-3.5" />
-                                {formatNumber(article.views ?? 0)} مشاهدة
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 px-2.5 text-xs gap-1"
-                                onClick={() => handleToggleSave(article)}
-                              >
-                                <Bookmark
-                                  className={`h-3.5 w-3.5 ${
-                                    isArticleSaved ? "fill-current text-primary" : ""
-                                  }`}
-                                />
-                                <span>{isArticleSaved ? "محفوظ" : "حفظ"}</span>
-                              </Button>
-                              <Button asChild variant="default" size="sm" className="h-8 rounded-xl text-xs gap-1">
-                                <Link href={`/opinion/${article.slug}`}>
-                                  <span>قراءة المقال</span>
-                                  <ArrowLeft className="h-3.5 w-3.5" />
-                                </Link>
-                              </Button>
-                            </div>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {sortMode !== "saved" && data && data.pagination.totalPages > 1 && (
-                  <div className="mt-12 flex justify-center items-center gap-2" dir="ltr">
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={() => handlePageChange(currentPage - 1)}
-                      disabled={currentPage === 1}
-                      data-testid="button-prev-page"
-                      aria-label="الصفحة السابقة"
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                    </Button>
-
-                    {getPageNumbers().map((page, index) =>
-                      page === "..." ? (
-                        <span key={`ellipsis-${index}`} className="px-2 text-muted-foreground">
-                          ...
-                        </span>
-                      ) : (
-                        <Button
-                          key={page}
-                          variant={currentPage === page ? "default" : "outline"}
-                          size="icon"
-                          onClick={() => handlePageChange(page as number)}
-                          data-testid={`button-page-${page}`}
-                          className="min-w-9"
-                        >
-                          {page}
-                        </Button>
-                      )
+                  <>
+                    {todayArticles.length > 0 && (
+                      <div className="flex flex-col gap-3.5" data-testid="opinion-today-section">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+                          <h2 className="m-0 text-[21px] sm:text-2xl font-bold">مقالات اليوم</h2>
+                          {todayArticles.length >= 2 && (
+                            <span className="flex items-center gap-1.5 text-xs sm:text-[13px] text-muted-foreground">
+                              <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                              الترتيب يتناوب كل ساعة، فيأخذ كل مقال دوره في الأعلى
+                            </span>
+                          )}
+                        </div>
+                        <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
+                          {todayArticles.map((a, i) => (
+                            <OpinionRow key={a.id} article={a} eager={i < 2} />
+                          ))}
+                        </div>
+                      </div>
                     )}
 
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={() => handlePageChange(currentPage + 1)}
-                      disabled={currentPage === data.pagination.totalPages}
-                      data-testid="button-next-page"
-                      aria-label="الصفحة التالية"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="text-center py-16">
-                <BookOpen className="h-16 w-16 mx-auto text-muted-foreground mb-4" />
-                <h2 className="text-2xl font-bold text-foreground mb-2">
-                  {sortMode === "saved"
-                    ? "لا توجد مقالات رأي محفوظة في قائمتك بعد"
-                    : hasActiveFilter
-                      ? "لا توجد مقالات مطابقة لخيارات البحث أو التصفية"
-                      : "لا توجد مقالات رأي متاحة حالياً"}
-                </h2>
-                <p className="text-muted-foreground mb-5">
-                  {sortMode === "saved"
-                    ? "اضغط على أيقونة الحفظ في أي مقال رأي للرجوع إليه وقراءته لاحقاً"
-                    : "تابعنا لقراءة آخر التحليلات والآراء"}
-                </p>
-                {(hasActiveFilter || sortMode === "saved") && (
-                  <Button variant="outline" onClick={resetFilters} data-testid="button-reset-opinion-filters">
-                    العودة إلى جميع مقالات الرأي
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
-      </main>
+                    <div className="flex flex-col gap-3.5" data-testid="opinion-archive-feed">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="m-0 text-[21px] sm:text-2xl font-bold">
+                          {todayArticles.length > 0 ? "مقالات سابقة" : "أحدث المقالات"}
+                        </h2>
+                        <span className="text-xs sm:text-[13px] text-muted-foreground">الأحدث فالأقدم</span>
+                      </div>
+                      {visiblePastArticles.length ? (
+                        <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
+                          {visiblePastArticles.map((a, i) => (
+                            <OpinionRow key={a.id} article={a} eager={todayArticles.length === 0 && i < 2} showDate />
+                          ))}
+                        </div>
+                      ) : todayArticles.length === 0 ? (
+                        <div className="rounded-[22px] bg-card shadow-sm p-8 text-center text-muted-foreground">لا توجد مقالات منشورة بعد.</div>
+                      ) : null}
 
-      {/* Quick Thesis Preview Dialog — نافذة معاينة خلاصة المقال */}
-      <Dialog
-        open={Boolean(previewArticle)}
-        onOpenChange={(open) => {
-          if (!open) setPreviewArticle(null);
-        }}
-      >
-        <DialogContent className="max-w-xl rounded-3xl p-6 sm:p-7" dir="rtl" data-testid="dialog-opinion-preview">
-          {previewArticle && (
-            <>
-              <DialogHeader className="text-right space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <Badge className="bg-primary/10 text-primary hover:bg-primary/15 border-0 gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    خلاصة مقال الرأي
-                  </Badge>
-                  {previewArticle.category?.nameAr && (
-                    <Badge variant="secondary" className="text-xs">
-                      {previewArticle.category.icon} {previewArticle.category.nameAr}
-                    </Badge>
-                  )}
-                </div>
-                <DialogTitle className="text-xl sm:text-2xl font-extrabold leading-snug text-right">
-                  {previewArticle.title}
-                </DialogTitle>
-                <DialogDescription asChild>
-                  <div className="flex items-center gap-3 pt-1">
-                    <Avatar className="h-11 w-11 border border-border shrink-0">
-                      <AvatarImage
-                        src={previewArticle.author?.profileImageUrl || undefined}
-                        alt={getOpinionAuthorName(previewArticle)}
-                        className="object-cover"
-                      />
-                      <AvatarFallback>
-                        <User className="h-5 w-5" />
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="min-w-0 text-right">
-                      <Link
-                        href={`/author/${encodeURIComponent(getOpinionAuthorName(previewArticle))}`}
-                        onClick={() => setPreviewArticle(null)}
-                        className="font-bold text-sm text-foreground hover:text-primary transition-colors block"
-                      >
-                        {getOpinionAuthorName(previewArticle)}
-                      </Link>
-                      <p className="text-xs text-muted-foreground line-clamp-1">
-                        {cleanOpinionAuthorBio(previewArticle.author?.bio, getOpinionAuthorName(previewArticle))}
-                      </p>
+                      {loadMoreError && (
+                        <p className="m-0 text-center text-sm text-destructive">تعذر تحميل المزيد من المقالات. حاول مجددًا.</p>
+                      )}
+
+                      {hasMoreFeed && (visiblePastArticles.length > 0 || todayArticles.length > 0) && (
+                        <div className="flex justify-center pt-1">
+                          <button
+                            type="button"
+                            disabled={loadingMoreFeed}
+                            onClick={() => void handleLoadMoreFeed()}
+                            className="inline-flex items-center justify-center gap-2 h-11 px-7 rounded-full border border-border bg-card text-foreground font-semibold text-sm hover:border-primary/50 hover:text-primary transition-colors disabled:opacity-60"
+                            data-testid="button-opinion-load-more"
+                          >
+                            {loadingMoreFeed ? (
+                              <>
+                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                                <span>جاري التحميل...</span>
+                              </>
+                            ) : (
+                              <span>عرض المزيد من المقالات</span>
+                            )}
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                </DialogDescription>
-              </DialogHeader>
+                  </>
+                )}
+              </section>
 
-              <div className="my-4 rounded-2xl border border-border/80 bg-muted/40 p-5 text-base leading-loose text-foreground">
-                {previewArticle.excerpt || previewArticle.aiSummary || "لا يتوفر ملخص لهذا المقال."}
-              </div>
+              <aside className="flex flex-col gap-6">
+                {hot.length > 0 && (
+                  <section className="rounded-[22px] bg-card shadow-sm p-5 sm:p-6" data-testid="opinion-hot">
+                    <h2 className="m-0 text-lg sm:text-[19px] font-bold">يقرؤونه الآن</h2>
+                    <p className="mt-1.5 mb-3 text-xs sm:text-[13px] leading-relaxed text-muted-foreground">
+                      حسب سرعة القراءة لمقالات آخر 3 أيام، لا مجموع المشاهدات. مقال واحد لكل كاتب.
+                    </p>
+                    <ol className="list-none m-0 p-0">
+                      {hot.map((a, i) => (
+                        <li key={a.id} className="flex gap-3 py-3 border-t border-border/60">
+                          <span className="text-lg sm:text-xl font-bold text-primary w-5 shrink-0">{i + 1}</span>
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <Link href={`/opinion/${a.englishSlug || a.slug}`} className="text-[15px] font-semibold leading-relaxed text-foreground hover:text-primary">
+                              {a.title}
+                            </Link>
+                            <span className="text-xs sm:text-[13px] text-muted-foreground">
+                              {authorHref(getOpinionAuthorName(a)) ? (
+                                <Link href={authorHref(getOpinionAuthorName(a))!} className="no-min-touch-size text-muted-foreground hover:text-primary">
+                                  {getOpinionAuthorName(a)}
+                                </Link>
+                              ) : (
+                                getOpinionAuthorName(a)
+                              )}
+                              {a.publishedAt ? ` · ${formatArticleTimestamp(new Date(a.publishedAt))}` : ""}
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                )}
 
-              {previewArticle.author?.bio && (
-                <div className="rounded-xl bg-muted/25 px-4 py-3 text-xs text-muted-foreground leading-relaxed">
-                  <span className="font-bold text-foreground">عن الكاتب: </span>
-                  {previewArticle.author.bio}
-                </div>
-              )}
+                <DmsMpuAd topSlot />
 
-              <div className="mt-4 pt-4 border-t border-border flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleToggleSave(previewArticle)}
-                    className="gap-1.5 rounded-xl"
+                {spotlight && (
+                  <section
+                    className="rounded-[22px] p-5 sm:p-6 bg-gradient-to-br from-[#EAF6FF] to-[#F1EEFF] dark:from-primary/10 dark:to-primary/5 flex flex-col gap-3"
+                    data-testid="opinion-spotlight"
                   >
-                    <Bookmark
-                      className={`h-4 w-4 ${
-                        savedIds.has(previewArticle.id) ? "fill-current text-primary" : ""
-                      }`}
-                    />
-                    <span>{savedIds.has(previewArticle.id) ? "محفوظ" : "حفظ المقال"}</span>
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="gap-1.5 rounded-xl"
-                    onClick={async () => {
-                      const url = `${window.location.origin}/opinion/${previewArticle.slug}`;
-                      try {
-                        await navigator.clipboard.writeText(url);
-                        toast({ title: "تم نسخ رابط المقال" });
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                  >
-                    <Share2 className="h-4 w-4" />
-                    <span>نسخ الرابط</span>
-                  </Button>
-                </div>
+                    <span className="text-xs sm:text-[13px] font-semibold text-primary">تعرّف على {spotlightFemale ? "كاتبة" : "كاتب"}</span>
+                    <div className="flex items-center gap-3">
+                      <WriterAvatar name={spotlight.writer.name} src={spotlight.writer.profileImageUrl} size="h-[52px] w-[52px]" />
+                      <div className="flex flex-col min-w-0">
+                        {authorHref(spotlight.writer.name) ? (
+                          <Link href={authorHref(spotlight.writer.name)!} className="text-[17px] font-bold text-foreground hover:text-primary">
+                            {spotlight.writer.name}
+                          </Link>
+                        ) : (
+                          <span className="text-[17px] font-bold">{spotlight.writer.name}</span>
+                        )}
+                        <span className="text-xs sm:text-[13px] text-muted-foreground">
+                          {cleanOpinionAuthorBio(spotlight.writer.bio, spotlight.writer.name)}
+                        </span>
+                      </div>
+                    </div>
+                    {spotlight.article && (
+                      <Link href={`/opinion/${spotlight.article.englishSlug || spotlight.article.slug}`} className="text-[15px] font-semibold leading-relaxed text-foreground hover:text-primary">
+                        {spotlightFemale ? "آخر مقالاتها" : "آخر مقالاته"}: {spotlight.article.title}
+                      </Link>
+                    )}
+                    <span className="text-xs text-muted-foreground">يتبدّل يوميًا بين الكتّاب الأقل ظهورًا هذا الشهر.</span>
+                  </section>
+                )}
 
-                <Button
-                  asChild
-                  size="sm"
-                  className="gap-1.5 rounded-xl"
-                  onClick={() => setPreviewArticle(null)}
-                >
-                  <Link href={`/opinion/${previewArticle.slug}`}>
-                    <span>قراءة المقال كاملاً</span>
-                    <ArrowLeft className="h-4 w-4" />
-                  </Link>
-                </Button>
-              </div>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+                {writers.length > 0 && (
+                  <section id="opinion-writers" className="rounded-[22px] bg-card shadow-sm p-5 sm:p-6 flex flex-col gap-3.5 scroll-mt-24" data-testid="opinion-writers">
+                    <div className="flex items-center justify-between">
+                      <h2 className="m-0 text-lg sm:text-[19px] font-bold">كتّاب سبق</h2>
+                      {writers.length > 10 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllWriters((v) => !v)}
+                          className="text-sm font-semibold text-primary min-h-[44px]"
+                          data-testid="button-opinion-writers-all"
+                        >
+                          {showAllWriters ? "أقل" : `الكل (${front?.roster.total ?? writers.length})`}
+                        </button>
+                      )}
+                    </div>
+                    <p className="m-0 text-xs sm:text-[13px] text-muted-foreground">مرتبون أبجديًا، لا حسب المشاهدات.</p>
+                    <div className="grid grid-cols-5 gap-2.5">
+                      {visibleWriters.map((w) => {
+                        const href = authorHref(w.name);
+                        const short = w.name.replace(/^(أ\.د\.|د\.)\s*/, "").split(" ").slice(0, 2).join(" ");
+                        const body = (
+                          <>
+                            <WriterAvatar name={w.name} src={w.profileImageUrl} size="h-[46px] w-[46px]" />
+                            <span className="text-[11px] text-center leading-snug line-clamp-2">{short}</span>
+                          </>
+                        );
+                        return href ? (
+                          <Link key={w.id} href={href} className="flex flex-col items-center gap-1.5 text-foreground hover:text-primary" title={w.name}>
+                            {body}
+                          </Link>
+                        ) : (
+                          <div key={w.id} className="flex flex-col items-center gap-1.5">
+                            {body}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+              </aside>
+            </div>
+          </>
+        )}
+      </main>
 
       <Footer />
     </div>

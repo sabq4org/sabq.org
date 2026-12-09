@@ -15,6 +15,7 @@ import {
   Package,
   FileBarChart,
   Share2,
+  FolderKanban,
 } from "lucide-react";
 import {
   Sidebar,
@@ -44,6 +45,7 @@ import { DashboardThemeProvider } from "@/dashboard-themes/DashboardThemeProvide
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { formatNumber } from "@/lib/format";
+import { PublisherAgreementBanner } from "./PublisherAgreementBanner";
 
 interface PublisherLayoutProps {
   children: ReactNode;
@@ -89,6 +91,13 @@ const navItems: NavItem[] = [
     label: "أخباري",
     icon: FileText,
     testId: "nav-publisher-articles",
+  },
+  {
+    id: "publisher-campaigns",
+    href: "/dashboard/publisher/campaigns",
+    label: "الحملات",
+    icon: FolderKanban,
+    testId: "nav-publisher-campaigns",
   },
   {
     id: "publisher-social",
@@ -265,7 +274,7 @@ export function PublisherLayout({ children }: PublisherLayoutProps) {
                         <AgencyLogo logoUrl={publisher?.logoUrl} agencyName={agencyName} />
                         <div className="min-w-0 flex-1">
                           <p
-                            className="truncate text-base font-bold leading-snug tracking-tight"
+                            className="line-clamp-2 break-words text-base font-bold leading-snug tracking-tight"
                             data-testid="text-agency-name-sidebar"
                             title={agencyName}
                           >
@@ -416,6 +425,8 @@ export function PublisherLayout({ children }: PublisherLayoutProps) {
               <DashboardThemePickerButton />
               <ThemeToggle />
             </header>
+
+            <PublisherAgreementBanner />
 
             <main className="min-w-0 flex-1 overflow-auto bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-primary/[0.04] via-background to-background p-4 md:p-6 lg:p-8">
               {children}

@@ -1,3 +1,4 @@
+import { enHomepageOrder } from "../services/enHomepageOrder";
 /**
  * Edge metadata endpoints for the Cloudflare Worker that fronts the
  * Vercel-hosted frontend. The worker calls these to:
@@ -62,19 +63,28 @@ import { getTeamSeoMeta, getMatchSeoMeta } from "../services/saudiLeagueService"
 import { getMeetingByInviteToken } from "../services/meetingsService";
 import { getAcMatchDetail, getAcPlayerCard, getAcTeamProfile } from "../services/asianCupService";
 import { paginationOrReject } from "../utils/pagination";
-import { LEGACY_ARTICLE_PREFIXES, resolveLegacyArticlePath, resolveArchiveCanonical } from "../services/archiveSeo";
+import {
+  LEGACY_ARTICLE_PREFIXES,
+  isKnownArchiveCanonicalPath,
+  resolveKnownArchiveCanonical,
+  resolveLegacyArticlePath,
+  resolveArchiveCanonical,
+} from "../services/archiveSeo";
 
 import { getAuthorPageByName } from "../services/authorProfileService";
 import { buildServicePageEdgeMeta } from "../services/servicePageEdgeMeta";
 import { isKnownSpaTopLevelPath } from "../utils/spaTopLevelRoutes";
 import { AI_POLICY_ALLOWED, AI_POLICY_FORBIDDEN, AI_POLICY_INTRO } from "@shared/aiPolicyContent";
 import { serviceLinkForArticle, withServiceLinkHtml } from "@shared/servicePages/articleLink";
+import { SERVICE_PAGES } from "@shared/servicePages/catalog";
+import { getEnHeroImageText } from "@shared/enArticleImageText";
 import { archivePage, archiveHref, normalizeSeoPath, SEO_ARCHIVE_PAGE_SIZE } from "../utils/seoArchive";
 
 import { getPublicEditorialModifiedAt } from "../utils/editorialDates";
 import { getSeoCacheGeneration } from "../services/seoCacheInvalidation";
 
 import { seoProjectionCacheMiddleware } from "../middleware/seoProjectionCache";
+import { MOMENT_BY_MOMENT_TITLE, momentByMomentDescription, NEWS_LIST_TITLE, newsListDescription } from "@shared/momentByMomentSeo";
 
 const router = Router();
 
@@ -138,6 +148,9 @@ const containsArabic = (s: string) => ARABIC_RE.test(s);
 const LEGACY_ROOT_REDIRECTS: Record<string, string> = {
   "/saudia": "/category/saudi",
   "/collection/latest-news": "/",
+  "/ar/privacy": "/privacy",
+  "/ar/terms": "/terms",
+  "/ar/accessibility-statement": "/accessibility-statement",
 };
 
 // Fast structural test: can this path EVER produce a redirect or gone=true?
@@ -185,7 +198,9 @@ function abs(url: string | null | undefined): string {
 
 // Resolve the 301 target (or null) for a path. Pure DB logic — wrapped by the
 // route below with an in-process cache. Returns the canonical redirect path.
-async function computeSlugRedirect(path: string): Promise<string | null> {
+async function computeSlugRedirect(path: string, host = ""): Promise<string | null> {
+  const knownArchiveCanonical = await resolveKnownArchiveCanonical(path, host);
+  if (knownArchiveCanonical) return knownArchiveCanonical;
   if (/^\/home\/?$/i.test(path)) return "/";
   const legacyRoot = LEGACY_ROOT_REDIRECTS[path.replace(/\/$/, "").toLowerCase()];
   if (legacyRoot) {
@@ -220,11 +235,16 @@ async function computeSlugRedirect(path: string): Promise<string | null> {
     const slug = safeDecode(rawSlug);
     const table = lang === "en" ? enArticles : urArticles;
     const [own] = await db
-      .select({ id: table.id })
+      .select({ id: table.id, englishSlug: table.englishSlug, status: table.status })
       .from(table)
       .where(or(eq(table.englishSlug, slug), eq(table.slug, slug))!)
       .limit(1);
-    if (own) return null;
+    if (own) {
+      if (own.status === "published" && own.englishSlug && own.englishSlug !== slug) {
+        return `/${lang}/article/${encodeURIComponent(own.englishSlug)}`;
+      }
+      return null;
+    }
     const [ar] = await db
       .select({ id: articles.id, englishSlug: articles.englishSlug, slug: articles.slug })
       .from(articles)
@@ -247,22 +267,24 @@ async function computeSlugRedirect(path: string): Promise<string | null> {
     const decodedSlug = safeDecode(rawSlug);
     const archiveCanonical = await resolveArchiveCanonical(decodedSlug);
     if (archiveCanonical) return archiveCanonical;
-    const needsLookup = containsArabic(decodedSlug) || routeType === "news";
-    if (needsLookup) {
-      const where = containsArabic(decodedSlug)
-        ? eq(articles.slug, decodedSlug)
-        : or(eq(articles.englishSlug, decodedSlug), eq(articles.slug, decodedSlug));
-      const [row] = await db
-        .select({ englishSlug: articles.englishSlug })
-        .from(articles)
-        .where(where!)
-        .limit(1);
-      if (row?.englishSlug) {
-        return `/article/${row.englishSlug}`;
-      }
-      if (routeType === "news") {
-        return `/article/${rawSlug}`;
-      }
+    const isArabic = containsArabic(decodedSlug);
+    const where = isArabic
+      ? eq(articles.slug, decodedSlug)
+      : or(eq(articles.englishSlug, decodedSlug), eq(articles.slug, decodedSlug));
+    const [row] = await db
+      .select({ englishSlug: articles.englishSlug, status: articles.status })
+      .from(articles)
+      .where(where!)
+      .limit(1);
+    if (
+      row?.englishSlug &&
+      row.englishSlug !== decodedSlug &&
+      (isArabic || routeType === "news" || row.status === "published")
+    ) {
+      return `/article/${encodeURIComponent(row.englishSlug)}`;
+    }
+    if (routeType === "news") {
+      return `/article/${rawSlug}`;
     }
   }
 
@@ -270,15 +292,16 @@ async function computeSlugRedirect(path: string): Promise<string | null> {
   if (categoryMatch) {
     const [, rawSlug] = categoryMatch;
     const decodedSlug = safeDecode(rawSlug);
-    if (containsArabic(decodedSlug)) {
-      const [row] = await db
-        .select({ englishSlug: categories.englishSlug })
-        .from(categories)
-        .where(eq(categories.slug, decodedSlug))
-        .limit(1);
-      if (row?.englishSlug) {
-        return `/category/${row.englishSlug}`;
-      }
+    const where = containsArabic(decodedSlug)
+      ? eq(categories.slug, decodedSlug)
+      : or(eq(categories.englishSlug, decodedSlug), eq(categories.slug, decodedSlug));
+    const [row] = await db
+      .select({ englishSlug: categories.englishSlug })
+      .from(categories)
+      .where(where!)
+      .limit(1);
+    if (row?.englishSlug && row.englishSlug !== decodedSlug) {
+      return `/category/${encodeURIComponent(row.englishSlug)}`;
     }
   }
 
@@ -365,7 +388,16 @@ router.get("/api/edge/slug-redirect", async (req, res) => {
     // is a deterministic regex non-match. This stops bot/crawler 404 probes from
     // minting unbounded negative cache keys (the recurring edgeSlugRedirectCache
     // cap warning). The edge HTTP Cache-Control above still absorbs repeats.
-    if (!isRedirectCandidate(path)) {
+    const host = String(req.query.host || "").toLowerCase();
+    const isKnownArchivePath = isKnownArchiveCanonicalPath(safeDecode(path));
+    if (isKnownArchivePath) {
+      // Editorial status is part of the redirect decision for these exact
+      // archive exceptions. Do not let an origin/CDN cache preserve a 301
+      // after the target is withdrawn.
+      res.set("Cache-Control", "no-store");
+      res.set("CDN-Cache-Control", "no-store");
+    }
+    if (!isRedirectCandidate(path) && !isKnownArchivePath) {
       return res.json({ redirect: null, gone: false });
     }
 
@@ -373,16 +405,26 @@ router.get("/api/edge/slug-redirect", async (req, res) => {
     // the CF worker, but the redirect decision for a given path is stable. Cache
     // both positive AND negative ({redirect:null}) results to avoid a DB
     // round-trip on the hot path.
-    const cacheKey = `edge:slug-redirect:${path}`;
-    const cached = edgeRedirectCache.get<{ redirect: string | null; gone?: boolean }>(cacheKey);
+    // The exact archive map is intentionally host-scoped: a duplicate/foreign
+    // host must not inherit a canonical-host redirect from a shared cache key.
+    // Keep the established path-only key for every other route so this host
+    // guard does not multiply the high-cardinality negative cache.
+    const cacheKey = `edge:slug-redirect:${path}${isKnownArchivePath ? `:${host}` : ""}`;
+    // Bypass both cache reads and writes for these editorially withdrawable
+    // exceptions; a prior positive answer must never survive a new request.
+    const cached = isKnownArchivePath
+      ? null
+      : edgeRedirectCache.get<{ redirect: string | null; gone?: boolean }>(cacheKey);
     if (cached !== null) return res.json(cached);
 
-    const redirect = await computeSlugRedirect(path);
+    const redirect = await computeSlugRedirect(path, host);
     // Only probe "gone" when there's NO redirect: a redirect 301s first at the
     // edge so the gone flag would never be consulted, and this saves the extra
     // DB lookup on the (Arabic-slug) redirect path.
     const gone = redirect ? false : await computeArticleGone(path);
-    const payload = { redirect, gone };
+    const payload = isKnownArchivePath
+      ? { redirect, gone, noStore: true }
+      : { redirect, gone };
     // Positive results (a real 301 target, or an existing-but-unpublished "gone"
     // article) are stable AND bounded by article/category count → cache LONG.
     // Negative results are dominated by non-existent-slug probes (high
@@ -390,7 +432,7 @@ router.get("/api/edge/slug-redirect", async (req, res) => {
     // s-maxage) so the periodic sweep reclaims them ~3x faster and they don't
     // pin the bucket at its cap.
     const ttl = redirect || gone ? CACHE_TTL.LONG : CACHE_TTL.MEDIUM;
-    edgeRedirectCache.set(cacheKey, payload, ttl);
+    if (!isKnownArchivePath) edgeRedirectCache.set(cacheKey, payload, ttl);
     return res.json(payload);
   } catch (err) {
     console.error("[edge/slug-redirect] error:", err);
@@ -557,6 +599,8 @@ function articleMetaPayload(opts: {
   siblingArSlug?: string | null;
   /** Verified EN article slug for ar→en hreflang (from en_articles via sourceArticleId). */
   siblingEnSlug?: string | null;
+  /** Verified UR article slug (from ur_articles via sourceArticleId). */
+  siblingUrSlug?: string | null;
   slug: string;
   publishedAt?: Date | string | null;
   updatedAt?: Date | string | null;
@@ -598,6 +642,9 @@ function articleMetaPayload(opts: {
     if (opts.siblingEnSlug) {
       hreflang.push({ lang: "en", href: `${SITE_URL}/en/article/${opts.siblingEnSlug}` });
     }
+    if (opts.siblingUrSlug) {
+      hreflang.push({ lang: "ur", href: `${SITE_URL}/ur/article/${opts.siblingUrSlug}` });
+    }
   } else if (opts.lang === "en") {
     hreflang.push({ lang: "en", href: opts.canonical });
     if (opts.siblingArSlug) {
@@ -606,8 +653,14 @@ function articleMetaPayload(opts: {
         { lang: "x-default", href: `${SITE_URL}/article/${opts.siblingArSlug}` },
       );
     }
+    if (opts.siblingUrSlug) {
+      hreflang.push({ lang: "ur", href: `${SITE_URL}/ur/article/${opts.siblingUrSlug}` });
+    }
   } else {
     hreflang.push({ lang: "ur", href: opts.canonical });
+    if (opts.siblingEnSlug) {
+      hreflang.push({ lang: "en", href: `${SITE_URL}/en/article/${opts.siblingEnSlug}` });
+    }
     if (opts.siblingArSlug) {
       hreflang.push(
         { lang: "ar", href: `${SITE_URL}/article/${opts.siblingArSlug}` },
@@ -782,7 +835,9 @@ async function buildArArticlePayload(
     ? buildLinkListHtml("مواعيدك", [{ href: serviceLink.path, title: serviceLink.label }])
     : undefined;
 
-  const siblingEnSlug = row.id ? await resolveEnSiblingSlug(row.id) : null;
+  const [siblingEnSlug, siblingUrSlug] = row.id
+    ? await Promise.all([resolveEnSiblingSlug(row.id), resolveUrSiblingSlug(row.id)])
+    : [null, null];
 
   const meta = articleMetaPayload({
     lang: "ar",
@@ -792,6 +847,7 @@ async function buildArArticlePayload(
     canonical,
     englishSlug: row.englishSlug,
     siblingEnSlug,
+    siblingUrSlug,
     slug,
     publishedAt: row.publishedAt,
     updatedAt: row.updatedAt,
@@ -843,9 +899,15 @@ async function fetchEnArticle(slug: string) {
       seoMetadata: enArticles.seoMetadata,
       authorFirstName: users.firstName,
       authorLastName: users.lastName,
+      id: enArticles.id,
+      categoryId: enArticles.categoryId,
+      categoryName: enCategories.name,
+      categorySlug: enCategories.slug,
+      categoryColor: enCategories.color,
     })
     .from(enArticles)
     .leftJoin(users, eq(enArticles.authorId, users.id))
+    .leftJoin(enCategories, eq(enArticles.categoryId, enCategories.id))
     .where(where!)
     .limit(1);
   return row || null;
@@ -864,6 +926,28 @@ async function resolveEnSiblingSlug(arabicArticleId: string): Promise<string | n
     )
     .limit(1);
   return row ? (row.englishSlug || row.slug) : null;
+}
+
+/** UR translation slug linked via seoMetadata.sourceArticleId. */
+async function resolveUrSiblingSlug(arabicArticleId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ slug: urArticles.slug, englishSlug: urArticles.englishSlug })
+    .from(urArticles)
+    .where(
+      and(
+        eq(urArticles.status, "published"),
+        sql`${urArticles.seoMetadata}->>'sourceArticleId' = ${arabicArticleId}`,
+      ),
+    )
+    .limit(1);
+  return row ? (row.englishSlug || row.slug) : null;
+}
+
+function sourceArticleIdOf(seoMetadata: unknown): string | null {
+  const id = seoMetadata && typeof seoMetadata === "object"
+    ? (seoMetadata as { sourceArticleId?: unknown }).sourceArticleId
+    : undefined;
+  return typeof id === "string" && id ? id : null;
 }
 
 /** Arabic canonical slug for an EN/UR row (via sourceArticleId, else same-slug if live). */
@@ -906,11 +990,17 @@ async function buildEnArticlePayload(
     seoData.metaDescription || row.aiSummary || row.excerpt || title,
     220,
   );
-  const author =
-    [row.authorFirstName, row.authorLastName].filter(Boolean).join(" ") ||
-    ARTICLE_BRAND.en.name;
+  // حساب «صحيفة سبق» وأي اسم بلا حروف لاتينية يظهر في الصفحة الإنجليزية
+  // باسم النشرة "Sabq News" كجهة ناشرة، لا كاسم عربي داخل بيانات إنجليزية.
+  const authorName = [row.authorFirstName, row.authorLastName].filter(Boolean).join(" ");
+  const authorIsLatin = /[A-Za-z]/.test(authorName);
+  const author = authorIsLatin ? authorName : ARTICLE_BRAND.en.name;
   const enCanonicalSlug = row.englishSlug || slug;
-  const siblingArSlug = await resolveArSiblingSlug(row.seoMetadata, enCanonicalSlug);
+  const enSourceId = sourceArticleIdOf(row.seoMetadata);
+  const [siblingArSlug, siblingUrSlug] = await Promise.all([
+    resolveArSiblingSlug(row.seoMetadata, enCanonicalSlug),
+    enSourceId ? resolveUrSiblingSlug(enSourceId) : Promise.resolve(null),
+  ]);
   return articleMetaPayload({
     lang: "en",
     title,
@@ -919,11 +1009,14 @@ async function buildEnArticlePayload(
     canonical: `${SITE_URL}/en/article/${enCanonicalSlug}`,
     englishSlug: row.englishSlug,
     siblingArSlug,
+    siblingUrSlug,
     slug,
     publishedAt: row.publishedAt,
     updatedAt: row.updatedAt,
     status: row.status,
     author,
+    authorPerson: authorIsLatin ? undefined : { "@type": "Organization", name: ARTICLE_BRAND.en.name, url: `${SITE_URL}/en` },
+    section: row.categoryName,
     keywords: Array.isArray(seoData.keywords) ? seoData.keywords : [],
     contentHtml: row.content,
     semanticHtml: buildSemanticHtml({
@@ -931,6 +1024,7 @@ async function buildEnArticlePayload(
       excerpt: row.excerpt || row.aiSummary || "",
       content: row.content || "",
       publishedAt: row.publishedAt,
+      imageCaption: getEnHeroImageText(row.seo, title).caption,
     }),
   });
 }
@@ -951,6 +1045,7 @@ async function fetchUrArticle(slug: string) {
       updatedAt: urArticles.updatedAt,
       status: urArticles.status,
       seo: urArticles.seo,
+      seoMetadata: urArticles.seoMetadata,
       authorFirstName: users.firstName,
       authorLastName: users.lastName,
     })
@@ -961,7 +1056,7 @@ async function fetchUrArticle(slug: string) {
   return row || null;
 }
 
-function buildUrArticlePayload(
+async function buildUrArticlePayload(
   row: NonNullable<Awaited<ReturnType<typeof fetchUrArticle>>>,
   slug: string,
 ) {
@@ -974,13 +1069,25 @@ function buildUrArticlePayload(
   const author =
     [row.authorFirstName, row.authorLastName].filter(Boolean).join(" ") ||
     ARTICLE_BRAND.ur.name;
+  const urCanonicalSlug = row.englishSlug || slug;
+  const urSourceId = sourceArticleIdOf(row.seoMetadata);
+  // ترجمات الأوردو (seoMetadata.sourceArticleId) فقط تُربط بالعربي والإنجليزي؛
+  // الصفوف اليدوية القديمة تبقى بلا روابط بديلة كما كانت.
+  const [siblingArSlug, siblingEnSlug] = urSourceId
+    ? await Promise.all([
+        resolveArSiblingSlug(row.seoMetadata, urCanonicalSlug),
+        resolveEnSiblingSlug(urSourceId),
+      ])
+    : [null, null];
   return articleMetaPayload({
     lang: "ur",
     title,
     description,
     image: abs(row.imageUrl),
-    canonical: `${SITE_URL}/ur/article/${row.englishSlug || slug}`,
+    canonical: `${SITE_URL}/ur/article/${urCanonicalSlug}`,
     englishSlug: row.englishSlug,
+    siblingArSlug,
+    siblingEnSlug,
     slug,
     publishedAt: row.publishedAt,
     updatedAt: row.updatedAt,
@@ -1088,22 +1195,20 @@ const LOCALIZED_STATIC_PAGES: Record<
   // /daily-brief) are ROUTE_HANDLERS below, NOT here (a static entry wins).
   "/categories": { title: "التصنيفات — سبق", desc: "استكشف تصنيفات الأخبار في صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/privacy": { title: "سياسة الخصوصية — سبق", desc: "سياسة خصوصية صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/ar/privacy": { title: "سياسة الخصوصية — سبق", desc: "سياسة خصوصية صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/terms": { title: "شروط الاستخدام — سبق", desc: "شروط استخدام صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/ar/terms": { title: "شروط الاستخدام — سبق", desc: "شروط استخدام صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/contact": { title: "اتصل بنا — سبق", desc: "تواصل مع فريق صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/accessibility-statement": { title: "بيان إمكانية الوصول — سبق", desc: "بيان إمكانية الوصول في صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/ar/accessibility-statement": { title: "بيان إمكانية الوصول — سبق", desc: "بيان إمكانية الوصول في صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/shorts": { title: "أخبار قصيرة — سبق", desc: "أخبار سريعة ومختصرة من صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/rss": { title: "خلاصات RSS — سبق", desc: "خلاصات RSS لأخبار صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/developers": { title: "المطورون — سبق", desc: "موارد المطورين على صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/advertise": { title: "أعلن معنا — سبق", desc: "فرص الإعلان على صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/news": { title: "آخر الأخبار — سبق", desc: "تصفح أحدث الأخبار العاجلة والمستجدات على صحيفة سبق الإلكترونية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
+  // "/news" is a ROUTE_HANDLERS entry (live description + crawlable links).
   "/newsletter": { title: "النشرة الإخبارية — سبق", desc: "اشترك في نشرة سبق الإخبارية لتصلك أهم الأخبار والمستجدات يوميًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/infath": { title: "مزادات إنفاذ العقارية هذا الأسبوع — سبق", desc: "جدول المزادات العقارية التي يشرف عليها مركز الإسناد والتصفية «إنفاذ» هذا الأسبوع: المواعيد والمدن والأصول وحصاد المبيعات، محدثًا أسبوعيًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/ai": { title: "iFox — مساعد سبق الذكي", desc: "iFox هو مساعد سبق الذكي للأخبار والمعلومات والإجابات الفورية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   // Urdu
-  "/ur": { title: "سبق نیوز — اے آئی سے چلنے والا اسمارٹ نیوز پلیٹ فارم", desc: "سبق نیوز — ایک اسمارٹ، اے آئی سے چلنے والا نیوز پلیٹ فارم جو تازہ ترین خبریں فراہم کرتا ہے۔", locale: "ur_PK", siteName: "سبق نیوز" },
+  // "/ur" intentionally NOT here: it has a dynamic ROUTE_HANDLERS entry that
+  // injects the UR discovery-hub links (staticPageMeta wins over handlers).
   "/ur/news": { title: "تازہ خبریں — سبق نیوز", desc: "سبق نیوز پر تازہ ترین خبریں اور بریکنگ نیوز پڑھیں۔", locale: "ur_PK", siteName: "سبق نیوز" },
 };
 
@@ -1417,8 +1522,8 @@ async function buildCategoryLandingPreload(category: { id: string; slug: string;
           .orderBy(desc(articles.displayOrder), desc(sql`COALESCE(${articles.resurfacedAt}, ${articles.publishedAt})`), desc(articles.createdAt))
           .limit(CATEGORY_ARTICLES_API_LIMIT);
     const lead = pickCategoryLandingLead(rows);
-    // Infographics render InfographicArticleCard (no priority image).
-    if (!lead || lead.articleType === "infographic") return undefined;
+    // Infographics render the standard card too (front image via getArticleCardImageSrc).
+    if (!lead) return undefined;
     return buildCardImagePreload(lead);
   } catch (err) {
     console.warn("[edge-meta] category preload skipped:", (err as Error)?.message);
@@ -1476,12 +1581,27 @@ const ROUTE_HANDLERS: RouteHandler[] = [
   },
   {
     pattern: /^\/moment-by-moment$/,
-    handle: async () => arabicHubMeta(
-      "/moment-by-moment",
-      "لحظة بلحظة — سبق",
-      "متابعة لحظية للأحداث الجارية على صحيفة سبق الإلكترونية",
-      buildLinkListHtml("آخر الأخبار لحظة بلحظة", await latestArticleLinks(40)),
-    ),
+    handle: async () => {
+      const links = await latestArticleLinks(40);
+      return arabicHubMeta(
+        "/moment-by-moment",
+        MOMENT_BY_MOMENT_TITLE,
+        momentByMomentDescription(links[0]?.title),
+        buildLinkListHtml("آخر الأخبار لحظة بلحظة", links),
+      );
+    },
+  },
+  {
+    pattern: /^\/news$/,
+    handle: async () => {
+      const links = await latestArticleLinks(40);
+      return arabicHubMeta(
+        "/news",
+        NEWS_LIST_TITLE,
+        newsListDescription(links[0]?.title),
+        buildLinkListHtml("آخر الأخبار على سبق", links),
+      );
+    },
   },
   {
     pattern: /^\/daily-brief$/,
@@ -1563,6 +1683,18 @@ const ROUTE_HANDLERS: RouteHandler[] = [
           title: c.nameAr || "",
         })),
       );
+      const services = buildLinkListHtml(
+        "مواعيدك والخدمات",
+        [
+          { href: "/mawaeed", title: "مواعيدك: الرواتب والإجازات" },
+          ...SERVICE_PAGES.map((service) => ({
+            href: service.path,
+            title: service.navLabel,
+          })),
+          { href: "/sports", title: "مباريات اليوم والرياضة" },
+          { href: "/roshn", title: "دوري روشن السعودي: جدول المباريات والترتيب" },
+        ],
+      );
       const latest = buildLinkListHtml(
         "أحدث الأخبار على سبق",
         rows.map((r) => ({
@@ -1570,7 +1702,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
           title: r.title || "",
         })),
       );
-      const semanticHtml = [sections, latest].filter(Boolean).join("") || undefined;
+      const semanticHtml = [sections, services, latest].filter(Boolean).join("") || undefined;
       // LCP fix: describe the hero image so the Pages middleware can inject a
       // <link rel="preload" as="image"> into the SPA shell's <head>. The SPA
       // only discovers this image after React boots + homepage-lite returns
@@ -1623,8 +1755,8 @@ const ROUTE_HANDLERS: RouteHandler[] = [
             title: enArticles.title,
           })
           .from(enArticles)
-          .where(eq(enArticles.status, "published"))
-          .orderBy(desc(enArticles.publishedAt))
+          .where(and(eq(enArticles.status, "published"), eq(enArticles.hideFromHomepage, false)))
+          .orderBy(enHomepageOrder(), desc(enArticles.publishedAt), desc(enArticles.id))
           .limit(60),
         db
           .select({ name: enCategories.name, slug: enCategories.slug })
@@ -1653,11 +1785,78 @@ const ROUTE_HANDLERS: RouteHandler[] = [
           "Sabq News — a smart, AI-powered news platform delivering the latest from Saudi Arabia and the world.",
         image: BRAND_OG_IMAGE,
         canonical: `${SITE_URL}/en`,
-        robots: "index,follow",
+        robots: "index, follow, max-image-preview:large",
         type: "website",
         locale: "en_US",
         siteName: "Sabq News",
+        hreflang: [
+          { lang: "ar", href: SITE_URL },
+          { lang: "en", href: `${SITE_URL}/en` },
+          { lang: "ur", href: `${SITE_URL}/ur` },
+          { lang: "x-default", href: SITE_URL },
+        ],
         semanticHtml: [sections, latest].filter(Boolean).join("") || undefined,
+      };
+    },
+  },
+  // Urdu homepage — mirrors /en above so UR categories and latest articles are
+  // directly crawlable from /ur instead of relying solely on sitemaps.
+  {
+    pattern: /^\/ur$/,
+    handle: async () => {
+      const [rows, cats] = await Promise.all([
+        db
+          .select({
+            slug: urArticles.slug,
+            englishSlug: urArticles.englishSlug,
+            title: urArticles.title,
+          })
+          .from(urArticles)
+          .where(eq(urArticles.status, "published"))
+          .orderBy(desc(urArticles.publishedAt))
+          .limit(60),
+        db
+          .select({ name: urCategories.name, slug: urCategories.slug })
+          .from(urCategories)
+          .where(eq(urCategories.status, "active"))
+          .orderBy(urCategories.displayOrder)
+          .limit(25),
+      ]);
+      const sections = buildLinkListHtml(
+        "سبق نیوز کے زمرے",
+        cats.map((c) => ({
+          href: `/ur/category/${c.slug}`,
+          title: c.name || "",
+        })),
+      );
+      const latest = buildLinkListHtml(
+        "سبق نیوز کی تازہ ترین خبریں",
+        rows.map((r) => ({
+          href: `/ur/article/${r.englishSlug || r.slug}`,
+          title: r.title || "",
+        })),
+      );
+      const editions = buildLinkListHtml("دیگر زبانیں", [
+        { href: "/", title: "سبق العربية" },
+        { href: "/en", title: "Sabq English" },
+      ]);
+      return {
+        title: "سبق نیوز — اے آئی سے چلنے والا اسمارٹ نیوز پلیٹ فارم",
+        description:
+          "سبق نیوز — ایک اسمارٹ، اے آئی سے چلنے والا نیوز پلیٹ فارم جو تازہ ترین خبریں فراہم کرتا ہے۔",
+        image: BRAND_OG_IMAGE,
+        canonical: `${SITE_URL}/ur`,
+        robots: "index, follow, max-image-preview:large",
+        type: "website",
+        locale: "ur_PK",
+        siteName: "سبق نیوز",
+        hreflang: [
+          { lang: "ar", href: SITE_URL },
+          { lang: "en", href: `${SITE_URL}/en` },
+          { lang: "ur", href: `${SITE_URL}/ur` },
+          { lang: "x-default", href: SITE_URL },
+        ],
+        semanticHtml: [sections, latest, editions].filter(Boolean).join("") || undefined,
       };
     },
   },
@@ -2006,6 +2205,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
       const slug = safeDecode(m[1]);
       const [row] = await db
         .select({
+          id: urCategories.id,
           name: urCategories.name,
           description: urCategories.description,
           heroImageUrl: urCategories.heroImageUrl,
@@ -2015,14 +2215,31 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         .where(eq(urCategories.slug, slug))
         .limit(1);
       if (!row) return null;
+      const sectionArticles = await db
+        .select({
+          slug: urArticles.slug,
+          englishSlug: urArticles.englishSlug,
+          title: urArticles.title,
+        })
+        .from(urArticles)
+        .where(and(eq(urArticles.categoryId, row.id), eq(urArticles.status, "published")))
+        .orderBy(desc(urArticles.publishedAt))
+        .limit(40);
       return {
         title: `${row.name} | سبق`,
         description: trunc(row.description || `تازہ ترین خبریں: ${row.name}`, 220),
         image: row.heroImageUrl ? abs(row.heroImageUrl) : BRAND_OG_IMAGE,
         canonical: `${SITE_URL}/ur/category/${row.slug}`,
-        robots: "index,follow",
+        robots: "index, follow, max-image-preview:large",
         type: "website",
         locale: "ur_PK",
+        semanticHtml: buildLinkListHtml(
+          `تازہ ترین خبریں: ${row.name}`,
+          sectionArticles.map((r) => ({
+            href: `/ur/article/${r.englishSlug || r.slug}`,
+            title: r.title || "",
+          })),
+        ),
       };
     },
   },
@@ -2032,7 +2249,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
     handle: async (m) => {
       const id = safeDecode(m[1]);
       // /omq/stats and /omq (without id) are SPA listings — skip DB lookup.
-      if (id === "stats") return null;
+      if (id === "stats") return defaultMeta("/omq/stats");
       // /api/omq/:id serves a published analysis only; a completed-but-
       // unpublished one gets the same generic block as a missing id.
       const row = publishedRow((await db
@@ -2264,11 +2481,19 @@ const ROUTE_HANDLERS: RouteHandler[] = [
     pattern: /^\/sports2?\/?$/,
     handle: async () => {
       const description =
-        "بوابة سبق الرياضية: نتائج مباشرة وجدول المباريات بتوقيت الرياض، ترتيب دوري روشن وكبرى الدوريات العالمية، مركز الانتقالات، وتوقعات الجماهير — تغطية لحظة بلحظة.";
+        "تابع مباريات اليوم بتوقيت الرياض ونتائج الدوري السعودي (دوري روشن) لحظة بلحظة، وجدول الترتيب، والهدّافين، ومركز الانتقالات على صحيفة سبق.";
       const image = `${SITE_URL}/branding/sports-og-image.png`;
-      const intro = `<section style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;" aria-hidden="true"><h1>رياضة سبق — تغطية الملاعب لحظة بلحظة</h1><p>${escapeHtml(description)}</p></section>`;
+      const intro = `<section style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;" aria-hidden="true"><h1>مباريات اليوم والرياضة — تغطية الملاعب لحظة بلحظة</h1><p>${escapeHtml(description)}</p></section>`;
+      const hubLinks = buildLinkListHtml("محاور رياضة سبق", [
+        { href: "/roshn", title: "دوري روشن السعودي: جدول المباريات والترتيب" },
+        { href: "/sports/matches", title: "جدول مباريات اليوم المباشرة" },
+        { href: "/sports/transfers", title: "مركز الانتقالات وأخبار الصفقات" },
+        { href: "/kings-cup", title: "كأس خادم الحرمين الشريفين" },
+        { href: "/world-cup", title: "كأس العالم 2026" },
+        { href: "/predictions", title: "توقعات المباريات" },
+      ]);
       return {
-        title: "رياضة سبق — مباريات مباشرة وانتقالات وترتيب الدوريات | سبق",
+        title: "مباريات اليوم والرياضة: جدول دوري روشن والنتائج المباشرة | سبق",
         description,
         image,
         imageWidth: 1200,
@@ -2278,7 +2503,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         type: "website",
         locale: "ar_SA",
         twitterSite: "@sabq",
-        semanticHtml: intro,
+        semanticHtml: `${intro}${hubLinks}`,
         jsonLd: {
           "@context": "https://schema.org",
           "@graph": [
@@ -2902,11 +3127,18 @@ const ROUTE_HANDLERS: RouteHandler[] = [
     pattern: /^\/roshn\/?$/,
     handle: async () => {
       const description =
-        "دوري روشن السعودي — تغطية حية لحظة بلحظة: جدول المباريات بتوقيت الرياض، ترتيب الدوري، الهدّافون وصنّاع الأهداف، مركز مباراة تفصيلي، وأخبار الأندية على صحيفة سبق.";
+        "جدول مباريات الدوري السعودي (دوري روشن) اليوم بتوقيت الرياض، والترتيب المحدّث، وقائمة الهدّافين وصنّاع الأهداف، ونتائج الأندية لحظة بلحظة على سبق.";
       const image = `${SITE_URL}/branding/sports-og-image.png`;
-      const intro = `<section style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;" aria-hidden="true"><h1>دوري روشن السعودي — تغطية حية من سبق</h1><p>${escapeHtml(description)}</p></section>`;
+      const intro = `<section style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;" aria-hidden="true"><h1>دوري روشن السعودي — جدول المباريات وترتيب الدوري اليوم</h1><p>${escapeHtml(description)}</p></section>`;
+      const hubLinks = buildLinkListHtml("تغطية دوري روشن والرياضة", [
+        { href: "/sports", title: "مباريات اليوم والرياضة" },
+        { href: "/sports/matches", title: "جدول مباريات اليوم المباشرة" },
+        { href: "/sports/transfers", title: "مركز الانتقالات" },
+        { href: "/kings-cup", title: "كأس خادم الحرمين الشريفين" },
+        { href: "/world-cup", title: "كأس العالم 2026" },
+      ]);
       return {
-        title: "دوري روشن السعودي — مباريات وترتيب وهدّافون | سبق",
+        title: "دوري روشن السعودي: جدول المباريات وترتيب الدوري اليوم | سبق",
         description,
         image,
         imageWidth: 1200,
@@ -2916,7 +3148,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         type: "website",
         locale: "ar_SA",
         twitterSite: "@sabq",
-        semanticHtml: intro,
+        semanticHtml: `${intro}${hubLinks}`,
         jsonLd: {
           "@context": "https://schema.org",
           "@graph": [
@@ -3050,12 +3282,48 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
       if (r) {
         row = r;
         meta = await buildEnArticlePayload(r, slug);
+        // مطابقة العربي: قسم الخبر وروابط أحدث الأخبار داخل صفحة الزاحف.
+        // بدونها كانت صفحة الخبر الإنجليزي طريقًا مسدودًا بلا أي رابط داخلي.
+        category = r.categoryName || null;
+        categoryHref = r.categorySlug ? `/en/category/${r.categorySlug}` : null;
+        if (r.status === "published") {
+          const latestRows = await db
+            .select({
+              slug: enArticles.slug,
+              englishSlug: enArticles.englishSlug,
+              title: enArticles.title,
+              excerpt: enArticles.excerpt,
+              imageUrl: enArticles.imageUrl,
+              publishedAt: enArticles.publishedAt,
+              newsType: enArticles.newsType,
+            })
+            .from(enArticles)
+            .where(and(
+              r.categoryId ? eq(enArticles.categoryId, r.categoryId) : undefined,
+              eq(enArticles.status, "published"),
+              ne(enArticles.id, r.id),
+            ))
+            .orderBy(desc(enArticles.publishedAt))
+            .limit(8);
+          categoryLatest = latestRows
+            .filter((item) => item.title && (item.englishSlug || item.slug))
+            .map((item) => ({
+              href: `/en/article/${item.englishSlug || item.slug}`,
+              title: item.title || "",
+              excerpt: trunc(item.excerpt || "", 160),
+              imageUrl: item.imageUrl ? abs(item.imageUrl) : null,
+              publishedAt: item.publishedAt,
+              newsType: item.newsType || null,
+              category,
+              categoryColor: r.categoryColor || null,
+            }));
+        }
       }
     } else if (lang === "ur") {
       const r = await fetchUrArticle(slug);
       if (r) {
         row = r;
-        meta = buildUrArticlePayload(r, slug);
+        meta = await buildUrArticlePayload(r, slug);
       }
     } else {
       const r = await fetchArArticle(slug);
@@ -3168,6 +3436,8 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
       ...("articleType" in row ? { articleType: row.articleType, imageAlt: row.imageAlt,
         imageCaption: row.imageCaption, imageSource: row.imageSource,
         isAiGeneratedImage: row.isAiGeneratedImage, isAiGeneratedThumbnail: row.isAiGeneratedThumbnail } : {}),
+      // English hero caption/alt live in en_articles.seo (shared/enArticleImageText.ts).
+      ...(lang === "en" ? (({ alt, caption }) => ({ imageAlt: alt, imageCaption: caption, isAiGeneratedImage: "seoMetadata" in row && row.seoMetadata != null && "isAiGeneratedImage" in row.seoMetadata && row.seoMetadata.isAiGeneratedImage === true }))(getEnHeroImageText(row.seo, row.title)) : {}),
       publishedAt: row.publishedAt,
       updatedAt: row.updatedAt,
       author: meta.author,
@@ -3408,7 +3678,7 @@ router.get("/api/edge/seo-meta", async (req, res) => {
           edgeMetaCache.set(cacheKey, payload, EDGE_META_MATCH_TTL);
           return payload;
         }
-        const missing = { ...defaultMeta(path), robots: "noindex, follow" };
+        const missing = notFoundMeta(path);
         edgeMetaCache.set(cacheKey, missing, EDGE_META_MISS_TTL);
         return missing;
       }
@@ -3431,5 +3701,304 @@ router.get("/api/edge/seo-meta", async (req, res) => {
     return res.status(500).set("Cache-Control", "no-store").json({ error: "internal" });
   }
 });
+
+router.get("/api/reporters/:slug/seo-bundle", seoProjectionCacheMiddleware, async (req, res) => {
+  res.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+  try {
+    const idOrSlug = safeDecode(String(req.params.slug || ""));
+    if (!idOrSlug) return res.status(400).json({ error: "missing slug" });
+    const [row] = await db
+      .select({
+        slug: staff.slug,
+        userId: staff.userId,
+        name: staff.name,
+        nameAr: staff.nameAr,
+        titleAr: staff.titleAr,
+        bioAr: staff.bioAr,
+        profileImage: staff.profileImage,
+        userProfileImage: users.profileImageUrl,
+        firstName: users.firstName,
+        lastName: users.lastName,
+      })
+      .from(staff)
+      .leftJoin(users, eq(staff.userId, users.id))
+      .where(
+        and(
+          or(eq(staff.slug, idOrSlug), eq(staff.userId, idOrSlug)),
+          eq(staff.isActive, true),
+          inArray(staff.staffType, ["reporter", "writer", "opinion_author", "content_creator"]),
+        ),
+      )
+      .limit(1);
+    if (!row) return res.status(404).json({ error: "not_found" });
+
+    const profileSlug = row.slug || row.userId || idOrSlug;
+    const canonical = reporterProfileUrl(SITE_URL, profileSlug, "ar");
+    const fullName =
+      row.nameAr || [row.firstName, row.lastName].filter(Boolean).join(" ") || profileSlug;
+    const bio = row.bioAr || "";
+    const description =
+      bio.slice(0, 220) || `مقالات وأخبار الكاتب ${fullName} على صحيفة سبق الإلكترونية.`;
+    const rawImage = row.profileImage || row.userProfileImage || "";
+    const imageUrl = rawImage ? abs(rawImage) : BRAND_OG_IMAGE;
+    const jobTitle = row.titleAr || "كاتب — سبق";
+
+    const recent = row.userId
+      ? await db
+          .select({
+            slug: articles.slug,
+            englishSlug: articles.englishSlug,
+            title: articles.title,
+            excerpt: articles.excerpt,
+            imageUrl: articles.imageUrl,
+            publishedAt: articles.publishedAt,
+            newsType: articles.newsType,
+          })
+          .from(articles)
+          .where(
+            and(
+              eq(articles.status, "published"),
+              or(eq(articles.reporterId, row.userId), eq(articles.authorId, row.userId)),
+            ),
+          )
+          .orderBy(desc(articles.publishedAt))
+          .limit(20)
+      : [];
+
+    const person = buildPersonJsonLd({
+      name: fullName,
+      url: canonical,
+      image: imageUrl,
+      description,
+      jobTitle,
+      worksFor: SABQ_ORG_AR,
+    });
+    const jsonLd = buildProfilePageJsonLd({
+      name: fullName,
+      url: canonical,
+      description,
+      image: imageUrl,
+      person,
+    });
+
+    return res.json({
+      slug: profileSlug,
+      name: fullName,
+      jobTitle,
+      bio: bio || description,
+      imageUrl,
+      canonical,
+      articles: recent.map((a) => ({
+        href: `/article/${a.englishSlug || a.slug}`,
+        title: a.title || "",
+        excerpt: a.excerpt || "",
+        imageUrl: a.imageUrl ? abs(a.imageUrl) : null,
+        publishedAt: a.publishedAt ? new Date(a.publishedAt).toISOString() : null,
+        newsType: a.newsType || null,
+      })),
+      jsonLd,
+    });
+  } catch (err) {
+    console.error("[edge/reporters/seo-bundle] error:", err);
+    return res.status(500).set("Cache-Control", "no-store").json({ error: "internal" });
+  }
+});
+
+router.get("/api/muqtarab/:angleSlug/seo-bundle", seoProjectionCacheMiddleware, async (req, res) => {
+  res.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+  try {
+    const slug = safeDecode(String(req.params.angleSlug || ""));
+    if (!slug) return res.status(400).json({ error: "missing slug" });
+    const [ang] = await db
+      .select({
+        id: angles.id,
+        nameAr: angles.nameAr,
+        slug: angles.slug,
+        shortDesc: angles.shortDesc,
+        coverImageUrl: angles.coverImageUrl,
+        isActive: angles.isActive,
+        managerFirstName: users.firstName,
+        managerLastName: users.lastName,
+        managerBio: users.bio,
+        managerImage: users.profileImageUrl,
+        managerStaffSlug: angleManagerStaff.slug,
+        managerStaffNameAr: angleManagerStaff.nameAr,
+        managerStaffBioAr: angleManagerStaff.bioAr,
+        managerStaffImage: angleManagerStaff.profileImage,
+      })
+      .from(angles)
+      .leftJoin(users, eq(angles.managerUserId, users.id))
+      .leftJoin(angleManagerStaff, eq(angles.managerUserId, angleManagerStaff.userId))
+      .where(eq(angles.slug, slug))
+      .limit(1);
+    if (!ang || !ang.isActive) return res.status(404).json({ error: "not_found" });
+
+    const canonical = muqtarabAngleUrl(SITE_URL, ang.slug);
+    const description = (
+      ang.shortDesc || `زاوية ${ang.nameAr} على منصة مُقترب من صحيفة سبق الإلكترونية.`
+    ).slice(0, 220);
+    const { absolute: imageUrl } = await resolveMuqtarabOgImage(SITE_URL, ang.coverImageUrl);
+    const writerName =
+      ang.managerStaffNameAr ||
+      [ang.managerFirstName, ang.managerLastName].filter(Boolean).join(" ") ||
+      ang.nameAr;
+    const writerBio = (ang.managerStaffBioAr || ang.managerBio || description).slice(0, 220);
+    const writerImage = abs(ang.managerStaffImage || ang.managerImage || ang.coverImageUrl);
+    const writerProfileUrl = ang.managerStaffSlug
+      ? reporterProfileUrl(SITE_URL, ang.managerStaffSlug, "ar")
+      : null;
+
+    const angleTopics = await db
+      .select({
+        slug: topics.slug,
+        title: topics.title,
+        excerpt: topics.excerpt,
+        heroImageUrl: topics.heroImageUrl,
+        publishedAt: topics.publishedAt,
+      })
+      .from(topics)
+      .where(and(eq(topics.angleId, ang.id), eq(topics.status, "published")))
+      .orderBy(desc(topics.publishedAt))
+      .limit(24);
+
+    const person = buildPersonJsonLd({
+      name: writerName,
+      url: writerProfileUrl || canonical,
+      image: writerImage,
+      description: writerBio,
+      jobTitle: `كاتب زاوية ${ang.nameAr} — مُقترب`,
+      worksFor: SABQ_ORG_AR,
+    });
+    const jsonLd = buildProfilePageJsonLd({
+      name: `${ang.nameAr} — مُقترب`,
+      url: canonical,
+      description,
+      image: imageUrl,
+      person,
+    });
+
+    return res.json({
+      slug: ang.slug,
+      name: ang.nameAr,
+      description,
+      imageUrl,
+      writerName,
+      writerBio,
+      writerProfileUrl,
+      canonical,
+      topics: angleTopics.map((t) => ({
+        href: `/muqtarab/${encodeURIComponent(ang.slug)}/topic/${encodeURIComponent(t.slug)}`,
+        title: t.title || "",
+        excerpt: t.excerpt || "",
+        imageUrl: t.heroImageUrl ? abs(t.heroImageUrl) : null,
+        publishedAt: t.publishedAt ? new Date(t.publishedAt).toISOString() : null,
+      })),
+      jsonLd,
+    });
+  } catch (err) {
+    console.error("[edge/muqtarab/seo-bundle] error:", err);
+    return res.status(500).set("Cache-Control", "no-store").json({ error: "internal" });
+  }
+});
+
+router.get(
+  "/api/muqtarab/:angleSlug/topic/:topicSlug/seo-bundle",
+  seoProjectionCacheMiddleware,
+  async (req, res) => {
+    res.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    try {
+      const angleSlug = safeDecode(String(req.params.angleSlug || ""));
+      const topicSlug = safeDecode(String(req.params.topicSlug || ""));
+      if (!angleSlug || !topicSlug) return res.status(400).json({ error: "missing slug" });
+
+      const row = publishedRow(
+        (
+          await db
+            .select({
+              title: topics.title,
+              excerpt: topics.excerpt,
+              content: topics.content,
+              heroImageUrl: topics.heroImageUrl,
+              status: topics.status,
+              seoMeta: topics.seoMeta,
+              topicSlug: topics.slug,
+              publishedAt: topics.publishedAt,
+              updatedAt: topics.updatedAt,
+              angleNameAr: angles.nameAr,
+              angleSlug: angles.slug,
+              angleCover: angles.coverImageUrl,
+            })
+            .from(topics)
+            .innerJoin(angles, eq(topics.angleId, angles.id))
+            .where(and(eq(angles.slug, angleSlug), eq(topics.slug, topicSlug)))
+            .limit(1)
+        )[0],
+      );
+      if (!row) return res.status(404).json({ error: "not_found" });
+
+      const seoMeta = (row.seoMeta as Record<string, unknown>) || {};
+      const contentObj = (row.content as Record<string, unknown>) || {};
+      const rawHtml =
+        typeof contentObj.html === "string"
+          ? contentObj.html
+          : typeof contentObj.plainText === "string"
+            ? `<p>${escapeHtml(contentObj.plainText)}</p>`
+            : "";
+      const contentHtml = stripUnsafeHtml(rawHtml);
+      const plain = typeof contentObj.plainText === "string" ? contentObj.plainText : "";
+      const title = (typeof seoMeta.metaTitle === "string" && seoMeta.metaTitle) || row.title || "";
+      const excerpt = (
+        (typeof seoMeta.metaDescription === "string" && seoMeta.metaDescription) ||
+        row.excerpt ||
+        plain ||
+        `${row.title} — زاوية ${row.angleNameAr} على مُقترب من صحيفة سبق الإلكترونية.`
+      ).slice(0, 220);
+      const { absolute: imageUrl } = await resolveMuqtarabOgImage(
+        SITE_URL,
+        typeof seoMeta.ogImage === "string" ? seoMeta.ogImage : undefined,
+        row.heroImageUrl,
+        row.angleCover,
+      );
+      const canonical = `${SITE_URL}/muqtarab/${encodeURIComponent(row.angleSlug)}/topic/${encodeURIComponent(row.topicSlug)}`;
+      const publishedAt = row.publishedAt ? new Date(row.publishedAt).toISOString() : null;
+      const updatedAt = row.updatedAt ? new Date(row.updatedAt).toISOString() : publishedAt;
+
+      const jsonLd = {
+        "@context": "https://schema.org",
+        "@type": "Article",
+        mainEntityOfPage: { "@type": "WebPage", "@id": canonical },
+        headline: title,
+        description: excerpt,
+        image: [imageUrl],
+        inLanguage: "ar",
+        articleSection: row.angleNameAr,
+        ...(publishedAt ? { datePublished: publishedAt } : {}),
+        ...(updatedAt ? { dateModified: updatedAt } : {}),
+        publisher: {
+          "@type": "NewsMediaOrganization",
+          name: ARTICLE_BRAND.ar.name,
+          logo: { "@type": "ImageObject", url: BRAND_OG_IMAGE, width: 1200, height: 630 },
+        },
+      };
+
+      return res.json({
+        angleSlug: row.angleSlug,
+        angleName: row.angleNameAr,
+        topicSlug: row.topicSlug,
+        title,
+        excerpt,
+        contentHtml,
+        imageUrl,
+        publishedAt,
+        updatedAt,
+        canonical,
+        jsonLd,
+      });
+    } catch (err) {
+      console.error("[edge/muqtarab/topic/seo-bundle] error:", err);
+      return res.status(500).set("Cache-Control", "no-store").json({ error: "internal" });
+    }
+  },
+);
 
 export default router;

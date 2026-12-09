@@ -75,6 +75,7 @@ export type ServicePageModel = {
     hijriLabel: string;
     expectedHint: string | null;
     countdownText: string;
+    isOngoing?: boolean;
     sourceUrl: string;
     sourceTitle: string;
   } | null;

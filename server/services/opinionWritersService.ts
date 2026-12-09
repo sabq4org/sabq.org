@@ -6,6 +6,7 @@ import { db } from "../db";
 import {
   articles,
   notificationsInbox,
+  opinionSlotChanges,
   opinionWriterSchedules,
   roles,
   userRoles,
@@ -19,10 +20,11 @@ import {
   resolveMediaLicenseReviewStatus,
 } from "./mediaLicenseService";
 import {
-  collectOccupiedScheduleInstants,
+  applyGapReset,
+  findScheduleGapConflicts,
+  occupiedScheduleInstantOf,
   opinionResubmitReviewPatch,
   resolveWriterScheduleBannerState,
-  scheduleConflictsWith,
 } from "./opinionScheduleRules";
 
 export { opinionResubmitReviewPatch };
@@ -169,6 +171,27 @@ export function computeNextSlot(
   return null;
 }
 
+/**
+ * لحظة آخر تغيير لموعد الكاتب الأسبوعي عبر «فرصة تغيير الموعد». المقالات التي
+ * نُشرت أو شُغلت قبلها لا تُحسب في الفاصل الأسبوعي، فينزل أول مقال على الموعد
+ * الجديد مباشرة ولو كان آخر مقال على الموعد القديم قبل أقل من أسبوع (2026-11-26).
+ */
+export async function getWriterGapResetAt(writerIds: string[]): Promise<Map<string, Date>> {
+  const ids = [...new Set(writerIds.filter(Boolean))];
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ writerId: opinionSlotChanges.writerId, at: sql<string | null>`max(${opinionSlotChanges.createdAt})` })
+    .from(opinionSlotChanges)
+    .where(inArray(opinionSlotChanges.writerId, ids))
+    .groupBy(opinionSlotChanges.writerId);
+  const out = new Map<string, Date>();
+  for (const row of rows) {
+    const at = parseDbTimestamp(row.at);
+    if (at) out.set(row.writerId, at);
+  }
+  return out;
+}
+
 async function fetchWriterUsers(writerId?: string) {
   const isOpinionAuthor = or(
     eq(users.role, "opinion_author"),
@@ -217,6 +240,7 @@ export async function listOpinionWriters(): Promise<OpinionWriterSummary[]> {
   const ids = writerRows.map((w) => w.id);
   const now = new Date();
 
+  const gapResetByWriter = await getWriterGapResetAt(ids);
   const [stats, lastArticles, nextScheduled] = await Promise.all([
     db
       .select({
@@ -285,10 +309,12 @@ export async function listOpinionWriters(): Promise<OpinionWriterSummary[]> {
 
     const lastPublishedAt = last?.publishedAt ? new Date(last.publishedAt) : null;
     const maxScheduledAt = parseDbTimestamp(s?.maxScheduledAt);
-    const floor =
+    const floor = applyGapReset(
       lastPublishedAt && maxScheduledAt
         ? new Date(Math.max(lastPublishedAt.getTime(), maxScheduledAt.getTime()))
-        : lastPublishedAt ?? maxScheduledAt;
+        : lastPublishedAt ?? maxScheduledAt,
+      gapResetByWriter.get(w.id),
+    );
 
     const nextSlot =
       schedule && schedule.active
@@ -559,8 +585,12 @@ export async function getNextSlotsForWriters(
     .where(and(...floorWhere))
     .groupBy(articles.authorId);
 
+  const gapResetByWriter = await getWriterGapResetAt(scheduledWriterIds);
   const floorByWriter = new Map(
-    floorRows.map((row) => [row.authorId, parseDbTimestamp(row.floor)]),
+    floorRows.map((row) => [
+      row.authorId,
+      applyGapReset(parseDbTimestamp(row.floor), row.authorId ? gapResetByWriter.get(row.authorId) : null),
+    ]),
   );
 
   const now = new Date();
@@ -931,6 +961,7 @@ export async function notifyOpinionDraftDeskChannels(input: {
   nextSlot: string | null;
   notice: { title: string; body: string; slotLine: string };
 }): Promise<OpinionDraftDeskChannelsResult> {
+  const deskBotAlerts = await import("./deskBotAlerts");
   const [pushSent, email] = await Promise.all([
     (async (): Promise<number> => {
       try {
@@ -950,14 +981,9 @@ export async function notifyOpinionDraftDeskChannels(input: {
     })(),
     (async (): Promise<{ recipients: number; delivered: number }> => {
       try {
-        const {
-          buildDeskOpinionDraftAlertEmail,
-          getDeskBotAlertRecipients,
-          sendDeskAlertEmails,
-        } = await import("./deskBotAlerts");
-        const recipients = await getDeskBotAlertRecipients();
+        const recipients = await deskBotAlerts.getDeskBotAlertRecipients();
         if (recipients.length === 0) return { recipients: 0, delivered: 0 };
-        const payload = buildDeskOpinionDraftAlertEmail({
+        const payload = deskBotAlerts.buildDeskOpinionDraftAlertEmail({
           articleId: input.articleId,
           articleTitle: input.articleTitle,
           authorName: input.authorName,
@@ -965,24 +991,98 @@ export async function notifyOpinionDraftDeskChannels(input: {
           slotLine: input.notice.slotLine,
           nextSlotIso: input.nextSlot,
         });
-        const delivered = await sendDeskAlertEmails(recipients, payload, "[opinion-writers] desk bot email");
+        const delivered = await deskBotAlerts.sendDeskAlertEmails(
+          recipients,
+          payload,
+          "[opinion-writers] desk bot email",
+        );
         return { recipients: recipients.length, delivered: Number(delivered) || 0 };
       } catch (mailErr) {
         console.error("[opinion-writers] desk bot email for opinion draft failed:", mailErr);
         return { recipients: 0, delivered: 0 };
       }
     })(),
+    (async (): Promise<void> => {
+      try {
+        const authorDisplayName =
+          input.authorName?.trim() && input.authorName.trim() !== "كاتب رأي"
+            ? input.authorName.trim()
+            : null;
+        await deskBotAlerts.sendDeskAlertWebhook(
+          {
+            type: "opinion_draft",
+            id: input.articleId,
+            title: deskBotAlerts.clipDeskAlertExcerpt(input.articleTitle || "مقال رأي", 120),
+            author: authorDisplayName,
+            url: deskBotAlerts.buildDeskOpinionDraftAlertUrl(input.articleId),
+          },
+          { logPrefix: "[opinion-writers] desk bot webhook" },
+        );
+      } catch (webhookErr) {
+        console.warn("[opinion-writers] desk bot webhook for opinion draft failed:", webhookErr);
+      }
+    })(),
   ]);
   return { pushSent, emailRecipients: email.recipients, emailSent: email.delivered > 0 };
+}
+
+export type OpinionWriterGapConflict = {
+  articleId: string;
+  title: string | null;
+  status: string;
+  at: Date;
+};
+
+/**
+ * مقالات الكاتب نفسه (عدا المقال نفسه) التي تخرق الفاصل الأسبوعي مع الموعد.
+ * المصدر الوحيد لرفض 409 في الجدولة ولتحذير writer_gap في slot-check.
+ */
+export async function findWriterGapConflicts(
+  articleId: string,
+  authorId: string | null | undefined,
+  scheduledAt: Date,
+): Promise<OpinionWriterGapConflict[]> {
+  if (!authorId) return [];
+  const others = await db
+    .select({
+      id: articles.id,
+      title: articles.title,
+      status: articles.status,
+      reviewStatus: articles.reviewStatus,
+      publishedAt: articles.publishedAt,
+      scheduledAt: articles.scheduledAt,
+      updatedAt: articles.updatedAt,
+    })
+    .from(articles)
+    .where(and(
+      eq(articles.articleType, "opinion"),
+      eq(articles.authorId, authorId),
+      sql`${articles.id} <> ${articleId}`,
+    ));
+  const resetAt = (await getWriterGapResetAt([authorId])).get(authorId);
+  const counted = resetAt
+    ? others.filter((row) => {
+        const instant = occupiedScheduleInstantOf(row);
+        return !instant || instant.getTime() >= resetAt.getTime();
+      })
+    : others;
+  return findScheduleGapConflicts(scheduledAt, counted).map(({ row, at }) => ({
+    articleId: row.id,
+    title: row.title ?? null,
+    status: row.status,
+    at,
+  }));
 }
 
 /**
  * جدولة مقال رأي معتمد لموعد مستقبلي (بديل النشر الفوري).
  * يلتقطه ناشر المجدولات في notificationWorker كل دقيقتين.
+ * overrideWeeklyGap يتخطى فحص الفاصل الأسبوعي فقط؛ بقية الشروط كما هي.
  */
 export async function scheduleApprovedOpinionArticle(
   articleId: string,
   scheduledAt: Date,
+  options: { overrideWeeklyGap?: boolean } = {},
 ): Promise<
   | {
       ok: true;
@@ -999,6 +1099,8 @@ export async function scheduleApprovedOpinionArticle(
         reporterId: string | null;
         submitterId: string | null;
       };
+      /** true فقط إذا وُجد تعارض فعلي وتخطاه overrideWeeklyGap. */
+      overrodeWeeklyGap: boolean;
     }
   | { ok: false; status: number; message: string }
 > {
@@ -1020,29 +1122,15 @@ export async function scheduleApprovedOpinionArticle(
   if (scheduledAt.getTime() <= Date.now())
     return { ok: false, status: 400, message: "موعد الجدولة يجب أن يكون في المستقبل" };
 
-  if (existing.authorId) {
-    const others = await db
-      .select({
-        status: articles.status,
-        reviewStatus: articles.reviewStatus,
-        publishedAt: articles.publishedAt,
-        scheduledAt: articles.scheduledAt,
-        updatedAt: articles.updatedAt,
-      })
-      .from(articles)
-      .where(and(
-        eq(articles.articleType, "opinion"),
-        eq(articles.authorId, existing.authorId),
-        sql`${articles.id} <> ${articleId}`,
-      ));
-    if (scheduleConflictsWith(scheduledAt, collectOccupiedScheduleInstants(others))) {
-      return {
-        ok: false,
-        status: 409,
-        message: "هذا الموعد قريب من مقال آخر للكاتب نفسه. اختر أسبوعاً مختلفاً.",
-      };
-    }
+  const gapConflicts = await findWriterGapConflicts(articleId, existing.authorId, scheduledAt);
+  if (gapConflicts.length > 0 && options.overrideWeeklyGap !== true) {
+    return {
+      ok: false,
+      status: 409,
+      message: "هذا الموعد قريب من مقال آخر للكاتب نفسه. اختر أسبوعاً مختلفاً.",
+    };
   }
+  const overrodeWeeklyGap = gapConflicts.length > 0;
 
   const [updated] = await db
     .update(articles)
@@ -1067,7 +1155,14 @@ export async function scheduleApprovedOpinionArticle(
       reporterId: articles.reporterId,
       submitterId: articles.submitterId,
     });
-  return { ok: true, article: updated };
+  if (overrodeWeeklyGap) {
+    console.warn("[opinion-schedule] weekly gap overridden", {
+      articleId,
+      scheduledAt: scheduledAt.toISOString(),
+      conflicts: gapConflicts.map((c) => c.articleId),
+    });
+  }
+  return { ok: true, article: updated, overrodeWeeklyGap };
 }
 
 export type WriterScheduleBanner = {
@@ -1107,10 +1202,13 @@ export async function getWriterScheduleBanner(
   const hasInReview = (agg?.inReviewCount ?? 0) > 0;
   const hasUpcoming = (agg?.upcomingCount ?? 0) > 0 || hasInReview;
 
-  const floor =
+  const gapResetAt = (await getWriterGapResetAt([writerId])).get(writerId);
+  const floor = applyGapReset(
     lastPublishedAt && maxScheduledAt
       ? new Date(Math.max(lastPublishedAt.getTime(), maxScheduledAt.getTime()))
-      : lastPublishedAt ?? maxScheduledAt;
+      : lastPublishedAt ?? maxScheduledAt,
+    gapResetAt,
+  );
   const nextSlot = computeNextSlot(schedule.weekday, schedule.publishTime, floor, now);
   if (!nextSlot) return null;
 

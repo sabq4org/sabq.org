@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   board: vi.fn(),
   createEditRequest: vi.fn(),
   performance: vi.fn(),
+  summary: vi.fn(),
 }));
 
 vi.mock("../../server/services/memberSessionService", () => ({ verifyMemberBearer: async () => state.session }));
@@ -41,6 +42,8 @@ vi.mock("../../server/services/staffNewsDeskService", () => ({
   returnNewsToReporterFromDesk: vi.fn(),
   scheduleNewsFromDesk: vi.fn(),
 }));
+
+vi.mock("../../server/services/mobileEditorialManagerService", () => ({ getAdminSummary: state.summary }));
 
 import mobileEditorialRouter from "../../server/routes/mobileEditorial";
 
@@ -85,6 +88,7 @@ describe("/api/v1/editorial", () => {
     state.board.mockReset().mockResolvedValue({ counts: {}, editRequestsReady: true, items: [] });
     state.createEditRequest.mockReset();
     state.performance.mockReset().mockResolvedValue({ views: 1128 });
+    state.summary.mockReset().mockResolvedValue({ today: { published: 4, scheduled: 1, drafts: 2, editRequests: 0 }, inbox: null });
   });
 
   const get = (path: string, token = "member-token") =>
@@ -120,6 +124,19 @@ describe("/api/v1/editorial", () => {
     expect((await get("/news")).status).toBe(403);
     state.caps = { canReport: false, canNews: true };
     expect((await get("/news")).status).toBe(200);
+  });
+
+  it("serves the admin summary to editors and the inbox only to platform admins", async () => {
+    expect((await get("/summary")).status).toBe(403);
+    state.caps = { canReport: false, canNews: true };
+    state.user = { ...state.user, role: "editor" };
+    const res = await get("/summary");
+    expect(res.status).toBe(200);
+    expect((await res.json()).today.published).toBe(4);
+    expect(state.summary).toHaveBeenLastCalledWith(false);
+    state.user = { ...state.user, role: "admin" };
+    expect((await get("/summary")).status).toBe(200);
+    expect(state.summary).toHaveBeenLastCalledWith(true);
   });
 
   it("creates edit requests through the shared service", async () => {

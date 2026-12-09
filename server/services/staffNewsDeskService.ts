@@ -27,6 +27,7 @@ import {
   type StaffNewsEditRequestItem,
   type StaffNewsFilter,
   type StaffNewsPreview,
+  type StaffNewsQuickEditInput,
 } from "@shared/staffNews";
 import { articleWriteConflict } from "./articleDerivedWrites";
 import { articleLockAllowsWriter, matchesArticleVersion, nextArticleVersion } from "./articleWriteVersion";
@@ -37,6 +38,8 @@ import {
   type BotDraftReleaseRow,
 } from "./botDraftPublishEffects";
 import { logArticleEvent } from "./articleEventsService";
+import { denyBannedWords } from "./publishBannedWordsService";
+import { chargePublishInTx, publisherHasUsableCredit, PUBLISHER_NO_CREDITS_MESSAGE, type CreditTx } from "./publisherCreditService";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SITE_ORIGIN = "https://sabq.org";
@@ -262,6 +265,8 @@ export async function getStaffNewsPreview(articleId: string, userId: string): Pr
     albumImages: Array.isArray(article.albumImages) ? article.albumImages : [],
     category: category[0] ? { id: category[0].id, name: category[0].name } : null,
     isBreaking: article.newsType === "breaking",
+    isFeatured: article.isFeatured === true,
+    hideFromHomepage: article.hideFromHomepage === true,
     channel,
     reporterName: channel === "email"
       ? senderName(article.sourceMetadata) ?? personName(person[0]?.firstName, person[0]?.lastName)
@@ -310,6 +315,7 @@ async function writeConflict(articleId: string, userId: string): Promise<StaffNe
   const [row] = await db.select({ status: articles.status }).from(articles).where(eq(articles.id, articleId)).limit(1);
   if (row?.status === "published") return new StaffNewsDeskError(409, "conflict", "هذا الخبر منشور بالفعل");
   const conflict = await articleWriteConflict(articleId, userId);
+  if (conflict.draftLock) return new StaffNewsDeskError(409, "conflict", conflict.message);
   return conflict.code === "ARTICLE_LOCKED"
     ? new StaffNewsDeskError(409, "conflict", "الخبر مفتوح للتحرير عند زميل الآن. أعد المحاولة بعد انتهائه.")
     : new StaffNewsDeskError(409, "conflict", "تغيّر الخبر بعد فتحه. حدّث الشاشة وراجعه من جديد.");
@@ -323,6 +329,27 @@ function releaseRow(article: Article): BotDraftReleaseRow {
   return article as unknown as BotDraftReleaseRow;
 }
 
+/**
+ * الكلمات المحظورة من النشر: يبقى الخبر مسودة ويُحجز لرئيس التحرير، والرسالة
+ * نفسها التي تظهر في اللوحة.
+ */
+async function assertNoBannedWords(
+  article: Article,
+  actorId: string,
+  nextStatus: "published" | "scheduled",
+  scheduledAt?: Date | null,
+): Promise<void> {
+  const banned = await denyBannedWords({
+    userId: actorId,
+    nextStatus,
+    content: article,
+    articleId: article.id,
+    surface: "desk",
+    hold: { language: "ar", scheduledAt: scheduledAt ?? null },
+  });
+  if (banned) throw new StaffNewsDeskError(403, "forbidden", banned.message);
+}
+
 /** «انشر الآن» من المكتب: نفس أثر زر النشر في اللوحة، باسم المحرر. */
 export async function publishNewsFromDesk(input: {
   articleId: string;
@@ -333,6 +360,7 @@ export async function publishNewsFromDesk(input: {
 }): Promise<{ article: { id: string; status: string; publishedAt: string | null; url: string }; previous: { status: string; reviewStatus: string | null } }> {
   const existing = await loadNewsArticle(input.articleId);
   assertDecidable(existing);
+  await assertNoBannedWords(existing, input.actorId, "published");
   const categoryId = await assertCategory(input.categoryId);
   const now = new Date();
 
@@ -357,6 +385,17 @@ export async function publishNewsFromDesk(input: {
           versionGuard(input.expectedUpdatedAt),
         ))
         .returning();
+      // خبر مختوم بناشر: يُخصم من رصيده داخل معاملة النشر نفسها، وبلا رصيد لا يُنشر.
+      if (row?.publisherId) {
+        // tx معاملة drizzle حقيقية (runInTransaction على db)، فيها execute للقفل الاستشاري.
+        const charge = await chargePublishInTx(tx as unknown as CreditTx, {
+          publisherId: row.publisherId,
+          articleId: row.id,
+          performedBy: input.actorId,
+          note: row.title,
+        });
+        if (charge === "no_credits") throw new StaffNewsDeskError(403, "forbidden", PUBLISHER_NO_CREDITS_MESSAGE);
+      }
       return row as Article | undefined;
     },
     { reason: "staff-desk-publish-breaking-clear" },
@@ -366,6 +405,7 @@ export async function publishNewsFromDesk(input: {
   queueBotDraftPublishEffects(releaseRow(updated), "staff-desk", {
     actorName: input.actorName,
     excludeUserId: input.actorId,
+    // الخصم تم داخل المعاملة أعلاه.
     chargePublisherCredit: false,
     reason: "staff-desk-publish",
   });
@@ -388,6 +428,86 @@ export async function publishNewsFromDesk(input: {
   };
 }
 
+/**
+ * تعديل المحرر السريع قبل القرار (12-07): لا يغيّر الحالة، فقط العنوان
+ * والعنوان الفرعي والشارات. نفس حراسة النسخة والقفل التي يمر بها النشر.
+ */
+export async function quickEditNewsFromDesk(input: {
+  articleId: string;
+  actorId: string;
+  changes: Omit<StaffNewsQuickEditInput, "expectedUpdatedAt">;
+  expectedUpdatedAt: string;
+}): Promise<{ article: StaffNewsQuickEditResult; previous: Record<string, unknown> }> {
+  const existing = await loadNewsArticle(input.articleId);
+  assertDecidable(existing);
+  const c = input.changes;
+  const patch: Record<string, unknown> = {};
+  const previous: Record<string, unknown> = {};
+  if (c.title !== undefined && c.title !== existing.title) {
+    patch.title = c.title;
+    previous.title = existing.title;
+  }
+  if (c.subtitle !== undefined && (c.subtitle || null) !== (existing.subtitle ?? null)) {
+    patch.subtitle = c.subtitle || null;
+    previous.subtitle = existing.subtitle ?? null;
+  }
+  if (c.isBreaking !== undefined && c.isBreaking !== (existing.newsType === "breaking")) {
+    patch.newsType = c.isBreaking ? "breaking" : "regular";
+    previous.newsType = existing.newsType;
+  }
+  if (c.isFeatured !== undefined && c.isFeatured !== existing.isFeatured) {
+    patch.isFeatured = c.isFeatured;
+    previous.isFeatured = existing.isFeatured;
+  }
+  if (c.hideFromHomepage !== undefined && c.hideFromHomepage !== existing.hideFromHomepage) {
+    patch.hideFromHomepage = c.hideFromHomepage;
+    previous.hideFromHomepage = existing.hideFromHomepage;
+  }
+  if (Object.keys(patch).length === 0) {
+    return { article: quickEditResult(existing), previous };
+  }
+  const [row] = await db
+    .update(articles)
+    .set({ ...patch, updatedAt: nextArticleVersion } as any)
+    .where(and(
+      eq(articles.id, existing.id),
+      notInArray(articles.status, ["published", "archived"]),
+      articleLockAllowsWriter(input.actorId),
+      versionGuard(input.expectedUpdatedAt),
+    ))
+    .returning();
+  if (!row) throw await writeConflict(existing.id, input.actorId);
+  logArticleEvent({
+    articleId: row.id,
+    eventType: "updated",
+    actorId: input.actorId,
+    summary: "تعديل سريع من التطبيق قبل النشر",
+  }).catch((err) => console.error("[staff-news] event log failed:", err));
+  return { article: quickEditResult(row as Article), previous };
+}
+
+export interface StaffNewsQuickEditResult {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  isBreaking: boolean;
+  isFeatured: boolean;
+  hideFromHomepage: boolean;
+  updatedAt: string | null;
+}
+
+function quickEditResult(article: Article): StaffNewsQuickEditResult {
+  return {
+    id: article.id,
+    title: article.title,
+    subtitle: article.subtitle ?? null,
+    isBreaking: article.newsType === "breaking",
+    isFeatured: article.isFeatured === true,
+    hideFromHomepage: article.hideFromHomepage === true,
+    updatedAt: iso(article.updatedAt),
+  };
+}
+
 /** «جدول» من المكتب: status=scheduled؛ الترقية للنشر على publishScheduledArticles. */
 export async function scheduleNewsFromDesk(input: {
   articleId: string;
@@ -402,6 +522,10 @@ export async function scheduleNewsFromDesk(input: {
   if (error) throw new StaffNewsDeskError(400, "validation_error", error);
   const existing = await loadNewsArticle(input.articleId);
   assertDecidable(existing);
+  await assertNoBannedWords(existing, input.actorId, "scheduled", when);
+  if (existing.publisherId && !(await publisherHasUsableCredit(existing.publisherId))) {
+    throw new StaffNewsDeskError(403, "forbidden", PUBLISHER_NO_CREDITS_MESSAGE);
+  }
   const categoryId = await assertCategory(input.categoryId);
   const now = new Date();
 

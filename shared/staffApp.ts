@@ -133,6 +133,30 @@ export interface StaffCapabilities {
   canReport: boolean;
   /** يرسل مقال رأي من التطبيق: دور كاتب (opinion_author/columnist/…). */
   canWrite: boolean;
+  /**
+   * «شبكة البوتات» (استوديو البوتات في التطبيق، منذ 2026-12-01): agent_studio.view/chat/manage.
+   * اختياري في فك ترميز iOS (الافتراضي كله false).
+   */
+  canAgentStudio: StaffAgentStudioCapabilities;
+  /**
+   * تطبيق «ناشرو سبق» (منذ 2026-12-05). view: publishers.manage أو articles.review
+   * (مثل لوحة الويب). decide: المدير (admin وما فوقه) — التعميد والطلبات والانضمام.
+   * اختياري في فك ترميز iOS (الافتراضي كله false).
+   */
+  canPublishers?: StaffPublishersCapabilities;
+}
+
+export interface StaffPublishersCapabilities {
+  view: boolean;
+  decide: boolean;
+}
+
+export interface StaffAgentStudioCapabilities {
+  view: boolean;
+  /** محادثة البوتات و«شغّل الآن» و«نفّذ». */
+  chat: boolean;
+  /** إيقاف البوت مؤقتًا واستئنافه (الإنشاء والتعديل على الويب فقط). */
+  manage: boolean;
 }
 
 export interface StaffOpinionCapabilities {
@@ -150,6 +174,37 @@ export interface StaffOpinionCapabilities {
  *  - returnToWriter: opinion.review أو articles.edit_any (request-revision على الويب يشترط edit_any).
  * أي فعل يشترط view أيضاً، فلا يظهر زر بلا شاشة.
  */
+/**
+ * أدوار من خارج غرفة التحرير لا تفتح «مكتب سبق» (الويب والتطبيق) مهما حملت من
+ * صلاحيات مقالات: الناشر (وكالة خارجية) قد يملك articles.publish للنشر الفوري
+ * في بوابته، وهذا لا يجعله عضو تحرير (قرار المالك 2026-11-30).
+ */
+export const DESK_EXTERNAL_ROLES: ReadonlySet<string> = new Set(["publisher", "reader"]);
+
+/** true إن كانت كل أدوار المستخدم خارجية. قائمة فارغة لا تُحجب (تبقى الصلاحيات الحية هي الحكم). */
+export function isDeskExternalOnly(roleNames: Iterable<string | null | undefined>): boolean {
+  const names = [...roleNames].map((r) => (r || "").trim().toLowerCase()).filter(Boolean);
+  return names.length > 0 && names.every((r) => DESK_EXTERNAL_ROLES.has(r));
+}
+
+/** صلاحيات مغلقة بالكامل — لمن لا يدخل المكتب. */
+export function emptyStaffCapabilities(): StaffCapabilities {
+  return {
+    canTickets: false,
+    canSocial: { view: false, publish: false, schedule: false, reject: false },
+    canSystemHealth: false,
+    canAdminAlerts: false,
+    canManageBalances: false,
+    canOpinion: { view: false, schedule: false, publish: false, returnToWriter: false },
+    canPublisherNews: false,
+    canNews: false,
+    canReport: false,
+    canWrite: false,
+    canAgentStudio: { view: false, chat: false, manage: false },
+    canPublishers: { view: false, decide: false },
+  };
+}
+
 export function computeStaffOpinionCapabilities(has: {
   opinionReview: boolean;
   articlesSchedule: boolean;
@@ -217,6 +272,8 @@ export interface StaffOpinionItem {
     submittedAt: string | null;
     scheduledAt: string | null;
     publishedAt: string | null;
+    /** عدّل المكتب عنوان المقال (علامة «عُدّل العنوان»). */
+    titleEdited?: boolean;
   } | null;
   deeplink: string | null;
 }
@@ -237,12 +294,29 @@ export interface StaffOpinionBoard {
   pendingCount: number;
 }
 
-export interface StaffOpinionWarning {
+export interface StaffOpinionSlotClashWarning {
   code: "slot_clash";
   message: string;
   otherWriterName: string;
   otherArticleId: string;
 }
+
+/**
+ * مقال آخر للكاتب نفسه أقرب من الفاصل الأسبوعي (6.5 يوم). الجدولة ترد 409
+ * إلا مع overrideWeeklyGap=true؛ لذلك blocking=true.
+ */
+export interface StaffOpinionWriterGapWarning {
+  code: "writer_gap";
+  message: string;
+  otherArticleId: string;
+  otherTitle: string | null;
+  otherStatus: string;
+  /** لحظة المقال الآخر (نشره أو جدولته) ISO. */
+  otherAt: string;
+  blocking: true;
+}
+
+export type StaffOpinionWarning = StaffOpinionSlotClashWarning | StaffOpinionWriterGapWarning;
 
 const isoDateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "صيغة التاريخ YYYY-MM-DD");
 
@@ -261,16 +335,28 @@ export const staffOpinionBoardQuerySchema = z.object({
   weekStart: isoDateOnly.optional(),
 });
 
+/** تجاوز قاعدة الفاصل الأسبوعي للكاتب نفسه بقرار المحرر (قرار أبو محمد 2026-11-22). */
+const overrideWeeklyGapField = z.boolean().optional();
+
 export const staffOpinionScheduleSchema = z.union([
-  z.object({ mode: z.literal("fixed_slot") }).strict(),
+  z.object({ mode: z.literal("fixed_slot"), overrideWeeklyGap: overrideWeeklyGapField }).strict(),
   z
     .object({
       scheduledAt: z
         .string()
         .datetime({ offset: true, message: "صيغة وقت الجدولة غير صالحة (ISO مع المنطقة الزمنية)" }),
+      overrideWeeklyGap: overrideWeeklyGapField,
     })
     .strict(),
 ]);
+
+/** جسم بلا mode ولا scheduledAt = الموعد الثابت (مع الإبقاء على overrideWeeklyGap إن وُجد). */
+export function withDefaultOpinionScheduleMode(body: unknown): unknown {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { mode: "fixed_slot" };
+  const obj = body as Record<string, unknown>;
+  if ("mode" in obj || "scheduledAt" in obj) return obj;
+  return { mode: "fixed_slot", ...obj };
+}
 
 export const staffOpinionSlotCheckQuerySchema = z.object({
   scheduledAt: z
@@ -366,6 +452,15 @@ export interface StaffAlertPrefs {
   publisherNews: boolean;
   /** خبر من مراسل بانتظار القرار، أو طلب تعديل على خبر (منذ 2026-10-31). */
   newsDrafts: boolean;
+  /** ملخص الصباح: إشعار واحد 08:00 بتوقيت الرياض بما ينتظر قرار العضو (منذ 2026-11-09). */
+  morningDigest: boolean;
+  /**
+   * نشاط البوتات (قروك، «نشر سبق» بتوكن البيئة): مسودة خبر، خبر منشور، أو تغريدة
+   * نشرها أو جدولها بوت (منذ 2026-11-10). كان الخبر المنشور ضمن publisherNews.
+   */
+  botNews: boolean;
+  /** متابعة النشر: تغريدة جُدولت أو نُشرت، ومقال رأي جُدول. للعلم لا للقرار، فالافتراضي مطفأ (منذ 2026-11-10). */
+  publishFollow: boolean;
   quietHours: StaffQuietHours;
 }
 
@@ -377,6 +472,9 @@ export const DEFAULT_STAFF_ALERT_PREFS: StaffAlertPrefs = {
   opinionDrafts: true,
   publisherNews: true,
   newsDrafts: true,
+  morningDigest: true,
+  botNews: true,
+  publishFollow: false,
   quietHours: "off",
 };
 
@@ -388,7 +486,10 @@ export type StaffAlertKind =
   | "socialProposals"
   | "opinionDrafts"
   | "publisherNews"
-  | "newsDrafts";
+  | "newsDrafts"
+  | "morningDigest"
+  | "botNews"
+  | "publishFollow";
 
 export const staffAlertPrefsUpdateSchema = z
   .object({
@@ -399,6 +500,9 @@ export const staffAlertPrefsUpdateSchema = z
     opinionDrafts: z.boolean().optional(),
     publisherNews: z.boolean().optional(),
     newsDrafts: z.boolean().optional(),
+    morningDigest: z.boolean().optional(),
+    botNews: z.boolean().optional(),
+    publishFollow: z.boolean().optional(),
     quietHours: z.enum(STAFF_QUIET_HOURS).optional(),
   })
   .strict();

@@ -45,15 +45,6 @@ export function getLogStatusMeta(status?: string | null): StatusMeta {
   return { label: status || "غير معروف", className: "bg-muted text-muted-foreground" };
 }
 
-export const EMAIL_STATUS_FILTERS = [
-  { value: "all", label: "الكل" },
-  { value: "received", label: "وارد" },
-  { value: "published", label: "منشور" },
-  { value: "processed", label: "مسودة" },
-  { value: "rejected", label: "مرفوض" },
-  { value: "failed", label: "فشل" },
-];
-
 export const WHATSAPP_STATUS_FILTERS = [
   { value: "all", label: "الكل" },
   { value: "received", label: "وارد" },

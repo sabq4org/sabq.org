@@ -1,8 +1,8 @@
-import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { aiGateway } from "../ai/gateway";
 import { memoryCache } from "../memoryCache";
-import { articles, comments, editorialNotifications, worldDays } from "@shared/schema";
+import { articles, comments, editorialNotifications, socialPosts, worldDays } from "@shared/schema";
 
 export type WriterIdea = {
   id: string;
@@ -31,9 +31,13 @@ function writerOpinionScope(userId: string) {
   );
 }
 
-// نفس أولوية «التتبع» القديمة (كانت تُحسب في الذاكرة) لكن داخل SQL كي يمكن
-// ترقيمها: يحتاج إجراءك ← بانتظار المراجعة ← مجدول ← معتمد ← منشور ← مسودة ← مرفوض/مؤرشف.
+// أولوية «التتبع» داخل SQL كي يمكن ترقيمها: يحتاج إجراءك ← بانتظار المراجعة ← مجدول
+// ← معتمد ← منشور ← مسودة ← مرفوض/مؤرشف. الحالة النهائية (منشور/مؤرشف/مرفوض) تسبق
+// review_status: كثير من المقالات المنشورة قديمًا بقي review_status فيها
+// 'pending_review'، فكانت تتصدّر القائمة وتدفع المقال المنشور حديثًا إلى الأسفل.
 const trackingPriority = sql<number>`CASE
+  WHEN ${articles.status} = 'published' THEN 4
+  WHEN ${articles.status} IN ('archived', 'rejected') THEN 6
   WHEN ${articles.reviewStatus} = 'needs_changes' THEN 0
   WHEN ${articles.reviewStatus} = 'pending_review' THEN 1
   WHEN ${articles.status} = 'scheduled' THEN 2
@@ -70,6 +74,22 @@ function deskNextAction(status: string, reviewStatus: string | null): string {
 
 // كل قسم من المساحة باستعلام محدود مستقل بدل جلب كل مقالات الكاتب بنصها الكامل
 // ثم الترتيب في الذاكرة. لا عمود content في أي منها: الاستجابة لا تعيد النص.
+/** حالات مقترح التغريدة التي تمنع مقترحًا جديدًا لنفس المقال. */
+const WRITER_LIVE_SOCIAL_STATUSES = ["scheduled", "processing", "published"];
+
+async function getWriterLiveSocialArticleIds(userId: string, articleIds: string[]): Promise<Set<string>> {
+  if (articleIds.length === 0) return new Set();
+  const rows = await db
+    .select({ articleId: socialPosts.articleId })
+    .from(socialPosts)
+    .where(and(
+      inArray(socialPosts.articleId, articleIds),
+      eq(socialPosts.createdByUserId, userId),
+      inArray(socialPosts.status, WRITER_LIVE_SOCIAL_STATUSES),
+    ));
+  return new Set(rows.map((row) => row.articleId).filter((id): id is string => Boolean(id)));
+}
+
 export async function getOpinionAuthorWorkspace(userId: string, options: WriterWorkspaceOptions = {}) {
   const scope = writerOpinionScope(userId);
   const trackingLimit = options.trackingLimit === undefined
@@ -123,6 +143,8 @@ export async function getOpinionAuthorWorkspace(userId: string, options: WriterW
       .from(articles)
       .where(and(
         scope,
+        // منشور/مؤرشف/مرفوض ليس على المكتب مهما بقي في review_status.
+        notInArray(articles.status, ["published", "archived", "rejected"]),
         or(
           inArray(articles.status, ["draft", "scheduled"]),
           inArray(articles.reviewStatus, ["pending_review", "needs_changes"]),
@@ -183,6 +205,13 @@ export async function getOpinionAuthorWorkspace(userId: string, options: WriterW
     trackingTotal = row?.count ?? 0;
   }
 
+  // مقالات نُشر مقترح تغريدتها (أو جُدول): زر «اقتراح منشور X» يختفي عنها،
+  // فالخادم يرفض مقترحًا ثانيًا لها بـ409 (submitOpinionAuthorSocialProposal).
+  const socialLiveIds = await getWriterLiveSocialArticleIds(
+    userId,
+    trackingRows.filter((article) => article.status === "published").map((article) => article.id),
+  );
+
   const desk = deskRows.map((article) => ({
     id: article.id,
     title: article.title,
@@ -212,6 +241,7 @@ export async function getOpinionAuthorWorkspace(userId: string, options: WriterW
       reviewedAt: article.reviewedAt,
       updatedAt: article.updatedAt || article.createdAt,
       createdAt: article.createdAt,
+      socialPostLive: socialLiveIds.has(article.id),
     })),
     // حقل إضافي اختياري: العملاء الحاليون يتجاهلونه ويستلمون القائمة كاملة.
     trackingPage: {

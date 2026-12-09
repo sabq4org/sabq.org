@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.fadeOut
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -105,8 +106,11 @@ object SabqRoutes {
     const val AdminContactMessage = "admin/contact-messages/{id}"
     const val AdminTickets = "admin/opinion-tickets"
     const val AdminTicket = "admin/opinion-tickets/{id}"
+    const val AdminArticleEditor = "admin/editor?id={id}&type={type}"
     fun adminContactMessage(id: String): String = "admin/contact-messages/${android.net.Uri.encode(id)}"
     fun adminTicket(id: String): String = "admin/opinion-tickets/${android.net.Uri.encode(id)}"
+    fun adminEditArticle(id: String): String = "admin/editor?id=${android.net.Uri.encode(id)}"
+    fun adminNewArticle(type: String): String = "admin/editor?type=${android.net.Uri.encode(type)}"
     const val SupervisorNewsPreview = "editorial/news/{id}"
     const val EditRequestCompose = "editorial/edit-request/{id}?title={title}&state={state}"
     const val EditRequestReview = "editorial/edit-requests/{id}"
@@ -141,6 +145,11 @@ object SabqRoutes {
     const val SubmitOpinion = "submit/opinion"
     const val SubmitNews = "submit/news"
     const val KeywordArticles = "keyword/{keyword}"
+    const val MyKeywords = "settings/keywords"
+    const val NewsReels = "reels"
+    const val WriterTickets = "writer/tickets"
+    const val WriterTicket = "writer/tickets/{id}"
+    fun writerTicket(id: String): String = "writer/tickets/${Uri.encode(id)}"
     const val CategoryArticles = "category/{slug}/{name}"
     const val AuthorArticles = "author/{name}"
     const val AudioNewsletters = "audio-newsletters"
@@ -312,6 +321,16 @@ fun SabqApp(
                 // إشعار needs_revision يفتح محرر المسودة مباشرة
                 !target.draftArticleId.isNullOrBlank() ->
                     navController.navigate(SabqRoutes.revisionEditor(target.draftArticleId!!))
+                // ردّ التحرير على محادثة الكاتب (#2280).
+                !target.writerTicketId.isNullOrBlank() ->
+                    navController.navigate(SabqRoutes.writerTicket(target.writerTicketId!!))
+                // إشعار المحرر (12-07): طلب تعديل أو خبر مراسل بانتظار القرار.
+                !target.editRequestId.isNullOrBlank() ->
+                    navController.navigate(SabqRoutes.editRequestReview(target.editRequestId!!))
+                !target.supervisorNewsId.isNullOrBlank() ->
+                    navController.navigate(SabqRoutes.supervisorNewsPreview(target.supervisorNewsId!!))
+                target.openEditorialNotifications ->
+                    navController.navigate(SabqRoutes.Notifications)
                 // دعوة استطلاع — الأعلى أولوية: توكن شخصي يفتح شاشته مباشرة
                 !target.surveyToken.isNullOrBlank() ->
                     navController.navigate(SabqRoutes.survey(target.surveyToken!!))
@@ -375,9 +394,33 @@ fun SabqApp(
             }
         }
 
-        // Show the floating tab bar only on top-level tab routes; it
-        // hides for ArticleDetail so the reader gets the full screen.
-        val showTabBar = currentTab != null
+        // شريط التبويبات في كل الشاشات مثل iOS (TabView بمكدّس لكل تبويب)،
+        // عدا ما يفتح في iOS ورقةً تغطيه أو لوحة dashPage: المحررات واللوحات والدخول.
+        var lastTab by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(AppTab.Home) }
+        androidx.compose.runtime.LaunchedEffect(currentTab) { currentTab?.let { lastTab = it } }
+        val route = currentRoute.orEmpty()
+        val routeHidesTabBar = route.isEmpty() ||
+            route.startsWith("admin") || route.startsWith("editorial/") || route.startsWith("auth/") ||
+            route.startsWith("revisions/") || route.startsWith("submit/") || route == SabqRoutes.NewsReels ||
+            route.startsWith("survey/") || route == SabqRoutes.ContributorDashboard
+        // يختفي مع التمرير للأسفل ويعود مع التمرير للأعلى (TabBarVisibility في iOS).
+        var barScrollVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+        androidx.compose.runtime.LaunchedEffect(currentEntry?.id) { barScrollVisible = true }
+        val barScroll = androidx.compose.runtime.remember {
+            object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                override fun onPreScroll(
+                    available: androidx.compose.ui.geometry.Offset,
+                    source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+                ): androidx.compose.ui.geometry.Offset {
+                    if (available.y < -12f) barScrollVisible = false
+                    else if (available.y > 12f) barScrollVisible = true
+                    return androidx.compose.ui.geometry.Offset.Zero
+                }
+            }
+        }
+        // iOS يبقي الشريط ظاهرًا أثناء التمرير في الشاشات الداخلية.
+        val showTabBar = !routeHidesTabBar
+        val selectedTab = currentTab ?: lastTab
 
         // جلسات قديمة بلا اسم — غطاء إلزامي (شاشة الدخول تتولى الإكمال بعد OTP).
         val showCompleteName = currentUser?.needsDisplayName == true &&
@@ -387,7 +430,8 @@ fun SabqApp(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(SabqTheme.colors.background),
+                .background(SabqTheme.colors.background)
+                .then(androidx.compose.ui.Modifier.nestedScroll(barScroll)),
         ) {
             NavHost(
                 navController = navController,
@@ -421,6 +465,13 @@ fun SabqApp(
                         onOpinionsAllClick = {
                             navController.navigate(SabqRoutes.Opinions)
                         },
+                        // Reels مخفي مؤقتًا في أندرويد حتى يطابق iOS (طلب المالك 12-08):
+                        // null يُخفي الزر من «آخر الأخبار»، والشاشة باقية للعودة لاحقًا.
+                        onReelsClick = if (com.sabq.smart.feature.reels.ReelsFeature.ENABLED) { articles ->
+                            // لقطة ثابتة: تحديث الرئيسية خلف Reels لا يغيّر الأخبار.
+                            com.sabq.smart.feature.reels.ReelsEditionHolder.articles = articles
+                            navController.navigate(SabqRoutes.NewsReels)
+                        } else null,
                         onTrendingAllClick = {
                             navController.navigate(SabqRoutes.Trending)
                         },
@@ -579,7 +630,15 @@ fun SabqApp(
                         onSabqPlusClick = { navController.navigate(SabqRoutes.SabqPlus) },
                         onPressCardClick = { navController.navigate(SabqRoutes.PressCard) },
                         onBlockedUsersClick = { navController.navigate(SabqRoutes.BlockedUsers) },
+                        onReaderNotificationSettingsClick = { navController.navigate(SabqRoutes.ReaderNotificationSettings) },
+                        onMyKeywordsClick = { navController.navigate(SabqRoutes.MyKeywords) },
                         onLogout = { coroutineScope.launch { authVm.logout() } },
+                    )
+                }
+                composable(SabqRoutes.MyKeywords) {
+                    com.sabq.smart.feature.settings.MyKeywordsScreen(
+                        onBack = { navController.popBackStack() },
+                        onKeywordClick = { navController.navigate(SabqRoutes.keywordArticles(it)) },
                     )
                 }
                 composable(SabqRoutes.MyNews) {
@@ -608,16 +667,32 @@ fun SabqApp(
                         onOpenEditRequest = { id -> navController.navigate(SabqRoutes.editRequestReview(id)) },
                         onNewNews = { navController.navigate(SabqRoutes.SubmitNews) },
                         onNewOpinion = { navController.navigate(SabqRoutes.SubmitOpinion) },
+                        onOpenNotifications = { navController.navigate(SabqRoutes.ReaderInbox) },
+                        onOpenArticle = { slug -> navController.navigate(SabqRoutes.articleDetail(slug)) },
                     )
                 }
                 composable(SabqRoutes.AdminDashboard) {
                     com.sabq.smart.feature.admin.AdminDashboardScreen(
                         onBack = { navController.popBackStack() },
-                        onOpenQueue = { filter -> navController.navigate(SabqRoutes.supervisorNews(filter)) },
+                        onOpenDraft = { id -> navController.navigate(SabqRoutes.supervisorNewsPreview(id)) },
+                        onOpenEditRequest = { id -> navController.navigate(SabqRoutes.editRequestReview(id)) },
+                        onOpenArticle = { slug -> navController.navigate(SabqRoutes.articleDetail(slug)) },
+                        onOpenNotifications = { navController.navigate(SabqRoutes.ReaderInbox) },
                         onOpenContactMessages = { navController.navigate(SabqRoutes.AdminContactMessages) },
                         onOpenTickets = { navController.navigate(SabqRoutes.AdminTickets) },
-                        onNewNews = { navController.navigate(SabqRoutes.SubmitNews) },
+                        onNewNews = { navController.navigate(SabqRoutes.adminNewArticle("news")) },
+                        onNewOpinion = { navController.navigate(SabqRoutes.adminNewArticle("opinion")) },
+                        onEditArticle = { id -> navController.navigate(SabqRoutes.adminEditArticle(id)) },
                     )
+                }
+                composable(
+                    route = SabqRoutes.AdminArticleEditor,
+                    arguments = listOf(
+                        navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        navArgument("type") { type = NavType.StringType; defaultValue = "news" },
+                    ),
+                ) {
+                    com.sabq.smart.feature.admin.AdminArticleEditorScreen(onBack = { navController.popBackStack() })
                 }
                 composable(SabqRoutes.AdminContactMessages) {
                     com.sabq.smart.feature.admin.AdminContactMessagesScreen(
@@ -732,6 +807,27 @@ fun SabqApp(
                         onOpenRevisions = {
                             navController.navigate(SabqRoutes.Revisions)
                         },
+                        onSubmitArticle = { navController.navigate(SabqRoutes.SubmitOpinion) },
+                        onOpenTickets = { navController.navigate(SabqRoutes.WriterTickets) },
+                        onOpenArticle = { slug -> navController.navigate(SabqRoutes.articleDetail(slug)) },
+                        onRequestEdit = { id, title, stateLabel ->
+                            navController.navigate(SabqRoutes.editRequestCompose(id, title, stateLabel))
+                        },
+                    )
+                }
+                composable(SabqRoutes.WriterTickets) {
+                    com.sabq.smart.feature.writer.WriterTicketsListScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenTicket = { id -> navController.navigate(SabqRoutes.writerTicket(id)) },
+                    )
+                }
+                composable(
+                    route = SabqRoutes.WriterTicket,
+                    arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                ) { entry ->
+                    com.sabq.smart.feature.writer.WriterTicketThreadScreen(
+                        ticketId = entry.arguments?.getString("id").orEmpty(),
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable(SabqRoutes.Revisions) {
@@ -778,6 +874,7 @@ fun SabqApp(
                                 navController.navigate(SabqRoutes.articleDetail(slug))
                             }
                         },
+                        onAuthorClick = { name -> navController.navigate(SabqRoutes.authorArticles(name)) },
                     )
                 }
                 composable(SabqRoutes.Trending) {
@@ -813,6 +910,17 @@ fun SabqApp(
                 composable(SabqRoutes.InterestsPicker) {
                     InterestsPickerScreen(
                         onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(SabqRoutes.NewsReels) {
+                    com.sabq.smart.feature.reels.NewsReelsScreen(
+                        onClose = { navController.popBackStack() },
+                        onRead = { article ->
+                            article.slug?.let { slug ->
+                                com.sabq.smart.data.ArticleHandoff.put(article)
+                                navController.navigate(SabqRoutes.articleDetail(slug))
+                            }
+                        },
                     )
                 }
                 composable(SabqRoutes.MomentByMoment) {
@@ -1284,23 +1392,33 @@ fun SabqApp(
                                 com.sabq.smart.data.ArticleHandoff.put(article)
                                 navController.navigate(SabqRoutes.articleDetail(slug))
                             }
-                        }
+                        },
+                        onAuthorClick = { name -> navController.navigate(SabqRoutes.authorArticles(name)) },
                     )
                 }
             }
 
-            if (showTabBar && currentTab != null) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showTabBar,
+                enter = fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(220)) { it / 2 },
+                exit = fadeOut(tween(220)) + androidx.compose.animation.slideOutVertically(tween(220)) { it / 2 },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(bottom = 12.dp),
                 ) {
                     SabqTabBar(
-                        selectedTab = currentTab,
+                        selectedTab = selectedTab,
                         onSelect = { tab ->
                             val target = SabqRoutes.routeFor(tab)
-                            if (target != currentRoute) {
+                            if (currentTab == null && tab == selectedTab) {
+                                // داخل شاشة فرعية: لمس التبويب نفسه يعود لجذره (مثل iOS).
+                                if (!navController.popBackStack(target, inclusive = false)) {
+                                    navController.navigate(target) { launchSingleTop = true }
+                                }
+                            } else if (target != currentRoute) {
                                 navController.navigate(target) {
                                     // Same-tab single-instance + restore
                                     // state — Compose-Nav idiom for

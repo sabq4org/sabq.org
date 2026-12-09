@@ -32,6 +32,185 @@ nonisolated struct EditorialMe: Decodable, Equatable {
     let name: String
     let canReport: Bool
     let canNews: Bool
+    /// كاتب رأي (12-07؛ اختياري للخادم الأقدم).
+    var canWrite: Bool = false
+    /// مكان إشعار «خبر جديد / طلب تعديل» للمحرر.
+    var pushTarget: EditorialPushTarget?
+    var hasDesk: Bool = false
+    /// يقرر في «الأخبار المحجوزة» (المرحلة ٥).
+    var canApproveHolds: Bool = false
+    /// مقالات الرأي بانتظار التحرير (المرحلة ٥ب).
+    var canOpinion: EditorialOpinionCaps = .none
+
+    private enum CodingKeys: String, CodingKey { case userId, name, canReport, canNews, canWrite, pushTarget, hasDesk, canApproveHolds, canOpinion }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        userId = try c.decode(String.self, forKey: .userId)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        canReport = try c.decodeIfPresent(Bool.self, forKey: .canReport) ?? false
+        canNews = try c.decodeIfPresent(Bool.self, forKey: .canNews) ?? false
+        canWrite = try c.decodeIfPresent(Bool.self, forKey: .canWrite) ?? false
+        pushTarget = try? c.decodeIfPresent(EditorialPushTarget.self, forKey: .pushTarget)
+        hasDesk = try c.decodeIfPresent(Bool.self, forKey: .hasDesk) ?? false
+        canApproveHolds = try c.decodeIfPresent(Bool.self, forKey: .canApproveHolds) ?? false
+        canOpinion = (try? c.decodeIfPresent(EditorialOpinionCaps.self, forKey: .canOpinion)) ?? .none
+    }
+}
+
+/// قدرات تبويب «الرأي» في «مكتب سبق» — مطابق StaffCapabilities.canOpinion.
+nonisolated struct EditorialOpinionCaps: Decodable, Equatable {
+    var view = false
+    var schedule = false
+    var publish = false
+    var returnToWriter = false
+    static let none = EditorialOpinionCaps()
+
+    private enum CodingKeys: String, CodingKey { case view, schedule, publish, returnToWriter }
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        view = try c.decodeIfPresent(Bool.self, forKey: .view) ?? false
+        schedule = try c.decodeIfPresent(Bool.self, forKey: .schedule) ?? false
+        publish = try c.decodeIfPresent(Bool.self, forKey: .publish) ?? false
+        returnToWriter = try c.decodeIfPresent(Bool.self, forKey: .returnToWriter) ?? false
+    }
+}
+
+/// مقال رأي ينتظر التحرير — مطابق StaffOpinionItem (المقال غير فارغ هنا).
+nonisolated struct EditorialOpinionPending: Decodable, Identifiable, Equatable {
+    struct Writer: Decodable, Equatable {
+        let id: String
+        let name: String
+        let avatarUrl: String?
+    }
+    struct Article: Decodable, Equatable {
+        let id: String
+        let title: String
+        /// new_draft | in_prep
+        let status: String
+        let submittedAt: Date?
+    }
+    let writer: Writer
+    let slotAt: Date?
+    let article: Article
+    var id: String { article.id }
+    var isApproved: Bool { article.status == "in_prep" }
+}
+
+nonisolated struct EditorialOpinionContent: Decodable, Equatable {
+    struct Category: Decodable, Equatable { let id: String; let name: String }
+    let id: String
+    let title: String
+    let subtitle: String?
+    let status: String
+    let content: String
+    let excerpt: String?
+    let imageUrl: String?
+    let category: Category?
+    let publicUrl: String?
+}
+
+// MARK: - أدوات المدير (المرحلة ٥، 12-07)
+
+/// خبر طُلب نشره وفيه كلمة محظورة — مطابق PublishHoldView في الخادم.
+nonisolated struct EditorialPublishHold: Decodable, Identifiable, Equatable {
+    let id: String
+    let articleId: String
+    let language: String
+    let articleTitle: String?
+    let words: [String]
+    let requestedStatus: String
+    let requestedScheduledAt: Date?
+    let actorName: String?
+    let actorLabel: String?
+    let status: String
+    let returnNote: String?
+    let createdAt: Date
+    var isOpinion: Bool?
+
+    var canDecideHere: Bool { language == "ar" && isOpinion != true }
+    var wantsSchedule: Bool { requestedStatus == "scheduled" && requestedScheduledAt != nil }
+}
+
+/// أرقام لوحة «المشرف العام» (/editorial/summary). الصندوق للمشرف العام فقط.
+nonisolated struct EditorialAdminSummary: Decodable {
+    struct Today: Decodable {
+        let published: Int
+        let scheduled: Int
+        let drafts: Int
+        let editRequests: Int
+    }
+    struct Inbox: Decodable {
+        let contactPending: Int
+        let ticketsOpen: Int
+    }
+    let today: Today
+    let inbox: Inbox?
+}
+
+nonisolated struct EditorialHoldsBoard: Decodable {
+    let canApprove: Bool
+    let pending: [EditorialPublishHold]
+}
+
+nonisolated enum EditorialHoldDecision: String {
+    case publish, schedule, delete
+}
+
+/// مفاتيح «المنشور» — مطابق MOBILE_PUBLISHED_ACTIONS.
+nonisolated enum EditorialPublishedAction: String, Decodable {
+    case toggleBreaking = "toggle_breaking"
+    case toggleFeatured = "toggle_featured"
+    case toggleHidden = "toggle_hidden"
+}
+
+nonisolated struct EditorialPublishedItem: Decodable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let slug: String
+    let imageUrl: String?
+    let publishedAt: Date?
+    let categoryName: String?
+    let byline: String?
+    var isBreaking: Bool
+    var isFeatured: Bool
+    var hideFromHomepage: Bool
+}
+
+nonisolated struct EditorialPublishedBoard: Decodable {
+    let actions: [EditorialPublishedAction]
+    let items: [EditorialPublishedItem]
+
+    private enum CodingKeys: String, CodingKey { case actions, items }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // إجراء أحدث من التطبيق يُتجاهل بدل أن يُسقط القائمة كلها.
+        let raw = try c.decodeIfPresent([String].self, forKey: .actions) ?? []
+        actions = raw.compactMap(EditorialPublishedAction.init(rawValue:))
+        items = try c.decodeIfPresent([EditorialPublishedItem].self, forKey: .items) ?? []
+    }
+}
+
+nonisolated struct EditorialPublishedToggle: Decodable {
+    let id: String
+    let isBreaking: Bool
+    let isFeatured: Bool
+    let hideFromHomepage: Bool
+}
+
+/// أين يصل إشعار «خبر جديد / طلب تعديل» للمحرر — مطابق shared/editorialSupervisorPush.ts.
+nonisolated enum EditorialPushTarget: String, Codable, CaseIterable, Identifiable {
+    case auto, reader, desk, both
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: return "تلقائي: مكتب سبق إن كان مثبتًا"
+        case .reader: return "تطبيق سبق"
+        case .desk: return "مكتب سبق"
+        case .both: return "الاثنان"
+        }
+    }
 }
 
 // MARK: - أخباري (المراسل)
@@ -185,9 +364,13 @@ nonisolated struct EditRequestDraft: Encodable {
 
     struct Proposed: Encodable {
         var title: String?
+        var subtitle: String?
+        /// `after` فارغ = حذف الفقرة.
         var contentEdits: [ContentEdit]?
         var appendParagraph: String?
         var imageUrl: String?
+        /// وصف الصورة البارزة الجديدة (يظهر تحتها في الخبر).
+        var imageAlt: String?
         var albumAdd: [String]?
     }
 
@@ -376,6 +559,9 @@ nonisolated struct EditorialNewsPreview: Decodable, Equatable {
     let albumImages: [String]
     let category: EditorialCategory?
     let isBreaking: Bool
+    /// «مميز» و«إخفاء من الرئيسية» (التعديل السريع، 12-07).
+    let isFeatured: Bool
+    let hideFromHomepage: Bool
     let channel: EditorialNewsChannel
     let reporterName: String?
     let submittedAt: Date?
@@ -397,6 +583,8 @@ nonisolated struct EditorialNewsPreview: Decodable, Equatable {
         albumImages = try c.decodeIfPresent([String].self, forKey: .albumImages) ?? []
         category = try c.decodeIfPresent(EditorialCategory.self, forKey: .category)
         isBreaking = try c.decodeIfPresent(Bool.self, forKey: .isBreaking) ?? false
+        isFeatured = try c.decodeIfPresent(Bool.self, forKey: .isFeatured) ?? false
+        hideFromHomepage = try c.decodeIfPresent(Bool.self, forKey: .hideFromHomepage) ?? false
         channel = try c.decodeIfPresent(EditorialNewsChannel.self, forKey: .channel) ?? .unknown
         reporterName = try c.decodeIfPresent(String.self, forKey: .reporterName)
         submittedAt = try c.decodeIfPresent(Date.self, forKey: .submittedAt)
@@ -409,6 +597,7 @@ nonisolated struct EditorialNewsPreview: Decodable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, subtitle, status, content, imageUrl, albumImages, category, isBreaking, channel
+        case isFeatured, hideFromHomepage
         case reporterName, submittedAt, summaryReady, seoReady, lockedBy, pendingEditRequestId, updatedAt
     }
 
@@ -554,22 +743,24 @@ nonisolated enum EditorialText {
     }
 
     /// «أمس 21:10» أو «31 أكتوبر 08:40» بالأرقام اللاتينية والتقويم الميلادي.
-    static func dayTime(_ date: Date?) -> String {
+    /// بتوقيت الجهاز افتراضيًا؛ تأكيد الجدولة يمرّر الرياض لأن منتقي الموعد مثبّت عليها.
+    static func dayTime(_ date: Date?, timeZone: TimeZone = .autoupdatingCurrent) -> String {
         guard let date else { return "" }
-        let calendar = Calendar(identifier: .gregorian)
-        let time = format(date, "HH:mm")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let time = format(date, "HH:mm", timeZone: timeZone)
         if calendar.isDateInToday(date) { return "اليوم \(time)" }
         if calendar.isDateInYesterday(date) { return "أمس \(time)" }
-        return "\(format(date, "d MMMM")) \(time)"
+        return "\(format(date, "d MMMM", timeZone: timeZone)) \(time)"
     }
 
     static func todayLine() -> String { format(Date(), "EEEE d MMMM") }
 
-    private static func format(_ date: Date, _ pattern: String) -> String {
+    private static func format(_ date: Date, _ pattern: String, timeZone: TimeZone = .autoupdatingCurrent) -> String {
         let f = DateFormatter()
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: "ar_SA@numbers=latn;calendar=gregorian")
-        f.timeZone = TimeZone(identifier: "Asia/Riyadh")
+        f.timeZone = timeZone
         f.dateFormat = pattern
         return f.string(from: date)
     }
@@ -671,6 +862,13 @@ nonisolated enum EditorialAPI {
         try await send(EditorialMe.self, path: "/me")
     }
 
+    private struct PushTargetBody: Encodable { let target: String }
+    private struct PushTargetResponse: Decodable { let pushTarget: EditorialPushTarget }
+
+    static func setPushTarget(_ target: EditorialPushTarget) async throws -> EditorialPushTarget {
+        try await send(PushTargetResponse.self, method: "PUT", path: "/push-target", body: PushTargetBody(target: target.rawValue)).pushTarget
+    }
+
     // Reporter
     /// «أداء أخباري» / «أدائي» في طلب واحد (2026-10-31).
     static func performance(period: String) async throws -> ContributorPerformance {
@@ -730,6 +928,20 @@ nonisolated enum EditorialAPI {
                                                  expectedUpdatedAt: expectedUpdatedAt, categoryId: categoryId))
     }
 
+    /// تعديل المحرر السريع قبل القرار (12-07). الحقول nil لا تُرسل.
+    struct QuickEditBody: Encodable {
+        var title: String?
+        var subtitle: String?
+        var isBreaking: Bool?
+        var isFeatured: Bool?
+        var hideFromHomepage: Bool?
+        let expectedUpdatedAt: String
+    }
+
+    static func quickEdit(id: String, _ body: QuickEditBody) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/news/\(id)/quick-edit", body: body)
+    }
+
     private struct NoteBody: Encodable { let note: String }
     private struct ReasonBody: Encodable { let reason: String }
 
@@ -757,5 +969,70 @@ nonisolated enum EditorialAPI {
 
     static func rejectEditRequest(id: String, reason: String) async throws {
         _ = try await send(OK.self, method: "POST", path: "/news/edit-requests/\(id)/reject", body: ReasonBody(reason: reason))
+    }
+
+    // أدوات المدير (المرحلة ٥)
+    static func summary() async throws -> EditorialAdminSummary {
+        try await send(EditorialAdminSummary.self, path: "/summary")
+    }
+
+    static func holds() async throws -> EditorialHoldsBoard {
+        try await send(EditorialHoldsBoard.self, path: "/holds")
+    }
+
+    private struct ActionBody: Encodable { let action: String }
+
+    static func decideHold(id: String, _ decision: EditorialHoldDecision) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/holds/\(id)/decide", body: ActionBody(action: decision.rawValue))
+    }
+
+    static func returnHold(id: String, note: String) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/holds/\(id)/return", body: NoteBody(note: note))
+    }
+
+    static func published() async throws -> EditorialPublishedBoard {
+        try await send(EditorialPublishedBoard.self, path: "/published")
+    }
+
+    private struct ToggleEnvelope: Decodable { let item: EditorialPublishedToggle }
+
+    private struct OpinionPendingEnvelope: Decodable { let items: [EditorialOpinionPending] }
+
+    static func opinionPending() async throws -> [EditorialOpinionPending] {
+        try await send(OpinionPendingEnvelope.self, path: "/opinion/pending").items
+    }
+
+    static func opinionContent(id: String) async throws -> EditorialOpinionContent {
+        try await send(EditorialOpinionContent.self, path: "/opinion/\(id)/content")
+    }
+
+    static func publishOpinion(id: String) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/opinion/\(id)/publish")
+    }
+
+    private struct OpinionScheduleBody: Encodable {
+        var mode: String?
+        var scheduledAt: String?
+    }
+
+    /// `at == nil` = موعد الكاتب الثابت.
+    static func scheduleOpinion(id: String, at date: Date?) async throws {
+        var body = OpinionScheduleBody()
+        if let date {
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime]
+            body.scheduledAt = iso.string(from: date)
+        } else {
+            body.mode = "fixed_slot"
+        }
+        _ = try await send(OK.self, method: "POST", path: "/opinion/\(id)/schedule", body: body)
+    }
+
+    static func returnOpinion(id: String, note: String) async throws {
+        _ = try await send(OK.self, method: "POST", path: "/opinion/\(id)/return-to-writer", body: NoteBody(note: note))
+    }
+
+    static func togglePublished(id: String, _ action: EditorialPublishedAction) async throws -> EditorialPublishedToggle {
+        try await send(ToggleEnvelope.self, method: "POST", path: "/published/\(id)/action", body: ActionBody(action: action.rawValue)).item
     }
 }

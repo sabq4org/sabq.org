@@ -53,6 +53,8 @@ export const NOINDEX_PREFIXES: readonly string[] = [
   '/survey',
   // روابط دعوة الاجتماعات (توكن سري لكل اجتماع) — لا فهرسة ولا تخزين على الحافة.
   '/meet',
+  // «مكتب سبق» على الويب للمنسوبين (sabq.org/desk) — لا فهرسة ولا تخزين على الحافة.
+  '/desk',
 ];
 
 export function isNoindexPath(pathname: string): boolean {

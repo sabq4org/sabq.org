@@ -2,6 +2,8 @@ import Redis from "ioredis";
 import { memoryCache, sseConnectionManager } from "../memoryCache";
 import { purgeHomepage, purgeBreakingNews, purgeArticle } from "./cloudflarePurge";
 import { bumpSeoCacheGeneration } from "./seoCacheInvalidation";
+import { createRedisSubscription } from "../utils/redisSubscription";
+import { redisRetryDelay } from "../utils/redisRetry";
 
 /**
  * Feed-style keys affected by ANY article publish/unpublish/schedule/approve —
@@ -80,16 +82,13 @@ function initPubSub(): void {
   try {
     const opts = {
       maxRetriesPerRequest: 3,
-      retryStrategy(times: number) {
-        if (times > 5) return null;
-        return Math.min(times * 200, 2000);
-      },
+      retryStrategy: redisRetryDelay,
       enableReadyCheck: false,
       connectTimeout: 5000,
       lazyConnect: false,
     };
     pubClient = new Redis(url, opts);
-    subClient = new Redis(url, opts);
+    subClient = new Redis(url, { ...opts, autoResubscribe: false });
 
     pubClient.on("error", (err) => {
       console.error("[ContentInvalidation] pub redis error:", err.message);
@@ -98,16 +97,17 @@ function initPubSub(): void {
       console.error("[ContentInvalidation] sub redis error:", err.message);
     });
 
-    subClient.on("ready", () => {
-      subClient?.subscribe(CH_CACHE_INVALIDATE, (err) => {
-        if (err) {
-          console.error("[ContentInvalidation] subscribe failed:", err.message);
-          return;
-        }
-        pubsubReady = true;
-        console.log("[ContentInvalidation] ✅ Redis pub/sub ready (pod:", POD_ID, ")");
-      });
-    });
+    createRedisSubscription(subClient, {
+      channel: CH_CACHE_INVALIDATE,
+      onReadyChange(ready) {
+        pubsubReady = ready;
+        console.log(`[ContentInvalidation] subscriber ${ready ? "ready" : "not ready"} (pod: ${POD_ID})`);
+      },
+      onSubscribeError(error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("[ContentInvalidation] subscribe failed:", message);
+      },
+    }).start();
 
     subClient.on("message", (channel, raw) => {
       if (channel !== CH_CACHE_INVALIDATE) return;
@@ -149,6 +149,21 @@ function publishRemoteInvalidation(patterns: string[]): void {
   } catch {
     // ignore
   }
+}
+
+/**
+ * Narrow invalidation for non-article caches (e.g. a writer's public profile):
+ * clears matching memory/SWR keys here and on every other pod. No Cloudflare
+ * purge and no feed wipe — callers purge their own edge URLs. Never throws.
+ */
+export function invalidateMemoryPatternsAcrossPods(patterns: string[]): void {
+  if (patterns.length === 0) return;
+  try {
+    memoryCache.invalidatePatterns(patterns);
+  } catch (e: unknown) {
+    console.error("[ContentInvalidation] targeted memory invalidation failed:", e instanceof Error ? e.message : e);
+  }
+  publishRemoteInvalidation(patterns);
 }
 
 export interface InvalidatePublishedContentOptions {

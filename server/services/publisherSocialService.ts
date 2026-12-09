@@ -28,8 +28,10 @@ import { button, emailShell, escapeHtml } from "./publisherRenewalService";
 import {
   AGENCY_SOCIAL_DEFAULT_ALERT_EMAIL,
   buildDeskSocialProposalAlertEmail,
+  clipDeskAlertExcerpt,
   loadDeskBotSettingEmails,
   resolveAgencySocialAlertRecipients,
+  sendDeskAlertWebhook,
 } from "./deskBotAlerts";
 import { notifyStaffDeskOfSocialProposal } from "./staffAppPushService";
 
@@ -38,7 +40,7 @@ export type AgencyMediaChoice = "article" | "images" | "video" | "none";
 export type AgencySocialAction = "submit" | "publish_now" | "schedule";
 
 /** المهلة التي يمكن فيها طلب تغريدة للخبر بعد نشره. */
-export const AGENCY_SOCIAL_WINDOW_MS = 48 * 60 * 60 * 1000;
+export const AGENCY_SOCIAL_WINDOW_MS = 72 * 60 * 60 * 1000;
 /** عدد مرات توليد النص المسموحة لكل وكالة في اليوم (بتوقيت الرياض). */
 export const AGENCY_SOCIAL_AI_DAILY_LIMIT = 5;
 
@@ -217,7 +219,7 @@ export async function saveAgencySocialPost(
     throw new SocialPublishValidationError("يمكن طلب التغريدة بعد نشر الخبر");
   }
   if (status.state === "expired") {
-    throw new SocialPublishValidationError("انتهت مهلة 48 ساعة لطلب تغريدة لهذا الخبر");
+    throw new SocialPublishValidationError("انتهت مهلة 72 ساعة لطلب تغريدة لهذا الخبر");
   }
   if (input.media === "video" && !status.videoSupported) {
     throw new SocialPublishValidationError("نشر الفيديو غير متاح حاليًا");
@@ -278,6 +280,17 @@ export async function saveAgencySocialPost(
       isUpdate: false,
       occurredAt: now,
     });
+    void sendDeskAlertWebhook(
+      {
+        type: "social_proposal",
+        id: post.id,
+        title: status.article.title?.trim() || clipDeskAlertExcerpt(text || "", 120),
+        author: publisher.agencyName?.trim() || null,
+        url: AGENCY_REQUESTS_URL,
+        sentAt: now,
+      },
+      { logPrefix: "[Agency Social]" },
+    ).catch((err) => console.warn("[Agency Social] webhook notice failed:", err));
     const immediateRecipients = resolveAgencySocialAlertRecipients();
     for (const to of immediateRecipients) {
       void sendEmailNotification({

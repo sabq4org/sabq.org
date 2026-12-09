@@ -6,7 +6,7 @@
 
 - **AGENTS.md (هذا الملف):** القواعد الثابتة، طريقة العمل، الممنوعات، فلسفة المنصات.
 - **[`CLAUDE.md`](CLAUDE.md):** التفاصيل التقنية — الأوامر، المعمارية، الأنظمة ومساراتها، بوابات CI، والـ gotchas. **إلزامي قبل أي تعديل كود.**
-- **[`docs/DEPLOYMENT_STATUS.md`](docs/DEPLOYMENT_STATUS.md):** حالة الإنتاج الفعلية (Cloudflare Pages + Render + Neon؛ Railway حتى 2026-10-21).
+- **[`docs/DEPLOYMENT_STATUS.md`](docs/DEPLOYMENT_STATUS.md):** حالة الإنتاج الفعلية (Cloudflare Pages + Render + Neon؛ أقسام Railway فيها تاريخية).
 
 ---
 
@@ -71,7 +71,7 @@ sabq.org/
 ├── android-native/      ← Android (Kotlin / Jetpack Compose)
 ├── android/             ← (قديم — Capacitor، في طور الإيقاف؛ لا تطوّر فيه)
 ├── functions/           ← Cloudflare Pages middleware (proxy، SEO، redirects)
-├── meetings-agent/      ← خدمة Render مستقلة `sabq-meetings-agent` (لا يبنيها CI الجذر)
+├── meetings-agent/      ← خدمة مستقلة على Render (لا يبنيها CI الجذر)
 └── migrations/          ← ملفات SQL يدوية مؤرخة لإجراءات الإنتاج
 ```
 
@@ -143,9 +143,10 @@ sabq.org/
 - لا تغيّر شيئاً خارج نطاق المهمة. المشكلة الجانبية → Issue أو اقتراح منفصل.
 - لا تضف dependency جديدة بدون موافقة.
 - شغّل قبل الـ PR: `npm run check` و`lint` على الملفات المتأثرة والاختبارات المناسبة، وراجع بوابات CI في `CLAUDE.md` (حدود طول الملفات، gitleaks، رقم بناء iOS).
+- قبل أي commit: شغّل التغيير فعليًا واجمع الدليل وفق [`.claude/skills/verify/SKILL.md`](.claude/skills/verify/SKILL.md). وعند مراجعة أي تغيير: اقرأ [`REVIEW.md`](REVIEW.md) ونفّذ بنود قائمة الموثوقية التي يطابق محفّزها الـ diff.
 
 ### النشر
-- الدمج في `main` ينشر تلقائياً (Pages + خدمات Render). النشر يُتحقق منه: `/api/version` يطابق SHA الدمج، و`https://api.sabq.org/health` سليم، ثم مسار المستخدم المتأثر. نجاح البناء أو HTTP 200 وحده لا يكفي.
+- الدمج في `main` ينشر تلقائياً (Pages + Render). النشر يُتحقق منه: `/api/version` يطابق SHA الدمج، و`https://api.sabq.org/health` سليم، ثم مسار المستخدم المتأثر. نجاح البناء أو HTTP 200 وحده لا يكفي.
 - خدمات منفصلة لا تُنشر إلا بطلب صريح (مثل بوت «نشر سبق» في مستودع `sabq-publisher`).
 
 ### المنصات

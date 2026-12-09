@@ -1,10 +1,10 @@
 package com.sabq.smart.data
 
+import com.sabq.smart.util.displayZone
 import com.sabq.smart.data.api.ApiLiveUpdate
 import com.sabq.smart.ui.components.ImageFocalPoint
 import java.time.Duration
 import java.time.OffsetDateTime
-import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -31,6 +31,9 @@ fun ApiLiveUpdate.toArticleShell(webOrigin: String = "https://sabq.org"): Articl
         title = title.ifBlank { "(بدون عنوان)" },
         excerpt = summary?.take(280) ?: "",
         category = resolvedCategory,
+        // اسم القسم الحقيقي: بدونه تُوسم كل الأخبار «محلية» (لقطة 12-08).
+        categoryLabel = categoryNameAr?.trim().orEmpty(),
+        publishedAtIso = publishedAt.ifBlank { null },
         imageUrl = absoluteImageUrl,
         focalPoint = focal,
         readingTime = "دقيقة", // unknown for live updates; safe default
@@ -53,22 +56,12 @@ fun ApiLiveUpdate.toArticleShell(webOrigin: String = "https://sabq.org"): Articl
 private fun formatLiveRelative(iso: String): String {
     if (iso.isBlank()) return ""
     val date = parseIso(iso) ?: return iso
-    val now = ZonedDateTime.now(ZoneId.of("Asia/Riyadh"))
-    val diff = Duration.between(date, now)
-    return when {
-        diff.isNegative -> "الآن"
-        diff.toSeconds() < 60 -> "قبل لحظات"
-        diff.toMinutes() < 60 -> "قبل ${diff.toMinutes()} دقيقة"
-        diff.toHours() < 24 -> "قبل ${diff.toHours()} ساعة"
-        diff.toDays() < 2 -> "أمس"
-        diff.toDays() < 7 -> "قبل ${diff.toDays()} أيام"
-        else -> date.format(DateTimeFormatter.ofPattern("d MMM", Locale("ar")))
-    }
+    return com.sabq.smart.util.arabicRelative(date)
 }
 
 private fun parseIso(s: String): ZonedDateTime? {
     if (s.isBlank()) return null
-    return runCatching { OffsetDateTime.parse(s).atZoneSameInstant(ZoneId.of("Asia/Riyadh")) }
+    return runCatching { OffsetDateTime.parse(s).atZoneSameInstant(displayZone()) }
         .recoverCatching { ZonedDateTime.parse(s) }
         .getOrNull()
 }

@@ -58,6 +58,45 @@ function reconcileLog(context: Record<string, unknown>, error?: unknown) {
   );
 }
 
+/** رسالة اللوحة نفسها عند انتهاء رصيد الوكالة — تُعرض كما هي في كل قناة نشر. */
+export const PUBLISHER_NO_CREDITS_MESSAGE =
+  "لا يوجد رصيد كافٍ لنشر المقالات. يرجى التواصل مع الإدارة لتجديد الباقة.";
+
+/** A package the agency can publish against right now. */
+function usablePackageWhere(publisherId: string, now: Date) {
+  return and(
+    eq(publisherCredits.publisherId, publisherId),
+    eq(publisherCredits.isActive, true),
+    // باقة تجديد مفعلة مسبقًا لا تُستهلك قبل موعد بدايتها
+    lte(publisherCredits.startDate, now),
+    or(
+      eq(publisherCredits.isUnlimited, true),
+      sql`${publisherCredits.remainingCredits} > 0`,
+    ),
+    or(
+      isNull(publisherCredits.expiryDate),
+      gte(publisherCredits.expiryDate, now),
+    ),
+  );
+}
+
+/**
+ * Read-only: does the agency have a usable package now? Used where nothing is
+ * charged yet (scheduling). It reserves nothing — the charge at publish time
+ * stays the authority.
+ */
+export async function publisherHasUsableCredit(
+  publisherId: string,
+  tx: Pick<CreditTx, "select"> = db,
+): Promise<boolean> {
+  const [credit] = await tx
+    .select({ id: publisherCredits.id })
+    .from(publisherCredits)
+    .where(usablePackageWhere(publisherId, new Date()))
+    .limit(1);
+  return Boolean(credit);
+}
+
 /**
  * Charge one credit for `articleId` against the agency's usable package.
  * Must run inside a transaction (the advisory lock is transaction-scoped).
@@ -88,20 +127,7 @@ export async function chargePublishInTx(
     .select()
     .from(publisherCredits)
     .where(
-      and(
-        eq(publisherCredits.publisherId, publisherId),
-        eq(publisherCredits.isActive, true),
-        // باقة تجديد مفعلة مسبقًا لا تُستهلك قبل موعد بدايتها
-        lte(publisherCredits.startDate, now),
-        or(
-          eq(publisherCredits.isUnlimited, true),
-          sql`${publisherCredits.remainingCredits} > 0`,
-        ),
-        or(
-          isNull(publisherCredits.expiryDate),
-          gte(publisherCredits.expiryDate, now),
-        ),
-      ),
+      usablePackageWhere(publisherId, now),
     )
     .orderBy(desc(publisherCredits.isUnlimited), asc(publisherCredits.expiryDate))
     .limit(1);
@@ -260,4 +286,64 @@ export async function deductPublisherCreditSafely(params: {
     }
   }
   return { status: "failed", publisherId };
+}
+
+export type MoveChargeOutcome = "moved" | "refunded" | "charged" | "unchanged" | "no_credits";
+
+/**
+ * نقل خصم خبر منشور حين يتغير ناشره (قرار المالك 2026-12-01): يُعاد الخبر
+ * لباقة الناشر التي خُصم منها، ثم يُخصم من الناشر الجديد. `toPublisherId=null`
+ * («خبر سبق») يعيد فقط. داخل معاملة واحدة مع تحديث المقال: إن لم يكن للجديد
+ * رصيد يرجع "no_credits" وعلى المستدعي إلغاء المعاملة كلها.
+ */
+export async function movePublishedChargeInTx(
+  tx: CreditTx,
+  params: { articleId: string; toPublisherId: string | null; performedBy: string | null; note?: string },
+): Promise<MoveChargeOutcome> {
+  const { articleId, toPublisherId, performedBy, note } = params;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"publisher-credit:" + articleId}))`);
+
+  const logs = await tx
+    .select()
+    .from(publisherCreditLogs)
+    .where(eq(publisherCreditLogs.articleId, articleId))
+    .orderBy(desc(publisherCreditLogs.createdAt));
+  const net = logs.reduce((sum, log) => sum + (log.actionType === "credit_refunded" ? -1 : log.actionType === "credit_used" || log.actionType === "credit_settled" ? 1 : 0), 0);
+  const lastCharge = logs.find((log) => log.actionType === "credit_used" || log.actionType === "credit_settled");
+
+  let refunded = false;
+  if (net > 0 && lastCharge) {
+    if (lastCharge.publisherId === toPublisherId) return "unchanged";
+    const [pkg] = await tx.select().from(publisherCredits).where(eq(publisherCredits.id, lastCharge.creditPackageId)).limit(1);
+    // credit_settled قيد صفري لأخبار قديمة: يُعاد في السجل دون لمس الرصيد.
+    const giveBack = lastCharge.actionType === "credit_used" && lastCharge.creditsChanged < 0 && pkg && !pkg.isUnlimited ? 1 : 0;
+    if (pkg && lastCharge.actionType === "credit_used") {
+      await tx
+        .update(publisherCredits)
+        .set({
+          usedCredits: sql`GREATEST(${publisherCredits.usedCredits} - 1, 0)`,
+          ...(giveBack ? { remainingCredits: sql`${publisherCredits.remainingCredits} + 1` } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(publisherCredits.id, pkg.id));
+    }
+    const before = pkg?.remainingCredits ?? 0;
+    await tx.insert(publisherCreditLogs).values({
+      publisherId: lastCharge.publisherId,
+      creditPackageId: lastCharge.creditPackageId,
+      articleId,
+      actionType: "credit_refunded",
+      creditsBefore: before,
+      creditsChanged: giveBack,
+      creditsAfter: before + giveBack,
+      performedBy,
+      notes: note ? `أُعيد الخبر بعد تغيير ناشره: ${note}` : "أُعيد الخبر بعد تغيير ناشره",
+    });
+    refunded = true;
+  }
+
+  if (!toPublisherId) return refunded ? "refunded" : "unchanged";
+  const outcome = await chargePublishInTx(tx, { publisherId: toPublisherId, articleId, performedBy, note });
+  if (outcome === "no_credits") return "no_credits";
+  return refunded ? "moved" : "charged";
 }

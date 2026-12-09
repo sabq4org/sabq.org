@@ -1,5 +1,6 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { classifyMobileSubmitter } from "@shared/mobileSubmission";
+import { AGENT_STUDIO_PERMISSIONS } from "@shared/agentStudio";
 import { db } from "../db";
 import {
   articles,
@@ -21,10 +22,13 @@ import {
   SUPERUSER_ROLE_NAMES,
 } from "@shared/rbac-constants";
 import { composeXPostText, validateXPostText } from "@shared/socialPostText";
+import { computeStaffPublishersCapabilities } from "@shared/staffPublishers";
 import {
   STAFF_APP_BUNDLE_ID,
   computeStaffCanceledBySelf,
   computeStaffOpinionCapabilities,
+  emptyStaffCapabilities,
+  isDeskExternalOnly,
   decodeStaffInboxCursor,
   encodeStaffInboxCursor,
   type StaffCapabilities,
@@ -156,6 +160,11 @@ export async function resolveStaffCapabilitiesAndRoles(
     canArticlesSchedule,
     canArticlesPublish,
     canArticlesEditAny,
+    canStudioView,
+    canStudioChat,
+    canStudioManage,
+    canPublishersManage,
+    canArticlesReview,
   ] = await Promise.all([
     typeof getUserRoleNames === "function"
       ? getUserRoleNames(userId).catch(() => (legacyRole ? [legacyRole] : []))
@@ -172,6 +181,11 @@ export async function resolveStaffCapabilitiesAndRoles(
     userHasPermission(userId, PERMISSION_CODES.ARTICLES_SCHEDULE),
     userHasPermission(userId, PERMISSION_CODES.ARTICLES_PUBLISH),
     userHasPermission(userId, PERMISSION_CODES.ARTICLES_EDIT_ANY),
+    userHasPermission(userId, AGENT_STUDIO_PERMISSIONS.view),
+    userHasPermission(userId, AGENT_STUDIO_PERMISSIONS.chat),
+    userHasPermission(userId, AGENT_STUDIO_PERMISSIONS.manage),
+    userHasPermission(userId, "publishers.manage"),
+    userHasPermission(userId, "articles.review"),
   ]);
 
   const roleList =
@@ -180,6 +194,11 @@ export async function resolveStaffCapabilitiesAndRoles(
       : legacyRole
         ? [legacyRole]
         : [];
+
+  // الناشر الخارجي لا يدخل المكتب ولو حمل articles.publish (يُقاس على الأدوار الحية وعلى users.role).
+  if (isDeskExternalOnly([...roleList, legacyRole])) {
+    return { roles: roleList, capabilities: emptyStaffCapabilities() };
+  }
 
   const submitter = classifyMobileSubmitter([...roleList, legacyRole]);
 
@@ -206,6 +225,16 @@ export async function resolveStaffCapabilitiesAndRoles(
       canNews: Boolean(canArticlesPublish),
       canReport: submitter.isReporter,
       canWrite: submitter.isWriter,
+      canAgentStudio: {
+        view: Boolean(canStudioView),
+        chat: Boolean(canStudioView && canStudioChat),
+        manage: Boolean(canStudioView && canStudioManage),
+      },
+      canPublishers: computeStaffPublishersCapabilities({
+        roles: [...roleList, legacyRole],
+        publishersManage: Boolean(canPublishersManage),
+        articlesReview: Boolean(canArticlesReview),
+      }),
     },
   };
 }

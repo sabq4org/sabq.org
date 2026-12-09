@@ -1,12 +1,14 @@
 package com.sabq.smart.feature.editorial
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,13 +26,14 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -95,6 +99,20 @@ class SupervisorNewsViewModel @Inject constructor(
         val boardFilter: EditorialNewsFilter? = null,
         val board: EditorialNewsBoard = EditorialNewsBoard(),
         val error: EditorialError? = null,
+        /** مكان إشعار المحرر (12-07)؛ null قبل التحميل أو لغير المحرر. */
+        val me: EditorialMe? = null,
+        val pushTargetSaving: Boolean = false,
+        val pushTargetError: String? = null,
+        /** «أخبار محجوزة» و«المنشور» (المرحلة ٥). */
+        val holds: EditorialHoldsBoard? = null,
+        val holdBusyId: String? = null,
+        val holdError: String? = null,
+        val published: EditorialPublishedBoard? = null,
+        val publishedError: String? = null,
+        val publishedBusyId: String? = null,
+        val publishedActionError: String? = null,
+        /** مقالات الرأي بانتظار التحرير (المرحلة ٥ب). */
+        val opinions: List<EditorialOpinionPending>? = null,
     )
 
     private val _state = MutableStateFlow(UiState(filter = EditorialNewsFilter.fromWire(savedStateHandle.get<String>("filter"))))
@@ -106,7 +124,101 @@ class SupervisorNewsViewModel @Inject constructor(
             auth.user.map { it?.id }.distinctUntilChanged().drop(1).collect {
                 _state.value = UiState(filter = _state.value.filter)
                 load()
+                loadMe()
             }
+        }
+        loadMe()
+    }
+
+    private fun loadMe() {
+        viewModelScope.launch {
+            editorialCall { api.me() }.onSuccess { me ->
+                _state.update { it.copy(me = me) }
+                if (me.canNews) loadManagerSections()
+                if (me.canOpinion.view) loadOpinions()
+            }
+        }
+    }
+
+    fun setPushTarget(target: EditorialPushTarget) {
+        val me = _state.value.me ?: return
+        if (EditorialPushTarget.fromWire(me.pushTarget) == target || _state.value.pushTargetSaving) return
+        _state.update { it.copy(pushTargetSaving = true, pushTargetError = null) }
+        viewModelScope.launch {
+            editorialCall { api.setPushTarget(PushTargetBody(target.wire)) }
+                .onSuccess { r ->
+                    _state.update { s -> s.copy(pushTargetSaving = false, me = s.me?.copy(pushTarget = r.pushTarget ?: target.wire)) }
+                }
+                .onFailure { e -> _state.update { it.copy(pushTargetSaving = false, pushTargetError = e.editorialError().message) } }
+        }
+    }
+
+    /** الرأي مستقل عن صلاحية نشر الأخبار: يكفي canOpinion.view (كما في iOS). */
+    private fun loadOpinions() {
+        if (_state.value.me?.canOpinion?.view != true) return
+        viewModelScope.launch {
+            editorialCall { api.opinionPending() }.onSuccess { env -> _state.update { it.copy(opinions = env.items.filter { i -> i.article != null }) } }
+        }
+    }
+
+    private fun loadManagerSections() {
+        viewModelScope.launch {
+            // القسم اختياري: الفشل يُبقي آخر نسخة ناجحة.
+            editorialCall { api.holds() }.onSuccess { b -> _state.update { it.copy(holds = b) } }
+        }
+        viewModelScope.launch {
+            editorialCall { api.published() }
+                .onSuccess { b -> _state.update { it.copy(published = b, publishedError = null) } }
+                .onFailure { e -> _state.update { it.copy(publishedError = e.editorialError().message) } }
+        }
+    }
+
+    fun decideHold(hold: EditorialPublishHold, decision: EditorialHoldDecision) {
+        if (_state.value.holdBusyId != null) return
+        _state.update { it.copy(holdBusyId = hold.id, holdError = null) }
+        viewModelScope.launch {
+            editorialCall { api.decideHold(hold.id, ActionBody(decision.wire)) }
+                .onFailure { e -> _state.update { it.copy(holdError = e.editorialError().message) } }
+            _state.update { it.copy(holdBusyId = null) }
+            loadManagerSections()
+        }
+    }
+
+    fun returnHold(hold: EditorialPublishHold, note: String) {
+        if (_state.value.holdBusyId != null) return
+        _state.update { it.copy(holdBusyId = hold.id, holdError = null) }
+        viewModelScope.launch {
+            editorialCall { api.returnHold(hold.id, NoteBody(note.trim())) }
+                .onFailure { e -> _state.update { it.copy(holdError = e.editorialError().message) } }
+            _state.update { it.copy(holdBusyId = null) }
+            loadManagerSections()
+        }
+    }
+
+    /** بعد قرار في مقال رأي: يعيد تحميل القائمة. */
+    fun refreshOpinions() = loadOpinions()
+
+    fun togglePublished(item: EditorialPublishedItem, action: EditorialPublishedAction) {
+        if (_state.value.publishedBusyId != null) return
+        _state.update { it.copy(publishedBusyId = item.id, publishedActionError = null) }
+        viewModelScope.launch {
+            editorialCall { api.togglePublished(item.id, ActionBody(action.wire)) }
+                .onSuccess { env ->
+                    val r = env.item
+                    _state.update { s ->
+                        val board = s.published ?: return@update s.copy(publishedBusyId = null)
+                        val items = board.items.map { row ->
+                            when {
+                                row.id == item.id -> row.copy(isBreaking = r.isBreaking, isFeatured = r.isFeatured, hideFromHomepage = r.hideFromHomepage)
+                                // عاجل واحد: الخادم أطفأ العاجل السابق.
+                                action == EditorialPublishedAction.ToggleBreaking && r.isBreaking -> row.copy(isBreaking = false)
+                                else -> row
+                            }
+                        }
+                        s.copy(published = board.copy(items = items), publishedBusyId = null)
+                    }
+                }
+                .onFailure { e -> _state.update { it.copy(publishedBusyId = null, publishedActionError = e.editorialError().message) } }
         }
     }
 
@@ -122,12 +234,21 @@ class SupervisorNewsViewModel @Inject constructor(
         _state.update { it.copy(error = null) }
         loadJob = viewModelScope.launch {
             editorialCall { api.newsBoard(filter.wire) }
-                .onSuccess { board -> _state.update { it.copy(board = board, boardFilter = filter, error = null) } }
+                .onSuccess { board ->
+                    _state.update { it.copy(board = board, boardFilter = filter, error = null) }
+                    if (_state.value.me?.canNews == true) loadManagerSections()
+                    loadOpinions()
+                }
                 .onFailure { e -> _state.update { it.copy(error = e.editorialError()) } }
         }
     }
 }
 
+/**
+ * لوحة مدير المحتوى — «لوحة واحدة، قائمة واحدة» (التصور المعتمد 12-07)، مرآة
+ * iOS `SupervisorNewsView`: رأس، «ما يخصك الآن» خاناته هي التنقل، صف شرائح
+ * واحد، قائمة بطاقات واحدة، ثم «إعدادات اللوحة». لا شريط سفلي ولا صفحات فرعية.
+ */
 @Composable
 fun SupervisorNewsScreen(
     isPlatformAdmin: Boolean,
@@ -136,6 +257,8 @@ fun SupervisorNewsScreen(
     onOpenEditRequest: (String) -> Unit,
     onNewNews: () -> Unit,
     onNewOpinion: () -> Unit,
+    onOpenNotifications: () -> Unit = {},
+    onOpenArticle: ((String) -> Unit)? = null,
     viewModel: SupervisorNewsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -144,20 +267,25 @@ fun SupervisorNewsScreen(
         onPauseOrDispose { }
     }
     var showNewChoice by remember { mutableStateOf(false) }
+    var selection by rememberSaveable { mutableStateOf("news." + state.filter.wire) }
+    val me = state.me
+    val canNews = me?.canNews == true
+    val canOpinion = me?.canOpinion?.view == true
+
+    fun select(id: String) {
+        selection = id
+        if (id.startsWith("news.")) viewModel.select(EditorialNewsFilter.fromWire(id.removePrefix("news.")))
+    }
 
     SabqDetailScaffold(
-        // للإدارة الكاملة هذه صفحة فرعية من «لوحة التحكم»؛ للمحرر هي لوحته.
-        title = if (isPlatformAdmin) "بانتظار قرارك" else "لوحة التحكم",
+        title = "",
         onBack = onBack,
+        modifier = Modifier.background(Dash.canvas()),
         trailing = {
             // المحرر بلا دور مراسل أو كاتب: هذه لوحته الوحيدة، فالإنشاء هنا.
             if (!isPlatformAdmin) {
                 Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(SabqTheme.colors.surface)
-                        .clickable { showNewChoice = true },
+                    Modifier.size(40.dp).clip(CircleShape).background(SabqTheme.colors.surface).clickable { showNewChoice = true },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "محتوى جديد", tint = SabqTheme.colors.ink)
@@ -165,42 +293,60 @@ fun SupervisorNewsScreen(
             }
         },
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(EditorialText.todayLine(), style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk))
-            val error = state.error
-            if (state.boardFilter == null) {
-                EditorialStatusView(error, loading = error == null, onRetry = viewModel::load)
-                return@Column
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            DashHeader(Dash.eyebrow(if (isPlatformAdmin) "المدير العام" else "مدير المحتوى"))
+
+            val newsCount = state.board.counts.all
+            val opinionCount = state.opinions?.size ?: 0
+            val holdsCount = state.holds?.pending?.size ?: 0
+            val tiles = buildList {
+                add(DashTile("news.all", newsCount, "أخبار وطلبات"))
+                if (canOpinion) add(DashTile("opinion", opinionCount, "مقالات رأي"))
+                if (canNews) add(DashTile("holds", holdsCount, "محجوزة"))
             }
-            BoardSummary(state.board)
-            EditorialChipRow(
-                options = EditorialNewsFilter.entries,
-                selected = state.filter,
-                title = { it.title },
-                count = { state.board.counts.count(it) },
-                onSelect = viewModel::select,
+            DashHero(
+                total = newsCount + (if (canOpinion) opinionCount else 0) + (if (canNews) holdsCount else 0),
+                unit = "تنتظرك",
+                tiles = tiles,
+                selected = if (selection.startsWith("news.")) "news.all" else selection,
+                onSelect = ::select,
+                note = state.board.oldestAt?.let { "أقدمها " + EditorialText.relative(it).removePrefix("منذ ") },
             )
-            if (error != null && state.boardFilter == state.filter) {
-                Text(error.message, style = SabqTheme.typography.meta.copy(color = EditorialWarning))
+
+            val chips = buildList {
+                add(DashChip("news.all", "بانتظار قرارك", newsCount))
+                add(DashChip("news.reporters", "مراسلون", state.board.counts.reporters))
+                add(DashChip("news.edit_requests", "طلبات تعديل", state.board.counts.editRequests))
+                if (state.board.counts.email > 0 || selection == "news.email") add(DashChip("news.email", "البريد", state.board.counts.email))
+                if (canOpinion) add(DashChip("opinion", "الرأي", opinionCount))
+                if (canNews) add(DashChip("holds", "محجوزة", holdsCount))
+                if (canNews) add(DashChip("published", "منشورة", null))
             }
-            val items = state.board.visibleItems
-            when {
-                state.boardFilter != state.filter -> EditorialStatusView(error, loading = error == null, onRetry = viewModel::load)
-                items.isEmpty() -> Text(
-                    "لا شيء ينتظر قرارك الآن.",
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    style = SabqTheme.typography.excerpt.copy(color = SabqTheme.colors.secondaryInk),
+            DashChipRow(chips, selection, ::select)
+
+            when (selection) {
+                "opinion" -> me?.let { OpinionPendingSection(state.opinions.orEmpty(), it.canOpinion, onChanged = viewModel::refreshOpinions) }
+                "holds" -> PublishHoldsSection(state.holds, state.holdBusyId, state.holdError, viewModel::decideHold, viewModel::returnHold)
+                "published" -> PublishedNewsSection(
+                    board = state.published,
+                    loadError = state.publishedError,
+                    busyId = state.publishedBusyId,
+                    actionError = state.publishedActionError,
+                    onRetry = viewModel::load,
+                    onToggle = viewModel::togglePublished,
+                    onOpen = onOpenArticle?.let { open -> { item: EditorialPublishedItem -> open(item.slug.ifBlank { item.id }) } },
                 )
-                else -> EditorialSurface(padding = 0.dp) {
-                    Column(Modifier.padding(horizontal = 16.dp)) {
-                        items.forEachIndexed { index, item ->
-                            if (index > 0) HorizontalDivider(color = SabqTheme.colors.outline, thickness = 0.5.dp)
-                            if (item.isDraft) DraftRow(item) { onOpenDraft(item.id) } else RequestRow(item) { onOpenEditRequest(item.id) }
-                        }
-                    }
-                }
+                else -> NewsQueueList(state, onOpenDraft, onOpenEditRequest, viewModel::load)
             }
+
+            DashSettingsGroup {
+                if (me != null && canNews) {
+                    PushTargetSettingsRow(me, state.pushTargetSaving, viewModel::setPushTarget)
+                    DashSettingsDivider()
+                }
+                DashSettingsRow("كل إشعاراتك", "افتح", onClick = onOpenNotifications)
+            }
+            state.pushTargetError?.let { DashNote(it, DashTone.Red) }
         }
     }
 
@@ -218,84 +364,91 @@ fun SupervisorNewsScreen(
     }
 }
 
+/** قائمة «بانتظار قرارك» للشريحة المختارة. */
 @Composable
-private fun BoardSummary(board: EditorialNewsBoard) {
-    EditorialSurface {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${board.counts.all} بانتظار قرارك", style = SabqTheme.typography.sectionHeader.copy(color = SabqTheme.colors.ink))
-                if (board.breakdown.isNotEmpty()) {
-                    Text(board.breakdown, style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk))
-                }
-            }
-            if (board.oldestAt != null) {
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("أقدمها", style = SabqTheme.typography.metaSmall.copy(color = SabqTheme.colors.secondaryInk))
-                    Text(
-                        EditorialText.relative(board.oldestAt),
-                        style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.brandBlue),
-                    )
-                }
-            }
+private fun NewsQueueList(
+    state: SupervisorNewsViewModel.UiState,
+    onOpenDraft: (String) -> Unit,
+    onOpenEditRequest: (String) -> Unit,
+    onRetry: () -> Unit,
+) {
+    val error = state.error
+    if (state.boardFilter == null || state.boardFilter != state.filter) {
+        EditorialStatusView(error, loading = error == null, onRetry = onRetry)
+        return
+    }
+    if (error != null) DashNote(error.message, DashTone.Red, onClick = onRetry)
+    val items = state.board.visibleItems
+    if (items.isEmpty()) {
+        DashEmpty("لا شيء ينتظر قرارك الآن")
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        items.forEach { item -> EditorialQueueCard(item, onOpenDraft, onOpenEditRequest) }
+    }
+}
+
+/** بطاقة بند في «بانتظار قرارك»: خبر ينتظر القرار أو طلب تعديل. تستعملها لوحة المدير العام أيضًا. */
+@Composable
+internal fun EditorialQueueCard(
+    item: EditorialNewsItem,
+    onOpenDraft: (String) -> Unit,
+    onOpenEditRequest: (String) -> Unit,
+) {
+    if (item.isDraft) {
+        DashCard(
+            pills = buildList {
+                add(DashPillSpec(if (item.channel == "email") "خبر بالبريد" else "خبر مراسل", DashTone.Amber))
+                if (item.isBreaking) add(DashPillSpec("عاجل", DashTone.Red))
+            },
+            title = item.title,
+            meta = listOf(
+                item.reporterName.orEmpty(),
+                item.categoryName.orEmpty(),
+                if (item.albumCount > 0) "${item.albumCount + 1} صور" else "",
+                EditorialText.relative(item.submittedAt),
+            ).filter { it.isNotBlank() }.joinToString(" · "),
+            extra = { item.lockedBy?.let { DashNote("مفتوح الآن عند $it", DashTone.Amber) } },
+        ) {
+            DashActionButton("افتح وقرّر") { onOpenDraft(item.id) }
+        }
+    } else {
+        DashCard(
+            pills = buildList {
+                add(DashPillSpec("طلب تعديل", DashTone.Indigo))
+                if (item.urgent) add(DashPillSpec("عاجل", DashTone.Red))
+            },
+            title = item.title,
+            meta = listOf(
+                item.requesterName.orEmpty(),
+                item.label?.takeIf { it.isNotBlank() } ?: item.onWhat,
+                EditorialText.relative(item.submittedAt),
+            ).filter { it.isNotBlank() }.joinToString(" · "),
+        ) {
+            DashActionButton(EditorialStates.REVIEW_REQUEST) { onOpenEditRequest(item.id) }
         }
     }
 }
 
+/** «تصلني على» داخل «إعدادات اللوحة» — مطابق iOS `DashPushTargetRow`. */
 @Composable
-private fun DraftRow(item: EditorialNewsItem, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (item.isBreaking) {
-                Text("عاجل من المراسل", style = SabqTheme.typography.metaSmall.copy(fontWeight = FontWeight.Bold, color = SabqTheme.colors.coral))
-            }
-            Text(
-                listOf(EditorialText.relative(item.submittedAt), item.categoryName.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "),
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-            )
-            Text(item.title, style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink))
-            Text(
-                listOf(item.reporterName.orEmpty(), channelTitle(item.channel)).filter { it.isNotBlank() }.joinToString(" · "),
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-            )
-            item.lockedBy?.let { LockedLine("مفتوح الآن عند $it") }
-        }
-        item.thumbnail?.let { url ->
-            Box {
-                EditorialThumbnail(url, 64.dp)
-                if (item.albumCount > 0) {
-                    Text(
-                        "+${item.albumCount}",
-                        style = SabqTheme.typography.metaSmall.copy(color = Color.White),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(4.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 5.dp),
-                    )
-                }
+internal fun PushTargetSettingsRow(
+    me: EditorialMe,
+    saving: Boolean,
+    onSelect: (EditorialPushTarget) -> Unit,
+) {
+    val current = EditorialPushTarget.fromWire(me.pushTarget)
+    var open by remember { mutableStateOf(false) }
+    Box {
+        DashSettingsRow("تصلني الإشعارات على", current.title, busy = saving) { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            EditorialPushTarget.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(if (option == current) "✓ ${option.title}" else option.title) },
+                    onClick = { open = false; onSelect(option) },
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun RequestRow(item: EditorialNewsItem, onClick: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(item.title, style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink))
-        Text(
-            listOf(item.requesterName.orEmpty(), item.onWhat, EditorialText.relative(item.submittedAt))
-                .filter { it.isNotBlank() }.joinToString(" · "),
-            style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-        )
-        EditRequestBadge(RequestOutcome.Pending, item.label.orEmpty(), item.urgent)
-        EditorialPillButton(EditorialStates.REVIEW_REQUEST, filled = true, onClick = onClick)
     }
 }
 
@@ -371,12 +524,47 @@ class SupervisorNewsPreviewViewModel @Inject constructor(
     fun schedule(at: Instant) {
         val s = _state.value
         val article = s.article ?: return
-        act("جُدول للنشر ${EditorialText.dayTime(at)}") {
+        // موعد مضى يُنشر فورًا على الخادم بلا قصد: نرفضه هنا برسالة واضحة.
+        if (!at.isAfter(Instant.now().plusSeconds(60))) {
+            _state.update { it.copy(actionError = "اختر موعدًا لاحقًا. للنشر الآن استخدم «انشر الآن».") }
+            return
+        }
+        act("جُدول للنشر ${EditorialText.dayTime(at, zone = ZoneId.of("Asia/Riyadh"))} بتوقيت الرياض") {
             api.schedule(id, ScheduleBody(EditorialText.isoUtc(at), article.updatedAt, s.chosenCategory))
         }
     }
 
     fun returnToReporter(note: String) = act("أُعيد للمراسل") { api.returnToReporter(id, NoteBody(note.trim())) }
+
+    /** تعديل سريع قبل القرار (12-07): يحفظ ثم يعيد تحميل الخبر بنسخته الجديدة. */
+    fun quickEdit(title: String, subtitle: String, breaking: Boolean, featured: Boolean, hidden: Boolean, done: (String?) -> Unit) {
+        val article = _state.value.article ?: return
+        val version = article.updatedAt ?: return done("حدّث الشاشة ثم أعد المحاولة")
+        val t = title.trim()
+        val sub = subtitle.trim()
+        val body = QuickEditBody(
+            expectedUpdatedAt = version,
+            title = t.takeIf { it != article.title },
+            subtitle = sub.takeIf { it != (article.subtitle ?: "") },
+            isBreaking = breaking.takeIf { it != article.isBreaking },
+            isFeatured = featured.takeIf { it != article.isFeatured },
+            hideFromHomepage = hidden.takeIf { it != article.hideFromHomepage },
+        )
+        if (body.isEmpty) return done(null)
+        _state.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            editorialCall { api.quickEdit(id, body) }
+                .onSuccess {
+                    _state.update { it.copy(busy = false) }
+                    done(null)
+                    load()
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(busy = false) }
+                    done(e.editorialError().message)
+                }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -390,6 +578,7 @@ fun SupervisorNewsPreviewScreen(
     var pickDate by remember { mutableStateOf(false) }
     var pickedDate by remember { mutableStateOf<LocalDate?>(null) }
     var showReturn by remember { mutableStateOf(false) }
+    var showQuickEdit by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(SabqTheme.colors.background)) {
         Box(Modifier.weight(1f)) {
@@ -399,7 +588,7 @@ fun SupervisorNewsPreviewScreen(
                     if (article == null) {
                         EditorialStatusView(state.error, loading = state.error == null, onRetry = viewModel::load)
                     } else {
-                        PreviewContent(article, state, viewModel)
+                        PreviewContent(article, state, viewModel, onQuickEdit = { showQuickEdit = true })
                     }
                 }
             }
@@ -435,7 +624,7 @@ fun SupervisorNewsPreviewScreen(
                         )
                     }
                     else -> Text(
-                        "هذا الخبر لم يعد ينتظر قرارًا (${article.status}).",
+                        "هذا الخبر لم يعد ينتظر قرارًا (${editorialStatusLabel(article.status)}).",
                         modifier = Modifier.navigationBarsPadding().heightIn(min = 50.dp).padding(top = 14.dp),
                         style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
                     )
@@ -495,6 +684,45 @@ fun SupervisorNewsPreviewScreen(
         )
     }
 
+    val quickArticle = state.article
+    if (showQuickEdit && quickArticle != null) {
+        var title by rememberSaveable { mutableStateOf(quickArticle.title) }
+        var subtitle by rememberSaveable { mutableStateOf(quickArticle.subtitle.orEmpty()) }
+        var breaking by rememberSaveable { mutableStateOf(quickArticle.isBreaking) }
+        var featured by rememberSaveable { mutableStateOf(quickArticle.isFeatured) }
+        var hidden by rememberSaveable { mutableStateOf(quickArticle.hideFromHomepage) }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showQuickEdit = false },
+            title = { Text("تعديل سريع") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("العنوان") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = subtitle, onValueChange = { subtitle = it }, label = { Text("العنوان الفرعي") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
+                    QuickToggle("عاجل", breaking) { breaking = it }
+                    QuickToggle("مميز", featured) { featured = it }
+                    QuickToggle("إخفاء من الرئيسية", hidden) { hidden = it }
+                    error?.let { Text(it, style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.coral)) }
+                    Text(
+                        "يُحفظ قبل النشر ويظهر فورًا على الويب و«مكتب سبق».",
+                        style = SabqTheme.typography.metaSmall.copy(color = SabqTheme.colors.secondaryInk),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = title.trim().length >= 3 && !state.busy,
+                    onClick = {
+                        viewModel.quickEdit(title, subtitle, breaking, featured, hidden) { message ->
+                            if (message == null) showQuickEdit = false else error = message
+                        }
+                    },
+                ) { Text("احفظ") }
+            },
+            dismissButton = { TextButton(onClick = { showQuickEdit = false }) { Text("إلغاء") } },
+        )
+    }
+
     if (showReturn) {
         var note by rememberSaveable { mutableStateOf("") }
         AlertDialog(
@@ -525,10 +753,22 @@ fun SupervisorNewsPreviewScreen(
 }
 
 @Composable
+private fun QuickToggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, modifier = Modifier.weight(1f), style = SabqTheme.typography.body.copy(color = SabqTheme.colors.ink))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
 private fun PreviewContent(
     article: EditorialNewsPreview,
     state: SupervisorNewsPreviewViewModel.UiState,
     viewModel: SupervisorNewsPreviewViewModel,
+    onQuickEdit: () -> Unit,
 ) {
     article.hero?.let {
         AsyncImage(
@@ -576,6 +816,35 @@ private fun PreviewContent(
         }
     }
     Text(article.title, style = SabqTheme.typography.articleDetailTitle.copy(color = SabqTheme.colors.ink))
+    article.subtitle?.takeIf { it.isNotBlank() }?.let {
+        Text(it, style = SabqTheme.typography.body.copy(color = SabqTheme.colors.secondaryInk))
+    }
+    if (article.isDecidable) {
+        val flags = listOfNotNull(
+            "عاجل".takeIf { article.isBreaking },
+            "مميز".takeIf { article.isFeatured },
+            "مخفي من الرئيسية".takeIf { article.hideFromHomepage },
+        ).joinToString(" · ")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, SabqTheme.colors.brandBlue.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                .clickable(onClick = onQuickEdit)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "✎ عدّل العنوان والشارات",
+                modifier = Modifier.weight(1f),
+                style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.brandBlue),
+            )
+            if (flags.isNotEmpty()) {
+                Text(flags, style = SabqTheme.typography.metaSmall.copy(color = SabqTheme.colors.secondaryInk))
+            }
+        }
+    }
     Text(
         listOfNotNull(
             article.reporterName,

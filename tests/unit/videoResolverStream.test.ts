@@ -23,6 +23,7 @@ vi.mock("../../server/rbac", () => ({
 
 import router, {
   fetchUpstreamVideo,
+  isExpectedUpstreamFetchFailure,
   isExpectedUpstreamStreamEnd,
   pipeVideoToResponse,
 } from "../../server/routes/videoResolver";
@@ -38,6 +39,12 @@ function qDisconnect(): TypeError {
   return Object.assign(new TypeError("terminated"), {
     cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
   });
+}
+
+function fetchFailed(...codes: string[]): TypeError {
+  const causes = codes.map(code => Object.assign(new Error(code), { code }));
+  const cause = causes.length === 1 ? causes[0] : new AggregateError(causes, "connect failed");
+  return Object.assign(new TypeError("fetch failed"), { cause });
 }
 
 function get(origin: URL, path: string): Promise<HttpResult> {
@@ -169,6 +176,36 @@ describe("video stream proxy failures", () => {
     expect(response.headers["content-range"]).toBeUndefined();
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(JSON.parse(response.body)).toEqual({ message: "تعذر بث الفيديو" });
+  });
+
+  it.each([
+    ["ETIMEDOUT"],
+    ["ENETUNREACH"],
+    ["ECONNRESET"],
+    ["ECONNREFUSED"],
+    ["ETIMEDOUT", "ENETUNREACH"],
+  ])("returns 502 for expected pre-header connect failure (%s)", async (...codes: string[]) => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => { throw fetchFailed(...codes); }));
+
+    const response = await get(origin, `/api/video/stream/${2111196763344244900n + BigInt(codes.length)}`);
+
+    expect(response).toMatchObject({ status: 502, aborted: false });
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(JSON.parse(response.body)).toEqual({ message: "تعذر بث الفيديو" });
+    expect(observedErrors).toEqual([]);
+    expect(errorLog).toHaveBeenCalledWith(
+      "[VideoResolver] upstream media fetch failed before headers",
+      expect.objectContaining({ causeCodes: codes }),
+    );
+  });
+
+  it("does not classify a mixed AggregateError or a different fetch message", () => {
+    expect(isExpectedUpstreamFetchFailure(fetchFailed("ETIMEDOUT", "ENETUNREACH"))).toBe(true);
+    expect(isExpectedUpstreamFetchFailure(fetchFailed("ETIMEDOUT", "EAI_AGAIN"))).toBe(false);
+    expect(isExpectedUpstreamFetchFailure(Object.assign(new TypeError("other failure"), {
+      cause: Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }),
+    }))).toBe(false);
   });
 
   it("handles NODE-EXPRESS-Q without re-emitting the upstream error on the response socket", async () => {

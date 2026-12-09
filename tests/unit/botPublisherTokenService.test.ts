@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   gate: vi.fn(),
   authority: vi.fn(),
   targetRoles: vi.fn(),
+  policy: vi.fn(),
 }));
 
 function query(rows: unknown[]) {
@@ -54,6 +55,7 @@ vi.mock("../../server/rbac", () => ({
   getRoleAssignmentAuthority: state.authority,
   getUserRoleNames: state.targetRoles,
 }));
+vi.mock("../../server/services/mcp/store", () => ({ loadMcpPolicy: state.policy }));
 vi.mock("../../server/services/publisherPortalService", () => ({
   resolvePublisherForUser: state.publisher,
   getPublishingGate: state.gate,
@@ -63,10 +65,16 @@ vi.mock("../../server/services/publisherPortalService", () => ({
 import {
   authenticatePublisherToken,
   authenticatePublisherTokenId,
+  authenticateScheduledPublisherTokenId,
+  principalForMcpBridgeRequest,
   canUsePersonalTokenAccount,
   hashBotPublisherToken,
   issueBotPublisherToken,
   revokeBotPublisherToken,
+  revokeBotPublisherTokens,
+  shouldTouchLastUsed,
+  LAST_USED_TOUCH_INTERVAL_MS,
+  MAX_BATCH_REVOKE,
 } from "../../server/services/botPublisherTokenService";
 
 const user = {
@@ -121,6 +129,30 @@ beforeEach(() => {
 });
 
 describe("bot publisher token service", () => {
+  it("only resolves a bridge principal from its bound user and active token", async () => {
+    expect(await principalForMcpBridgeRequest({} as never)).toBeNull();
+    state.selects.push([{ token: tokenRow, user }]);
+    expect(await principalForMcpBridgeRequest({ sabqMcpBridge: { userId: "user-1", tokenId: "token-1" } } as never)).toMatchObject({ userId: "user-1", tokenId: "token-1" });
+    state.selects.push([{ token: tokenRow, user }]);
+    expect(await principalForMcpBridgeRequest({ sabqMcpBridge: { userId: "other", tokenId: "token-1" } } as never)).toBeNull();
+    state.selects.push([{ token: tokenRow, user }]);
+    state.gate.mockResolvedValue({ allowed: false });
+    expect(await principalForMcpBridgeRequest({ sabqMcpBridge: { userId: "user-1", tokenId: "token-1" } } as never)).toBeNull();
+  });
+
+  it("rechecks managed-bot scheduling grants when the scheduled article is released", async () => {
+    const managed = { ...user, id: "bot-managed" };
+    const bot = { name: "test", full: false, disabled: false, level: "custom", domains: {}, deny: [], read: [], write: [], sensitive: ["POST /api/internal/bot-drafts/:id/schedule"] };
+    state.policy.mockResolvedValue({ enabled: true, bots: { "bot-managed": bot } });
+    state.selects.push([{ token: tokenRow, user: managed }]);
+    expect(await authenticateScheduledPublisherTokenId("token-1", "ar")).toMatchObject({ userId: "bot-managed" });
+    state.selects.push([{ token: tokenRow, user: managed }]);
+    expect(await authenticateScheduledPublisherTokenId("token-1", "en")).toBeNull();
+    state.policy.mockResolvedValue({ enabled: false, bots: { "bot-managed": bot } });
+    state.selects.push([{ token: tokenRow, user: managed }]);
+    expect(await authenticateScheduledPublisherTokenId("token-1", "ar")).toBeNull();
+  });
+
   it("hashes the raw credential and never treats a hash as a bearer value", () => {
     const raw = "botpub_test-secret-value-123456789";
     expect(hashBotPublisherToken(raw)).toHaveLength(64);
@@ -157,6 +189,23 @@ describe("bot publisher token service", () => {
     state.selects.push([{ token: tokenRow, user }]);
     const principal = await authenticatePublisherToken("botpub_test-secret-value-123456789");
     expect(principal?.capabilities).toEqual(["edit", "ready"]);
+  });
+
+  it("grants read-only meetingsRead from meetings.view or meetings.manage, never from article permissions", async () => {
+    state.permissions.mockResolvedValue(["meetings.view"]);
+    state.selects.push([{ token: tokenRow, user }]);
+    let principal = await authenticatePublisherToken("botpub_test-secret-value-123456789");
+    expect(principal?.capabilities).toEqual(["meetingsRead"]);
+
+    state.permissions.mockResolvedValue(["meetings.manage"]);
+    state.selects.push([{ token: tokenRow, user }]);
+    principal = await authenticatePublisherToken("botpub_test-secret-value-123456789");
+    expect(principal?.capabilities).toEqual(["meetingsRead"]);
+
+    state.permissions.mockResolvedValue(["articles.edit_any", "articles.view"]);
+    state.selects.push([{ token: tokenRow, user }]);
+    principal = await authenticatePublisherToken("botpub_test-secret-value-123456789");
+    expect(principal?.capabilities).not.toContain("meetingsRead");
   });
 
   it("rejects an agency token when the existing publishing gate is closed", async () => {
@@ -211,5 +260,33 @@ describe("bot publisher token service", () => {
     await expect(revokeBotPublisherToken("token-1")).resolves.toBe(true);
     await expect(revokeBotPublisherToken("token-1")).resolves.toBe(false);
     expect(state.updateValues[0]).toHaveProperty("revokedAt");
+  });
+
+  it("throttles lastUsedAt writes to once per 5 minutes per token", async () => {
+    const now = new Date("2026-11-30T20:00:00.000Z");
+    expect(shouldTouchLastUsed(null, now)).toBe(true);
+    expect(shouldTouchLastUsed(new Date(now.getTime() - 60_000), now)).toBe(false);
+    expect(shouldTouchLastUsed(new Date(now.getTime() - LAST_USED_TOUCH_INTERVAL_MS), now)).toBe(true);
+
+    state.selects.push([{ token: { ...tokenRow, lastUsedAt: new Date(Date.now() - 30_000) }, user }]);
+    await expect(authenticatePublisherToken("botpub_test-secret-value-123456789")).resolves.not.toBeNull();
+    expect(state.updateValues).toHaveLength(0);
+
+    state.selects.push([{ token: { ...tokenRow, lastUsedAt: new Date(Date.now() - 10 * 60_000) }, user }]);
+    await authenticatePublisherToken("botpub_test-secret-value-123456789");
+    expect(state.updateValues).toHaveLength(1);
+    expect(state.updateValues[0]).toHaveProperty("lastUsedAt");
+  });
+
+  it("batch-revokes only active tokens, dedupes ids, and caps the batch", async () => {
+    await expect(revokeBotPublisherTokens([])).resolves.toEqual([]);
+    expect(state.updateValues).toHaveLength(0);
+
+    state.updateRows.push([{ id: "a" }]);
+    await expect(revokeBotPublisherTokens(["a", "a", "b"])).resolves.toEqual(["a"]);
+    expect(state.updateValues[0]).toHaveProperty("revokedAt");
+
+    const tooMany = Array.from({ length: MAX_BATCH_REVOKE + 1 }, (_, i) => `t${i}`);
+    await expect(revokeBotPublisherTokens(tooMany)).rejects.toMatchObject({ code: "INVALID_INPUT", status: 400 });
   });
 });

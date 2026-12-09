@@ -5,6 +5,7 @@ import {
   editRequestShortLabel,
   editableParagraphs,
   isEditRequestOwner,
+  EDIT_REQUEST_NO_CHANGE_MESSAGE,
   parseEditRequestInput,
   proposalFields,
   resolveApplyFields,
@@ -23,8 +24,14 @@ describe("parseEditRequestInput", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("accepts a note alone", () => {
-    const result = parseEditRequestInput({ articleId: "a1", note: "الرقم خطأ" });
+  it("rejects a note alone (instructions to the editor change nothing)", () => {
+    const result = parseEditRequestInput({ articleId: "a1", note: "عدّلوا العنوان إلى كذا" });
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.message).toBe(EDIT_REQUEST_NO_CHANGE_MESSAGE);
+  });
+
+  it("accepts a note as the reason next to a real change", () => {
+    const result = parseEditRequestInput({ articleId: "a1", note: "الرقم خطأ", proposed: { title: "عنوان مصحح" } });
     expect(result.ok && result.value.note).toBe("الرقم خطأ");
   });
 
@@ -44,7 +51,7 @@ describe("parseEditRequestInput", () => {
   });
 
   it("only treats urgent=true as urgent", () => {
-    const result = parseEditRequestInput({ articleId: "a1", note: "x", urgent: "yes" });
+    const result = parseEditRequestInput({ articleId: "a1", note: "x", urgent: "yes", proposed: { title: "عنوان" } });
     expect(result.ok && result.value.urgent).toBe(false);
   });
 });

@@ -29,6 +29,9 @@ struct NewsPreviewSheet: View {
     @State private var showsReturn = false
     @State private var webPage: DeskWebPage?
     @State private var editRequest: NewsView.NewsTarget?
+    @State private var confirmsHoldPublish = false
+    @State private var confirmsHoldDelete = false
+    @State private var showsHoldReturn = false
 
     var body: some View {
         NavigationStack {
@@ -99,12 +102,34 @@ struct NewsPreviewSheet: View {
         .sheet(item: $editRequest, onDismiss: { Task { await load() } }) { target in
             EditRequestReviewSheet(requestID: target.id, fallbackTitle: preview?.title ?? "", onDone: onDone)
         }
+        .confirmationDialog("نشر «\(preview?.title ?? fallbackTitle)» الآن؟", isPresented: $confirmsHoldPublish,
+                            titleVisibility: .visible) {
+            Button("انشر الآن") { Task { await decideHold(.publish) } }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("يُنشر الخبر كما هو بالكلمة المحظورة بعد التحقق بـ Face ID، ويصل المحرر تنبيه بقرارك.")
+        }
+        .confirmationDialog("حذف «\(preview?.title ?? fallbackTitle)»؟", isPresented: $confirmsHoldDelete,
+                            titleVisibility: .visible) {
+            Button("احذف", role: .destructive) { Task { await decideHold(.delete) } }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("ينتقل الخبر إلى المؤرشف ويمكن استرجاعه من الويب، ويصل المحرر تنبيه بقرارك.")
+        }
+        .sheet(isPresented: $showsHoldReturn) {
+            HoldReturnSheet(requester: preview?.publishHold?.actorName) { note in
+                Task { await returnHold(note: note) }
+            }
+        }
     }
 
     // MARK: Parts
 
     private func article(_ preview: StaffNewsPreview) -> some View {
         VStack(alignment: .leading, spacing: DeskLayout.space12) {
+            if let hold = preview.publishHold, preview.isDecidable {
+                PublishHoldBanner(hold: hold)
+            }
             if let lockedBy = preview.lockedBy {
                 banner("مفتوح للتحرير عند \(lockedBy) الآن · انتظر انتهاءه قبل القرار", systemImage: "lock", tone: .warning)
             } else if !preview.isDecidable {
@@ -242,7 +267,9 @@ struct NewsPreviewSheet: View {
 
     @ViewBuilder
     private var actionBar: some View {
-        if let preview, preview.isDecidable {
+        if let preview, preview.isDecidable, let hold = preview.publishHold {
+            holdBar(preview, hold: hold)
+        } else if let preview, preview.isDecidable {
             VStack(spacing: 10) {
                 Button("انشر الآن") { confirmsPublish = true }
                     .buttonStyle(DeskPrimaryButtonStyle())
@@ -262,6 +289,39 @@ struct NewsPreviewSheet: View {
             .padding(.bottom, 8)
             .background(.bar)
         }
+    }
+
+    /// The editor-in-chief's buttons on a held draft; others only see that it waits.
+    @ViewBuilder
+    private func holdBar(_ preview: StaffNewsPreview, hold: StaffPublishHold) -> some View {
+        VStack(spacing: 10) {
+            if hold.canApprove {
+                Button("انشر الآن") { confirmsHoldPublish = true }
+                    .buttonStyle(DeskPrimaryButtonStyle())
+                HStack(spacing: 10) {
+                    if hold.canApproveSchedule(), let at = hold.requestedScheduledAt {
+                        Button("اعتمد الجدولة \(RiyadhTime.timeString(at))") { Task { await decideHold(.schedule) } }
+                            .buttonStyle(DeskSecondaryButtonStyle())
+                    }
+                    Button("أعده للمحرر") { showsHoldReturn = true }
+                        .buttonStyle(DeskSecondaryButtonStyle())
+                }
+                Button("احذف الخبر", role: .destructive) { confirmsHoldDelete = true }
+                    .deskText(DeskType.metaEmphasis)
+                    .foregroundStyle(DeskTone.danger.ink)
+                    .frame(minHeight: 44)
+            } else {
+                Text("القرار لرئيس التحرير ومن مُنح صلاحية اعتماد الأخبار المحجوزة")
+                    .deskText(DeskType.meta)
+                    .foregroundStyle(DeskTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .disabled(isBusy || preview.lockedBy != nil)
+        .padding(.horizontal, DeskLayout.pageMargin + 4)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+        .background(.bar)
     }
 
     // MARK: Actions
@@ -320,6 +380,35 @@ struct NewsPreviewSheet: View {
         await perform(done: "جُدول الخبر \(RiyadhTime.displayString(date))") {
             _ = try await app.client.scheduleNews(id: preview.id, at: date, expectedUpdatedAt: preview.updatedAt,
                                                   categoryID: changedCategoryID)
+        }
+    }
+
+    private func decideHold(_ decision: StaffPublishHoldDecision) async {
+        guard let preview, let hold = preview.publishHold else { return }
+        if decision == .publish {
+            switch await appLock.confirmSensitiveAction(reason: "تأكيد نشر الخبر المحجوز") {
+            case .confirmed: break
+            case .cancelled: return
+            case .failed(let message):
+                errorText = message
+                return
+            }
+        }
+        let done: String
+        switch decision {
+        case .publish: done = "نُشر «\(preview.title)»"
+        case .schedule: done = "اعتُمدت جدولة «\(preview.title)»"
+        case .delete: done = "حُذف «\(preview.title)» إلى المؤرشف"
+        }
+        await perform(done: done) {
+            try await app.client.decidePublishHold(id: hold.id, decision: decision)
+        }
+    }
+
+    private func returnHold(note: String?) async {
+        guard let hold = preview?.publishHold else { return }
+        await perform(done: "أُعيد الخبر إلى \(hold.actorName ?? "المحرر")") {
+            try await app.client.returnPublishHold(id: hold.id, note: note)
         }
     }
 

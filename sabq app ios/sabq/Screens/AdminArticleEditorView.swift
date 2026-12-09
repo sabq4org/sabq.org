@@ -59,6 +59,8 @@ final class AdminEditorViewModel: ObservableObject {
     @Published var isSummarizing = false
     @Published var isGeneratingSEO = false
     @Published var isUploadingImage = false
+
+    @Published var isUploadingInline = false
     @Published var isGeneratingAll = false
     @Published var isEditGenerating = false
     @Published var isProofreading = false
@@ -178,6 +180,9 @@ final class AdminEditorViewModel: ObservableObject {
     var isPublishNowAction: Bool {
         status == .published && initialStatus != .published
     }
+
+    /// الحالة التي فُتح عليها الخبر (لاختيار «نشر» أو «تحديث» في الشريط السفلي).
+    var savedStatus: AdminArticleStatus { initialStatus }
 
     private var scheduleWasSelectedFromWriter = false
 
@@ -393,6 +398,18 @@ final class AdminEditorViewModel: ObservableObject {
         }
     }
 
+    /// صورة داخل نص الخبر: تُرفع وتُعاد رابطًا يُدرج عند المؤشر.
+    func uploadInlineImage(data: Data) async -> String? {
+        isUploadingInline = true
+        defer { isUploadingInline = false }
+        do {
+            return try await service.uploadImage(dataURI: "data:image/jpeg;base64,\(data.base64EncodedString())")
+        } catch {
+            self.error = "تعذّر رفع الصورة"
+            return nil
+        }
+    }
+
     func uploadImage(data: Data) async {
         isUploadingImage = true
         defer { isUploadingImage = false }
@@ -513,11 +530,16 @@ struct AdminArticleEditorView: View {
     @State private var showLinkPrompt = false
     @State private var linkURL = ""
     @State private var imagePickerItem: PhotosPickerItem?
+    @State private var inlinePickerItem: PhotosPickerItem?
+    @State private var showInlinePicker = false
     @State private var proofIssues: [AdminProofIssue] = []
     @State private var showProofSheet = false
     @State private var showUserPicker = false
     @State private var pendingSaveHTML: String?
     @State private var showSaveConfirmation = false
+    @State private var showImageURL = false
+    @State private var liveWords = 0
+    @State private var pendingStatusChange: AdminArticleStatus?
 
     init(articleId: String?, articleType: String? = nil, title: String = "",
          service: AdminServicing? = nil, onSaved: @escaping () -> Void) {
@@ -533,26 +555,23 @@ struct AdminArticleEditorView: View {
     }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if vm.isLoading {
-                ProgressView()
-                    .tint(SabqTheme.primary)
-                    .frame(maxWidth: .infinity, minHeight: 320)
+                ScrollView { VStack(spacing: 12) { header } .padding(.horizontal, 14).padding(.top, 4) }
+                    .overlay { ProgressView().tint(Dash.blue) }
             } else if !vm.loaded {
-                errorState
+                VStack(spacing: 12) {
+                    header.padding(.horizontal, 14).padding(.top, 4)
+                    errorState
+                    Spacer()
+                }
             } else {
                 form
             }
         }
-        .background(SabqTheme.background)
+        .background(Dash.canvas.ignoresSafeArea())
         .sabqRTL()
-        .navigationTitle(vm.isNew
-            ? (vm.isOpinion ? "مقال رأي جديد" : "خبر جديد")
-            : (vm.isOpinion ? "تعديل مقال رأي" : "تعديل خبر"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) { saveButton }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showProofSheet) {
             AdminProofIssuesSheet(issues: proofIssues) { applyProofreadAll() }
         }
@@ -583,10 +602,28 @@ struct AdminArticleEditorView: View {
             }
         } message: {
             if vm.isPublishNowAction {
-                Text("سيُنشر المقال فورًا. هل تريد المتابعة؟")
+                Text(vm.isOpinion ? "سيُنشر المقال فورًا. هل تريد المتابعة؟" : "سيُنشر الخبر فورًا. هل تريد المتابعة؟")
             } else {
-                Text("سيُنشر المقال تلقائيًا في الموعد الظاهر بتوقيت الرياض.")
+                Text("سيُنشر تلقائيًا في الموعد الظاهر بتوقيت الرياض.")
             }
+        }
+        .alert(
+            pendingStatusChange == .archived ? "نقل إلى الأرشيف؟" : "إرجاع إلى المسودات؟",
+            isPresented: Binding(
+                get: { pendingStatusChange != nil },
+                set: { if !$0 { pendingStatusChange = nil } }
+            )
+        ) {
+            Button(pendingStatusChange == .archived ? "أرشفة" : "إرجاع", role: .destructive) {
+                guard let target = pendingStatusChange else { return }
+                pendingStatusChange = nil
+                submit(as: target)
+            }
+            Button("إلغاء", role: .cancel) { pendingStatusChange = nil }
+        } message: {
+            Text(pendingStatusChange == .archived
+                 ? "يختفي من الموقع والتطبيق، ويبقى في «المؤرشفة»."
+                 : "يختفي من الموقع والتطبيق حتى يُنشر مرة أخرى.")
         }
         .alert("تعذّر الحفظ", isPresented: Binding(
             get: { vm.error != nil && !vm.isLoading },
@@ -608,226 +645,26 @@ struct AdminArticleEditorView: View {
         } message: {
             Text(vm.error ?? "حاول مرة أخرى")
         }
-        .task { await vm.load() }
-        .sabqScreen("AdminArticleEditor")
-    }
-
-    // MARK: Form
-
-    private var form: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: SabqLayout.space24) {
-                if vm.isOpinion { opinionPill }
-                basicSection
-                sectionDivider
-                aiToolsSection
-                sectionDivider
-                contentSection
-                sectionDivider
-                summarySection
-                sectionDivider
-                categorySection
-                sectionDivider
-                bylineSection
-                sectionDivider
-                imageSection
-                sectionDivider
-                seoSection
-                sectionDivider
-                publishSection
-            }
-            .padding(.horizontal, SabqLayout.pageMargin)
-            .padding(.top, SabqLayout.space16)
-            .padding(.bottom, 80)
-        }
-        .scrollDismissesKeyboard(.immediately)
-    }
-
-    // MARK: Sections
-
-    private var opinionPill: some View {
-        HStack(spacing: SabqLayout.space4) {
-            Image(systemName: "text.quote").font(SabqFonts.app(size: 12, weight: .semibold))
-            Text("مقال رأي").sabqText(SabqType.tag)
-        }
-        .foregroundStyle(SabqTheme.primary)
-        .padding(.horizontal, SabqLayout.space8).padding(.vertical, SabqLayout.space4)
-        .background(RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous).fill(SabqTheme.primary.opacity(0.12)))
-    }
-
-    private var basicSection: some View {
-        sectionCard("الأساسي", icon: "textformat") {
-            field("العنوان") {
-                TextField("عنوان الخبر", text: $vm.title, axis: .vertical)
-                    .font(SabqType.rowTitle.font)
-            }
-            if !vm.isOpinion {
-                field("العنوان الفرعي") {
-                    TextField("اختياري", text: $vm.subtitle, axis: .vertical)
-                        .font(SabqType.excerpt.font)
-                }
-            }
-        }
-    }
-
-    // MARK: AI tools toolbar (توليد ذكي شامل / تدقيق لغوي / تحرير وتوليد شامل)
-
-    private var aiToolsSection: some View {
-        sectionCard("أدوات الذكاء", icon: "sparkles") {
-            aiToolButton(
-                title: "توليد ذكي شامل", systemImage: "wand.and.stars",
-                loading: vm.isGeneratingAll, minLength: 100
-            ) {
-                let html = await htmlController.currentHTML()
-                await vm.runGenerateAll(content: html.isEmpty ? vm.contentHTML : html)
-            }
-            aiToolButton(
-                title: "تحرير وتوليد شامل", systemImage: "wand.and.rays",
-                loading: vm.isEditGenerating, minLength: 100
-            ) {
-                let html = await htmlController.currentHTML()
-                if let newContent = await vm.runEditAndGenerate(content: html.isEmpty ? vm.contentHTML : html) {
-                    vm.contentHTML = newContent
-                    htmlController.setHTML(newContent)
-                    vm.liveHTMLLength = newContent.count
-                }
-            }
-            aiToolButton(
-                title: "تدقيق لغوي", systemImage: "text.magnifyingglass",
-                loading: vm.isProofreading, minLength: 20
-            ) {
-                let html = await htmlController.currentHTML()
-                let issues = await vm.runProofread(content: html.isEmpty ? vm.contentHTML : html)
-                proofIssues = issues
-                showProofSheet = true
-            }
-            Text("اكتب المحتوى أولاً لتفعيل التوليد")
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.textTertiary)
-                .opacity(vm.liveHTMLLength < 100 ? 1 : 0)
-        }
-    }
-
-    private func aiToolButton(title: String, systemImage: String, loading: Bool, minLength: Int, action: @escaping () async -> Void) -> some View {
-        Button {
-            Task { await action() }
-        } label: {
-            toolLabel(loading ? "جارٍ التنفيذ…" : title, systemImage: systemImage, loading: loading)
-        }
-        .buttonStyle(.plain)
-        .disabled(loading || vm.liveHTMLLength < minLength)
-        .opacity(vm.liveHTMLLength < minLength ? 0.55 : 1)
-    }
-
-    private var contentSection: some View {
-        sectionCard("المحتوى", icon: "doc.richtext") {
-            SabqEditorToolbar(controller: htmlController) { showLinkPrompt = true }
-            SabqHTMLEditor(initialHTML: vm.contentHTML, controller: htmlController, onChange: { vm.liveHTMLLength = $0.count })
-                .frame(height: 340)
-                .background(SabqTheme.surface)
-                .clipShape(RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous)
-                        .stroke(SabqTheme.outline, lineWidth: 1)
-                )
-        }
         .alert("إضافة رابط", isPresented: $showLinkPrompt) {
             TextField("https://", text: $linkURL)
                 .textInputAutocapitalization(.never)
             Button("إضافة") {
                 let u = linkURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !u.isEmpty { htmlController.exec("createLink", value: u) }
+                if !u.isEmpty { htmlController.insertLink(u.hasPrefix("http") ? u : "https://" + u) }
                 linkURL = ""
             }
             Button("إلغاء", role: .cancel) { linkURL = "" }
         }
-    }
-
-    private var categorySection: some View {
-        sectionCard("التصنيف", icon: "folder") {
-            Menu {
-                ForEach(vm.categories) { cat in
-                    Button(cat.name) {
-                        vm.categoryId = cat.id
-                        vm.categoryName = cat.name
-                    }
+        .photosPicker(isPresented: $showInlinePicker, selection: $inlinePickerItem, matching: .images)
+        .onChange(of: inlinePickerItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let prepared = Self.prepareImageData(data),
+                   let url = await vm.uploadInlineImage(data: prepared) {
+                    htmlController.insertImage(url)
                 }
-            } label: {
-                HStack {
-                    Text(vm.categoryName ?? "اختر تصنيفاً")
-                        .font(SabqType.excerpt.font)
-                        .foregroundStyle(vm.categoryName == nil ? SabqTheme.textSecondary : SabqTheme.textPrimary)
-                    Spacer()
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(SabqFonts.app(size: 12, weight: .semibold))
-                        .foregroundStyle(SabqTheme.textSecondary)
-                }
-                .modifier(SabqInputSurface())
-            }
-        }
-    }
-
-    private var bylineSection: some View {
-        sectionCard(vm.isOpinion ? "كاتب المقال" : "المراسل", icon: "person.crop.circle") {
-            Button {
-                showUserPicker = true
-            } label: {
-                HStack {
-                    let name = vm.isOpinion ? vm.authorName : vm.reporterName
-                    Text(name ?? (vm.isOpinion ? "اختر الكاتب" : "اختر المراسل"))
-                        .font(SabqType.excerpt.font)
-                        .foregroundStyle(((vm.isOpinion ? vm.authorName : vm.reporterName) == nil) ? SabqTheme.textSecondary : SabqTheme.textPrimary)
-                    Spacer()
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(SabqFonts.app(size: 12, weight: .semibold))
-                        .foregroundStyle(SabqTheme.textSecondary)
-                }
-                .modifier(SabqInputSurface())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var imageSection: some View {
-        sectionCard("الصورة البارزة", icon: "photo") {
-            if !vm.imageUrl.isEmpty, let url = URL(string: vm.imageUrl) {
-                Color.clear
-                    .frame(maxWidth: .infinity)
-                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .overlay {
-                        CachedAsyncImage(url: url, contentMode: .fill) {
-                            SabqImagePlaceholder()
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous))
-            }
-            Button {
-                Task {
-                    let html = await htmlController.currentHTML()
-                    await vm.runAutoImage(content: html.isEmpty ? vm.contentHTML : html)
-                }
-            } label: {
-                toolLabel(vm.isGeneratingImage ? "جارٍ توليد الصورة… (~30 ثانية)" : "توليد صورة بالذكاء الاصطناعي",
-                          systemImage: "wand.and.stars", loading: vm.isGeneratingImage)
-            }
-            .buttonStyle(.plain)
-            .disabled(vm.isGeneratingImage)
-            if vm.isGeneratingImage {
-                Text("يُرجى الانتظار وعدم إغلاق الشاشة حتى تكتمل الصورة")
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textTertiary)
-            }
-            let uploading = vm.isUploadingImage
-            PhotosPicker(selection: $imagePickerItem, matching: .images) {
-                toolLabel(uploading ? "جارٍ الرفع…" : "رفع صورة",
-                          systemImage: "arrow.up.circle",
-                          loading: uploading)
-            }
-            .disabled(uploading)
-            field("رابط الصورة") {
-                TextField("https://", text: $vm.imageUrl, axis: .vertical)
-                    .font(SabqType.meta.font)
-                    .textInputAutocapitalization(.never)
+                inlinePickerItem = nil
             }
         }
         .onChange(of: imagePickerItem) { _, item in
@@ -840,138 +677,458 @@ struct AdminArticleEditorView: View {
                 imagePickerItem = nil
             }
         }
+        .task {
+            await vm.load()
+            liveWords = Self.wordCount(vm.contentHTML)
+        }
+        .sabqScreen("AdminArticleEditor")
     }
 
-    private var seoSection: some View {
-        sectionCard("تحسين محركات البحث (SEO)", icon: "magnifyingglass") {
-            Button {
-                Task {
-                    let html = await htmlController.currentHTML()
-                    await vm.runSEO(contentText: Self.stripHTML(html.isEmpty ? vm.contentHTML : html))
+    // MARK: Form (التصور المعتمد: بطاقات بيضاء على خلفية فاتحة وشريط سفلي ثابت)
+
+    private var form: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                EdReadinessCard(checks: checks)
+                titleCard
+                imageCard
+                contentCard
+                summaryCard
+                detailsCard
+                timingCard
+                seoCard
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .trailing, spacing: 6) {
+                EdBot(count: missingChecks.count, tip: botTip)
+                    .padding(.horizontal, 14)
+                bottomBar
+            }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        EdHeaderCard(
+            title: headerTitle,
+            status: vm.loaded ? vm.status.badgeLabel : nil,
+            tone: statusTone,
+            savedText: vm.isSaving ? "جارٍ الحفظ…" : nil,
+            onBack: { dismiss() }
+        ) {
+            if vm.loaded {
+                Button {
+                    runProofread()
+                } label: { Label("تدقيق لغوي", systemImage: "text.magnifyingglass") }
+                .disabled(vm.liveHTMLLength < 20)
+                if vm.savedStatus == .published {
+                    Button(role: .destructive) { pendingStatusChange = .draft } label: {
+                        Label("إرجاع إلى المسودات", systemImage: "arrow.uturn.backward")
+                    }
                 }
-            } label: {
-                toolLabel(vm.isGeneratingSEO ? "جارٍ التوليد…" : "توليد SEO والكلمات",
-                          systemImage: "sparkles",
-                          loading: vm.isGeneratingSEO)
+                if !vm.isNew, vm.savedStatus != .archived {
+                    Button(role: .destructive) { pendingStatusChange = .archived } label: {
+                        Label("أرشفة", systemImage: "archivebox")
+                    }
+                }
+            }
+            Button { dismiss() } label: { Label("إغلاق بلا حفظ", systemImage: "xmark") }
+        }
+    }
+
+    private var headerTitle: String {
+        if vm.isNew { return vm.isOpinion ? "مقال رأي جديد" : "خبر جديد" }
+        return vm.isOpinion ? "تعديل المقال" : "تعديل الخبر"
+    }
+
+    private var statusTone: Dash.Tone {
+        switch vm.status {
+        case .draft: return .gray
+        case .scheduled: return .blue
+        case .published: return .green
+        case .archived: return .amber
+        }
+    }
+
+    // MARK: Readiness + «حِبر»
+
+    private var contentLength: Int { max(vm.liveHTMLLength, vm.contentHTML.count) }
+
+    private var checks: [EdCheck] {
+        let hasTitle = !vm.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let byline = vm.isOpinion ? vm.authorName : vm.reporterName
+        return [
+            EdCheck(id: "title", label: "العنوان", ok: hasTitle),
+            EdCheck(id: "category", label: "التصنيف", ok: vm.categoryId != nil),
+            EdCheck(id: "content", label: "المحتوى", ok: contentLength >= 100),
+            EdCheck(id: "image", label: "الصورة", ok: !vm.imageUrl.isEmpty),
+            EdCheck(id: "byline", label: vm.isOpinion ? "الكاتب" : "المراسل", ok: !(byline ?? "").isEmpty),
+            EdCheck(id: "seo", label: "SEO", ok: !vm.seoTitle.isEmpty && !vm.seoDescription.isEmpty),
+        ]
+    }
+
+    private var missingChecks: [EdCheck] { checks.filter { !$0.ok } }
+
+    private var botTip: EdBot.Tip? {
+        guard let first = missingChecks.first else {
+            return EdBot.Tip(text: "كل شيء جاهز للنشر. راجع العنوان مرة أخيرة ثم اضغط «\(primaryTitle)».")
+        }
+        switch first.id {
+        case "title": return EdBot.Tip(text: "ابدأ بالعنوان: سطر واضح يقول الخبر كله.")
+        case "category": return EdBot.Tip(text: "اختر تصنيف الخبر من «التفاصيل» حتى يظهر في قسمه.")
+        case "content": return EdBot.Tip(text: "اكتب المحتوى أولًا (100 حرف على الأقل) لتعمل أدوات التوليد.")
+        case "image":
+            if vm.isNew { return EdBot.Tip(text: "الخبر بلا صورة بارزة. ارفع صورة من جهازك أو ضع رابطها.") }
+            return EdBot.Tip(text: "الخبر بلا صورة بارزة. أولّد لك صورة من المحتوى؟",
+                             actionTitle: "ولّد صورة") { runAutoImage() }
+        case "byline": return EdBot.Tip(text: vm.isOpinion ? "اختر كاتب المقال من «التفاصيل»." : "اختر المراسل من «التفاصيل».")
+        default:
+            return EdBot.Tip(text: "عنوان البحث ووصفه ناقصان. أولّدهما لك من المحتوى؟",
+                             actionTitle: "ولّد SEO") { runSEO() }
+        }
+    }
+
+    // MARK: Title
+
+    private var titleCard: some View {
+        EdCard {
+            EdFieldLabel(text: vm.isOpinion ? "عنوان المقال" : "العنوان الرئيسي", counter: "\(vm.title.count)/200")
+            EdTextArea(placeholder: vm.isOpinion ? "اكتب عنوان المقال" : "اكتب عنوان الخبر",
+                       text: $vm.title, size: 21, weight: .bold, color: Ed.ink, lines: 1...6)
+            if !vm.isOpinion {
+                EdHairline().padding(.vertical, 2)
+                EdFieldLabel(text: "العنوان الفرعي", counter: "\(vm.subtitle.count)/120")
+                EdTextArea(placeholder: "اختياري", text: $vm.subtitle, lines: 1...4)
+            }
+        }
+    }
+
+    // MARK: Image
+
+    private var imageCard: some View {
+        EdCard(title: "الصورة البارزة") {
+            if !vm.imageUrl.isEmpty, let url = URL(string: vm.imageUrl) {
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .overlay {
+                        CachedAsyncImage(url: url, contentMode: .fill) {
+                            SabqImagePlaceholder()
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(alignment: .bottomLeading) {
+                        PhotosPicker(selection: $imagePickerItem, matching: .images) {
+                            Text(vm.isUploadingImage ? "جارٍ الرفع…" : "تغيير الصورة")
+                                .font(SabqFonts.app(size: 12, weight: .semibold))
+                                .foregroundStyle(Ed.ink)
+                                .padding(.horizontal, 12).frame(minHeight: 30)
+                                .background(Capsule().fill(Ed.card))
+                                .padding(10)
+                        }
+                        .disabled(vm.isUploadingImage)
+                    }
+            } else {
+                PhotosPicker(selection: $imagePickerItem, matching: .images) {
+                    VStack(spacing: 6) {
+                        if vm.isUploadingImage {
+                            ProgressView().tint(Dash.blue)
+                        } else {
+                            Image(systemName: "photo.badge.plus")
+                                .font(SabqFonts.app(size: 24, weight: .regular))
+                                .foregroundStyle(Dash.blue)
+                        }
+                        Text(vm.isUploadingImage ? "جارٍ الرفع…" : "أضف صورة بارزة")
+                            .font(SabqFonts.app(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Ed.muted)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 130)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Ed.well))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Ed.line, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    )
+                }
+                .disabled(vm.isUploadingImage)
+            }
+            EdPillRow {
+                Button { runAutoImage() } label: {
+                    EdPill(title: vm.isGeneratingImage ? "جارٍ التوليد… (~30 ثانية)" : "توليد صورة بالذكاء",
+                           systemImage: "sparkles", style: .soft, loading: vm.isGeneratingImage)
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.isGeneratingImage)
+                PhotosPicker(selection: $imagePickerItem, matching: .images) {
+                    EdPill(title: "رفع من الجهاز", systemImage: "arrow.up.circle", loading: vm.isUploadingImage)
+                }
+                .disabled(vm.isUploadingImage)
+                Button { withAnimation(.snappy(duration: 0.2)) { showImageURL.toggle() } } label: {
+                    EdPill(title: "رابط", systemImage: "link")
+                }
+                .buttonStyle(.plain)
+            }
+            if vm.isGeneratingImage {
+                Text("يُرجى الانتظار وعدم إغلاق الشاشة حتى تكتمل الصورة")
+                    .font(SabqFonts.app(size: 12))
+                    .foregroundStyle(Ed.faint)
+            }
+            if showImageURL {
+                EdWellField(placeholder: "https://", text: $vm.imageUrl, ltr: true)
+            }
+        }
+    }
+
+    // MARK: Content
+
+    private var contentCard: some View {
+        EdCard(title: "المحتوى", trailing: "\(liveWords) كلمة") {
+            Button { runEditAndGenerate() } label: {
+                EdGradientLabel(title: vm.isEditGenerating ? "جارٍ التحرير والتوليد…" : "تحرير وتوليد شامل",
+                                loading: vm.isEditGenerating)
             }
             .buttonStyle(.plain)
-            .disabled(vm.isGeneratingSEO)
-            field("عنوان Meta") {
-                TextField("≤ 70 حرفاً", text: $vm.seoTitle, axis: .vertical)
-                    .font(SabqType.excerpt.font)
+            .disabled(vm.isEditGenerating || vm.liveHTMLLength < 100)
+            .opacity(vm.liveHTMLLength < 100 ? 0.55 : 1)
+            EdPillRow {
+                Button { runGenerateAll() } label: {
+                    EdPill(title: vm.isGeneratingAll ? "جارٍ التوليد…" : "توليد ذكي شامل",
+                           systemImage: "wand.and.stars", loading: vm.isGeneratingAll)
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.isGeneratingAll || vm.liveHTMLLength < 100)
+                .opacity(vm.liveHTMLLength < 100 ? 0.55 : 1)
+                Button { runProofread() } label: {
+                    EdPill(title: vm.isProofreading ? "جارٍ التدقيق…" : "تدقيق لغوي",
+                           systemImage: "text.magnifyingglass", loading: vm.isProofreading)
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.isProofreading || vm.liveHTMLLength < 20)
+                .opacity(vm.liveHTMLLength < 20 ? 0.55 : 1)
             }
-            field("وصف Meta") {
-                TextField("≤ 160 حرفاً", text: $vm.seoDescription, axis: .vertical)
-                    .font(SabqType.excerpt.font)
-                    .lineLimit(2...4)
+            if vm.liveHTMLLength < 100 {
+                Text("اكتب المحتوى أولًا لتفعيل التوليد")
+                    .font(SabqFonts.app(size: 12))
+                    .foregroundStyle(Ed.faint)
             }
+            EdFormatBar(controller: htmlController, onLink: { showLinkPrompt = true },
+                        onImage: { showInlinePicker = true })
+            if vm.isUploadingInline {
+                Text("جارٍ رفع الصورة إلى النص…")
+                    .font(SabqFonts.app(size: 12))
+                    .foregroundStyle(Ed.faint)
+            }
+            SabqHTMLEditor(initialHTML: vm.contentHTML, controller: htmlController, onChange: { html in
+                vm.liveHTMLLength = html.count
+                liveWords = Self.wordCount(html)
+            })
+            .frame(height: 420)
+        }
+    }
+
+    // MARK: Summary
+
+    private var summaryCard: some View {
+        EdCard {
+            HStack {
+                Text("الموجز الذكي")
+                    .font(SabqFonts.app(size: 15, weight: .bold))
+                    .foregroundStyle(Ed.ink)
+                Spacer()
+                Button { runSummary() } label: {
+                    EdPill(title: vm.aiSummary.isEmpty ? "ولّد الموجز" : "أعد التوليد",
+                           systemImage: "sparkles", style: .soft, loading: vm.isSummarizing)
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.isSummarizing)
+            }
+            EdTextArea(placeholder: "ملخّص قصير للخبر يظهر للقارئ", text: $vm.aiSummary, lines: 2...8)
+        }
+    }
+
+    // MARK: Details (صفوف بعنوان جانبي)
+
+    private var detailsCard: some View {
+        EdCard(title: "التفاصيل") {
+            VStack(spacing: 0) {
+                EdSideRow(label: "التصنيف") {
+                    Menu {
+                        ForEach(vm.categories) { cat in
+                            Button(cat.name) {
+                                vm.categoryId = cat.id
+                                vm.categoryName = cat.name
+                            }
+                        }
+                    } label: {
+                        EdRowValue(text: vm.categoryName ?? "اختر تصنيفًا", placeholder: vm.categoryName == nil)
+                    }
+                }
+                EdSideRow(label: vm.isOpinion ? "الكاتب" : "المراسل", divider: !vm.isOpinion) {
+                    Button { showUserPicker = true } label: {
+                        let name = vm.isOpinion ? vm.authorName : vm.reporterName
+                        EdRowValue(text: name ?? (vm.isOpinion ? "اختر الكاتب" : "اختر المراسل"),
+                                   placeholder: name == nil)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if !vm.isOpinion {
+                    EdSideRow(label: "نوع الخبر", divider: false) {
+                        EdSegmented(options: [("regular", "عادي"), ("breaking", "عاجل")], selection: $vm.newsType)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Timing
+
+    private var timingCard: some View {
+        EdCard(title: "التوقيت") {
+            AdminPublishingOptions(vm: vm)
+        }
+    }
+
+    // MARK: SEO
+
+    private var seoCard: some View {
+        EdCard {
+            HStack {
+                Text("SEO ومعاينة البحث")
+                    .font(SabqFonts.app(size: 15, weight: .bold))
+                    .foregroundStyle(Ed.ink)
+                Spacer()
+                Button { runSEO() } label: {
+                    EdPill(title: vm.seoTitle.isEmpty ? "ولّد" : "أعد التوليد",
+                           systemImage: "sparkles", style: .soft, loading: vm.isGeneratingSEO)
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.isGeneratingSEO)
+            }
+            serpPreview
+            EdFieldLabel(text: "عنوان البحث", counter: "\(vm.seoTitle.count)/70")
+            EdWellField(placeholder: "يظهر في نتائج جوجل", text: $vm.seoTitle, lines: 1...3)
+            EdFieldLabel(text: "وصف البحث", counter: "\(vm.seoDescription.count)/160")
+            EdWellField(placeholder: "جملتان تشرحان الخبر للباحث", text: $vm.seoDescription, lines: 2...5)
             keywordsField
         }
     }
 
+    /// معاينة سطر جوجل: العنوان الأزرق، الرابط، ثم الوصف.
+    private var serpPreview: some View {
+        let title = vm.seoTitle.isEmpty ? vm.title : vm.seoTitle
+        let desc = vm.seoDescription.isEmpty ? vm.aiSummary : vm.seoDescription
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("sabq.org › article")
+                .font(SabqFonts.app(size: 11.5))
+                .foregroundStyle(Ed.faint)
+                .environment(\.layoutDirection, .leftToRight)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            Text(title.isEmpty ? "عنوان الخبر يظهر هنا" : title)
+                .font(SabqFonts.app(size: 15, weight: .semibold))
+                .foregroundStyle(Dash.link)
+                .lineLimit(2)
+            Text(desc.isEmpty ? "وصف الخبر في نتائج البحث يظهر هنا." : desc)
+                .font(SabqFonts.app(size: 12.5))
+                .foregroundStyle(Ed.muted)
+                .lineLimit(3)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ed.well))
+        .accessibilityElement(children: .combine)
+    }
+
     private var keywordsField: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            fieldLabel("الكلمات المفتاحية")
+        VStack(alignment: .leading, spacing: 8) {
+            EdFieldLabel(text: "الكلمات المفتاحية")
             if !vm.keywords.isEmpty {
                 FlowChips(items: vm.keywords) { kw in
-                    HStack(spacing: SabqLayout.space4) {
-                        Text(kw).sabqText(SabqType.tag)
+                    HStack(spacing: 2) {
+                        Text(kw).font(SabqFonts.app(size: 12.5, weight: .semibold))
                         Button { vm.removeKeyword(kw) } label: {
                             Image(systemName: "xmark")
-                                .font(SabqFonts.app(size: 12, weight: .semibold))
+                                .font(SabqFonts.app(size: 10, weight: .bold))
                                 .frame(width: 28, height: SabqLayout.touchTarget)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("حذف \(kw)")
                     }
-                    .foregroundStyle(SabqTheme.textPrimary)
-                    .padding(.leading, SabqLayout.space8).padding(.trailing, SabqLayout.space4)
-                    // مساحة لمس زر الحذف 44 والشريحة المرئية أقصر منها.
-                    .background(
-                        RoundedRectangle(cornerRadius: SabqRadius.small, style: .continuous)
-                            .fill(SabqTheme.chipFill)
-                            .padding(.vertical, 6)
-                    )
+                    .foregroundStyle(Dash.link)
+                    .padding(.leading, 12).padding(.trailing, 4)
+                    // مساحة لمس زر الحذف 44 والحبة المرئية أقصر منها.
+                    .background(Capsule().fill(Dash.blueSoft).padding(.vertical, 7))
                 }
             }
-            HStack(spacing: SabqLayout.space8) {
-                TextField("أضف كلمة", text: $newKeyword)
-                    .font(SabqType.excerpt.font)
-                    .foregroundStyle(SabqTheme.textPrimary)
+            HStack(spacing: 4) {
+                TextField("", text: $newKeyword, prompt: Text("أضف كلمة").foregroundStyle(Ed.placeholder))
+                    .font(SabqFonts.app(size: 14))
+                    .foregroundStyle(Ed.ink)
                     .onSubmit { vm.addKeyword(newKeyword); newKeyword = "" }
                 Button {
                     vm.addKeyword(newKeyword); newKeyword = ""
                 } label: {
                     Image(systemName: "plus")
-                        .font(SabqFonts.app(size: 16, weight: .semibold))
-                        .foregroundStyle(SabqTheme.primary)
+                        .font(SabqFonts.app(size: 15, weight: .semibold))
+                        .foregroundStyle(Dash.blue)
                         .frame(width: SabqLayout.touchTarget, height: SabqLayout.touchTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("إضافة كلمة")
             }
-            .padding(.leading, SabqLayout.space16)
-            .frame(minHeight: SabqLayout.controlHeight)
-            .background(RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous).fill(SabqTheme.surface))
-            .overlay(RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous).stroke(SabqTheme.outline, lineWidth: 1))
+            .padding(.leading, 12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ed.well))
         }
     }
 
-    private var summarySection: some View {
-        sectionCard("الموجز الذكي", icon: "sparkles") {
-            Button {
-                Task {
-                    let html = await htmlController.currentHTML()
-                    await vm.runSummary(contentText: Self.stripHTML(html.isEmpty ? vm.contentHTML : html))
-                }
-            } label: {
-                toolLabel(vm.isSummarizing ? "جارٍ التوليد…" : "توليد الموجز",
-                          systemImage: "sparkles",
-                          loading: vm.isSummarizing)
-            }
-            .buttonStyle(.plain)
-            .disabled(vm.isSummarizing)
-            field("الموجز") {
-                TextField("ملخّص ذكي للخبر", text: $vm.aiSummary, axis: .vertical)
-                    .font(SabqType.excerpt.font)
-                    .lineLimit(2...5)
-            }
-        }
+    // MARK: Bottom bar + save
+
+    private var primaryTitle: String {
+        if vm.status == .scheduled { return "جدولة" }
+        return vm.savedStatus == .published ? "تحديث" : "نشر"
     }
 
-    private var publishSection: some View {
-        sectionCard("النشر", icon: "paperplane") {
-            AdminPublishingOptions(vm: vm)
-        }
+    private var bottomBar: some View {
+        let ready = checks.filter(\.ok).count
+        let canDraft = vm.savedStatus != .published
+        let saveDraft: (() -> Void)? = canDraft ? { submit(as: .draft) } : nil
+        return EdBottomBar(
+            ready: "جاهز \(ready)/\(checks.count)",
+            meta: "\(liveWords) كلمة",
+            secondaryTitle: canDraft ? "مسودة" : nil,
+            onSecondary: saveDraft,
+            primaryTitle: primaryTitle,
+            primaryLoading: vm.isSaving,
+            primaryDisabled: vm.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            onPrimary: { submit(as: vm.status == .scheduled ? .scheduled : .published) }
+        )
     }
 
-    // MARK: Save
-
-    private var saveButton: some View {
-        Button {
-            Task {
-                let html = await htmlController.currentHTML()
-                let finalHTML = html.isEmpty ? vm.contentHTML : html
-                if vm.isPublishNowAction || vm.status == .scheduled {
-                    if vm.saveGuard() != nil {
-                        _ = await vm.save(html: finalHTML)
-                    } else {
-                        pendingSaveHTML = finalHTML
-                        showSaveConfirmation = true
-                    }
+    /// الحفظ بالحالة المطلوبة، مع تأكيد النشر/الجدولة كما كان في زر «حفظ».
+    private func submit(as target: AdminArticleStatus) {
+        guard !vm.isSaving else { return }
+        Task {
+            if vm.status != target { vm.setStatus(target) }
+            let html = await htmlController.currentHTML()
+            let finalHTML = html.isEmpty ? vm.contentHTML : html
+            if vm.isPublishNowAction || vm.status == .scheduled {
+                if vm.saveGuard() != nil {
+                    _ = await vm.save(html: finalHTML)
                 } else {
-                    await completeSave(html: finalHTML)
+                    pendingSaveHTML = finalHTML
+                    showSaveConfirmation = true
                 }
-            }
-        } label: {
-            if vm.isSaving {
-                ProgressView()
             } else {
-                Text(vm.isPublishNowAction ? "نشر الآن" : (vm.status == .scheduled ? "تأكيد الجدولة" : "حفظ"))
-                    .font(SabqType.button.font)
+                await completeSave(html: finalHTML)
             }
         }
-        .disabled(vm.isSaving || vm.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private func completeSave(html: String) async {
@@ -989,49 +1146,49 @@ struct AdminArticleEditorView: View {
             .frame(maxWidth: .infinity, minHeight: 320)
     }
 
-    // MARK: Building blocks
+    // MARK: AI actions
 
-    private var sectionDivider: some View {
-        Divider().overlay(SabqTheme.separator)
+    private func liveContent() async -> String {
+        let html = await htmlController.currentHTML()
+        return html.isEmpty ? vm.contentHTML : html
     }
 
-    /// Unboxed form section: a plain icon + heading, then its fields on the page.
-    @ViewBuilder
-    private func sectionCard<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space12) {
-            HStack(spacing: SabqLayout.space8) {
-                Image(systemName: icon)
-                    .font(SabqFonts.app(size: 16, weight: .semibold))
-                    .foregroundStyle(SabqTheme.primary)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .sabqText(SabqType.sectionHeading)
-                    .foregroundStyle(SabqTheme.textPrimary)
-                    .accessibilityAddTraits(.isHeader)
+    private func runGenerateAll() {
+        Task { await vm.runGenerateAll(content: await liveContent()) }
+    }
+
+    private func runEditAndGenerate() {
+        Task {
+            if let newContent = await vm.runEditAndGenerate(content: await liveContent()) {
+                vm.contentHTML = newContent
+                htmlController.setHTML(newContent)
+                vm.liveHTMLLength = newContent.count
+                liveWords = Self.wordCount(newContent)
             }
-            content()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func fieldLabel(_ text: String) -> some View {
-        Text(text).sabqText(SabqType.metaEmphasis).foregroundStyle(SabqTheme.textPrimary)
+    private func runProofread() {
+        Task {
+            proofIssues = await vm.runProofread(content: await liveContent())
+            showProofSheet = true
+        }
     }
 
-    /// Secondary action button for an AI/upload tool (with optional spinner).
-    nonisolated private func toolLabel(_ title: String, systemImage: String, loading: Bool) -> some View {
-        HStack(spacing: SabqLayout.space8) {
-            if loading {
-                ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: systemImage).font(SabqFonts.app(size: 14, weight: .semibold))
-            }
-            Text(title).font(SabqType.metaEmphasis.font)
-        }
-        .foregroundStyle(SabqTheme.primary)
-        .frame(maxWidth: .infinity, minHeight: SabqLayout.controlHeight)
-        .overlay(RoundedRectangle(cornerRadius: SabqRadius.medium, style: .continuous).stroke(SabqTheme.outline, lineWidth: 1))
-        .contentShape(Rectangle())
+    private func runSummary() {
+        Task { await vm.runSummary(contentText: Self.stripHTML(await liveContent())) }
+    }
+
+    private func runSEO() {
+        Task { await vm.runSEO(contentText: Self.stripHTML(await liveContent())) }
+    }
+
+    private func runAutoImage() {
+        Task { await vm.runAutoImage(content: await liveContent()) }
+    }
+
+    static func wordCount(_ html: String) -> Int {
+        stripHTML(html).split(whereSeparator: { $0.isWhitespace }).count
     }
 
     /// Strip HTML tags to plain text for the AI tools.
@@ -1071,66 +1228,6 @@ struct AdminArticleEditorView: View {
             image.draw(in: CGRect(origin: .zero, size: target))
         }
         return resized.jpegData(compressionQuality: 0.8)
-    }
-
-    @ViewBuilder
-    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            fieldLabel(label)
-            content()
-                .foregroundStyle(SabqTheme.textPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(SabqInputSurface())
-        }
-    }
-}
-
-// MARK: - Rich text toolbar
-
-/// Formatting toolbar that drives the `SabqHTMLEditor` via its controller.
-struct SabqEditorToolbar: View {
-    let controller: SabqHTMLEditorController
-    let onLink: () -> Void
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: SabqLayout.space4) {
-                button("bold", "bold") { controller.exec("bold") }
-                button("italic", "italic") { controller.exec("italic") }
-                button("underline", "underline") { controller.exec("underline") }
-                divider
-                button("h2", nil, label: "H2") { controller.formatBlock("H2") }
-                button("h3", nil, label: "H3") { controller.formatBlock("H3") }
-                button("p", nil, label: "P") { controller.formatBlock("P") }
-                divider
-                button("list.bullet", "list.bullet") { controller.exec("insertUnorderedList") }
-                button("list.number", "list.number") { controller.exec("insertOrderedList") }
-                button("quote", "text.quote") { controller.formatBlock("BLOCKQUOTE") }
-                button("link", "link", action: onLink)
-            }
-            .padding(SabqLayout.space4)
-        }
-        .sabqBlockSurface()
-    }
-
-    private var divider: some View {
-        Rectangle().fill(SabqTheme.outline).frame(width: 1, height: 24)
-    }
-
-    private func button(_ id: String, _ systemImage: String?, label: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Group {
-                if let systemImage {
-                    Image(systemName: systemImage).font(SabqFonts.app(size: 15, weight: .semibold))
-                } else if let label {
-                    Text(label).sabqText(SabqType.metaEmphasis)
-                }
-            }
-            .foregroundStyle(SabqTheme.textPrimary)
-            .frame(width: SabqLayout.touchTarget, height: SabqLayout.touchTarget)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -1345,11 +1442,8 @@ struct AdminPublishingOptions: View {
     @ObservedObject var vm: AdminEditorViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space16) {
-            VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                fieldLabel("الحالة")
-                AdminSegmentedControl(selected: vm.status) { vm.setStatus($0) }
-            }
+        VStack(alignment: .leading, spacing: SabqLayout.space12) {
+            EdSegmented(options: [("now", "فوري"), ("scheduled", "مجدول")], selection: timing)
             if vm.status == .scheduled {
                 Text("الجدولة تعني نشر المادة تلقائيًا في الموعد المختار. اختر موعدًا مستقبليًا واحفظ لتأكيدها.")
                     .sabqText(SabqType.meta)
@@ -1397,32 +1491,27 @@ struct AdminPublishingOptions: View {
             if let schedule = vm.schedulePresentation {
                 editorScheduleCue(schedule)
             }
-            if !vm.isOpinion {
-                VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                    fieldLabel("نوع الخبر")
-                    SabqSegmentedPicker(
-                        "نوع الخبر",
-                        selection: $vm.newsType,
-                        options: [("regular", "عادي"), ("breaking", "عاجل")]
-                    )
+            VStack(spacing: 0) {
+                EdToggleRow(title: "خبر مميّز", isOn: $vm.isFeatured)
+                EdToggleRow(title: "قراءة من سبق", isOn: $vm.isReading)
+                EdToggleRow(title: "إخفاء من الصفحة الرئيسية", isOn: $vm.hideFromHomepage, divider: false)
+            }
+        }
+    }
+
+    /// «فوري» يعني أن زر الشريط السفلي ينشر الآن (أو يحدّث المنشور)،
+    /// و«مجدول» يفتح موعد النشر. المسودة والأرشفة من «مسودة» و⋯.
+    private var timing: Binding<String> {
+        Binding(
+            get: { vm.status == .scheduled ? "scheduled" : "now" },
+            set: { next in
+                if next == "scheduled" {
+                    vm.setStatus(.scheduled)
+                } else if vm.status == .scheduled {
+                    vm.setStatus(vm.savedStatus == .published ? .published : .draft)
                 }
             }
-            VStack(spacing: 0) {
-                Toggle("خبر مميّز", isOn: $vm.isFeatured)
-                    .frame(minHeight: SabqLayout.controlHeight)
-                Divider().overlay(SabqTheme.separator)
-                Toggle("قراءة من سبق", isOn: $vm.isReading)
-                    .frame(minHeight: SabqLayout.controlHeight)
-                Divider().overlay(SabqTheme.separator)
-                Toggle("إخفاء من الصفحة الرئيسية", isOn: $vm.hideFromHomepage)
-                    .frame(minHeight: SabqLayout.controlHeight)
-            }
-            .padding(.horizontal, SabqLayout.space12)
-            .sabqNewsSurface()
-            .font(SabqType.excerpt.font)
-            .foregroundStyle(SabqTheme.textPrimary)
-            .tint(SabqTheme.actionFill)
-        }
+        )
     }
 
     private func fieldLabel(_ text: String) -> some View {

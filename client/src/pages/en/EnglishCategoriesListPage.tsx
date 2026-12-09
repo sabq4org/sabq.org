@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
+import { isPublicEnCategoryStatus } from "@shared/enCategoryStatus";
+import { apiUrl } from "@/lib/queryClient";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Eye, Heart, Bookmark, FileText } from "lucide-react";
 import { Link } from "wouter";
 import { EnglishLayout } from "@/components/en/EnglishLayout";
+import { EnglishFooter } from "@/components/en/EnglishFooter";
 import type { EnCategory } from "@shared/schema";
 
 interface EnCategoryWithStats extends EnCategory {
@@ -18,7 +21,7 @@ export default function EnglishCategoriesListPage() {
   const { data: categoriesRaw, isLoading } = useQuery<EnCategoryWithStats[]>({
     queryKey: ["/api/en/categories", "withStats"],
     queryFn: async () => {
-      const res = await fetch("/api/en/categories?withStats=true", { credentials: 'include' });
+      const res = await fetch(apiUrl("/api/en/categories?withStats=true"), { credentials: 'include' });
       if (!res.ok) throw new Error("Failed to fetch categories");
       return res.json();
     },
@@ -27,7 +30,7 @@ export default function EnglishCategoriesListPage() {
 
   return (
     <EnglishLayout>
-      <main className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1">
         <div className="mb-8">
           <h1 className="text-3xl md:text-4xl font-bold mb-2" data-testid="heading-categories">
             Categories
@@ -59,7 +62,7 @@ export default function EnglishCategoriesListPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {categories
-              .filter((cat) => cat.status === "visible" && cat.type === "core")
+              .filter((cat) => isPublicEnCategoryStatus(cat.status) && cat.type === "core")
               .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0))
               .map((category) => (
                 <Link key={category.id} href={`/en/category/${category.slug}`}>
@@ -171,7 +174,8 @@ export default function EnglishCategoriesListPage() {
               ))}
           </div>
         )}
-      </main>
+      </div>
+      <EnglishFooter />
     </EnglishLayout>
   );
 }

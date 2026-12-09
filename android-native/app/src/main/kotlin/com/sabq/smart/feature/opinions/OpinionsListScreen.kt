@@ -1,103 +1,94 @@
 package com.sabq.smart.feature.opinions
 
-import com.sabq.smart.ui.components.sabqNewsSurface
-
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.FormatQuote
-import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import coil.compose.SubcomposeAsyncImage
 import com.sabq.smart.data.Article
-import com.sabq.smart.data.ArticleRepository
-import com.sabq.smart.ui.components.CompactScreenHeader
 import com.sabq.smart.ui.components.FocalCachedAsyncImage
-import com.sabq.smart.ui.components.StatusChip
-import com.sabq.smart.ui.components.SurfaceCard
+import com.sabq.smart.ui.components.SkeletonBox
+import com.sabq.smart.ui.components.sabqNewsSurface
 import com.sabq.smart.ui.theme.SabqTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Opinions screen — 1:1 port of iOS `OpinionsView`
- * (`Screens/OpinionsView.swift`).
- *
- * Layout:
- *   - CompactScreenHeader ("المقالات" + subtitle)
- *   - ترند المقالات — horizontal scroll of 240×140 cards with
- *     rank badges 1, 2, 3… (fed by `sort=trending`).
- *   - أحدث المقالات — SurfaceCard list with 88×88 image + "رأي"
- *     status chip + relative date + title + author pill.
+ * «المقالات» — صفحة الرأي العادلة، نقل مباشر لـ iOS `OpinionsView` (#2259):
+ *  1. شريط أيام الأسبوع واليوم مختار.
+ *  2. مقالات اليوم المختار بحجم واحد (الترتيب يتناوب كل ساعة من الخادم).
+ *  3. «يقرؤونه الآن»، 4. «تعرّف على كاتب»، 5. «كتّاب سبق».
+ * بلا أعداد مشاهدات. البيانات من GET /api/opinion-front.
  */
 sealed interface OpinionsUiState {
     data object Loading : OpinionsUiState
-    data class Error(val message: String) : OpinionsUiState
-    data class Loaded(
-        val mostViewed: List<Article>,
-        val latest: List<Article>,
-        val latestPage: Int,
-        val hasMore: Boolean,
-        val isLoadingMore: Boolean = false,
-    ) : OpinionsUiState
+    data object Error : OpinionsUiState
+    data class Loaded(val front: OpinionFront) : OpinionsUiState
 }
 
 @HiltViewModel
 class OpinionsListViewModel @Inject constructor(
-    @Suppress("unused") savedState: SavedStateHandle,
-    private val repo: ArticleRepository,
+    private val repo: OpinionFrontRepository,
 ) : ViewModel() {
-
     private val _state = MutableStateFlow<OpinionsUiState>(OpinionsUiState.Loading)
     val state: StateFlow<OpinionsUiState> = _state.asStateFlow()
 
@@ -105,145 +96,290 @@ class OpinionsListViewModel @Inject constructor(
 
     fun load() {
         viewModelScope.launch {
-            _state.value = OpinionsUiState.Loading
-            // Two parallel fetches: trending (last-48h by views) for the
-            // top carousel, and the latest list (default ordering) for
-            // the bottom. Same pattern iOS uses at
-            // `OpinionsView.swift:304-305`.
-            val trendingJob = async { runCatching { repo.getOpinions(page = 1, limit = 8, sort = "trending") }.getOrNull() }
-            val latestJob = async { runCatching { repo.getOpinions(page = 1, limit = 20) }.getOrNull() }
-            val trending = trendingJob.await()
-            val latest = latestJob.await()
-            if (trending == null && latest == null) {
-                _state.value = OpinionsUiState.Error("تعذّر تحميل المقالات")
-                return@launch
-            }
-            _state.value = OpinionsUiState.Loaded(
-                mostViewed = trending?.items.orEmpty(),
-                latest = latest?.items.orEmpty(),
-                latestPage = latest?.page ?: 1,
-                hasMore = latest?.hasMore ?: false,
-            )
-        }
-    }
-
-    fun loadMore() {
-        val current = _state.value
-        if (current !is OpinionsUiState.Loaded) return
-        if (!current.hasMore || current.isLoadingMore) return
-        viewModelScope.launch {
-            _state.update { (it as? OpinionsUiState.Loaded)?.copy(isLoadingMore = true) ?: it }
-            runCatching { repo.getOpinions(page = current.latestPage + 1) }
-                .onSuccess { page ->
-                    _state.update {
-                        val c = it as? OpinionsUiState.Loaded ?: return@update it
-                        c.copy(
-                            latest = c.latest + page.items,
-                            latestPage = page.page,
-                            hasMore = page.hasMore,
-                            isLoadingMore = false,
-                        )
-                    }
-                }
-                .onFailure {
-                    _state.update { (it as? OpinionsUiState.Loaded)?.copy(isLoadingMore = false) ?: it }
-                }
+            if (_state.value !is OpinionsUiState.Loaded) _state.value = OpinionsUiState.Loading
+            runCatching { repo.load() }
+                .onSuccess { _state.value = OpinionsUiState.Loaded(it) }
+                .onFailure { if (_state.value !is OpinionsUiState.Loaded) _state.value = OpinionsUiState.Error }
         }
     }
 }
+
+/** أزرق التحديد في سبق (#1E9BE6) بنص أبيض. */
+private val SelectBlue = Color(0xFF1E9BE6)
 
 @Composable
 fun OpinionsListScreen(
     onBack: () -> Unit,
     onArticleClick: (Article) -> Unit,
+    onAuthorClick: (String) -> Unit = {},
     viewModel: OpinionsListViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SabqTheme.colors.background),
-    ) {
+    Column(Modifier.fillMaxSize().background(SabqTheme.colors.background)) {
+        OpinionsTopBar(onBack = onBack)
         when (val s = state) {
-            OpinionsUiState.Loading -> com.sabq.smart.ui.components.ArticleListSkeleton(
-                rows = 6,
-                modifier = Modifier.padding(top = 16.dp),
-            )
-            is OpinionsUiState.Error -> CenterContent {
-                // iOS wraps the error EmptyStateView in a SurfaceCard
-                // with coral accent (OpinionsView.swift:277-287).
-                com.sabq.smart.ui.components.ErrorStateView(
-                    message = s.message,
-                    onRetry = { viewModel.load() },
+            OpinionsUiState.Loading -> LoadingSection()
+            OpinionsUiState.Error -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                com.sabq.smart.ui.components.EmptyStateView(
+                    icon = Icons.Filled.Autorenew,
+                    tint = SabqTheme.colors.coral,
+                    title = "تعذر تحميل المقالات",
+                    subtitle = "تحقق من الاتصال ثم أعد المحاولة",
+                    actionTitle = "إعادة المحاولة",
+                    onAction = viewModel::load,
                 )
             }
-            is OpinionsUiState.Loaded -> OpinionsContent(
-                state = s,
-                onArticleClick = onArticleClick,
-                onEndReached = viewModel::loadMore,
-                onBack = onBack,
-            )
+            is OpinionsUiState.Loaded -> FrontContent(s.front, onArticleClick, onAuthorClick)
         }
     }
 }
 
 @Composable
-private fun OpinionsContent(
-    state: OpinionsUiState.Loaded,
+private fun OpinionsTopBar(onBack: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.align(Alignment.CenterStart).size(44.dp).clip(CircleShape).clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = "رجوع",
+                tint = SabqTheme.colors.ink,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+        Text(
+            "المقالات",
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = SabqTheme.colors.ink,
+            modifier = Modifier.semantics { heading() },
+        )
+    }
+}
+
+@Composable
+private fun FrontContent(
+    front: OpinionFront,
     onArticleClick: (Article) -> Unit,
-    onEndReached: () -> Unit,
-    onBack: () -> Unit,
+    onAuthorClick: (String) -> Unit,
 ) {
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val endReached by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val total = info.totalItemsCount
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
-            total > 0 && lastVisible >= total - 3
+    var selectedDay by rememberSaveable { mutableStateOf<String?>(null) }
+    val defaultDay = if (front.articlesByDay[front.today].isNullOrEmpty()) front.latestDay ?: front.today else front.today
+    val dayKey = selectedDay ?: defaultDay
+    val dayArticles = front.articlesByDay[dayKey].orEmpty()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        item(key = "week") { WeekStrip(front.days, dayKey) { selectedDay = it } }
+        item(key = "day-$dayKey") {
+            DaySection(
+                isToday = dayKey == front.today,
+                dayKey = dayKey,
+                items = dayArticles,
+                onArticleClick = onArticleClick,
+                onAuthorClick = onAuthorClick,
+            )
+        }
+        if (front.hot.isNotEmpty()) item(key = "hot") { HotSection(front.hot, onArticleClick) }
+        front.spotlightWriter?.let { w ->
+            item(key = "spotlight") { SpotlightSection(w, front.spotlightArticle, onArticleClick, onAuthorClick) }
+        }
+        if (front.roster.isNotEmpty()) item(key = "roster") { RosterSection(front.rosterTotal, front.roster, onAuthorClick) }
+    }
+}
+
+// MARK: - Week strip
+
+@Composable
+private fun WeekStrip(days: List<ApiOpinionFrontDay>, dayKey: String, onSelect: (String) -> Unit) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(Unit) {
+        val i = days.indexOfFirst { it.key == dayKey }
+        if (i > 0) listState.scrollToItem((i - 1).coerceAtLeast(0))
+    }
+    LazyRow(
+        state = listState,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 4.dp),
+    ) {
+        items(days, key = { it.key }) { day -> DayChip(day, day.key == dayKey) { onSelect(day.key) } }
+    }
+}
+
+@Composable
+private fun DayChip(day: ApiOpinionFrontDay, selected: Boolean, onClick: () -> Unit) {
+    val disabled = day.isFuture || day.count == 0
+    val ink = when {
+        selected -> Color.White
+        disabled -> SabqTheme.colors.tertiaryInk
+        else -> SabqTheme.colors.ink
+    }
+    val shape = RoundedCornerShape(14.dp)
+    val label = "${OpinionText.weekdayName(day.key)} ${OpinionText.dayNumber(day.key)}، ${OpinionText.count(day.count)}"
+    Column(
+        modifier = Modifier
+            .width(76.dp)
+            .height(84.dp)
+            .then(if (selected) Modifier.shadow(8.dp, shape, ambientColor = SelectBlue, spotColor = SelectBlue) else Modifier)
+            .clip(shape)
+            .background(if (selected) SelectBlue else SabqTheme.colors.surface)
+            .then(if (selected) Modifier else Modifier.border(0.75.dp, SabqTheme.colors.skyOutline, shape))
+            .clickable(enabled = !disabled, role = Role.Tab, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                this.selected = selected
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(OpinionText.weekdayName(day.key), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink)
+        Text(OpinionText.dayNumber(day.key), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ink)
+        Text(
+            if (day.isFuture) "قريبًا" else OpinionText.count(day.count),
+            fontSize = 11.sp,
+            color = ink.copy(alpha = if (selected) 0.9f else 1f),
+        )
+    }
+}
+
+// MARK: - Day articles
+
+@Composable
+private fun DaySection(
+    isToday: Boolean,
+    dayKey: String,
+    items: List<OpinionFrontArticle>,
+    onArticleClick: (Article) -> Unit,
+    onAuthorClick: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                if (isToday) "مقالات اليوم" else "مقالات ${OpinionText.dayLabel(dayKey)}",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = SabqTheme.colors.ink,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (isToday && items.size > 1) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Filled.Autorenew, null, tint = SabqTheme.colors.tertiaryInk, modifier = Modifier.size(14.dp))
+                    Text("الترتيب يتناوب كل ساعة، فيأخذ كل مقال دوره في الأعلى", fontSize = 12.sp, color = SabqTheme.colors.tertiaryInk)
+                }
+            }
+        }
+        if (items.isEmpty()) {
+            Box(
+                Modifier.fillMaxWidth().sabqNewsSurface().background(SabqTheme.colors.surface, RoundedCornerShape(16.dp))
+                    .padding(vertical = 32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("لا مقالات منشورة في هذا اليوم", fontSize = 15.sp, color = SabqTheme.colors.secondaryInk)
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().sabqNewsSurface().background(SabqTheme.colors.surface, RoundedCornerShape(16.dp))) {
+                items.forEachIndexed { index, item ->
+                    if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = SabqTheme.colors.separator)
+                    DayRow(item, onArticleClick, onAuthorClick)
+                }
+            }
         }
     }
-    LaunchedEffect(endReached) { if (endReached) onEndReached() }
+}
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        OpinionsTopBar(onBack = onBack)
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                horizontal = SabqTheme.dimens.screenPaddingH,
-                vertical = 18.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+@Composable
+private fun DayRow(item: OpinionFrontArticle, onArticleClick: (Article) -> Unit, onAuthorClick: (String) -> Unit) {
+    val a = item.article
+    val name = a.authorName.orEmpty()
+    val role = OpinionText.role(item.authorBio, name, a.authorGender)
+    val published = OpinionText.publishInstant(a.publishedAtIso)
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = name.isNotBlank()) { onAuthorClick(name) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OpinionAuthorAvatar(name, a.authorImageUrl, 42.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(role, fontSize = 12.sp, color = SabqTheme.colors.tertiaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (published != null) {
+                Text(OpinionText.clock12(published), fontSize = 12.sp, color = SabqTheme.colors.tertiaryInk)
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().clickable { onArticleClick(a) },
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                CompactScreenHeader(
-                    title = "المقالات",
-                    subtitle = "أكثر مقالات الرأي قراءةً، وأحدث ما نشر",
+            if (!a.imageUrl.isNullOrBlank()) {
+                FocalCachedAsyncImage(
+                    url = a.imageUrl,
+                    focalPoint = a.focalPoint,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)),
                 )
             }
-
-            if (state.mostViewed.isNotEmpty()) {
-                item { MostViewedSection(items = state.mostViewed, onArticleClick = onArticleClick) }
+            Text(a.title, fontSize = 19.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink, fontFamily = com.sabq.smart.ui.theme.SabqHeadlineFamily)
+            if (a.excerpt.isNotBlank()) {
+                Text(a.excerpt, fontSize = 15.sp, lineHeight = 23.sp, color = SabqTheme.colors.secondaryInk, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-
-            if (state.latest.isNotEmpty()) {
-                item { LatestSection(items = state.latest, onArticleClick = onArticleClick) }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (item.readMinutes > 0) Text(OpinionText.readTime(item.readMinutes), fontSize = 12.sp, color = SabqTheme.colors.tertiaryInk)
+                Text("اقرأ المقال", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.primaryEnd)
             }
+        }
+    }
+}
 
-            if (state.isLoadingMore) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            color = SabqTheme.colors.primaryEnd,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(22.dp),
+// MARK: - Hot
+
+@Composable
+private fun SectionHeading(title: String, subtitle: String? = null, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink, modifier = Modifier.semantics { heading() })
+        if (subtitle != null) Text(subtitle, fontSize = 12.sp, color = SabqTheme.colors.tertiaryInk)
+    }
+}
+
+@Composable
+private fun HotSection(hot: List<OpinionFrontArticle>, onArticleClick: (Article) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeading("يقرؤونه الآن", "الأسرع قراءة في آخر 72 ساعة، مقال واحد لكل كاتب")
+        Column(
+            Modifier.fillMaxWidth().sabqNewsSurface().background(SabqTheme.colors.surface, RoundedCornerShape(16.dp))
+                .padding(horizontal = 16.dp),
+        ) {
+            hot.forEachIndexed { index, item ->
+                val a = item.article
+                if (index > 0) HorizontalDivider(color = SabqTheme.colors.separator)
+                Row(
+                    Modifier.fillMaxWidth().clickable { onArticleClick(a) }.padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        "${index + 1}",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SabqTheme.colors.primaryEnd,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.width(22.dp),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(a.title, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(a.authorName, a.dateFormatted.takeIf { it.isNotBlank() }).joinToString(" · "),
+                            fontSize = 12.sp,
+                            color = SabqTheme.colors.tertiaryInk,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -252,297 +388,161 @@ private fun OpinionsContent(
     }
 }
 
-// ============================================================
-// Top bar
-// ============================================================
+// MARK: - Spotlight
 
 @Composable
-private fun OpinionsTopBar(onBack: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .sabqNewsSurface(CircleShape)
-                .background(SabqTheme.colors.surface.copy(alpha = 0.92f))
-                .clickable { onBack() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                contentDescription = "رجوع",
-                tint = SabqTheme.colors.ink,
-                modifier = Modifier.size(28.dp),
-            )
-        }
-    }
-}
-
-// ============================================================
-// ترند المقالات — horizontal rail of 240×140 cards + rank badges
-// ============================================================
-
-@Composable
-private fun MostViewedSection(items: List<Article>, onArticleClick: (Article) -> Unit) {
+private fun SpotlightSection(
+    w: ApiOpinionFrontWriter,
+    article: OpinionFrontArticle?,
+    onArticleClick: (Article) -> Unit,
+    onAuthorClick: (String) -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeader(
-            title = "ترند المقالات",
-            subtitle = "الأكثر تفاعلاً خلال آخر 48 ساعة",
-            iconTint = SabqTheme.colors.coral,
-            icon = Icons.Filled.LocalFireDepartment,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            items.take(8).forEachIndexed { idx, article ->
-                MostViewedCard(
-                    rank = idx + 1,
-                    article = article,
-                    onClick = { onArticleClick(article) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MostViewedCard(rank: Int, article: Article, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .width(240.dp)
-            .clickable { onClick() },
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        val shape = RoundedCornerShape(SabqTheme.dimens.tileRadius)
-        Box(
-            modifier = Modifier
-                .width(240.dp)
-                .height(135.dp)
+        SectionHeading("تعرّف على كاتب")
+        Column(
+            Modifier.fillMaxWidth()
                 .clip(shape)
-                .background(SabqTheme.colors.paleFill, shape),
+                .background(Brush.verticalGradient(listOf(Color(0xFFEAF6FF), SabqTheme.colors.surface)))
+                .border(0.75.dp, SabqTheme.colors.skyOutline, shape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (!article.imageUrl.isNullOrBlank()) {
-                FocalCachedAsyncImage(
-                    url = article.imageUrl,
-                    focalPoint = article.focalPoint,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.FormatQuote,
-                    contentDescription = null,
-                    tint = SabqTheme.colors.primaryEnd.copy(alpha = 0.30f),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(48.dp),
-                )
-            }
-            // iOS mostViewedCard: رقم الترتيب في مربع أبيض بحدّ رفيع أعلى الصورة.
-            val badge = RoundedCornerShape(8.dp)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-                    .size(28.dp)
-                    .clip(badge)
-                    .background(SabqTheme.colors.surface, badge)
-                    .border(width = 0.75.dp, color = SabqTheme.colors.separator, shape = badge),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = rank.toString(),
-                    style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold),
-                    color = SabqTheme.colors.primaryEnd,
-                )
-            }
-        }
-
-        Text(
-            text = article.title,
-            style = SabqTheme.typography.compactCardTitle,
-            color = SabqTheme.colors.ink,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(240.dp),
-        )
-
-        article.authorName?.takeIf { it.isNotBlank() }?.let { name ->
-            Row(
-                modifier = Modifier.width(240.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                AuthorAvatar(name = name, size = 24.dp)
-                Text(
-                    text = name,
-                    style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold),
-                    color = SabqTheme.colors.primaryEnd,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-// ============================================================
-// أحدث المقالات — SurfaceCard list with iOS-style rows
-// ============================================================
-
-@Composable
-private fun LatestSection(items: List<Article>, onArticleClick: (Article) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        SectionHeader(
-            title = "أحدث المقالات",
-            subtitle = "كل ما نُشر مرتباً زمنياً",
-            iconTint = SabqTheme.colors.primaryEnd,
-            icon = Icons.Filled.FormatQuote,
-        )
-        val listShape = RoundedCornerShape(SabqTheme.dimens.cardRadius)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .sabqNewsSurface(listShape)
-                .background(SabqTheme.colors.surface, listShape)
-                .padding(horizontal = 12.dp),
-        ) {
-            items.forEachIndexed { idx, article ->
-                if (idx > 0) com.sabq.smart.ui.components.SabqRowDivider()
-                OpinionLatestRow(
-                    article = article,
-                    onClick = { onArticleClick(article) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun OpinionLatestRow(article: Article, onClick: () -> Unit) {
-    // iOS opinionRow: العنوان، ثم «رأي · الوقت»، ثم الكاتب والمشاهدات،
-    // والصورة 104×78 على الطرف الآخر (يسارًا).
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(vertical = 16.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = article.title,
-                style = SabqTheme.typography.compactCardTitle,
-                color = SabqTheme.colors.ink,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("رأي", style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold), color = SabqTheme.colors.primaryEnd)
-                Text("·", style = SabqTheme.typography.meta, color = SabqTheme.colors.tertiaryInk)
-                Text(article.dateFormatted, style = SabqTheme.typography.metaSmall, color = SabqTheme.colors.tertiaryInk, maxLines = 1)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                article.authorName?.takeIf { it.isNotBlank() }?.let { name ->
-                    AuthorAvatar(name = name, size = 24.dp)
-                    Text(
-                        text = name,
-                        style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold),
-                        color = SabqTheme.colors.primaryEnd,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                } ?: Spacer(Modifier.weight(1f))
-                // عدد المشاهدات بأرقام لاتينية مجمّعة (نقل الويب #1605)
-                article.viewsCount?.let { views ->
-                    Text(
-                        text = "${java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(views)} مشاهدة",
-                        style = SabqTheme.typography.meta,
-                        color = SabqTheme.colors.tertiaryInk,
-                        maxLines = 1,
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OpinionAuthorAvatar(w.name, w.profileImageUrl, 56.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(w.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+                    Text(OpinionText.role(w.bio, w.name, w.gender), fontSize = 12.sp, color = SabqTheme.colors.tertiaryInk, maxLines = 2)
                 }
             }
-        }
-        val thumb = RoundedCornerShape(8.dp)
-        Box(
-            modifier = Modifier
-                .size(width = 104.dp, height = 78.dp)
-                .clip(thumb)
-                .background(SabqTheme.colors.paleFill)
-                .border(0.75.dp, SabqTheme.colors.separator, thumb),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (!article.imageUrl.isNullOrBlank()) {
-                FocalCachedAsyncImage(
-                    url = article.imageUrl,
-                    focalPoint = article.focalPoint,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.FormatQuote,
-                    contentDescription = null,
-                    tint = SabqTheme.colors.tertiaryInk.copy(alpha = 0.5f),
-                    modifier = Modifier.size(24.dp),
-                )
+            article?.let { item ->
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(SabqTheme.colors.skyTint)
+                        .clickable { onArticleClick(item.article) }.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("آخر ما كتب", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.primaryEnd)
+                    Text(item.article.title, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink)
+                }
+            }
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(CircleShape)
+                    .border(1.dp, SabqTheme.colors.skyOutline, CircleShape)
+                    .clickable(role = Role.Button) { onAuthorClick(w.name) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("صفحة الكاتب", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.primaryEnd)
             }
         }
     }
 }
 
-// ============================================================
-// Helpers
-// ============================================================
+// MARK: - Roster
 
 @Composable
-private fun SectionHeader(
-    title: String,
-    subtitle: String,
-    @Suppress("UNUSED_PARAMETER") iconTint: Color,
-    @Suppress("UNUSED_PARAMETER") icon: androidx.compose.ui.graphics.vector.ImageVector,
-) {
-    // الرأس الموحّد (شريط أزرق + عنوان 20 + سياق قصير) بدل مربع الأيقونة.
-    com.sabq.smart.ui.components.HomeSectionHeader(title = title, context = subtitle)
-}
-
-@Composable
-private fun AuthorAvatar(name: String, size: androidx.compose.ui.unit.Dp) {
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(SabqTheme.colors.primaryEnd.copy(alpha = 0.12f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = name.firstOrNull()?.toString() ?: "—",
-            fontSize = (size.value * 0.42f).sp,
-            fontWeight = FontWeight.Bold,
-            color = SabqTheme.colors.primaryEnd,
-        )
+private fun RosterSection(total: Int, roster: List<ApiOpinionFrontWriter>, onAuthorClick: (String) -> Unit) {
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionHeading("كتّاب سبق", "$total كاتبًا، مرتبون أبجديًا", Modifier.weight(1f))
+            Box(
+                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).clickable { showAll = !showAll }.padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(if (showAll) "أقل" else "الكل", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.primaryEnd)
+            }
+        }
+        val surface = Modifier.fillMaxWidth().sabqNewsSurface().background(SabqTheme.colors.surface, RoundedCornerShape(16.dp))
+        if (showAll) {
+            Column(surface.padding(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                roster.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { w -> Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) { WriterTile(w, onAuthorClick) } }
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        } else {
+            LazyRow(
+                modifier = surface,
+                contentPadding = PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(roster, key = { it.id }) { w -> WriterTile(w, onAuthorClick) }
+            }
+        }
     }
 }
 
 @Composable
-private fun CenterContent(content: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+private fun WriterTile(w: ApiOpinionFrontWriter, onAuthorClick: (String) -> Unit) {
+    Column(
+        Modifier.width(72.dp).clip(RoundedCornerShape(8.dp)).clickable { onAuthorClick(w.name) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OpinionAuthorAvatar(w.name, w.profileImageUrl, 56.dp)
+        Text(
+            w.name,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = SabqTheme.colors.ink,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            minLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+// MARK: - Loading
+
+@Composable
+private fun LoadingSection() {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(4) { SkeletonBox(width = 76.dp, height = 84.dp, radius = 14.dp) }
+        }
+        SkeletonBox(width = 140.dp, height = 20.dp, radius = 6.dp)
+        repeat(2) {
+            Column(
+                Modifier.fillMaxWidth().sabqNewsSurface().background(SabqTheme.colors.surface, RoundedCornerShape(16.dp)).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SkeletonBox(width = 42.dp, height = 42.dp, radius = 21.dp)
+                    SkeletonBox(width = 140.dp, height = 14.dp, radius = 6.dp)
+                }
+                SkeletonBox(height = 180.dp, radius = 14.dp)
+                SkeletonBox(height = 18.dp, radius = 6.dp)
+            }
+        }
+    }
+}
+
+/** صورة الكاتب الدائرية، وإلا أول حرف على دائرة رمادية بحد رفيع — نظير iOS `OpinionAuthorAvatar`. */
+@Composable
+fun OpinionAuthorAvatar(name: String, imageUrl: String?, size: Dp) {
+    val placeholder: @Composable () -> Unit = {
+        Box(
+            Modifier.size(size).clip(CircleShape).background(SabqTheme.colors.paleFill)
+                .border(0.75.dp, SabqTheme.colors.separator, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(name.take(1), fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.secondaryInk)
+        }
+    }
+    if (imageUrl.isNullOrBlank()) {
+        placeholder()
+    } else {
+        SubcomposeAsyncImage(
+            model = imageUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(size).clip(CircleShape),
+            loading = { placeholder() },
+            error = { placeholder() },
+        )
+    }
 }

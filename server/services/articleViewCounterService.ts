@@ -1,6 +1,7 @@
 import { registerShutdownHook } from "../shutdown";
 import { pool } from "../db";
 import { withCache } from "../memoryCache";
+import { flushArticleOpenBuckets, recordArticleOpens } from "./articleOpenBuckets";
 
 /**
  * Buffered article view-count increments.
@@ -52,9 +53,14 @@ export function getLiveArticleViews(articleId: string): Promise<number | null> {
   });
 }
 
-/** Queue a view-count increment for an article (cheap, non-blocking). */
-export function bufferArticleViewIncrement(articleId: string, increment: number): void {
+/**
+ * Queue a view-count increment for an article (cheap, non-blocking).
+ * `opens` = real opens behind this call (no boost) for «مرات فتح الأخبار»;
+ * pass 0 when another call already counted the same open.
+ */
+export function bufferArticleViewIncrement(articleId: string, increment: number, opens = 1): void {
   if (!articleId || !Number.isFinite(increment) || increment <= 0) return;
+  recordArticleOpens(opens);
   if (!pending.has(articleId) && pending.size >= MAX_PENDING) {
     droppedSinceWarn += 1;
     return;
@@ -98,8 +104,13 @@ async function flushChunk(chunk: [string, number][]): Promise<void> {
 
   await withLocalTimeouts(FLUSH_LOCK_TIMEOUT_MS, FLUSH_STATEMENT_TIMEOUT_MS, async (client) => {
     await client.query(
+      // JOIN على articles: معرّف غير موجود (يصل من مسارات مجهولة مثل
+      // /api/v1/articles/batch-view) يُسقَط هنا بدل أن يفشل القيد الأجنبي
+      // فتُعاد الدفعة كلها للانتظار إلى الأبد وتتوقف العدّادات.
       `INSERT INTO article_view_deltas (article_id, pending, updated_at)
-       VALUES ${values}
+       SELECT v.article_id, v.pending, v.updated_at
+       FROM (VALUES ${values}) AS v(article_id, pending, updated_at)
+       JOIN articles a ON a.id = v.article_id
        ON CONFLICT (article_id) DO UPDATE SET
          pending = article_view_deltas.pending + EXCLUDED.pending,
          updated_at = now()`,
@@ -109,6 +120,7 @@ async function flushChunk(chunk: [string, number][]): Promise<void> {
 }
 
 export async function flushArticleViewCounters(): Promise<void> {
+  await flushArticleOpenBuckets();
   if (flushing || pending.size === 0) return;
   flushing = true;
   const batch = [...pending.entries()];

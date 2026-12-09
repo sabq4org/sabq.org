@@ -1,3 +1,5 @@
+import { enHomepageOrder } from "./services/enHomepageOrder";
+import { createSitemapIndexHandler } from "./routes/sitemapIndex";
 import { registerShutdownHook } from "./shutdown";
 import { buildMediaSearch, mediaListSortFields } from "./mediaSearch";
 import { matchesArticleVersion, nextArticleVersion, articleLockAllowsWriter } from "./services/articleWriteVersion";
@@ -27,7 +29,7 @@ import { isAllowedMediaUrl } from "./utils/mediaUrl";
 import { isSafeRedirectUrl } from "./utils/safeRedirect";
 import { getRealIp as getTrustedRealIp } from "./utils/trustedProxyIp";
 import { toPublicUser } from "./utils/publicUser";
-import { denyPublish } from "./services/publishGate";
+import { denyPublish, denyPublishOnSave, denyBannedWords, holdBannedOnSave } from "./services/publishGate";
 import {
   editorDisplayName,
   prepareDashboardArticleSave,
@@ -95,9 +97,11 @@ import { importFromRssFeed } from "./rssImporter";
 import { generateCalendarEventIdeas, generateArticleDraft } from "./services/calendarAi";
 import { generateNewsletterSubtitle } from "./services/smartCategoryClassifier";
 import { createOAuthTokenErrorHandler, createOAuthWebCompletion } from "./oauthWebCompletion";
-import { requireAuth, requirePermission, requireAnyPermission, requireRole, logActivity, redactActivityValue, getUserPermissionData, getUserPermissions, getEffectiveUserPermissions, userHasAnyRole, userHasPermission, invalidateUserPermissionCache, getRoleAssignmentAuthority, roleAssignmentError, roleIdsAssignmentError } from "./rbac";
+import { legacyUserActionGuard } from "./middleware/legacyUserActionGuard";
+import { getInactiveRoleNames } from "./services/roleStatusCache";
+import { requireAuth, requirePermission, requireAnyPermission, requireRole, logActivity, redactActivityValue, getUserPermissionData, getUserPermissions, getUserRoleNames, getEffectiveUserPermissions, userHasAnyRole, userHasPermission, invalidateUserPermissionCache, getRoleAssignmentAuthority, roleAssignmentError, roleIdsAssignmentError } from "./rbac";
 import { PERMISSION_CODES, ROLE_LABELS_AR, ROLE_NAMES } from "@shared/rbac-constants";
-import { isReaderLikeRole, mergeRoleSignals, pickPrimaryRoleRecord, primaryRoleKey } from "@shared/effectiveRoles";
+import { isOpinionOnlyContributor, isReaderLikeRole, mergeRoleSignals, pickPrimaryRoleRecord, primaryRoleKey } from "@shared/effectiveRoles";
 import { inferStaffRolesFromWork } from "./services/staffRoleInference";
 import { createNotification, notifyReporterArticlePublished, notifyReporterArticleScheduled, notifyOpinionAuthorArticleScheduled } from "./notificationEngine";
 import { notificationBus } from "./notificationBus";
@@ -108,12 +112,13 @@ import { sendEditorPublishAlert, getPublisherName, sendReporterPublishEmail, sen
 import { awardPoints } from "./services/loyalty";
 import { safeErrorPayload } from "./utils/safeError";
 import { chargePublishInTx, deductPublisherCreditSafely } from "./services/publisherCreditService";
-import { getPublishingGate, submitPortalArticle, notifyPublisherUser, getPortalArticles, trustedPublisherCanPublish, resolvePublisherForUser } from "./services/publisherPortalService";
-import { SABQ_NEWSPAPER_ACCOUNT_ID } from "@shared/sabqNewspaper";
+import { applyPublisherMoveInTx, resolvePublisherStamp } from "./services/publisherOnBehalfService";
+import { getPublishingGate, submitPortalArticle, notifyPublisherUser, getPortalArticles, trustedPublisherCanPublish, resolvePublisherForUser, invalidatePublisherAccountCaches } from "./services/publisherPortalService";
 import { LOYALTY_ACTIONS } from "@shared/loyalty";
 import { partialWithoutDefaults } from "@shared/zodPartial";
 import { notifyArticleStakeholders } from "./services/editorialNotifications";
 import { assertOpinionAuthorPipelineOpen, notifyOpinionArticleSubmittedForReview, opinionResubmitReviewPatch } from "./services/opinionWritersService";
+import { notifyNewsSubmittedForReview, shouldNotifyNewsSubmitted } from "./services/newsSubmitNotify";
 import {
   assertMediaLicenseAllowsSubmission,
   isInstitutionalMediaByline,
@@ -126,7 +131,7 @@ import { vectorizeArticle } from "./embeddingsService";
 import { trackUserEvent } from "./eventTrackingService";
 import { findSimilarArticles, getPersonalizedRecommendations } from "./similarityEngine";
 import { recommendationService } from "./services/recommendationService";
-import { buildArabicPassport, buildEnglishPassport, buildUrduPassport, isStaffRole } from "./services/articlePassportService";
+import { buildArabicPassport, buildEnglishPassport, buildUrduPassport, isStaffRole, omitPublicArticlePublisher } from "./services/articlePassportService";
 import { generateArticleThumbnail } from "./services/thumbnailService";
 import { liveVisitorTracker } from "./services/liveVisitorTracker";
 import { checkTextForSuspiciousWords, incrementSuspiciousWordFlagCount } from "./utils/suspiciousWordsChecker";
@@ -153,13 +158,14 @@ import { cloudflareImagesService } from './services/cloudflareImagesService';
 import { isNewsImagePurpose, newsImageStorageService } from './services/newsImageStorageService';
 import { getArticleEventsWithActor, logArticleEvent } from './services/articleEventsService';
 import { recordArticleSave } from './services/articleHistoryService';
+import { logArchiveEvents } from './services/articleArchiverService';
 import { extractGeoLocations } from "./services/geoExtractionService";
 import { analyzeSentiment, detectLanguage } from './sentiment-analyzer';
 import { classifyArticle } from './ai-classifier';
 import { generateSeoMetadata } from './seo-generator';
 import { cacheControl, noCache, withETag, CACHE_DURATIONS, AUTOSCALE_CACHE } from "./cacheMiddleware";
 import { passKitService, type PressPassData, type LoyaltyPassData } from "./lib/passkit/PassKitService";
-import { memoryCache, CACHE_TTL, withCache, sseConnectionManager, withSWR, canAcceptExternalSse, trackExternalSse } from "./memoryCache";
+import { memoryCache, viewTrackingCache, CACHE_TTL, withCache, sseConnectionManager, withSWR, canAcceptExternalSse, trackExternalSse } from "./memoryCache";
 import { getCachedNewsStatistics } from "./services/newsStatisticsService";
 import { invalidatePublishedContent, invalidateArticleWrite } from "./services/contentInvalidation";
 import { getNewsPulseExtras } from "./services/newsPulseInsights";
@@ -181,7 +187,7 @@ import { articleCardSelect, articleAdminSelect, userBylineSelect } from "./selec
 import { eq, and, or, desc, asc, ilike, sql, inArray, gte, lt, lte, aliasedTable, isNull, ne, not, isNotNull, gt, type SQL } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { generateEnglishSlug, transliterateToEnglish, normalizeTopicSlug } from './utils/slugTransliterator';
-import { resolveUniqueArticleSlug } from "./services/articleSlugService";
+import { resolveUniqueArticleSlug, slugForNewArticle } from "./services/articleSlugService";
 import path from "path";
 import { fileURLToPath } from "url";
 import passport from "passport";
@@ -528,6 +534,7 @@ import {
 } from "@shared/schema";
 import { pool } from "./db";
 import { paginationOrReject, parseLimit, parseOffset, parsePage } from "./utils/pagination";
+import { ensurePublicStaffRecord, refreshPublicStaffProfile } from "./services/publicBylineService";
 
 function processFocalPointResult(result: FocalPointResult): { data: { x: number; y: number; confidence: "high" | "medium" | "low"; needsReview?: boolean }; shouldSave: boolean } {
   const data: { x: number; y: number; confidence: "high" | "medium" | "low"; needsReview?: boolean } = {
@@ -801,7 +808,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       session: false,
       failureRedirect: "/ar/login?error=google_auth_failed",
       failureMessage: true
-    }),
+    }), createOAuthTokenErrorHandler("google"),
     oauthComplete("google")
   );
 
@@ -1557,13 +1564,16 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (!user) {
         return res.status(404).json({ message: "User not found" });
       }
+      // A disabled/archived role (roles.status) grants nothing — same filter as rbac.ts.
+      const inactiveRoleNames = await getInactiveRoleNames();
+      const activeRoleRows = userRolesResult.filter((r) => !inactiveRoleNames.has(r.roleName));
 
       // Union RBAC + users.role and drop leftover "reader" when a staff
       // role exists — same helper as Mobile API / getUserRoleNames so a
       // correspondent never surfaces as «قارئ» from a stale layer.
       let allRoles = mergeRoleSignals(
-        userRolesResult.map((r) => r.roleName),
-        user.role,
+        activeRoleRows.map((r) => r.roleName),
+        inactiveRoleNames.has(user.role) ? null : user.role,
       );
       if (
         allRoles.every((name) => isReaderLikeRole(name)) &&
@@ -1572,13 +1582,13 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         const inferred = await inferStaffRolesFromWork(userId);
         if (inferred.length > 0) {
           allRoles = mergeRoleSignals(
-            [...userRolesResult.map((r) => r.roleName), ...inferred],
-            user.role,
+            [...activeRoleRows.map((r) => r.roleName), ...inferred.filter((r) => !inactiveRoleNames.has(r))],
+            inactiveRoleNames.has(user.role) ? null : user.role,
           );
         }
       }
       const role = primaryRoleKey(allRoles);
-      const primaryRbac = userRolesResult.find((r) => r.roleName === role);
+      const primaryRbac = activeRoleRows.find((r) => r.roleName === role);
       const roleLabel = primaryRbac?.roleNameAr
         || ROLE_LABELS_AR[role as keyof typeof ROLE_LABELS_AR]
         || user.jobTitle
@@ -1715,17 +1725,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
   // News Analytics Endpoint - Smart statistics and insights
 
-  // Profile image upload endpoints (Reference: javascript_object_storage blueprint)
-  app.post("/api/profile/image/upload", isAuthenticated, async (req: any, res) => {
-    try {
-      const objectStorageService = new ObjectStorageService();
-      const uploadURL = await objectStorageService.getObjectEntityUploadURL();
-      res.json({ uploadURL });
-    } catch (error) {
-      console.error("Error getting upload URL:", error);
-      res.status(500).json({ message: "فشل في الحصول على رابط الرفع" });
-    }
-  });
+  // POST /api/profile/image/upload و POST /api/objects/upload حُذفا (تدقيق
+  // 2026-11-10): رابط رفع موقَّع لأي مستخدم مسجَّل إلى مسار عام بلا نوع ولا
+  // حجم، وبلا مستدعٍ. الصورة الشخصية تُرفع عبر multer + Cloudflare Images.
 
   // News Analytics Endpoint - Smart statistics and insights
 
@@ -3908,203 +3910,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
 
   // Category Analytics Endpoint - Statistics for a specific category
-  app.get("/api/categories/:slug/analytics", async (req, res) => {
-    try {
-      const categories = await storage.getAllCategories();
-      const category = findCategoryBySlugOrEnglishSlug(categories, req.params.slug);
-      
-      if (!category) {
-        return res.status(404).json({ message: "Category not found" });
-      }
-
-      const now = new Date();
-      const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-
-      // Determine which articles to analyze based on category type
-      let articleIds: string[] = [];
-      
-      if (category.type === "dynamic" || category.type === "smart") {
-        // For smart/dynamic categories, get articles from articleSmartCategories
-        const smartAssignments = await db
-          .select({ articleId: articleSmartCategories.articleId })
-          .from(articleSmartCategories)
-          .where(eq(articleSmartCategories.categoryId, category.id));
-        
-        articleIds = smartAssignments.map(item => item.articleId);
-      }
-
-      // Build WHERE conditions for category articles
-      const categoryConditions = category.type === "dynamic" || category.type === "smart"
-        ? and(
-            inArray(articles.id, articleIds.length > 0 ? articleIds : ['']), // Prevent empty array
-            eq(articles.status, "published")
-          )
-        : and(
-            eq(articles.categoryId, category.id),
-            eq(articles.status, "published")
-          );
-
-      // Get total article count in this category
-      const [totalCount] = await db.select({ count: sql<number>`count(*)::int` })
-        .from(articles)
-        .where(categoryConditions);
-
-      // Get articles published in last 30 days
-      const [recentCount] = await db.select({ count: sql<number>`count(*)::int` })
-        .from(articles)
-        .where(and(
-          categoryConditions,
-          gte(articles.publishedAt, monthAgo)
-        ));
-
-      // Get total views for all articles in this category
-      const [totalViewsResult] = await db.select({
-        total: sql<number>`COALESCE(SUM(${articles.views}), 0)::int`
-      })
-        .from(articles)
-        .where(categoryConditions);
-
-      // Calculate average views per article
-      const avgViews = totalCount.count > 0 
-        ? Math.round(totalViewsResult.total / totalCount.count)
-        : 0;
-
-      // Get most active reporter in this category
-      let topAuthor;
-      
-      if (category.type === "dynamic" || category.type === "smart") {
-        topAuthor = await db.select({
-          userId: articles.reporterId,
-          count: sql<number>`count(*)::int`,
-          firstName: users.firstName,
-          lastName: users.lastName,
-          profileImageUrl: users.profileImageUrl,
-        })
-          .from(articles)
-          .innerJoin(users, eq(articles.reporterId, users.id))
-          .where(and(
-            inArray(articles.id, articleIds.length > 0 ? articleIds : ['']),
-            eq(articles.status, "published"),
-          eq(articles.hideFromHomepage, false),
-            isNotNull(articles.reporterId)
-          ))
-          .groupBy(articles.reporterId, users.firstName, users.lastName, users.profileImageUrl)
-          .orderBy(sql`count(*) DESC`)
-          .limit(1);
-
-        // Fallback to authorId if no reporter
-        if (!topAuthor || topAuthor.length === 0) {
-          topAuthor = await db.select({
-            userId: articles.authorId,
-            count: sql<number>`count(*)::int`,
-            firstName: users.firstName,
-            lastName: users.lastName,
-            profileImageUrl: users.profileImageUrl,
-          })
-            .from(articles)
-            .innerJoin(users, eq(articles.authorId, users.id))
-            .where(and(
-              inArray(articles.id, articleIds.length > 0 ? articleIds : ['']),
-              eq(articles.status, "published"),
-          eq(articles.hideFromHomepage, false),
-              isNotNull(articles.authorId)
-            ))
-            .groupBy(articles.authorId, users.firstName, users.lastName, users.profileImageUrl)
-            .orderBy(sql`count(*) DESC`)
-            .limit(1);
-        }
-      } else {
-        topAuthor = await db.select({
-          userId: articles.reporterId,
-          count: sql<number>`count(*)::int`,
-          firstName: users.firstName,
-          lastName: users.lastName,
-          profileImageUrl: users.profileImageUrl,
-        })
-          .from(articles)
-          .innerJoin(users, eq(articles.reporterId, users.id))
-          .where(and(
-            eq(articles.categoryId, category.id),
-            eq(articles.status, "published"),
-          eq(articles.hideFromHomepage, false),
-            isNotNull(articles.reporterId)
-          ))
-          .groupBy(articles.reporterId, users.firstName, users.lastName, users.profileImageUrl)
-          .orderBy(sql`count(*) DESC`)
-          .limit(1);
-
-        // Fallback to authorId
-        if (!topAuthor || topAuthor.length === 0) {
-          topAuthor = await db.select({
-            userId: articles.authorId,
-            count: sql<number>`count(*)::int`,
-            firstName: users.firstName,
-            lastName: users.lastName,
-            profileImageUrl: users.profileImageUrl,
-          })
-            .from(articles)
-            .innerJoin(users, eq(articles.authorId, users.id))
-            .where(and(
-              eq(articles.categoryId, category.id),
-              eq(articles.status, "published"),
-          eq(articles.hideFromHomepage, false),
-              isNotNull(articles.authorId)
-            ))
-            .groupBy(articles.authorId, users.firstName, users.lastName, users.profileImageUrl)
-            .orderBy(sql`count(*) DESC`)
-            .limit(1);
-        }
-      }
-
-      // Get total interactions (reactions + comments) for category articles
-      let totalInteractions = 0;
-      
-      if (articleIds.length > 0 || !(category.type === "dynamic" || category.type === "smart")) {
-        const interactionCondition = category.type === "dynamic" || category.type === "smart"
-          ? inArray(reactions.articleId, articleIds.length > 0 ? articleIds : [''])
-          : eq(reactions.articleId, articles.id);
-
-        const [reactionsCount] = await db.select({
-          count: sql<number>`count(*)::int`
-        })
-          .from(reactions)
-          .leftJoin(articles, eq(reactions.articleId, articles.id))
-          .where(categoryConditions);
-
-        const commentsCondition = category.type === "dynamic" || category.type === "smart"
-          ? inArray(comments.articleId, articleIds.length > 0 ? articleIds : [''])
-          : eq(comments.articleId, articles.id);
-
-        const [commentsCount] = await db.select({
-          count: sql<number>`count(*)::int`
-        })
-          .from(comments)
-          .leftJoin(articles, eq(comments.articleId, articles.id))
-          .where(categoryConditions);
-
-        totalInteractions = (reactionsCount?.count || 0) + (commentsCount?.count || 0);
-      }
-
-      res.json({
-        categoryName: category.nameAr,
-        categoryIcon: category.icon,
-        categoryColor: category.color,
-        totalArticles: totalCount.count || 0,
-        recentArticles: recentCount.count || 0,
-        totalViews: totalViewsResult.total || 0,
-        avgViewsPerArticle: avgViews,
-        totalInteractions: totalInteractions,
-        topAuthor: topAuthor && topAuthor.length > 0 ? {
-          name: `${topAuthor[0].firstName} ${topAuthor[0].lastName}`.trim(),
-          profileImageUrl: topAuthor[0].profileImageUrl,
-          count: topAuthor[0].count
-        } : null
-      });
-    } catch (error) {
-      console.error("Error fetching category analytics:", error);
-      res.status(500).json({ message: "Failed to fetch category analytics" });
-    }
-  });
+  // GET /api/categories/:slug/analytics حُذف (تدقيق 2026-11-10): مجهول وبلا كاش
+  // ولا محدِّد، ونحو ثمانية استعلامات تجميع على جدول المقالات لكل طلب، وبلا مستدعٍ.
 
 
   // GET /api/categories/smart - Get categories with filtering support
@@ -5564,7 +5371,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
 
   // Update user (status, role assignment)
-  app.patch("/api/admin/users/:id", requireAuth, requirePermission("users.update"), async (req: any, res) => {
+  app.patch("/api/admin/users/:id", requireAuth, requirePermission("users.update"), legacyUserActionGuard("admin_patch"), async (req: any, res) => {
     try {
       const adminUserId = req.user?.id;
       if (!adminUserId) {
@@ -5757,12 +5564,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           .delete(userRoles)
           .where(eq(userRoles.userId, targetUserId));
 
-        // Assign new role
-        await db.insert(userRoles).values({
-          userId: targetUserId,
-          roleId: parsed.data.roleId,
-          assignedBy: adminUserId,
-        });
+        // Assign new role — and keep users.role in step, or a demoted admin stays superuser via rbac.ts.
+        await db.insert(userRoles).values({ userId: targetUserId, roleId: parsed.data.roleId, assignedBy: adminUserId });
+        await db.update(users).set({ role: role.name }).where(eq(users.id, targetUserId));
       }
 
       invalidateUserPermissionCache(targetUserId);
@@ -5818,7 +5622,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
 
   // Delete/Ban user
-  app.delete("/api/admin/users/:id", requireAuth, requirePermission("users.delete"), async (req: any, res) => {
+  app.delete("/api/admin/users/:id", requireAuth, requirePermission("users.delete"), legacyUserActionGuard("admin_delete"), async (req: any, res) => {
     try {
       const adminUserId = req.user?.id;
       if (!adminUserId) {
@@ -5988,7 +5792,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
 
   // Reset user password (admin only)
-  app.post("/api/admin/users/:id/reset-password", requireAuth, requirePermission("users.update"), async (req: any, res) => {
+  app.post("/api/admin/users/:id/reset-password", requireAuth, requirePermission("users.update"), legacyUserActionGuard("admin_reset_password"), async (req: any, res) => {
     try {
       const adminUserId = req.user?.id;
       if (!adminUserId) {
@@ -6061,7 +5865,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
   // ============================================================
 
   // Create new user with roles
-  app.post("/api/admin/users", requireAuth, requirePermission("users.create"), async (req: any, res) => {
+  app.post("/api/admin/users", requireAuth, requirePermission("users.create"), legacyUserActionGuard("admin_create"), async (req: any, res) => {
     try {
       const createdBy = req.user?.id;
       if (!createdBy) {
@@ -6194,7 +5998,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
 
   // Update user roles
-  app.patch("/api/admin/users/:id/roles", requireAuth, requirePermission("users.change_role"), async (req: any, res) => {
+  app.patch("/api/admin/users/:id/roles", requireAuth, requirePermission("users.change_role"), legacyUserActionGuard("admin_roles"), async (req: any, res) => {
     try {
       const updatedBy = req.user?.id;
       if (!updatedBy) {
@@ -6309,6 +6113,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         titleAr,
       });
 
+      await refreshPublicStaffProfile(userId);
       console.log("✅ [UPDATE USER STAFF] Staff data updated successfully", { userId });
       res.json(staffData);
     } catch (error) {
@@ -7183,7 +6988,6 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
   app.get("/api/admin/articles", requireAuth, requirePermission("articles.view"), async (req: any, res) => {
     try {
       const { search, status, articleType, categoryId, authorId, featured, includeAI, page = '1', limit = '30' } = req.query;
-      
       // Auto-filter for reporters: they should only see their own articles
       // The permission middleware has already populated the effective RBAC cache.
       // Reuse it instead of querying users/roles/permissions again on every list load.
@@ -7246,6 +7050,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (featured !== undefined) {
         whereConditions.push(eq(articles.isFeatured, featured === "true"));
       }
+      if (req.query.draftLocked === "true") whereConditions.push(isNotNull(articles.draftLockedBy), eq(articles.status, "draft")); /* «قفل المسودات» */ else if (req.query.held === "true") whereConditions.push(eq(articles.status, "draft"), sql`exists (select 1 from publish_banned_word_holds h where h.article_id = ${articles.id} and h.status = 'pending')`); // «موقوفة عندي»
 
       // IMPORTANT: Include AI articles by default in admin panel
       const shouldIncludeAI = includeAI !== 'false'; // Only exclude if explicitly set to 'false'
@@ -7565,8 +7370,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // Convert date strings to Date objects before validation
       const requestData = { ...req.body };
 
-      // Auto-set articleType='opinion' for opinion authors
-      if (req.user?.role === 'opinion_author') {
+      // كاتب الرأي فقط تُفرض عليه «مقال رأي»؛ من يحمل دور المراسل أيضاً يختار بنفسه.
+      if (isOpinionOnlyContributor(await getUserRoleNames(authorId))) {
         requestData.articleType = 'opinion';
         console.log(`[CREATE ARTICLE] Opinion author detected, setting articleType='opinion' for user ${req.user.id}`);
       }
@@ -7643,11 +7448,10 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         authorId = opinionAuthorId;
       }
 
-      // حسابات الوكالات: الإسناد الظاهر للقارئ دائماً «صحيفة سبق»
-      const creatorPublisher = await resolvePublisherForUser(req.user.id);
-      if (creatorPublisher) {
-        parsed.data.reporterId = SABQ_NEWSPAPER_ACCOUNT_ID;
-      }
+      // ختم الناشر (حساب وكالة أو اختيار «الناشر»)؛ الإسناد الظاهر للقارئ «صحيفة سبق».
+      const publisherStamp = await resolvePublisherStamp({ userId: req.user.id, requested: req.body?.onBehalfPublisherId, existing: null, nextStatus: parsed.data.status });
+      if (!publisherStamp.ok) return res.status(publisherStamp.httpStatus).json({ message: publisherStamp.message, code: publisherStamp.code });
+      if (publisherStamp.stamp) Object.assign(parsed.data, publisherStamp.stamp);
 
       // Validate reporterId if provided
       if (parsed.data.reporterId) {
@@ -7684,9 +7488,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // Publishing gate — covers "scheduled" as well as "published", plus the
       // publisher publishing-window check. See server/services/publishGate.ts.
       {
-        const denial = await denyPublish(req.user.id, parsed.data.status);
+        const denial = await denyPublishOnSave(req.user.id, parsed.data);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
+          if (!holdBannedOnSave(req, res, denial, parsed.data)) return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
@@ -7696,12 +7500,6 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         ...parsed.data,
         authorId,
       };
-
-      if (creatorPublisher) {
-        articleData.reporterId = SABQ_NEWSPAPER_ACCOUNT_ID;
-        articleData.publisherId = creatorPublisher.id;
-        articleData.isPublisherNews = true;
-      }
 
       // Opinion: authorId may be the writer; track the entering editor separately.
       if (
@@ -7718,6 +7516,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         articleData.status = "published";
         articleData.reviewStatus = null;
         if (!articleData.publishedAt) articleData.publishedAt = new Date();
+        { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: articleData, surface: "dashboard" }); if (banned && !holdBannedOnSave(req, res, banned, articleData)) return res.status(banned.httpStatus).json(banned); }
       } else if (!isTrustedPub) {
         const isContributor = await userHasAnyRole(req.user.id, ["opinion_author", "reporter"]);
         const hasEditAny = await userHasPermission(req.user.id, PERMISSION_CODES.ARTICLES_EDIT_ANY);
@@ -8141,13 +7940,10 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         delete parsed.data.status;
       }
 
-      // حسابات الوكالات: الإسناد الظاهر للقارئ دائماً «صحيفة سبق»
-      const updaterPublisher = await resolvePublisherForUser(req.user.id);
-      if (updaterPublisher) {
-        parsed.data.reporterId = SABQ_NEWSPAPER_ACCOUNT_ID;
-        (parsed.data as { publisherId?: string }).publisherId = updaterPublisher.id;
-        (parsed.data as { isPublisherNews?: boolean }).isPublisherNews = true;
-      }
+      // ختم الناشر (حساب وكالة أو اختيار «الناشر»)؛ الإسناد الظاهر للقارئ «صحيفة سبق».
+      const publisherStamp = await resolvePublisherStamp({ userId: req.user.id, requested: req.body?.onBehalfPublisherId, existing: existingArticle, nextStatus: parsed.data.status });
+      if (!publisherStamp.ok) return res.status(publisherStamp.httpStatus).json({ message: publisherStamp.message, code: publisherStamp.code });
+      if (publisherStamp.stamp) Object.assign(parsed.data, publisherStamp.stamp);
 
       // Validate reporterId if provided
       if (parsed.data.reporterId) {
@@ -8184,10 +7980,10 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
       // Any move into a publishing status: "scheduled" counts, since the
       // scheduler promotes it with no check of its own. See publishGate.ts.
-      if (parsed.data.status !== existingArticle.status) {
-        const denial = await denyPublish(req.user.id, parsed.data.status);
+      {
+        const denial = await denyPublishOnSave(req.user.id, parsed.data, existingArticle);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
+          if (!holdBannedOnSave(req, res, denial, parsed.data, existingArticle)) return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
@@ -8264,6 +8060,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           if (!updateData.publishedAt && !existingArticle.publishedAt) {
             updateData.publishedAt = new Date();
           }
+          { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: { ...existingArticle, ...updateData }, previous: existingArticle, articleId, surface: "dashboard" }); if (banned && !holdBannedOnSave(req, res, banned, updateData, existingArticle)) return res.status(banned.httpStatus).json(banned); }
         } else if (existingArticle.reviewStatus !== "pending_review") {
           const pipeGate = await assertOpinionAuthorPipelineOpen(existingArticle.authorId, existingArticle.articleType, articleId);
           if (!pipeGate.ok) return res.status(pipeGate.status).json({ message: pipeGate.message, code: pipeGate.code });
@@ -8375,6 +8172,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             .set({ ...updateData, updatedAt: nextArticleVersion })
             .where(and(eq(articles.id, articleId), matchesArticleVersion(expectedDate), articleLockAllowsWriter(userId)))
             .returning();
+          if (updated && publisherStamp.moveCharge) await applyPublisherMoveInTx(tx, { articleId, toPublisherId: publisherStamp.moveCharge.toPublisherId, performedBy: userId });
           return updated;
         },
         { reason: "admin-patch-breaking-clear" },
@@ -8458,6 +8256,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             }
             if (updatedArticle.articleType === "opinion" && updatedArticle.reviewStatus === "pending_review" && existingArticle.reviewStatus !== "pending_review") {
               await notifyOpinionArticleSubmittedForReview(updatedArticle);
+            }
+            if (shouldNotifyNewsSubmitted(existingArticle, updatedArticle)) {
+              setImmediate(() => { void notifyNewsSubmittedForReview(updatedArticle, existingArticle.reviewStatus); });
             }
 
             // status: anything → published (only first transition)
@@ -8754,6 +8555,21 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         return res.status(404).json({ message: "Article not found" });
       }
 
+      // النشر السريع ينقل مسودة أو مجدولًا إلى منشور فقط: إعادة نشر المنشور كانت
+      // تكتب publishedAt من جديد وتعيد التنبيهات، والمؤرشف كان يُنشر بضغطة.
+      if (article.status !== "draft" && article.status !== "scheduled") {
+        return res.status(409).json({ message: "المقال ليس مسودة ولا مجدولًا، فلا يُنشر من هنا", code: "ARTICLE_NOT_PUBLISHABLE" });
+      }
+      // الترخيص المهني لصاحب الإسناد، كما في حفظ المحرر (النشر من القائمة لا يتجاوزه).
+      { const licenseGate = await assertMediaLicenseAllowsSubmission(resolveContentBylineUserId({ articleType: article.articleType, authorId: article.authorId, reporterId: article.reporterId })); if (!licenseGate.ok) return res.status(403).json({ message: licenseGate.message, code: licenseGate.code }); }
+      { const banned = await denyBannedWords({ userId, nextStatus: "published", content: article, articleId, surface: "dashboard", hold: { language: "ar" } }); if (banned) return res.status(banned.httpStatus).json(banned); }
+      // الشرط نفسه داخل UPDATE يحسم السباق (ضغطتان معًا)، ومعه قفل التحرير.
+      const publishableNow = and(
+        eq(articles.id, articleId),
+        inArray(articles.status, ["draft", "scheduled"]),
+        articleLockAllowsWriter(userId),
+      );
+
       // Check ownership for users without broad permissions (e.g., publisher role)
       const userPermissions = await getUserPermissions(userId);
       const canPublishAny = userPermissions.includes('articles.manage') || 
@@ -8777,11 +8593,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (agencyPublisher?.isActive) {
         publisherId = agencyPublisher.id;
 
-        // Enforce the agency publishing window before spending a credit
-        const gate = await getPublishingGate(userId);
-        if (!gate.allowed) {
-          return res.status(403).json({ message: gate.message, code: gate.code });
-        }
+        // نافذة النشر + وضع «بموافقة» للوكالة قبل صرف الرصيد
+        const denial = await denyPublish(userId, "published");
+        if (denial) return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
 
         try {
           let clearedBreaking: Awaited<ReturnType<typeof clearOtherBreakingArticles>> = [];
@@ -8796,9 +8610,10 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
                 publisherId: agencyPublisher.id,
                 isPublisherNews: true,
               })
-              .where(eq(articles.id, articleId))
+              .where(publishableNow)
               .returning();
-            if (published && isBreakingNewsType(published.newsType)) {
+            if (!published) throw new Error("NOT_PUBLISHABLE");
+            if (isBreakingNewsType(published.newsType)) {
               clearedBreaking = await clearOtherBreakingArticles(published.id, tx);
             }
             const charge = await chargePublishInTx(tx, {
@@ -8818,6 +8633,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           }
           updatedArticle = result;
         } catch (txError: any) {
+          if (txError.message === "NOT_PUBLISHABLE") {
+            return res.status(409).json({ message: "تغيّرت حالة المقال أو يحرره زميل الآن. حدّث الصفحة.", code: "ARTICLE_NOT_PUBLISHABLE" });
+          }
           if (txError.message === "NO_CREDITS") {
             return res.status(403).json({ 
               message: "لا يوجد رصيد كافٍ لنشر المقالات. يرجى التواصل مع الإدارة لتجديد الباقة.",
@@ -8832,7 +8650,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             const [row] = await tx
               .update(articles)
               .set({ status: "published", publishedAt: new Date(), updatedAt: new Date() })
-              .where(eq(articles.id, articleId))
+              .where(publishableNow)
               .returning();
             return row;
           },
@@ -8842,8 +8660,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       }
 
       if (!updatedArticle) {
-        console.error("❌ [PUBLISH] Article update failed unexpectedly");
-        return res.status(500).json({ message: "حدث خطأ أثناء نشر المقال" });
+        return res.status(409).json({ message: "تغيّرت حالة المقال أو يحرره زميل الآن. حدّث الصفحة.", code: "ARTICLE_NOT_PUBLISHABLE" });
       }
       invalidateArticleWrite(updatedArticle, { reason: "article-publish" });
       memoryCache.delete("lite-feed");
@@ -9656,6 +9473,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           updatedAt: new Date(),
         })
         .where(inArray(articles.id, articleIds));
+      await logArchiveEvents(articleIds, userId, reviewNotes); // من أرشف: يظهر في قائمة الأخبار
 
       // Invalidate caches when articles are bulk archived
       memoryCache.invalidatePattern('^homepage');
@@ -10757,7 +10575,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
   // ACTIVITIES ROUTE (Moment by Moment)
   // ============================================================
 
-  app.get("/api/activities", async (req, res) => {
+  app.get("/api/activities", requireAuth, requirePermission("system.view_audit"), async (req, res) => {
     try {
       const pg = paginationOrReject({ query: req.query as Record<string, unknown>, path: req.path }, res, { defaultLimit: 20, maxLimit: 50 });
       if (!pg) return;
@@ -10778,7 +10596,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             'article_published' as type,
             a.published_at as occurred_at,
             u.id as actor_id,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) as actor_name,
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') as actor_name,
             u.profile_image_url as actor_avatar,
             a.id as target_id,
             'article' as target_kind,
@@ -10803,7 +10621,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             'article_updated' as type,
             a.updated_at as occurred_at,
             u.id as actor_id,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) as actor_name,
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') as actor_name,
             u.profile_image_url as actor_avatar,
             a.id as target_id,
             'article' as target_kind,
@@ -10824,7 +10642,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             'breaking_news' as type,
             a.published_at as occurred_at,
             u.id as actor_id,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) as actor_name,
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') as actor_name,
             u.profile_image_url as actor_avatar,
             a.id as target_id,
             'article' as target_kind,
@@ -10845,7 +10663,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             'comment_added' as type,
             c.created_at as occurred_at,
             u.id as actor_id,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) as actor_name,
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') as actor_name,
             u.profile_image_url as actor_avatar,
             a.id as target_id,
             'article' as target_kind,
@@ -10853,7 +10671,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             a.slug as target_slug,
             a.image_url as target_image,
             'low' as importance,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) || ' علق على: ' || a.title as summary
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') || ' علق على: ' || a.title as summary
           FROM comments c
           LEFT JOIN users u ON c.user_id = u.id
           LEFT JOIN articles a ON c.article_id = a.id
@@ -10867,7 +10685,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             'reaction_added' as type,
             r.created_at as occurred_at,
             u.id as actor_id,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) as actor_name,
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') as actor_name,
             u.profile_image_url as actor_avatar,
             a.id as target_id,
             'article' as target_kind,
@@ -10875,7 +10693,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             a.slug as target_slug,
             a.image_url as target_image,
             'low' as importance,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) || ' أعجب بـ: ' || a.title as summary
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') || ' أعجب بـ: ' || a.title as summary
           FROM reactions r
           LEFT JOIN users u ON r.user_id = u.id
           LEFT JOIN articles a ON r.article_id = a.id
@@ -10888,7 +10706,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             'bookmark_added' as type,
             b.created_at as occurred_at,
             u.id as actor_id,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) as actor_name,
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') as actor_name,
             u.profile_image_url as actor_avatar,
             a.id as target_id,
             'article' as target_kind,
@@ -10896,7 +10714,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             a.slug as target_slug,
             a.image_url as target_image,
             'low' as importance,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) || ' حفظ: ' || a.title as summary
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') || ' حفظ: ' || a.title as summary
           FROM bookmarks b
           LEFT JOIN users u ON b.user_id = u.id
           LEFT JOIN articles a ON b.article_id = a.id
@@ -10949,15 +10767,15 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             'user_registered' as type,
             u.created_at as occurred_at,
             u.id as actor_id,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) as actor_name,
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') as actor_name,
             u.profile_image_url as actor_avatar,
             u.id as target_id,
             'user' as target_kind,
-            COALESCE(u.first_name || ' ' || u.last_name, u.email) as target_title,
+            COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') as target_title,
             NULL as target_slug,
             u.profile_image_url as target_image,
             'low' as importance,
-            'مستخدم جديد: ' || COALESCE(u.first_name || ' ' || u.last_name, u.email) as summary
+            'مستخدم جديد: ' || COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), 'مستخدم') as summary
           FROM users u
           WHERE u.status = 'active'
         )
@@ -12148,6 +11966,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
       if (updatedArticle.articleType === "opinion" && existingArticle.reviewStatus !== "pending_review") {
         setImmediate(() => { void notifyOpinionArticleSubmittedForReview(updatedArticle); });
+      } else if (shouldNotifyNewsSubmitted(existingArticle, updatedArticle)) {
+        setImmediate(() => { void notifyNewsSubmittedForReview(updatedArticle, existingArticle.reviewStatus); });
       }
       res.json(updatedArticle);
     } catch (error) {
@@ -13306,9 +13126,11 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // and that copy was then served to every logged-in user, so a like
       // appeared to vanish on refresh and the counter stayed at 0. Fetch
       // with no userId so the cached copy is genuinely user-neutral.
-      const cacheKey = `article:detail:anonymous:${slug}`;
+      const cacheKey = `article:detail:anonymous:nopub:${slug}`;
       const article = await withCache(cacheKey, CACHE_TTL.MEDIUM, async () => {
-        const fetchedArticle = await storage.getArticleBySlug(slug, undefined, userRole);
+        const fetchedArticle = omitPublicArticlePublisher(
+          await storage.getArticleBySlug(slug, undefined, userRole),
+        );
         // Only cache published articles
         if (fetchedArticle && fetchedArticle.status === 'published') {
           // mediaAssets تُدمج داخل الحمولة المكيّشة (محايدة للمستخدم) — كانت
@@ -13333,7 +13155,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // If cache returned null, fetch again without caching (for non-published articles)
       let finalArticle = article;
       if (!article) {
-        finalArticle = await storage.getArticleBySlug(slug, undefined, userRole) ?? null;
+        finalArticle = omitPublicArticlePublisher(
+          await storage.getArticleBySlug(slug, undefined, userRole),
+        ) ?? null;
       }
 
       // Fallback: if slug looks like a UUID, try fetching by ID
@@ -13412,7 +13236,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         storage.recordArticleRead(userId, finalArticle.id).catch(() => {});
       }
 
-      res.json(finalArticle);
+      res.json(omitPublicArticlePublisher(finalArticle));
     } catch (error) {
       console.error("Error fetching article:", error);
       res.status(500).json({ message: "Failed to fetch article" });
@@ -13973,7 +13797,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
     try {
       const articleId = req.params.id;
       
-      if (!articleId) {
+      if (!articleId || articleId.length > 64) {
         return res.status(400).json({ message: "معرف المقال مطلوب" });
       }
 
@@ -13983,18 +13807,18 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // blocks). It counts RAW POST volume — including the de-duped repeats below
       // — so a refresh/scripted burst still surfaces in the logs even though it
       // no longer inflates the stored view count.
-      const articleHourlyCount = memoryCache.get<number>(articleHourlyKey) || 0;
+      const articleHourlyCount = viewTrackingCache.get<number>(articleHourlyKey) || 0;
       if (articleHourlyCount >= 500) {
         // Log suspicious activity but still allow view (soft limit). Throttle the
         // line to once per minute per article — otherwise every view above the
         // threshold prints, flooding the logs with thousands of identical alerts.
         const alertThrottleKey = `view:alertlog:${articleId}`;
-        if (!memoryCache.get(alertThrottleKey)) {
+        if (!viewTrackingCache.get(alertThrottleKey)) {
           console.log(`[ViewProtection] High traffic alert for article ${articleId}: ${articleHourlyCount} views/hour`);
-          memoryCache.set(alertThrottleKey, true, 60 * 1000); // 1 minute
+          viewTrackingCache.set(alertThrottleKey, true, 60 * 1000); // 1 minute
         }
       }
-      memoryCache.set(articleHourlyKey, articleHourlyCount + 1, 60 * 60 * 1000); // 1 hour
+      viewTrackingCache.set(articleHourlyKey, articleHourlyCount + 1, 60 * 60 * 1000); // 1 hour
 
       // "Real read" gate (server side). One genuine view per visitor (logged-in
       // user, else real client IP) per article within VIEW_DEDUP_WINDOW_MS. The
@@ -14009,10 +13833,10 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         ? `u:${req.user.id}`
         : getTrustedRealIp(req);
       const viewDedupKey = `view:seen:${articleId}:${viewerKey}`;
-      if (memoryCache.get<boolean>(viewDedupKey)) {
+      if (viewTrackingCache.get<boolean>(viewDedupKey)) {
         return res.json({ success: true, counted: false });
       }
-      memoryCache.set(viewDedupKey, true, VIEW_DEDUP_WINDOW_MS);
+      viewTrackingCache.set(viewDedupKey, true, VIEW_DEDUP_WINDOW_MS);
 
       // Buffered batch write via articleViewCounterService (~10s flush window).
       const viewIncrement = Math.floor(Math.random() * 6) + 5;
@@ -14424,7 +14248,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // المنطق مشترك مع المسار المبثوث (routes/editAndGenerateStream.ts)
       console.log("[Edit+Generate API] Processing with parallel AI calls for best quality...");
       const { runEditAndGenerate } = await import("./services/editAndGenerateService");
-      res.json(await runEditAndGenerate({ content, language }));
+      res.json(await runEditAndGenerate({ content, language, audit: { userId: req.user?.id, articleId: req.body.articleId, channel: "web" } }));
     } catch (error: any) {
       console.error("[Edit+Generate API] ❌ Error occurred:");
       console.error("[Edit+Generate API] Error name:", error?.name);
@@ -14496,11 +14320,10 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
     try {
       const { articleId } = req.params;
       const { locale } = req.query;
-      const cacheKey = `article:media-assets:${articleId}:${locale || 'all'}`;
-      const assets = await withCache(cacheKey, CACHE_TTL.MEDIUM, () =>
-        storage.getArticleMediaAssetWithDetails(articleId, locale as string | undefined)
-      );
-      res.set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=120');
+      const cacheKey = `article:media-assets:${articleId}:${locale || 'all'}`, load = () => storage.getArticleMediaAssetWithDetails(articleId, locale as string | undefined);
+      // fresh=1 من المحرر (مسجّل دخول فقط): بلا كاش الخادم أو المتصفح، فلا يعود مرفق محذوف للظهور
+      const fresh = req.query.fresh === '1' && req.isAuthenticated?.(), assets = fresh ? await load() : await withCache(cacheKey, CACHE_TTL.MEDIUM, load);
+      res.set('Cache-Control', fresh ? 'private, no-store' : 'public, max-age=60, s-maxage=300, stale-while-revalidate=120');
       res.json(assets);
     } catch (error: any) {
       console.error("Error fetching media assets:", error);
@@ -14595,8 +14418,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
         // `media.delete` is not article-scoped; edit_any short-circuits.
         const access = await authorizeArticleWriteByMediaAsset(req.user.id, id);
-        if (!access.ok) {
-          return res.status(access.httpStatus).json({ message: access.message });
+        if (!access.ok) { // محذوف أصلًا (نقرة ثانية أو قائمة قديمة) = نجاح، لا رسالة فشل
+          return access.httpStatus === 404 ? res.status(204).send() : res.status(access.httpStatus).json({ message: access.message });
         }
 
         // Look up asset BEFORE deleting so we can purge the right article URLs.
@@ -14726,24 +14549,6 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
   // News Analytics Endpoint - Smart statistics and insights
 
   // Admin dashboard comprehensive stats (English)
-  app.get("/api/en/admin/dashboard/stats", isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.id;
-      const user = await storage.getUser(userId);
-
-      // Require admin or editor role
-      if (!user || (user.role !== "editor" && user.role !== "admin" && user.role !== "reporter")) {
-        return res.status(403).json({ message: "Forbidden" });
-      }
-
-      const stats = await storage.getEnglishAdminDashboardStats();
-      res.json(stats);
-    } catch (error) {
-      console.error("Error fetching English admin dashboard stats:", error);
-      res.status(500).json({ message: "Failed to fetch English admin dashboard stats" });
-    }
-  });
-
   // News Analytics Endpoint - Smart statistics and insights
 
   // ============================================================
@@ -14992,18 +14797,12 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         });
       }
 
-      // Validate reporterId if provided
+      // Same publish gate as PATCH (banned words; "scheduled" counts as publishing).
+      const createDenial = await denyPublishOnSave(req.user.id, parsed.data, null);
+      if (createDenial) return res.status(createDenial.httpStatus).json({ message: createDenial.message, code: createDenial.code, bannedWords: createDenial.bannedWords });
       if (parsed.data.reporterId) {
-        const [reporter] = await db
-          .select()
-          .from(users)
-          .where(eq(users.id, parsed.data.reporterId))
-          .limit(1);
-        
-        if (!reporter) {
-          return res.status(422).json({ message: "Reporter not found" });
-        }
-      // Check publish permission if status is "published"
+        const [reporter] = await db.select().from(users).where(eq(users.id, parsed.data.reporterId)).limit(1);
+        if (!reporter) return res.status(422).json({ message: "Reporter not found" });
       }
       if (parsed.data.status === 'published') {
         const userPermissions = await getUserPermissions(req.user.id);
@@ -15049,7 +14848,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           userAgent: req.get("user-agent"),
         },
       });
-
+      if (newArticle.status === "published") void import("./services/enBotDraftPublishEffects").then((m) => m.queueEnBotDraftSurfaceEffects(newArticle, "publish")).catch(() => {});
       res.status(201).json(newArticle);
     } catch (error: any) {
       console.error("Error creating English article:", error);
@@ -15059,23 +14858,6 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           field: "slug",
           code: "DUPLICATE_SLUG",
         });
-      }
-      // Log article created event
-      logArticleEvent({
-        articleId: newArticle.id,
-        eventType: 'created',
-        actorId: req.user?.id,
-        summary: 'تم إنشاء الخبر',
-      }).catch(err => console.error("[CREATE ARTICLE] Failed to log event:", err));
-
-      // Log published event if article was created as published
-      if (newArticle.status === 'published') {
-        logArticleEvent({
-          articleId: newArticle.id,
-          eventType: 'published',
-          actorId: req.user?.id,
-          summary: 'تم نشر الخبر',
-        }).catch(err => console.error("[CREATE ARTICLE] Failed to log publish event:", err));
       }
       res.status(500).json({ message: "Failed to create English article" });
     }
@@ -15113,8 +14895,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         return res.status(403).json({ message: "You don't have permission to edit this article" });
       }
 
-      const parsed = insertEnArticleSchema.partial().safeParse(req.body);
-
+      const { coerceEnArticleDates } = await import("@shared/enArticleDates");
+      const parsed = insertEnArticleSchema.partial().safeParse(coerceEnArticleDates(req.body ?? {}));
       if (!parsed.success) {
         return res.status(400).json({
           message: "Invalid data",
@@ -15136,21 +14918,14 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       }
 
       // "scheduled" counts as publishing — see publishGate.ts.
-      if (parsed.data.status !== existingArticle.status) {
-        const denial = await denyPublish(req.user.id, parsed.data.status);
+      {
+        const denial = await denyPublishOnSave(req.user.id, parsed.data, existingArticle);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
+          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
-      // Convert timestamp fields
       const updateData: any = { ...parsed.data };
-      const timestampFields = ['publishedAt', 'scheduledAt'];
-      timestampFields.forEach(field => {
-        if (updateData[field] && typeof updateData[field] === 'string') {
-          updateData[field] = new Date(updateData[field]);
-        }
-      });
 
       // Handle republish feature
       if (req.body.republish === true) {
@@ -15210,7 +14985,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       memoryCache.invalidatePattern('^article:id:');
       memoryCache.invalidatePattern('^articles:');
       memoryCache.invalidatePattern('^sidebar:');
-      console.log(`[Breaking News] Cache invalidated and SSE broadcast sent for article ${articleId}`);
+      const enSurfaceKind = updatedArticle.status === "published" ? (existingArticle.status !== "published" ? "publish" : "update") : existingArticle.status === "published" ? "archive" : null;
+      if (enSurfaceKind) void import("./services/enBotDraftPublishEffects").then((m) => m.queueEnBotDraftSurfaceEffects(updatedArticle, enSurfaceKind)).catch(() => {});
 
       res.json(updatedArticle);
     } catch (error: any) {
@@ -15279,7 +15055,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         },
       });
 
-      // iOS in-app push (replaces the rejection email)
+      if (article.status === "published") void import("./services/enBotDraftPublishEffects").then((m) => m.queueEnBotDraftSurfaceEffects(updatedArticle, "archive")).catch(() => {});
       setImmediate(async () => {
         try {
           await notifyArticleStakeholders(
@@ -15538,7 +15314,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         })
         .where(inArray(enArticles.id, articleIds));
 
-      // Invalidate caches when articles are bulk archived
+      memoryCache.invalidatePattern('^en:article:base:'); // public EN article reads cache 2 min
       memoryCache.invalidatePattern('^homepage');
       memoryCache.invalidatePattern('^blocks:');
       memoryCache.invalidatePattern('^insights:');
@@ -15628,7 +15404,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         })
         .where(inArray(enArticles.id, articleIds));
 
-      // Invalidate caches when articles are bulk archived
+      memoryCache.invalidatePattern('^en:article:base:'); // public EN article reads cache 2 min
       memoryCache.invalidatePattern('^homepage');
       memoryCache.invalidatePattern('^blocks:');
       memoryCache.invalidatePattern('^insights:');
@@ -16127,9 +15903,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
       // The role check above admits `reporter` and `status` comes from the
       // body; the scheduledAt check earlier doesn't cover status="scheduled".
-      const denial = await denyPublish(userId, parsed.data.status);
+      const denial = await denyPublishOnSave(userId, parsed.data);
       if (denial) {
-        return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
+        return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
       }
 
       const article = await storage.createArticle(parsed.data);
@@ -16364,10 +16140,10 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       delete articleData.republish;
 
       // Legacy path had no publish gate at all.
-      if (articleData.status && articleData.status !== article.status) {
-        const denial = await denyPublish(userId, articleData.status);
+      {
+        const denial = await denyPublishOnSave(userId, articleData, article);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
+          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
@@ -16557,44 +16333,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
   // News Analytics Endpoint - Smart statistics and insights
 
-  app.delete("/api/dashboard/articles/:id", isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.id;
-      const user = await storage.getUser(userId);
-
-      if (!user || (user.role !== "editor" && user.role !== "admin" && user.role !== "reporter")) {
-        return res.status(403).json({ message: "Forbidden" });
-      }
-
-      const article = await storage.getArticleById(req.params.id);
-
-      if (!article) {
-        return res.status(404).json({ message: "Article not found" });
-      }
-
-      if (article.authorId !== userId && user.role !== "admin") {
-        return res.status(403).json({ message: "Forbidden" });
-      }
-
-      await storage.deleteArticle(req.params.id);
-      
-      // Invalidate caches when articles are deleted
-      memoryCache.invalidatePattern('^homepage');
-      memoryCache.invalidatePattern('^blocks:');
-      memoryCache.invalidatePattern('^insights:');
-      memoryCache.invalidatePattern('^opinion:');
-      memoryCache.invalidatePattern('^trending');
-      memoryCache.invalidatePattern('^article:detail:');
-      memoryCache.invalidatePattern('^article:id:');
-      memoryCache.invalidatePattern('^articles:');
-      memoryCache.invalidatePattern('^sidebar:');
-      
-      res.json({ message: "Article deleted" });
-    } catch (error) {
-      console.error("Error deleting article:", error);
-      res.status(500).json({ message: "Failed to delete article" });
-    }
-  });
+  // DELETE /api/dashboard/articles/:id حُذف (تدقيق 2026-11-10): كان حذفًا نهائيًّا
+  // بلا articles.delete ولا سجل تدقيق ولا مستدعٍ. الحذف عبر /api/admin/articles/:id.
 
   // News Analytics Endpoint - Smart statistics and insights
 
@@ -17300,7 +17040,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // Use retry logic for rate limit handling
       const { withRetry } = await import("./openai");
       const summary = await withRetry(
-        () => summarizeArticle(content),
+        () => summarizeArticle(content, req.body.language === "en" ? "en" : "ar"),
         3,
         "Summarize"
       );
@@ -17392,32 +17132,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         return res.status(400).json({ message: "Content is required" });
       }
 
-      // Dynamic import to avoid circular dependencies
-      const { aiManager, AI_MODELS } = await import("./ai-manager");
-
-      // Build prompt
-      const prompt = `أنت محرر خبير في كتابة العناوين الصحفية الجذابة باللغة العربية.
-
-المحتوى:
-${content.substring(0, 500)}...
-
-${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
-المطلوب: اقترح عنوانًا واحدًا جذابًا وواضحًا يلخص المحتوى (لا تكتب أي شيء آخر، فقط العنوان).`;
-
-      // Generate titles from 3 different AI models in parallel
-      const results = await aiManager.generateMultiple(prompt, [
-        { ...AI_MODELS.GPT5, maxTokens: 512, feature: "content-tools" },
-        { ...AI_MODELS.CLAUDE_SONNET, maxTokens: 512, temperature: 0.8, feature: "content-tools" },
-        { ...AI_MODELS.GEMINI_FLASH, maxTokens: 512, temperature: 0.8, feature: "content-tools" },
-      ]);
-
-      // Clean up titles (remove quotes, extra whitespace)
-      const suggestions = results.map((result) => ({
-        provider: result.provider,
-        model: result.model,
-        title: result.content.replace(/^["']|["']$/g, '').trim(),
-        error: result.error,
-      }));
+      const { compareHeadlines } = await import("./services/headlineCompareService");
+      const suggestions = await compareHeadlines(content, currentTitle);
 
       res.json({ suggestions });
     } catch (error) {
@@ -17480,7 +17196,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // ============================================================
 
   // AI Content Tools - Text Summarizer
-  app.post("/api/ai-tools/summarize", isAuthenticated, async (req: any, res) => {
+  app.post("/api/ai-tools/summarize", isAuthenticated, requireAnyPermission('articles.create', 'articles.edit_any', 'articles.edit_own'), async (req: any, res) => {
     try {
       const validatedData = summarizeSchema.parse(req.body);
       const result = await summarizeText(validatedData.text, validatedData.language);
@@ -17499,7 +17215,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // AI Content Tools - Social Media Post Generator
-  app.post("/api/ai-tools/social-post", isAuthenticated, async (req: any, res) => {
+  app.post("/api/ai-tools/social-post", isAuthenticated, requireAnyPermission('articles.create', 'articles.edit_any', 'articles.edit_own'), async (req: any, res) => {
     try {
       const validatedData = socialPostSchema.parse(req.body);
       const result = await generateSocialPost(
@@ -17522,7 +17238,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // AI Content Tools - Smart Image Search
-  app.post("/api/ai-tools/image-search", isAuthenticated, async (req: any, res) => {
+  app.post("/api/ai-tools/image-search", isAuthenticated, requireAnyPermission('articles.create', 'articles.edit_any', 'articles.edit_own'), async (req: any, res) => {
     try {
       const validatedData = imageSearchSchema.parse(req.body);
       const result = await suggestImageQuery(validatedData.contentText);
@@ -17541,7 +17257,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // AI Content Tools - Instant Translator
-  app.post("/api/ai-tools/translate", isAuthenticated, async (req: any, res) => {
+  app.post("/api/ai-tools/translate", isAuthenticated, requireAnyPermission('articles.create', 'articles.edit_any', 'articles.edit_own'), async (req: any, res) => {
     try {
       const validatedData = translateSchema.parse(req.body);
       const result = await translateContent(
@@ -17564,7 +17280,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // AI Content Tools - Fact Checker
-  app.post("/api/ai-tools/fact-check", isAuthenticated, async (req: any, res) => {
+  app.post("/api/ai-tools/fact-check", isAuthenticated, requireAnyPermission('articles.create', 'articles.edit_any', 'articles.edit_own'), async (req: any, res) => {
     try {
       const validatedData = factCheckSchema.parse(req.body);
       const result = await checkFactAccuracy(
@@ -17586,7 +17302,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // AI Content Tools - Trends Analysis
-  app.post("/api/ai-tools/analyze-trends", isAuthenticated, async (req: any, res) => {
+  app.post("/api/ai-tools/analyze-trends", isAuthenticated, requireAnyPermission('articles.create', 'articles.edit_any', 'articles.edit_own'), async (req: any, res) => {
     try {
       const validatedData = analyzeTrendsSchema.parse(req.body);
       const result = await analyzeTrends(
@@ -17809,7 +17525,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 3. POST /api/dashboard/users/:id/suspend - Suspend user
-  app.post("/api/dashboard/users/:id/suspend", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.post("/api/dashboard/users/:id/suspend", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("suspend"), async (req: any, res) => {
     try {
       const userId = req.params.id;
       console.log("⏸️ [USER SUSPEND] Suspending user:", userId);
@@ -17833,7 +17549,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 4. POST /api/dashboard/users/:id/unsuspend - Unsuspend user
-  app.post("/api/dashboard/users/:id/unsuspend", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.post("/api/dashboard/users/:id/unsuspend", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("unsuspend"), async (req: any, res) => {
     try {
       const userId = req.params.id;
       console.log("▶️ [USER UNSUSPEND] Unsuspending user:", userId);
@@ -17851,7 +17567,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 5. POST /api/dashboard/users/:id/ban - Ban user
-  app.post("/api/dashboard/users/:id/ban", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.post("/api/dashboard/users/:id/ban", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("ban"), async (req: any, res) => {
     try {
       const userId = req.params.id;
       console.log("🚫 [USER BAN] Banning user:", userId);
@@ -17875,7 +17591,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 6. POST /api/dashboard/users/:id/unban - Unban user
-  app.post("/api/dashboard/users/:id/unban", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.post("/api/dashboard/users/:id/unban", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("unban"), async (req: any, res) => {
     try {
       const userId = req.params.id;
       console.log("✅ [USER UNBAN] Unbanning user:", userId);
@@ -17893,7 +17609,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 7. PATCH /api/dashboard/users/:id/role - Update user role
-  app.patch("/api/dashboard/users/:id/role", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.patch("/api/dashboard/users/:id/role", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("role"), async (req: any, res) => {
     try {
       const userId = req.params.id;
       const { role } = req.body;
@@ -17951,7 +17667,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 9. POST /api/dashboard/users/:id/soft-delete - Soft delete user
-  app.post("/api/dashboard/users/:id/soft-delete", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.post("/api/dashboard/users/:id/soft-delete", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("soft_delete"), async (req: any, res) => {
     try {
       const userId = req.params.id;
       console.log("🗑️ [USER DELETE] Soft deleting user:", userId);
@@ -17970,7 +17686,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 10. POST /api/dashboard/users/:id/restore - Restore deleted user
-  app.post("/api/dashboard/users/:id/restore", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.post("/api/dashboard/users/:id/restore", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("restore"), async (req: any, res) => {
     try {
       const userId = req.params.id;
       console.log("♻️ [USER RESTORE] Restoring deleted user:", userId);
@@ -17988,7 +17704,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 11. POST /api/dashboard/users/bulk/suspend - Bulk suspend users
-  app.post("/api/dashboard/users/bulk/suspend", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.post("/api/dashboard/users/bulk/suspend", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("bulk_suspend"), async (req: any, res) => {
     try {
       const { userIds, reason, duration } = req.body;
       
@@ -18015,7 +17731,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 12. POST /api/dashboard/users/bulk/ban - Bulk ban users
-  app.post("/api/dashboard/users/bulk/ban", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.post("/api/dashboard/users/bulk/ban", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("bulk_ban"), async (req: any, res) => {
     try {
       const { userIds, reason, isPermanent, duration } = req.body;
       
@@ -18042,7 +17758,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // 13. POST /api/dashboard/users/bulk/update-role - Bulk update user roles
-  app.post("/api/dashboard/users/bulk/update-role", requireAuth, requirePermission('users.manage'), async (req: any, res) => {
+  app.post("/api/dashboard/users/bulk/update-role", requireAuth, requirePermission('users.manage'), legacyUserActionGuard("bulk_role"), async (req: any, res) => {
     try {
       const { userIds, role } = req.body;
       
@@ -18657,11 +18373,6 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
 
   // News Analytics Endpoint - Smart statistics and insights
 
-  app.post("/api/objects/upload", isAuthenticated, async (req, res) => {
-    const objectStorageService = new ObjectStorageService();
-    const uploadURL = await objectStorageService.getObjectEntityUploadURL();
-    res.json({ uploadURL });
-  });
 
   // News Analytics Endpoint - Smart statistics and insights
 
@@ -21736,23 +21447,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // SEO GENERATION ENDPOINTS
   // ============================================================
 
-  // Zod schema for SEO generation (supports both saved articles and draft data)
-  const seoGenerateSchema = z.discriminatedUnion("mode", [
-    z.object({
-      mode: z.literal("saved"),
-      articleId: z.string(),
-      language: z.enum(["ar", "en", "ur"]).default("ar"),
-    }),
-    z.object({
-      mode: z.literal("draft"),
-      draftData: z.object({
-        title: z.string().min(10, "العنوان يجب أن يكون 10 أحرف على الأقل").max(200, "العنوان يجب أن يكون أقل من 200 حرف"),
-        content: z.string().min(100, "المحتوى يجب أن يكون 100 حرف على الأقل"),
-        excerpt: z.string().optional(),
-      }),
-      language: z.enum(["ar", "en", "ur"]).default("ar"),
-    }),
-  ]);
+  const { seoGenerateSchema } = await import("./services/seoGenerateRequest");
 
   // POST /api/seo/generate - Generate SEO metadata for article using AI (supports draft mode)
   app.post("/api/seo/generate", strictLimiter, requireAuth, requirePermission(PERMISSION_CODES.ARTICLES_AI_GENERATE), async (req: any, res) => {
@@ -21766,7 +21461,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         const { articleId, language } = validated;
 
         // articles.ai_generate is not article-scoped.
-        const access = await authorizeArticleWrite(req.user.id, articleId);
+        const access = await authorizeArticleWrite(req.user.id, articleId, undefined, language);
         if (!access.ok) {
           return res.status(access.httpStatus).json({ message: access.message });
         }
@@ -21807,12 +21502,12 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
           manualOverride: false,
         };
 
-        // Save SEO metadata to article
+        // Save SEO metadata to article (keeps sourceArticleId and other existing keys)
         await storage.saveSeoMetadata(
           articleId,
           language,
-          seoContent,
-          seoMetadata
+          await (await import("./services/enArticleImageTextService")).keepEnHeroImageText(articleId, language, seoContent),
+          await (await import("./services/translatedArticleSeoService")).withExistingSeoMetadata(articleId, language, seoMetadata)
         );
 
         // Create history entry
@@ -23590,6 +23285,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         let articlesQuery = db
           .select({
             article: articleCardSelect,
+            englishSlug: articles.englishSlug,
             author: { id: users.id, firstName: users.firstName, lastName: users.lastName },
           })
           .from(articles)
@@ -23645,7 +23341,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
           id: featuredData.article.id,
           title: featuredData.article.title,
           image: featuredData.article.imageUrl,
-          href: `/article/${featuredData.article.slug}`,
+          href: `/article/${featuredData.englishSlug || featuredData.article.slug}`,
           meta: {
             age: hoursAgo < 1 ? "منذ دقائق" : hoursAgo < 24 ? `منذ ${hoursAgo}س` : `منذ ${Math.floor(hoursAgo / 24)}ي`,
             readMins: 3,
@@ -23664,7 +23360,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
           return {
             id: item.article.id,
             title: item.article.title,
-            href: `/article/${item.article.slug}`,
+            href: `/article/${item.englishSlug || item.article.slug}`,
             meta: {
               views: item.article.views,
               age: hoursAgo < 1 ? "دقائق" : hoursAgo < 24 ? `${hoursAgo}س` : `${Math.floor(hoursAgo / 24)}ي`,
@@ -23675,6 +23371,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         items.push({
           category: {
             slug: cat.slug,
+            englishSlug: cat.englishSlug || null,
             name: cat.nameAr,
             icon: cat.icon || "folder",
           },
@@ -23975,7 +23672,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
           id: featuredData.article.id,
           title: featuredData.article.title,
           image: featuredData.article.imageUrl,
-          href: `/en/article/${featuredData.article.slug}`,
+          href: `/en/article/${featuredData.article.englishSlug || featuredData.article.slug}`,
           meta: {
             age: hoursAgo < 1 ? "minutes ago" : hoursAgo < 24 ? `${hoursAgo}h` : `${Math.floor(hoursAgo / 24)}d`,
             readMins: 3,
@@ -23994,7 +23691,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
           return {
             id: item.article.id,
             title: item.article.title,
-            href: `/en/article/${item.article.slug}`,
+            href: `/en/article/${item.article.englishSlug || item.article.slug}`,
             meta: {
               views: item.article.views,
               age: hoursAgo < 1 ? "min" : hoursAgo < 24 ? `${hoursAgo}h` : `${Math.floor(hoursAgo / 24)}d`,
@@ -24255,7 +23952,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
           id: featuredArticle.id,
           title: featuredArticle.title,
           image: featuredArticle.imageUrl,
-          href: `/ur/article/${featuredArticle.slug}`,
+          href: `/ur/article/${featuredArticle.englishSlug || featuredArticle.slug}`,
           meta: {
             age: hoursAgo < 1 ? "منٹ قبل" : hoursAgo < 24 ? `${hoursAgo} گھنٹے قبل` : `${Math.floor(hoursAgo / 24)} دن قبل`,
             readMins: 3,
@@ -24274,7 +23971,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
           return {
             id: item.id,
             title: item.title,
-            href: `/ur/article/${item.slug}`,
+            href: `/ur/article/${item.englishSlug || item.slug}`,
             meta: {
               views: item.views,
               age: hoursAgo < 1 ? "منٹ" : hoursAgo < 24 ? `${hoursAgo}گھ` : `${Math.floor(hoursAgo / 24)}د`,
@@ -24931,13 +24628,13 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
 
       const reporterAlias = aliasedTable(users, 'reporter');
 
-      // Trending window: published within the last 7 days AND at least
+      // Trending window: published within the last 72 hours AND at least
       // 3 hours ago. The lower bound is what fixes "a brand-new article
       // with 50 views ranking #1 just because the rate per hour is
       // technically the highest" — every new opinion gets a 3-hour
       // grace period to gather actual reader signal before competing
       // in the trending list.
-      const trendingMaxAge = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000); // 7 days back
+      const trendingMaxAge = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000); // 72h back (fair window, shared/opinionFront.ts)
       const trendingMinAge = new Date(Date.now() - 3 * 60 * 60 * 1000);      // 3 hours back
 
       const baseConditions = [
@@ -24984,8 +24681,8 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       // platforms (web + iOS). The 3h floor + 7d ceiling still
       // filters the candidate pool to prevent fresh-article gaming.
       // Within that pool, rank by:
-      //   raw views (cross-platform: iOS bumps articles.views via
-      //     /api/v1/articles/:id/view, same shape as web)
+      //   views per hour since publish (velocity, age floor 6h) so old
+      //     pieces stop winning on accumulated totals (2026-11-24)
       //   + likes ×3  (reactions table, last 48h)
       //   + comments ×5 (approved only, last 48h)
       //   + reads ×2 (reading_history rows w/ completion >= 70%,
@@ -24994,7 +24691,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       // articles that gain late traction (12–36h after publish is
       // the typical opinion-piece peak per analytics).
       const trendingOrder = sql`(
-        COALESCE(${articles.views}, 0)
+        COALESCE(${articles.views}, 0) / GREATEST(EXTRACT(EPOCH FROM (NOW() - ${articles.publishedAt})) / 3600.0, 6)
         + (SELECT COUNT(*) FROM reactions WHERE reactions.article_id = articles.id AND reactions.type = 'like' AND reactions.created_at >= NOW() - INTERVAL '48 hours') * 3
         + (SELECT COUNT(*) FROM comments WHERE comments.article_id = articles.id AND comments.status = 'approved' AND comments.created_at >= NOW() - INTERVAL '48 hours') * 5
         + (SELECT COUNT(*) FROM reading_history WHERE reading_history.article_id = articles.id AND reading_history.completion_rate >= 70 AND reading_history.read_at >= NOW() - INTERVAL '48 hours') * 2
@@ -25060,7 +24757,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       }
 
 
-      res.json(article);
+      res.json(omitPublicArticlePublisher(article));
     } catch (error) {
       console.error("Error fetching opinion article:", error);
       res.status(500).json({ message: "Failed to fetch opinion article" });
@@ -26393,7 +26090,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // POST /api/ai/generate-entity-description - توليد تعريف تلقائي للكيان
-  app.post("/api/ai/generate-entity-description", requireAuth, async (req: any, res) => {
+  app.post("/api/ai/generate-entity-description", requireAuth, requireAnyPermission('articles.create', 'articles.edit_any', 'articles.edit_own'), async (req: any, res) => {
     try {
       const { name, type, position, organization, location } = req.body;
       
@@ -26482,49 +26179,9 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   const SITEMAP_EN_BUCKETS = 10;
   const SITEMAP_UR_BUCKETS = 10;
 
-  // Dynamic XML Sitemap Index
-  app.get("/sitemap.xml", async (_req, res) => {
-    try {
-      const baseUrl = "https://sabq.org";
-      // Redis ← توليد (getOrBuildSitemapXml) — Redis ينجو من النشرات،
-      // وsingle-flight يمنع توليد المفتاح نفسه بالتوازي.
-      const indexXml = await getOrBuildSitemapXml('index_archive_v3', 30 * 60 * 1000, async () => {
-        // Most-recent published article → a <lastmod> hint on the
-        // frequently-changing news + article-bucket children so Google
-        // reprioritizes them on recrawl. One cheap aggregate; index is cached 30m.
-        let lastmod = '';
-        try {
-          const r = await db.execute(sql`SELECT MAX(published_at) AS m FROM articles WHERE status = 'published'`);
-          const m = (((r as any).rows || r)[0] || {}).m;
-          if (m) lastmod = `<lastmod>${new Date(m).toISOString()}</lastmod>`;
-        } catch { /* lastmod is best-effort */ }
-
-        let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
-        xml += '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
-        xml += `  <sitemap><loc>${baseUrl}/sitemap-static.xml</loc></sitemap>\n  <sitemap><loc>${baseUrl}/sitemap-mawaeed.xml</loc></sitemap>\n`;
-        xml += `  <sitemap><loc>${baseUrl}/sitemap-categories.xml</loc>${lastmod}</sitemap>\n`;
-        xml += `  <sitemap><loc>${baseUrl}/sitemap-news.xml</loc>${lastmod}</sitemap>\n`;
-        for (let i = 1; i <= SITEMAP_AR_BUCKETS; i++) {
-          xml += `  <sitemap><loc>${baseUrl}/sitemap-articles-${i}.xml</loc>${lastmod}</sitemap>\n`;
-        }
-        for (let i = 1; i <= SITEMAP_EN_BUCKETS; i++) {
-          xml += `  <sitemap><loc>${baseUrl}/sitemap-en-articles-${i}.xml</loc>${lastmod}</sitemap>\n`;
-        }
-        for (let i = 1; i <= SITEMAP_UR_BUCKETS; i++) {
-          xml += `  <sitemap><loc>${baseUrl}/sitemap-ur-articles-${i}.xml</loc>${lastmod}</sitemap>\n`;
-        }
-        xml += '</sitemapindex>';
-        return xml;
-      });
-
-      res.header('Content-Type', 'application/xml; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=1800, s-maxage=1800');
-      res.send(indexXml as string);
-    } catch (error) {
-      console.error("Error generating sitemap index:", error);
-      res.status(500).send("Error generating sitemap");
-    }
-  });
+  app.get("/sitemap.xml", createSitemapIndexHandler({
+    ar: SITEMAP_AR_BUCKETS, en: SITEMAP_EN_BUCKETS, ur: SITEMAP_UR_BUCKETS,
+  }));
 
   app.get("/sitemap-static.xml", (_req, res) => {
     const baseUrl = "https://sabq.org";
@@ -26550,20 +26207,42 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   app.get("/sitemap-categories.xml", async (_req, res) => {
     try {
       const baseUrl = "https://sabq.org";
-      const catsXml = await getOrBuildSitemapXml('categories', 30 * 60 * 1000, async () => {
-        const activeCats = await db.execute(sql`
-          SELECT c.slug, c.english_slug FROM categories c
-          WHERE c.status = 'visible'
-          AND EXISTS (SELECT 1 FROM articles a WHERE a.category_id = c.id AND a.status = 'published' LIMIT 1)
-          ORDER BY c.display_order
-        `);
+      const catsXml = await getOrBuildSitemapXml('categories_v2', 30 * 60 * 1000, async () => {
+        const [activeCats, activeEnCats, activeUrCats] = await Promise.all([
+          db.execute(sql`
+            SELECT c.slug, c.english_slug FROM categories c
+            WHERE c.status = 'visible'
+            AND EXISTS (SELECT 1 FROM articles a WHERE a.category_id = c.id AND a.status = 'published' LIMIT 1)
+            ORDER BY c.display_order
+          `),
+          db.execute(sql`
+            SELECT c.slug FROM en_categories c
+            WHERE c.status = 'active'
+            AND EXISTS (SELECT 1 FROM en_articles a WHERE a.category_id = c.id AND a.status = 'published' LIMIT 1)
+            ORDER BY c.display_order
+          `),
+          db.execute(sql`
+            SELECT c.slug FROM ur_categories c
+            WHERE c.status = 'active'
+            AND EXISTS (SELECT 1 FROM ur_articles a WHERE a.category_id = c.id AND a.status = 'published' LIMIT 1)
+            ORDER BY c.display_order
+          `),
+        ]);
         const catRows: any[] = (activeCats as any).rows || activeCats;
+        const enCatRows: any[] = (activeEnCats as any).rows || activeEnCats;
+        const urCatRows: any[] = (activeUrCats as any).rows || activeUrCats;
 
         let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
         xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
         for (const cat of catRows) {
           const catSlug = cat.english_slug || cat.slug;
           xml += `  <url><loc>${baseUrl}/category/${encodeURIComponent(catSlug)}</loc><changefreq>hourly</changefreq><priority>0.6</priority></url>\n`;
+        }
+        for (const cat of enCatRows) {
+          if (cat.slug) xml += `  <url><loc>${baseUrl}/en/category/${encodeURIComponent(cat.slug)}</loc><changefreq>hourly</changefreq><priority>0.6</priority></url>\n`;
+        }
+        for (const cat of urCatRows) {
+          if (cat.slug) xml += `  <url><loc>${baseUrl}/ur/category/${encodeURIComponent(cat.slug)}</loc><changefreq>hourly</changefreq><priority>0.6</priority></url>\n`;
         }
         xml += '</urlset>';
         return xml;
@@ -27258,7 +26937,8 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         conditions.push(eq(enArticles.categoryId, categoryId as string));
       }
 
-      // Create alias for reporter
+      const homepage = req.query.homepage === "1";
+      if (homepage) conditions.push(eq(enArticles.hideFromHomepage, false));
       const reporterAlias = aliasedTable(users, 'reporter');
 
       // Get articles with category, author and reporter information using leftJoin
@@ -27269,7 +26949,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         .leftJoin(users, eq(enArticles.authorId, users.id))
         .leftJoin(reporterAlias, eq(enArticles.reporterId, reporterAlias.id))
         .where(conditions.length > 0 ? and(...conditions) : undefined)
-        .orderBy(desc(enArticles.publishedAt))
+        .orderBy(homepage ? enHomepageOrder() : desc(enArticles.publishedAt), desc(enArticles.publishedAt), desc(enArticles.id))
         .limit(pg.limit)
         .offset(pg.offset);
 
@@ -27505,6 +27185,19 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // News Analytics Endpoint - Smart statistics and insights
 
   // GET Single English Article by Slug - with full details
+  // en/ur article-by-slug are public: a draft, scheduled or archived row is
+  // visible only to its author/reporter or to staff who can see articles.
+  const canReadLocalizedArticle = async (
+    article: { status?: string | null; authorId?: string | null; reporterId?: string | null },
+    viewerId: string | undefined,
+  ): Promise<boolean> => {
+    if (article.status === "published") return true;
+    if (!viewerId) return false;
+    if (article.authorId === viewerId || article.reporterId === viewerId) return true;
+    const perms = await getUserPermissions(viewerId);
+    return ["articles.view", "articles.edit_any", "articles.publish"].some((code) => perms.includes(code));
+  };
+
   app.get("/api/en/articles/:slug", async (req: any, res) => {
     try {
       const userId = req.user?.id;
@@ -27554,6 +27247,9 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       if (!baseData) {
         return res.status(404).json({ message: "Article not found" });
       }
+      if (!(await canReadLocalizedArticle(baseData.article, userId))) {
+        return res.status(404).json({ message: "Article not found" });
+      }
 
       // Per-user lookups (small, fast, indexed) — only when authenticated
       let isBookmarked = false;
@@ -27571,11 +27267,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         hasReacted = reactionResult.length > 0;
       }
 
-      // Fire-and-forget view increment (don't block response)
-      db.update(enArticles)
-        .set({ views: sql`${enArticles.views} + ${Math.floor(Math.random() * 6) + 5}` })
-        .where(eq(enArticles.id, baseData.article.id))
-        .catch(err => console.error("[EN article] view increment failed:", err));
+      // Views are counted by POST /api/en/articles/:id/view (routes/enArticleViews.ts).
 
       const displayAuthor = baseData.reporterData || baseData.authorData;
       const articleWithDetails: EnArticleWithDetails = {
@@ -27875,9 +27567,9 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
     try {
       const validatedData = insertEnArticleSchema.parse(req.body);
 
-      const denial = await denyPublish(user.id, validatedData.status);
+      const denial = await denyPublishOnSave(user.id, validatedData);
       if (denial) {
-        return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
+        return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
       }
 
       // Set published_at if status is published
@@ -27933,10 +27625,10 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       }
 
       // No publish gate existed here.
-      if (req.body.status && req.body.status !== existing[0].status) {
-        const denial = await denyPublish(user.id, req.body.status);
+      {
+        const denial = await denyPublishOnSave(user.id, req.body, existing[0]);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
+          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
@@ -28627,7 +28319,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         .leftJoin(urCategories, eq(urArticles.categoryId, urCategories.id))
         .leftJoin(users, eq(urArticles.authorId, users.id))
         .leftJoin(reporterAlias, eq(urArticles.reporterId, reporterAlias.id))
-        .where(eq(urArticles.slug, req.params.slug))
+        .where(or(eq(urArticles.slug, req.params.slug), eq(urArticles.englishSlug, req.params.slug)))
         .limit(1);
 
       if (!results || results.length === 0) {
@@ -28637,6 +28329,9 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       // Access joined tables by their actual table names
       const result: any = results[0];
       const article = result.ur_articles;
+      if (!(await canReadLocalizedArticle(article, userId))) {
+        return res.status(404).json({ message: "Article not found" });
+      }
       const category = result.ur_categories;
       // A column-object projection over a leftJoin yields {id:null,…} instead
       // of null when the join misses — collapse it so an empty reporter can't
@@ -28737,7 +28432,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       const articleResults = await db
         .select()
         .from(urArticles)
-        .where(eq(urArticles.slug, req.params.slug))
+        .where(or(eq(urArticles.slug, req.params.slug), eq(urArticles.englishSlug, req.params.slug)))
         .limit(1);
       
       if (!articleResults || articleResults.length === 0) {
@@ -28799,7 +28494,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       const articleResults = await db
         .select()
         .from(urArticles)
-        .where(eq(urArticles.slug, req.params.slug))
+        .where(or(eq(urArticles.slug, req.params.slug), eq(urArticles.englishSlug, req.params.slug)))
         .limit(1);
       
       if (!articleResults || articleResults.length === 0) {
@@ -29592,9 +29287,9 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
 
       // The old check sat INSIDE the block above, after its unconditional
       // `return` — dead code that never ran once.
-      const denial = await denyPublish(userId, parsed.data.status);
+      const denial = await denyPublishOnSave(userId, parsed.data);
       if (denial) {
-        return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
+        return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
       }
 
       const { article } = await runWithExclusiveUrBreaking(
@@ -29674,10 +29369,10 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       }
 
       // No publish gate existed here.
-      if (parsed.data.status && parsed.data.status !== oldArticle.status) {
-        const denial = await denyPublish(userId, parsed.data.status);
+      {
+        const denial = await denyPublishOnSave(userId, parsed.data, oldArticle);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
+          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
@@ -30478,7 +30173,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
   // ============================================================
 
   // Generate Deep Analysis with SSE (requires authentication)
-  app.post("/api/deep-analysis/generate", requireAuth, async (req, res) => {
+  app.post("/api/deep-analysis/generate", requireAuth, requireAnyPermission('articles.create', 'articles.edit_any', 'articles.edit_own'), async (req, res) => {
     try {
       const { topic, keywords, category, saudiContext } = req.body;
       
@@ -31490,6 +31185,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         }
         
         const publisher = await storage.updatePublisher(req.params.id, updateData);
+        await invalidatePublisherAccountCaches(publisher.id); // وضع النشر يظهر فورًا لحسابات الوكالة
         
         // Log activity
         await logActivity({
@@ -31768,6 +31464,7 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         }
 
         const publisher = await storage.updatePublisher(req.params.id, updateData);
+        await invalidatePublisherAccountCaches(publisher.id);
 
         // Log activity
         await logActivity({
@@ -31846,20 +31543,12 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
         // server-owned — strip them so a publisher can't forge approval state.
         // publisherId يُختم من الناشر المحلول في الخادم منذ الإنشاء حتى تظهر
         // المادة في طابور المراجعة وقوائم الوكالة مهما كان كاتبها.
-        const articleData = insertArticleSchema.parse({
-          ...req.body,
-          authorId: req.user.id,
-          status: 'draft',
-          publisherId: publisher.id,
-          isPublisherNews: true,
-          publisherStatus: null,
-          publisherReviewedBy: null,
-          publisherReviewedAt: null,
-          publisherReviewNotes: null,
-          publisherApprovedAt: null,
-          publisherApprovedBy: null,
-          publisherCreditDeducted: false,
-        });
+        // insertArticleSchema يحذف حقول الختم (authorId/publisherId…) عمدًا، فتُضاف بعد التحقق.
+        const articleData = {
+          ...insertArticleSchema.parse({ ...req.body, slug: await slugForNewArticle(req.body?.title, "publisher") }),
+          authorId: req.user.id, status: 'draft' as const, publisherId: publisher.id, isPublisherNews: true,
+          publisherStatus: null, publisherCreditDeducted: false,
+        };
 
         const article = await storage.createArticle(articleData);
 
@@ -33859,6 +33548,9 @@ ${currentTitle ? `العنوان الحالي: ${currentTitle}\n\n` : ''}
       const { notes } = req.body;
       
       const result = await storage.approveOpinionAuthorApplication(id, req.user.id, notes);
+      // صفحة كاتب عامة كالمراسل: الصفة والسيرة من مصدر واحد في الويب والتطبيقين.
+      await ensurePublicStaffRecord(result.user.id, "opinion_author").catch((err: unknown) =>
+        console.error("[APPROVE] opinion author public profile failed:", err instanceof Error ? err.message : err));
 
       await logActivity({
         userId: req.user.id,

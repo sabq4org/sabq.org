@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   reschedule: vi.fn(),
   unschedule: vi.fn(),
   archive: vi.fn(),
+  restore: vi.fn(),
   visibility: vi.fn(),
   verdict: vi.fn(),
   regenerate: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock("../../server/services/botDraftsService", async (original) => ({
   rescheduleBotDraft: state.reschedule,
   unscheduleBotDraft: state.unschedule,
   archiveBotDraft: state.archive,
+  restoreBotDraft: state.restore,
   updateBotDraftVisibility: state.visibility,
   recordBotReviewerVerdict: state.verdict,
   regenerateBotDraftExtras: state.regenerate,
@@ -64,6 +66,9 @@ vi.mock("../../server/services/botDraftsService", async (original) => ({
 import router from "../../server/routes/botDrafts";
 import {
   BotDraftError,
+  DEFAULT_PUBLISHER_CHOICE_BOTS,
+  sharedBotsWithPublisherChoice,
+  botAllowedPublishers,
   attributionForBotDraftCreate,
   authenticateBotToken,
   generateArabicSlug,
@@ -80,12 +85,14 @@ import {
   botDraftPublicUrl,
   botDraftPublishBlockedMessage,
   botDraftPublishedBlock,
+  botDraftArchivedBlock,
   botDraftReadyBlockedMessage,
   botDraftReleaseBlock,
   botDraftScheduledBlock,
   buildBotDraftArchiveUpdate,
   buildBotDraftPublishUpdate,
   buildBotDraftRescheduleUpdate,
+  buildBotDraftRestoreUpdate,
   buildBotDraftScheduleUpdate,
   buildBotDraftUnscheduleUpdate,
   buildBotDraftVisibilityUpdate,
@@ -105,16 +112,42 @@ import {
   BOT_DRAFTS_IMAGE_PURPOSE,
   BOT_DRAFTS_IMAGES_PATH,
   findForbiddenBotDraftFields,
+  botDraftCreateSchema,
+  botDraftUpdateSchema,
 } from "../../shared/botDrafts";
+import { SABQ_NEWSPAPER_ACCOUNT_ID } from "../../shared/sabqNewspaper";
 import { isCsrfExemptRequest } from "../../server/csrf";
 import sharp from "sharp";
 
+describe("shared bot publisher choice", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([undefined, ""])("keeps both defaults when the env is %s", (value) => {
+    vi.stubEnv("BOT_DRAFTS_PUBLISHER_CHOICE_BOTS", value);
+    expect([...sharedBotsWithPublisherChoice()]).toEqual(["grok-bot", "nashr-sabq"]);
+    expect([...DEFAULT_PUBLISHER_CHOICE_BOTS]).toEqual(["grok-bot", "nashr-sabq"]);
+  });
+
+  it("adds trimmed names without removing defaults or including empty entries", () => {
+    vi.stubEnv("BOT_DRAFTS_PUBLISHER_CHOICE_BOTS", "  extra-bot  , , grok-bot , ");
+    expect([...sharedBotsWithPublisherChoice()]).toEqual(["grok-bot", "nashr-sabq", "extra-bot"]);
+  });
+
+  it("allows defaults and added bots while denying other shared bots", async () => {
+    vi.stubEnv("BOT_DRAFTS_PUBLISHER_CHOICE_BOTS", " extra-bot ");
+    for (const name of ["grok-bot", "nashr-sabq", "extra-bot"]) {
+      expect(await botAllowedPublishers({ name })).toBe("all");
+    }
+    expect(await botAllowedPublishers({ name: "other-bot" })).toBeNull();
+  });
+});
+
 const NASHR = "nashr-secret-token-0123456789abcdef-XYZ";
 const GROK = "grok-secret-token-0123456789abcdef-QWERTY";
-const TOKENS = `nashr-sabq:${NASHR}, grok-bot:${GROK}`;
+const TOKENS = `legacy-bot:${NASHR}, grok-bot:${GROK}`;
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "25mb" }));
 app.use(router);
 const server = createServer(app);
 let base = "";
@@ -190,11 +223,11 @@ afterEach(() => {
 
 describe("bot token parsing and authentication", () => {
   it("parses name:token entries, ignoring malformed, short and duplicate ones", () => {
-    const bots = parseBotDraftTokens(`nashr-sabq:${NASHR},broken-entry,Bad Name:${GROK},short:abc,nashr-sabq:${GROK},grok-bot:${GROK}`);
-    expect(bots.map((b) => b.name)).toEqual(["nashr-sabq", "grok-bot"]);
+    const bots = parseBotDraftTokens(`legacy-bot:${NASHR},broken-entry,Bad Name:${GROK},short:abc,legacy-bot:${GROK},grok-bot:${GROK}`);
+    expect(bots.map((b) => b.name)).toEqual(["legacy-bot", "grok-bot"]);
   });
   it("identifies each bot by its own token and rejects everything else", () => {
-    expect(authenticateBotToken(`Bearer ${NASHR}`)).toEqual({ name: "nashr-sabq" });
+    expect(authenticateBotToken(`Bearer ${NASHR}`)).toEqual({ name: "legacy-bot" });
     expect(authenticateBotToken(`bearer ${GROK}`)).toEqual({ name: "grok-bot" });
     expect(authenticateBotToken(`Bearer ${NASHR}x`)).toBeNull();
     expect(authenticateBotToken(NASHR)).toBeNull();
@@ -240,7 +273,7 @@ describe("POST /api/internal/bot-drafts", () => {
     expect(response.status).toBe(201);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toMatchObject({ id: "art-1", status: "draft", updatable: true });
-    expect(state.create).toHaveBeenCalledWith({ name: "nashr-sabq" }, payload, expect.objectContaining({ ip: expect.any(String) }));
+    expect(state.create).toHaveBeenCalledWith({ name: "legacy-bot" }, payload, expect.objectContaining({ ip: expect.any(String) }));
   });
   it.each(BOT_DRAFT_FORBIDDEN_FIELDS)("rejects forbidden field %s with 422 before validation", async (field) => {
     const response = await call("POST", "/api/internal/bot-drafts", { title: "عنوان تجريبي", content: "x".repeat(30), [field]: "published" });
@@ -280,7 +313,7 @@ describe("POST /api/internal/bot-drafts", () => {
     });
     expect(response.status).toBe(201);
     expect(state.create).toHaveBeenCalledWith(
-      { name: "nashr-sabq" },
+      { name: "legacy-bot" },
       expect.objectContaining({ imageUrls }),
       expect.anything(),
     );
@@ -300,6 +333,22 @@ describe("POST /api/internal/bot-drafts", () => {
 });
 
 describe("POST /api/internal/bot-drafts/images", () => {
+  it("accepts a JSON image through the same storage path and rejects invalid inputs", async () => {
+    state.uploadImage.mockResolvedValue({ success: true, provider: "r2", deliveryUrl: "https://media.sabq.org/news/test.jpg" });
+    const send = (body: unknown) => fetch(`${base}${BOT_DRAFTS_IMAGES_PATH}/inline`, {
+      method: "POST", headers: { authorization: `Bearer ${NASHR}`, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const jpeg = await tinyJpeg();
+    const response = await send({ dataBase64: jpeg.toString("base64"), mimeType: "image/jpeg", filename: "a.jpg" });
+    expect(response.status).toBe(201);
+    expect(state.uploadImage).toHaveBeenCalledWith(expect.objectContaining({ buffer: jpeg, filename: "a.jpg", forceR2: true }));
+    state.uploadImage.mockClear();
+    expect((await send({ dataBase64: "%%%", mimeType: "image/jpeg" })).status).toBe(400);
+    expect((await send({ dataBase64: jpeg.toString("base64"), mimeType: "application/pdf" })).status).toBe(400);
+    expect((await send({ dataBase64: Buffer.alloc(BOT_DRAFTS_IMAGE_MAX_BYTES + 1).toString("base64"), mimeType: "image/jpeg" })).status).toBe(400);
+    expect(state.uploadImage).not.toHaveBeenCalled();
+  });
+
   it("returns 401 and never reaches storage when the token is missing or wrong", async () => {
     const jpeg = new Blob([await tinyJpeg()], { type: "image/jpeg" });
     for (const token of [null, "wrong-token-that-is-long-enough-0123456789"]) {
@@ -364,7 +413,7 @@ describe("POST /api/internal/bot-drafts/images", () => {
         mimeType: "image/jpeg",
         purpose: BOT_DRAFTS_IMAGE_PURPOSE,
         forceR2: true,
-        metadata: { source: "bot-drafts", bot: "nashr-sabq" },
+        metadata: { source: "bot-drafts", bot: "legacy-bot" },
       }),
     );
     const uploaded = state.uploadImage.mock.calls[0][0] as { buffer: Buffer };
@@ -439,7 +488,7 @@ describe("GET and PATCH /api/internal/bot-drafts/:id", () => {
       content: '<p>النص كما خُزّن</p><img src="https://media.sabq.org/news/a.webp">',
       contentFormat: "html",
     });
-    expect(state.get).toHaveBeenLastCalledWith("art-1", { name: "nashr-sabq" }, { includeContent: true });
+    expect(state.get).toHaveBeenLastCalledWith("art-1", { name: "legacy-bot" }, { includeContent: true });
   });
   it.each(["0", "true", "", "1&includeContent=1"]) ("rejects invalid includeContent query %s", async (value) => {
     const response = await call("GET", `/api/internal/bot-drafts/art-1?includeContent=${value}`);
@@ -451,7 +500,7 @@ describe("GET and PATCH /api/internal/bot-drafts/:id", () => {
     state.update.mockResolvedValueOnce(draft({ title: "عنوان محدث" }));
     const ok = await call("PATCH", "/api/internal/bot-drafts/art-1", { title: "عنوان محدث" });
     expect(ok.status).toBe(200);
-    expect(state.update).toHaveBeenCalledWith({ name: "nashr-sabq" }, "art-1", { title: "عنوان محدث" }, expect.anything());
+    expect(state.update).toHaveBeenCalledWith({ name: "legacy-bot" }, "art-1", { title: "عنوان محدث" }, expect.anything());
     state.update.mockRejectedValueOnce(new BotDraftError(409, "not_a_draft", "لم تعد مسودة", { status: "published" }));
     const conflict = await call("PATCH", "/api/internal/bot-drafts/art-1", { excerpt: "مقدمة" });
     expect(conflict.status).toBe(409);
@@ -463,7 +512,7 @@ describe("GET and PATCH /api/internal/bot-drafts/:id", () => {
     const response = await call("PATCH", "/api/internal/bot-drafts/art-1", { imageUrls });
     expect(response.status).toBe(200);
     expect(state.update).toHaveBeenCalledWith(
-      { name: "nashr-sabq" },
+      { name: "legacy-bot" },
       "art-1",
       { imageUrls },
       expect.anything(),
@@ -478,7 +527,7 @@ describe("GET and PATCH /api/internal/bot-drafts/:id", () => {
   it("throttles writes per bot with its own limiter (the global write limiter skips /api/internal)", async () => {
     vi.stubEnv("BOT_DRAFTS_WRITE_RATE_LIMIT", "1");
     state.update.mockResolvedValue(draft());
-    // مفتاح المحدد هو اسم البوت؛ نستخدم grok-bot حتى لا يتأثر بعدّاد nashr-sabq من الاختبارات السابقة
+    // مفتاح المحدد هو اسم البوت؛ نستخدم grok-bot حتى لا يتأثر بعدّاد legacy-bot من الاختبارات السابقة
     expect((await call("PATCH", "/api/internal/bot-drafts/art-1", { title: "عنوان أول" }, GROK)).status).toBe(200);
     const limited = await call("PATCH", "/api/internal/bot-drafts/art-1", { title: "عنوان ثانٍ" }, GROK);
     expect(limited.status).toBe(429);
@@ -491,11 +540,11 @@ describe("GET and PATCH /api/internal/bot-drafts/:id", () => {
     const all = await call("POST", "/api/internal/bot-drafts/art-1/regenerate-extras", {});
     expect(all.status).toBe(200);
     expect(await all.json()).toEqual(result);
-    expect(state.regenerate).toHaveBeenCalledWith({ name: "nashr-sabq" }, "art-1", {}, expect.anything());
+    expect(state.regenerate).toHaveBeenCalledWith({ name: "legacy-bot" }, "art-1", {}, expect.anything());
 
     const some = await call("POST", "/api/internal/bot-drafts/art-1/regenerate-extras", { fields: ["seo"] });
     expect(some.status).toBe(200);
-    expect(state.regenerate).toHaveBeenLastCalledWith({ name: "nashr-sabq" }, "art-1", { fields: ["seo"] }, expect.anything());
+    expect(state.regenerate).toHaveBeenLastCalledWith({ name: "legacy-bot" }, "art-1", { fields: ["seo"] }, expect.anything());
   });
   it("validates regenerate-extras bodies and surfaces service errors", async () => {
     const bad = await call("POST", "/api/internal/bot-drafts/art-1/regenerate-extras", { fields: ["title"] });
@@ -553,7 +602,7 @@ describe("GET /api/internal/bot-drafts/by-public-id/:publicId", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual(lookup);
-    expect(state.byPublicId).toHaveBeenCalledWith("abc12xy", { name: "nashr-sabq" });
+    expect(state.byPublicId).toHaveBeenCalledWith("abc12xy", { name: "legacy-bot" });
     expect(state.get).not.toHaveBeenCalled();
   });
 
@@ -561,7 +610,7 @@ describe("GET /api/internal/bot-drafts/by-public-id/:publicId", () => {
     state.byPublicId.mockResolvedValueOnce(lookup);
     const response = await call("GET", `/api/internal/bot-drafts/by-public-id/${encodeURIComponent(" خبر-منشور ")}`);
     expect(response.status).toBe(200);
-    expect(state.byPublicId).toHaveBeenCalledWith("خبر-منشور", { name: "nashr-sabq" });
+    expect(state.byPublicId).toHaveBeenCalledWith("خبر-منشور", { name: "legacy-bot" });
   });
 
   it("returns 404 when no published article matches", async () => {
@@ -617,7 +666,7 @@ describe("PATCH /api/internal/bot-drafts/:id/ready", () => {
     const response = await call("PATCH", "/api/internal/bot-drafts/art-1/ready", {});
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status: BOT_DRAFT_READY_STATUS, updatable: false });
-    expect(state.ready).toHaveBeenCalledWith({ name: "nashr-sabq" }, "art-1", expect.anything());
+    expect(state.ready).toHaveBeenCalledWith({ name: "legacy-bot" }, "art-1", expect.anything());
     expect(state.update).not.toHaveBeenCalled();
   });
   it("rejects missing auth, content fields, and a status smuggled in the body", async () => {
@@ -662,7 +711,7 @@ describe("POST /api/internal/bot-drafts/:id/publish", () => {
       editUrl: "https://sabq.org/dashboard/articles/art-1/edit",
       publicUrl: "https://sabq.org/article/abc12xy",
     });
-    expect(state.publish).toHaveBeenCalledWith({ name: "nashr-sabq" }, "art-1", expect.anything(), {});
+    expect(state.publish).toHaveBeenCalledWith({ name: "legacy-bot" }, "art-1", expect.anything(), {});
     expect(state.update).not.toHaveBeenCalled();
     expect(state.ready).not.toHaveBeenCalled();
   });
@@ -689,7 +738,7 @@ describe("POST /api/internal/bot-drafts/:id/publish", () => {
     const pending = await call("POST", "/api/internal/bot-drafts/art-1/publish", { operationId });
     expect(pending.status).toBe(202);
     expect(await pending.json()).toMatchObject({ operationId, articleId: "art-1", action: "publish", status: "processing" });
-    expect(state.publish).toHaveBeenCalledWith({ name: "nashr-sabq" }, "art-1", expect.anything(), { operationId });
+    expect(state.publish).toHaveBeenCalledWith({ name: "legacy-bot" }, "art-1", expect.anything(), { operationId });
 
     state.getOperation.mockResolvedValueOnce({ operationId, articleId: "art-1", action: "publish", status: "failed", error: { code: "locked_by_editor", message: "محرر يعمل" }, executionOutcome: "not_applied" });
     const receipt = await call("GET", `/api/internal/bot-drafts/art-1/operations/${operationId}`);
@@ -748,14 +797,14 @@ describe("POST /api/internal/bot-drafts/:id/verdict", () => {
 });
 
 describe("POST /api/internal/bot-drafts/:id/schedule", () => {
-  const future = "2026-12-01T18:30:00+03:00";
+  const future = "2099-12-01T18:30:00+03:00";
 
   it("schedules with a timezone-aware publishAt and confirms the time", async () => {
     state.schedule.mockResolvedValueOnce(
       draft({
         status: "scheduled",
         updatable: false,
-        scheduledAt: "2026-12-01T15:30:00.000Z",
+        scheduledAt: "2099-12-01T15:30:00.000Z",
         editUrl: "https://sabq.org/dashboard/articles/art-1/edit",
         publicUrl: "https://sabq.org/article/abc12xy",
       }),
@@ -765,11 +814,11 @@ describe("POST /api/internal/bot-drafts/:id/schedule", () => {
     expect(await response.json()).toMatchObject({
       status: "scheduled",
       updatable: false,
-      scheduledAt: "2026-12-01T15:30:00.000Z",
+      scheduledAt: "2099-12-01T15:30:00.000Z",
       editUrl: "https://sabq.org/dashboard/articles/art-1/edit",
     });
     expect(state.schedule).toHaveBeenCalledWith(
-      { name: "nashr-sabq" },
+      { name: "legacy-bot" },
       "art-1",
       new Date(future),
       expect.anything(),
@@ -785,7 +834,7 @@ describe("POST /api/internal/bot-drafts/:id/schedule", () => {
     expect(past.status).toBe(400);
     expect((await past.json()).message).toContain("الماضي");
 
-    const naive = await call("POST", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2026-12-01T18:30:00" });
+    const naive = await call("POST", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2099-12-01T18:30:00" });
     expect(naive.status).toBe(400);
     expect((await naive.json()).message).toContain("+03:00");
 
@@ -811,7 +860,7 @@ describe("POST /api/internal/bot-drafts/:id/schedule", () => {
 });
 
 describe("post-publish bot draft controls", () => {
-  const future = "2026-12-01T18:30:00+03:00";
+  const future = "2099-12-01T18:30:00+03:00";
   const published = () =>
     draft({
       status: "published",
@@ -827,7 +876,7 @@ describe("post-publish bot draft controls", () => {
     const response = await call("POST", "/api/internal/bot-drafts/art-1/archive", { reason: "خبر مكرر" });
     expect(response.status).toBe(200);
     expect(state.archive).toHaveBeenCalledWith(
-      { name: "nashr-sabq" },
+      { name: "legacy-bot" },
       "art-1",
       { reason: "خبر مكرر" },
       expect.anything(),
@@ -857,17 +906,17 @@ describe("post-publish bot draft controls", () => {
 
   it("reschedules with the same publishAt rules as the first schedule", async () => {
     state.reschedule.mockResolvedValueOnce(
-      draft({ status: "scheduled", updatable: false, scheduledAt: "2026-12-01T15:30:00.000Z" }),
+      draft({ status: "scheduled", updatable: false, scheduledAt: "2099-12-01T15:30:00.000Z" }),
     );
     const response = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: future });
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ status: "scheduled", scheduledAt: "2026-12-01T15:30:00.000Z" });
-    expect(state.reschedule).toHaveBeenCalledWith({ name: "nashr-sabq" }, "art-1", new Date(future), expect.anything());
+    expect(await response.json()).toMatchObject({ status: "scheduled", scheduledAt: "2099-12-01T15:30:00.000Z" });
+    expect(state.reschedule).toHaveBeenCalledWith({ name: "legacy-bot" }, "art-1", new Date(future), expect.anything());
     expect(state.schedule).not.toHaveBeenCalled();
 
     const past = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2020-01-01T00:00:00Z" });
     expect(past.status).toBe(400);
-    const naive = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2026-12-01T18:30:00" });
+    const naive = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: "2099-12-01T18:30:00" });
     expect(naive.status).toBe(400);
     expect((await naive.json()).message).toContain("+03:00");
     const smuggled = await call("PATCH", "/api/internal/bot-drafts/art-1/schedule", { publishAt: future, scheduledAt: future });
@@ -893,7 +942,7 @@ describe("post-publish bot draft controls", () => {
     const response = await call("DELETE", "/api/internal/bot-drafts/art-1/schedule", {});
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status: "draft", updatable: true, scheduledAt: null });
-    expect(state.unschedule).toHaveBeenCalledWith({ name: "nashr-sabq" }, "art-1", expect.anything());
+    expect(state.unschedule).toHaveBeenCalledWith({ name: "legacy-bot" }, "art-1", expect.anything());
     expect(state.archive).not.toHaveBeenCalled();
   });
 
@@ -909,6 +958,31 @@ describe("post-publish bot draft controls", () => {
     expect(state.unschedule).toHaveBeenCalledTimes(2);
   });
 
+  it("restores an archived bot article to a draft without publishing it", async () => {
+    state.restore.mockResolvedValueOnce(draft({ status: "draft", updatable: true, scheduledAt: null }));
+    const response = await call("POST", "/api/internal/bot-drafts/art-1/restore", {});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "draft", updatable: true });
+    expect(state.restore).toHaveBeenCalledWith({ name: "legacy-bot" }, "art-1", expect.anything());
+    expect(state.publish).not.toHaveBeenCalled();
+  });
+
+  it("rejects restoring a row that is not archived, a locked row, and a smuggled status", async () => {
+    state.restore.mockRejectedValueOnce(new BotDraftError(409, "not_archived", "ليست مؤرشفة", { status: "published" }));
+    const publishedRow = await call("POST", "/api/internal/bot-drafts/art-1/restore", {});
+    expect(publishedRow.status).toBe(409);
+    expect(await publishedRow.json()).toMatchObject({ code: "not_archived", details: { status: "published" } });
+    state.restore.mockRejectedValueOnce(new BotDraftError(409, "locked_by_editor", "مقفل", { editor: "علي" }));
+    expect((await call("POST", "/api/internal/bot-drafts/art-1/restore", {})).status).toBe(409);
+    state.restore.mockRejectedValueOnce(new BotDraftError(404, "not_found", "غير موجودة"));
+    expect((await call("POST", "/api/internal/bot-drafts/editor-1/restore", {})).status).toBe(404);
+    const forbidden = await call("POST", "/api/internal/bot-drafts/art-1/restore", { status: "published" });
+    expect(forbidden.status).toBe(422);
+    const extra = await call("POST", "/api/internal/bot-drafts/art-1/restore", { note: "x" });
+    expect(extra.status).toBe(400);
+    expect(state.restore).toHaveBeenCalledTimes(3);
+  });
+
   it("sets featured, breaking, and homepage visibility on a published article", async () => {
     state.visibility.mockResolvedValueOnce(
       published(),
@@ -920,7 +994,7 @@ describe("post-publish bot draft controls", () => {
     });
     expect(response.status).toBe(200);
     expect(state.visibility).toHaveBeenCalledWith(
-      { name: "nashr-sabq" },
+      { name: "legacy-bot" },
       "art-1",
       { isFeatured: true, newsType: "breaking", hideFromHomepage: true },
       expect.anything(),
@@ -979,7 +1053,7 @@ describe("pure helpers", () => {
   });
   it("exempts only personal bot news with the server-owned newspaper byline", () => {
     const personal = { name: "publisher-u", personal: { userId: "u", capabilities: [] } } as any;
-    const legacy = { name: "nashr-sabq" };
+    const legacy = { name: "legacy-bot" };
     const newspaper = "RnP7eDOAl5T5rGpib9_8d";
     expect(isPersonalBotNewspaperNews(personal, { articleType: "news", authorId: newspaper, reporterId: newspaper })).toBe(true);
     expect(isPersonalBotNewspaperNews(legacy, { articleType: "news", authorId: newspaper, reporterId: newspaper })).toBe(false);
@@ -1204,6 +1278,16 @@ describe("pure helpers", () => {
       updatedAt: now,
     });
     expect(draftAgain).not.toHaveProperty("id");
+    const restored = buildBotDraftRestoreUpdate(now);
+    expect(restored).toEqual({ status: "draft", publishType: "instant", scheduledAt: null, updatedAt: now });
+    expect(restored).not.toHaveProperty("publishedAt");
+    expect(botDraftArchivedBlock({ source: BOT_DRAFT_SOURCE, status: "archived" })).toBeNull();
+    expect(botDraftArchivedBlock({ source: BOT_DRAFT_SOURCE, status: "published" })).toMatchObject({
+      httpStatus: 409,
+      code: "not_archived",
+      details: { status: "published" },
+    });
+    expect(botDraftArchivedBlock(undefined)).toMatchObject({ httpStatus: 404, code: "not_found" });
     expect(buildBotDraftVisibilityUpdate({ isFeatured: true, newsType: "breaking" }, now)).toEqual({
       updatedAt: now,
       isFeatured: true,
@@ -1356,5 +1440,40 @@ describe("personal publisher token routing", () => {
     expect(state.verdict).not.toHaveBeenCalled();
     expect((await uploadCall(undefined, "a.jpg", "botpub_valid_personal_credential")).status).toBe(403);
     expect(state.uploadImage).not.toHaveBeenCalled();
+  });
+});
+
+describe("infographic drafts", () => {
+  it("accepts the infographic flag and a 16:9 banner, keeps articleType forbidden", () => {
+    const body = {
+      title: "إنفوجرافيك| ثلاثة شواهين في مزاد الصقور",
+      content: "بيعت ثلاثة صقور بمبلغ 310 آلاف ريال في الليلة الـ19.",
+      imageUrl: "https://media.sabq.org/news/vertical.webp",
+      infographic: true,
+      infographicBannerUrl: "https://media.sabq.org/news/banner.webp",
+    };
+    expect(botDraftCreateSchema.safeParse(body).success).toBe(true);
+    expect(botDraftUpdateSchema.safeParse({ infographic: false }).success).toBe(true);
+    expect(botDraftCreateSchema.safeParse({ ...body, infographicBannerUrl: "http://x.test/a.png" }).success).toBe(false);
+    expect(findForbiddenBotDraftFields({ ...body, articleType: "infographic" })).toEqual(["articleType"]);
+  });
+
+  it("lets a published row change only the banner, not the type", () => {
+    expect(findDisallowedPublishedContentFields({ infographicBannerUrl: null })).toEqual([]);
+    expect(findDisallowedPublishedContentFields({ infographic: true })).toEqual(["infographic"]);
+    const patch = buildPublishedBotContentPatch(
+      { seo: null },
+      { infographicBannerUrl: "https://media.sabq.org/news/banner.webp" },
+      new Date("2026-11-07T12:00:00.000Z"),
+    );
+    expect(patch.infographicBannerUrl).toBe("https://media.sabq.org/news/banner.webp");
+    expect(patch).not.toHaveProperty("articleType");
+  });
+
+  it("treats a personal-token infographic with the newspaper byline like news", () => {
+    const bot = { name: "p", personal: { userId: "u", tokenId: "t" } } as any;
+    const row = { authorId: SABQ_NEWSPAPER_ACCOUNT_ID, reporterId: SABQ_NEWSPAPER_ACCOUNT_ID };
+    expect(isPersonalBotNewspaperNews(bot, { ...row, articleType: "infographic" })).toBe(true);
+    expect(isPersonalBotNewspaperNews(bot, { ...row, articleType: "opinion" })).toBe(false);
   });
 });

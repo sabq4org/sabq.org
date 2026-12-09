@@ -1,8 +1,12 @@
 # Bot Drafts API — مسودات ونشر وجدولة وإدارة بعد النشر لبوت «نشر سبق»
 
-> آخر مراجعة: 2026-10-02 | المالك: editorial | الحالة: مسودة، جاهز للمناوب، نشر موثوق قابل للاستعادة، جدولة، تعديل المحتوى بعد النشر، ثم أرشفة وتعديل الموعد والظهور.
+> آخر مراجعة: 2026-11-18 | المالك: editorial | الحالة: مسودة، جاهز للمناوب، نشر موثوق قابل للاستعادة، جدولة، تعديل المحتوى بعد النشر، ثم أرشفة وتعديل الموعد والظهور.
 
-## الملخص (للبوت)
+> **ابدأ من «محرر الأخبار الموسّع» أسفل هذا الدليل عند استخدام اعتماد `nashr-sabq`.** الأوصاف التاريخية التالية تخص بقية الاعتمادات عند الاختلاف؛ لا تمس صلاحيات التوكن الشخصي.
+
+## الملخص (للتوكنات السابقة)
+
+> عقد `nashr-sabq` الموسّع أدناه هو المرجع لهذه الهوية عند تعارض الوصف التاريخي؛ بقية الاعتمادات تتبع هذا القسم.
 
 1. **إنشاء مسودة:** `POST https://api.sabq.org/api/internal/bot-drafts` مع ترويسة `Authorization: Bearer <SABQ_BOT_DRAFTS_TOKEN>` وجسم JSON فيه `title` و`content` (وتصنيف اختياري `categorySlug`). الرد يحمل `id` و`editUrl`.
 2. **تحديث المحتوى:** `PATCH https://api.sabq.org/api/internal/bot-drafts/<id>` بنفس الترويسة والحقول التي تغيّرت فقط. يعمل على مسودة البوت `draft`، وعلى **أي** خبر `published` أياً كان مصدره (بوت أو محرر أو وكيل بريد/واتساب). ممنوع إرسال `status` أو أي حقل نشر/جدولة في الجسم — يُرفض 422. على المنشور: كل حقول التحرير (العنوان والعنوان الفرعي والمتن والموجز والغلاف وصور المتن `imageUrls` والتصنيف `categorySlug`/`categoryId` والكلمات وحقلا SEO والمصدر) ما عدا `clientReference` و`notes` (422). الحالة تبقى `published` والرابط و`publishedAt` و`source` لا تتغير.
@@ -10,7 +14,7 @@
 4. **جدولة:** `POST https://api.sabq.org/api/internal/bot-drafts/<id>/schedule` بجسم `{ "publishAt": "2026-09-24T18:30:00+03:00" }`. وقت الرياض يُرسل بإزاحة `+03:00` أو ما يعادله UTC (`Z`). الماضي يُرفض 400. الرد: `status: "scheduled"` و`scheduledAt` و`editUrl`.
 5. **تغيير الموعد:** `PATCH .../<id>/schedule` بنفس جسم `publishAt`، والمادة حالتها `scheduled` فقط.
 6. **إلغاء الجدولة:** `DELETE .../<id>/schedule` بجسم فارغ. تعود `draft` ولا تُحذف.
-7. **الأرشفة:** `POST .../<id>/archive` بجسم اختياري لا يحوي إلا `{ "reason": "…" }`. التطبيق يرسل سبب المستخدم فقط، والخادم يحفظه في ملاحظات الأرشفة وسجل التدقيق. أرشفة ناعمة (`archived`) مثل اللوحة. `DELETE /<id>` يبقى 405 ولا يحذف الصف.
+7. **الأرشفة:** `POST .../<id>/archive` بجسم اختياري لا يحوي إلا `{ "reason": "…" }`. التطبيق يرسل سبب المستخدم فقط، والخادم يحفظه في ملاحظات الأرشفة وسجل التدقيق. أرشفة ناعمة (`archived`) مثل اللوحة. `DELETE /<id>` يبقى 405 ولا يحذف الصف. **الاستعادة:** `POST .../<id>/restore` بجسم فارغ `{}` تعيد المادة المؤرشفة `draft` دون نشر.
 8. **الظهور بعد النشر:** `PATCH .../<id>/visibility` بحقول `isFeatured` و/أو `newsType` (`breaking`|`regular`) و/أو `hideFromHomepage`. تعليم العاجل لا يرسل إشعار القرّاء.
 9. **جاهز للمناوب (بدون نشر):** `PATCH .../<id>/ready` بجسم فارغ `{}`. الحالة `ready_to_publish`. محرر الوردية ينشر من اللوحة، أو البوت ينشر/يجدول لاحقاً.
 10. **رفع صورة:** `POST .../images` بنفس التوكن. `deliveryUrl` غلاف (`imageUrl`) أو متن (`imageUrls`).
@@ -18,7 +22,7 @@
 
 12. **إيجاد خبر من رابطه العام:** `GET .../by-public-id/<x>` حيث `<x>` هو الجزء الأخير من `https://sabq.org/article/<x>`. يرد `id` الخبر المنشور ثم يُعدَّل عبر `PATCH /<id>`.
 
-كل المسارات أعلاه تعمل فقط على مادة `source=bot`، باستثناء أي خبر `published` (أياً كان مصدره): يُقرأ عبر `GET /:id` و`GET /by-public-id/:publicId`، ويُعدَّل محتواه عبر `PATCH /:id` و`POST /:id/regenerate-extras`. صفوف المحرر غير المنشورة (مسودة، جاهزة، مجدولة، مؤرشفة) تبقى `404 not_found`. قفل التحرير النشط يُرجع `409 locked_by_editor`. التوكن الشخصي (`botpub_`) يبقى محصوراً في صفوفه هو (`sourceMetadata.publisherUserId`) في كل المسارات، فلا يصل إلى أخبار المحررين.
+بالنسبة للتوكنات الأخرى، تعمل المسارات أعلاه فقط على مادة `source=bot`، باستثناء أي خبر `published` (أياً كان مصدره): يُقرأ عبر `GET /:id` و`GET /by-public-id/:publicId`، ويُعدَّل محتواه عبر `PATCH /:id` و`POST /:id/regenerate-extras`. صفوف المحرر غير المنشورة (مسودة، جاهزة، مجدولة، مؤرشفة) تبقى `404 not_found` لهذه التوكنات. الاستثناء الحصري لتوكن `nashr-sabq` موثق في قسم محرر البوت أدناه. قفل التحرير النشط يُرجع `409 locked_by_editor`. التوكن الشخصي (`botpub_`) يبقى محصوراً في صفوفه هو (`sourceMetadata.publisherUserId`) في كل المسارات، فلا يصل إلى أخبار المحررين.
 
 ---
 
@@ -51,6 +55,7 @@
 | `PATCH` | `/api/internal/bot-drafts/:id/schedule` | تغيير موعد مادة `scheduled`. نفس جسم `publishAt` |
 | `DELETE` | `/api/internal/bot-drafts/:id/schedule` | إلغاء الجدولة والعودة إلى `draft`. جسم فارغ. لا حذف للصف |
 | `POST` | `/api/internal/bot-drafts/:id/archive` | أرشفة ناعمة لمادة `published`. الجسم `{}` أو `{ "reason": "…" }` |
+| `POST` | `/api/internal/bot-drafts/:id/restore` | استعادة مادة `archived` إلى `draft`. جسم فارغ `{}`. لا نشر |
 | `PATCH` | `/api/internal/bot-drafts/:id/visibility` | مميز / عاجل / إخفاء الرئيسية لمادة `published` |
 | `POST` | `/api/internal/bot-drafts/:id/regenerate-extras` | إعادة توليد الموجز والكلمات المفتاحية وSEO لمسودة بوت `draft` أو أي خبر `published` |
 | أي فعل آخر | `PATCH /:id/publish` و`DELETE /:id` و`PUT` و`/:id/submit-review` … | `403 forbidden_action` أو `405`. `DELETE /:id` لا يحذف ولا يؤرشف |
@@ -83,6 +88,8 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 | `categoryId` أو `categorySlug` | string | اختياري | تصنيف منشور للقرّاء (`status=visible` في الإنتاج، ويُقبل `active` تاريخياً) من `GET https://api.sabq.org/api/categories` (عام بلا مصادقة). غير موجود أو `inactive` → `422 category_not_found`. |
 | `imageUrl` | https URL \| null | اختياري | صورة **الغلاف** فقط (أعلى الخبر). ارفع عبر `POST /images` ثم ضع `deliveryUrl`. لا يُنسخ تلقائياً إلى المتن. |
 | `imageUrls` | https URL[] ≤20 | اختياري | صور **المتن**. كل عنصر `deliveryUrl` من `POST /images`. الخادم يلحقها أسفل الجسم بترتيب المصفوفة كعقدة TipTap `img` (انظر «صور المتن»). الرابط الموجود أصلاً داخل المتن لا يُكرَّر. |
+| `infographic` | boolean | اختياري | `true` = مادة إنفوجرافيك (مفتاح «إنفوجرافيك» في المحرر): `articleType='infographic'` و`infographicType='image'`. عندها `imageUrl` هو الإنفوجرافيك العمودي نفسه ولا يُكرَّر في `imageUrls`. `false` يعيدها خبراً. على المسودة فقط؛ الخبر المنشور يرفضه 422. `articleType` نفسه يبقى ممنوعاً. |
+| `infographicBannerUrl` | https URL \| null | اختياري | البانر العرضي 16:9 لمادة الإنفوجرافيك (البطاقات والرئيسية). ارفعه عبر `POST /images`. مسموح على المنشور أيضاً. |
 | `keywords` | string[] ≤20 | اختياري | تُحفظ في `seo.keywords` وتبقى عند تحديث حقول SEO الأخرى |
 | `sourceUrl` | http(s) URL \| null | اختياري | المصدر الأصلي |
 | `clientReference` | string ≤120 | اختياري | معرّف البوت الداخلي للمادة (يُعاد في الرد للمطابقة) |
@@ -335,6 +342,8 @@ curl -sS "$B/api/internal/bot-drafts/by-public-id/abc12xy" \
 | `publicId` فارغ بعد القص أو أطول من 300 حرف | `400 validation_error` |
 | توكن مفقود أو خاطئ | `401 unauthorized` |
 | توكن شخصي بلا صلاحية `read` | `403 forbidden_action` |
+| ورد في المادة عنصر من «الكلمات المحظورة من النشر» عند النشر أو الجدولة | `403 forbidden_action` مع `details.reason="banned_word"` و`details.bannedWords` و`details.held=true` (حُفظت مسودة بانتظار رئيس التحرير)؛ اعرض `message` كما هي. إضافة كلمات للقائمة: `POST /api/internal/bot-banned-words` (انظر SYSTEM.md) |
+| خبر وكالة (`publisherId` من التوكن) وباقة الوكالة بلا رصيد صالح، عند النشر أو الجدولة | `403 forbidden_action` مع `details.reason="no_credits"` والرسالة نفسها التي في لوحة الناشر؛ اعرض `message` كما هي. الخصم يتم داخل معاملة النشر نفسها (رصيد واحد لكل خبر، مرة واحدة)، فلا يُنشر خبر وكالة بلا خصم. الجدولة تفحص وجود رصيد دون حجزه؛ إن انتهى الرصيد قبل الموعد تُعاد المادة مسودة مع `scheduleFailure` ولا تُنشر |
 
 ### نشر فوري — `POST /api/internal/bot-drafts/:id/publish`
 
@@ -459,6 +468,19 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 | `status` أو `reviewNotes` في الجسم | `422 forbidden_fields`. السبب اسمه `reason` |
 | `DELETE /:id` | `405 forbidden_action` — لا حذف |
 
+### استعادة مادة مؤرشفة — `POST /api/internal/bot-drafts/:id/restore`
+
+تعيد مادة البوت `archived` إلى `draft` حتى يكمل صاحبها تحريرها أو ينشرها بخطوة منفصلة. تطابق استعادة اللوحة (`POST /api/admin/articles/:id/restore`). لا تنشر، ولا تعيد موعد جدولة قديماً (`publishType=instant` و`scheduledAt=null`)، ولا تغيّر `publishedAt` ولا الرابط. تحتاج صلاحية الأرشفة نفسها، والتوكن الشخصي يبقى محصوراً في صفوفه.
+
+الجسم فارغ `{}`. أي حقل آخر → `400 validation_error`، وحقل ممنوع مثل `status` → `422 forbidden_fields`.
+
+| الحالة | النتيجة |
+|--------|---------|
+| `archived` وبلا قفل | `200` و`status: "draft"` و`updatable: true` |
+| قفل محرر | `409 locked_by_editor` |
+| ليست مؤرشفة | `409 not_archived` مع `details.status` |
+| ليست `source=bot` أو ليست لصاحب التوكن | `404 not_found` |
+
 ### الظهور — `PATCH /api/internal/bot-drafts/:id/visibility`
 
 لمادة `published` و`source=bot` فقط. الحقول هي أعمدة المحرر العربي نفسها، وحقل واحد على الأقل:
@@ -535,6 +557,16 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 
 سقف خاص: 10 طلبات في الدقيقة لكل بوت (`BOT_DRAFTS_EXTRAS_RATE_LIMIT`) فوق سقف الكتابة العام.
 
+### الناشر — «لمن هذا الخبر؟» (2026-12-01)
+
+من يختار: البوتان المشتركان `grok-bot` و`nashr-sabq` من كل الناشرين افتراضيًا؛ التوكن الشخصي لمحرر سبق من قائمته في `user_publisher_access` (مسؤول النظام: الكل)؛ حساب الوكالة لا يختار (أخباره لوكالته). يضيف `BOT_DRAFTS_PUBLISHER_CHOICE_BOTS` أسماء بوتات مشتركة مفصولة بفواصل إلى الافتراضيات ولا يستبدلها؛ غير المسموح له يعود `403`.
+
+- `GET /api/internal/bot-drafts/publishers` → `{ mode, publishers: [{ id, name, canPublish, blockedReason, isUnlimited, remainingCredits, expiresAt }], defaultPublisherId, canChangeAfterPublish }`.
+- `POST` و`PATCH /api/internal/bot-drafts[/:id]`: حقل `onBehalfPublisherId` (معرّف، أو `null` = خبر سبق، أو بلا إرسال = بلا تغيير).
+- `PATCH /api/internal/bot-drafts/:id/publisher` بجسم `{ "onBehalfPublisherId": "<id>" | null }` لأي حالة: مسودة البوت، المجدولة (يبقى الموعد ويُخصم عند النشر)، أو أي خبر منشور. الأخبار والإنفوجرافيك فقط (`422` للرأي).
+- خبر منشور: يُعاد لرصيد الناشر القديم (`credit_refunded`) ويُخصم من الجديد في معاملة واحدة. بلا رصيد للجديد: `403 forbidden_action` و`details.reason="NO_CREDITS"` ولا يتغير شيء. التوكن الشخصي لغير مسؤول النظام: `409` و`details.reason="PUBLISHER_LOCKED"`.
+- وكالة موقوفة أو انتهت نافذتها: `403` و`details.reason="PUBLISHER_<code>"`.
+
 ### أكواد الأخطاء
 
 | HTTP | `code` | متى |
@@ -548,6 +580,7 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 | 409 | `not_a_draft` | تحديث محتوى وصف البوت ليس `draft` ولا `published`، أو جاهزية والمادة ليست `draft`، أو نشر/جدولة أولى والمادة ليست `draft` ولا `ready_to_publish`. `details.status` = الحالة الحالية |
 | 409 | `not_published` | أرشفة أو ظهور والمادة ليست `published`. `details.status` = الحالة الحالية |
 | 409 | `not_scheduled` | تغيير موعد أو إلغاء جدولة والمادة ليست `scheduled`. `details.status` = الحالة الحالية |
+| 409 | `not_archived` | استعادة والمادة ليست `archived`. `details.status` = الحالة الحالية |
 | 409 | `locked_by_editor` | محرر يفتح المادة الآن (قفل تحرير نشط، TTL 10 دقائق). `details.editor`, `details.lockExpiresAt` |
 | 409 | `draft_changed` | `regenerate-extras` والمادة عُدّلت أثناء التوليد (تغيّر `updated_at`). لم يُحفظ شيء؛ أعد الطلب |
 | 422 | `forbidden_fields` | وجود حقل ممنوع. `details.fields` = القائمة |
@@ -806,7 +839,7 @@ const live = await client.publish(draft.id); // live.publicUrl و live.status ==
 
 - **صورة الغلاف:** ارفع ملفاً عبر `POST /api/internal/bot-drafts/images` (10MB، JPEG/PNG/WEBP/GIF) إلى R2 (`sabq-news-images`) ثم مرّر `deliveryUrl` (`https://media.sabq.org/news/…`) كـ `imageUrl`. لا نشر ولا جدول من مسار الرفع، ولا تخزين أساسي على Cloudflare Images. GIF مقبول هنا فقط لأن المسار مصادق للبوت ومحدود الحجم؛ مسار `/api/media/upload` العام ما زال يرفض GIF (تدقيق M8).
 - **صور المتن:** نفس الرفع، والروابط في `imageUrls` (حتى 20) أو `<img src="https://…">` مغلق داخل HTML. تُخزَّن كعقدة صورة المحرر أسفل المتن أو في موضع الوسم. `GET` يعيد `bodyImageUrls` لا المتن. لا ألبوم منفصل ولا نسخ تلقائي للغلاف إلى الجسم.
-- **أخبار عربية `news` فقط**. لا رأي/تحليل/EN/UR من هذا العقد.
+- **العقد العربي: أخبار عربية `news` (وإنفوجرافيك) فقط**. لا رأي ولا تحليل ولا أردية. النسخة الإنجليزية مسار موازٍ `/api/internal/bot-drafts/en/*` موثّق في القسم التالي، ولا يُمرَّر `lang` في جسم المسار العربي.
 - **لا idempotency على الإنشاء**: تكرار `POST` ينتج مسودتين؛ استخدم `clientReference` للمطابقة، ولا تعد المحاولة بعد `201`.
 - **لا حذف نهائي من البوت**: `POST /archive` أرشفة ناعمة لمادة منشورة (`source=bot` فقط). الاستعادة من لوحة المحرر. `DELETE /:id` يبقى 405.
 - المحدد `express-rate-limit` في الذاكرة لكل نسخة خادم؛ مع عدة نسخ Railway السقف الفعلي ≈ السقف × عدد النسخ.
@@ -817,7 +850,7 @@ const live = await client.publish(draft.id); // live.publicUrl و live.status ==
 2. **الإسناد الافتراضي** لحساب «صحيفة سبق». البديل: حساب خدمة مخصص عبر `BOT_DRAFTS_AUTHOR_USER_ID`.
 3. **ضبط الأسرار على Railway** (`BOT_DRAFTS_API_TOKENS`) وإعادة النشر — بدونها المسار يرد `503` ولا أثر له على التحرير الحالي.
 
-لا تغييرات schema ولا `db:push`: النشر والجدولة يستخدمان `published` و`scheduled` و`scheduledAt` و`publishedAt` و`publishType` القائمة. `sourceMetadata` يبقى jsonb بلا DDL.
+لا تغييرات schema على جدول `articles` ولا `db:push`. النشر والجدولة العربيان يستخدمان الأعمدة القائمة. مسار الإنجليزية يكتب `en_articles` القائم، ومصدر البوت و`sourceArticleId` داخل `seo_metadata` jsonb بلا DDL لصف المادة. إيصال `operationId` الإنجليزي جدول جديد: `migrations/20261110_en_bot_publish_operations.sql`، يشغّله علي قبل دمج طلبات النشر التي ترسل `operationId`.
 
 
 ## Personal publisher credentials (phase 1)
@@ -836,3 +869,172 @@ Install `migrations/20260929_bot_publisher_tokens.sql` before enabling personal 
 يقبل المسار توكن الناشر الشخصي فقط، ومعلمة `ids` تحتوي حتى 100 معرّف فريد (أحرف ASCII والأرقام و`_` و`-`، بحد 128 حرفاً لكل معرّف). تُطبّق ملكية التوكن في استعلام SQL ولا يعيد المسار مواد بوت يملكها مستخدم آخر أو مواداً غير `source=bot`. يعيد لكل مادة `id` و`status` و`publishedAt` فقط عندما تكون الحالة `published`؛ الحالات الأخرى تعيد `publishedAt: null`. لا يستخدم `updatedAt` أو `createdAt` بديلاً عن وقت النشر.
 
 يرد الحقل `canViewPublisherNames` دائماً. لا يظهر `publisherName` إلا للتوكن الشخصي لحساب ضمن أدوار مسؤول النظام المعتمدة، ويُستخرج من أحدث حدث `published` في `article_events` مع اسم منفذ الحدث. لا يُستنتج الاسم من مالك المادة أو حساب الإسناد أو اسم البوت، وإذا غاب الحدث/اسم المستخدم تكون القيمة `null`. التوكن القديم المشترك مرفوض بـ`403`.
+
+## النسخة الإنجليزية — `/api/internal/bot-drafts/en`
+
+نفس توكن `BOT_DRAFTS_API_TOKENS` و`botpub_*`، ونفس شكل الرد والأخطاء. المسار موازٍ حتى لا يتغير جسم المسار العربي (`.strict()` يرفض `sourceArticleId` و`lang`). الراوتر يُركَّب قبل راوتر العربية لأن `POST /en` كان سيُلتقط كفعل أو معرّف.
+
+| المسار | الوظيفة |
+|--------|---------|
+| `POST /api/internal/bot-drafts/en/images` | رفع الغلاف إلى R2، `metadata.source=bot-drafts-en` |
+| `POST /api/internal/bot-drafts/en` | مسودة في `en_articles` |
+| `GET /api/internal/bot-drafts/en/:id` | القراءة، و`includeContent=1` للمتن |
+| `GET /api/internal/bot-drafts/en/by-public-id/:publicId` | خبر منشور عبر `english_slug` ثم `slug` |
+| `PATCH /api/internal/bot-drafts/en/:id` | تعديل المسودة أو الخبر المنشور |
+| `POST /api/internal/bot-drafts/en/:id/regenerate-extras` | موجز إنجليزي عبر `editor-summarize` وSEO عبر `generateSeoMetadata(..., "en")` |
+| `PATCH .../ready` | `draft` → `ready_to_publish` |
+| `POST .../publish` | نشر فوري. `operationId` يكتب `en_article_publish_operations` |
+| `GET .../operations/:operationId` | قراءة الإيصال |
+| `POST` / `PATCH` / `DELETE .../schedule` | جدولة وتعديل موعد وإلغاء |
+| `POST .../archive` و`POST .../restore` | أرشفة ناعمة ثم العودة مسودة |
+| `PATCH .../visibility` | مميز / عاجل / إخفاء الرئيسية |
+
+مثال إنشاء:
+
+```json
+{
+  "title": "Saudi cabinet approves a national decision",
+  "content": "<p>The cabinet approved a decision the English edition reports for readers.</p>",
+  "categorySlug": "saudi",
+  "sourceArticleId": "arabic-article-id",
+  "imageUrl": "https://media.sabq.org/news/2026/11/cover.webp"
+}
+```
+
+الرد `201` يحمل `status: "draft"` و`sourceArticleId` و`publicUrl: null` حتى النشر. بعد `POST /publish`:
+
+```json
+{ "status": "published", "publicUrl": "https://sabq.org/en/article/srcslug", "sourceArticleId": "arabic-article-id" }
+```
+
+مع `operationId` يصبح الرد `{ "status": "succeeded", "response": { ... } }` كما في المسار العربي.
+
+- **التصنيفات:** `en_categories` بحالة `active` ونوع `core` (أو نوع فارغ). إنتاج 2026-11-10: `saudi`، `sports`، `tourism`، `business`، `world`. التصنيف الذكي/الموسمي/غير النشط `422 category_not_found` مع `validSlugs` من الجدول الإنجليزي، لا من تصنيفات العربية.
+- **الإسناد:** `authorId` و`reporterId` = `resolveBotAuthorId()` (حساب «صحيفة سبق» أو `BOT_DRAFTS_AUTHOR_USER_ID`). `aiGenerated=false` و`seo_metadata.trigger="bot"` و`seo_metadata.source="bot"`.
+- **الرابط العام:** `https://sabq.org/en/article/{englishSlug || slug}` كما في `EnglishArticleDetail` و`edgeMeta`. لوحة التحرير `/en/dashboard/articles/:id/edit`، وهي أيضاً `previewUrl` لأن لوحة الإنجليزية بلا صفحة معاينة منفصلة.
+- **الربط:** `sourceArticleId` اختياري. الخبر العربي يجب أن يوجد (`422 source_article_not_found`). ربط ثانٍ لنفس المعرّف `409 source_article_already_linked` تحت `pg_advisory_xact_lock`. إن كان `englishSlug` العربي حراً يُستخدم للرابط حتى يتطابق hreflang.
+- **الترجمة الآلية:** `loadCandidates` يستبعد أي صف `en_articles` يحمل `seoMetadata.sourceArticleId`. `translateArticleToEnglish` يرمي `ALREADY_TRANSLATED` ولا يحدّث صفاً قائماً، بما فيه صف البوت.
+- **الجدولة:** `publishScheduledArticles` ما زال يقرأ `articles` فقط. بعده `publishDueScheduledEnBotArticles` ينشر صفوف `en_articles` ذات `seo_metadata.source=bot` و`status=scheduled`. مواد لوحة الإنجليزية المجدولة يدوياً تبقى على سلوكها السابق.
+- **العاجل:** حصرية داخل `en_articles`. إن وُجد `sourceArticleId` تُزامَن حالة الخبر العربي الأصلي كما يفعل زر العاجل في لوحة الإنجليزية.
+- **ما لا يُنسخ من العربي:** لا `article_events` ولا `article_versions` ولا `article_revisions` (مفاتيحها على `articles`). السجل `activity_logs` بنوع `en_article`. لا حكم مراجع. لا تاريخ شخصي. بانر الإنفوجرافيك يُحفظ في `seo_metadata.infographicBannerUrl` لأن `en_articles` بلا عمود بانر؛ صفحة القارئ الإنجليزية تعرض `imageUrl`. لا قفل مسودات على `en_articles`.
+- **العميل:** `tsx scripts/bot-drafts-client.ts --lang=en create ...` والافتراضي يبقى عربياً.
+
+## محرر الأخبار الموسّع لـ `nashr-sabq` — 2026-11-18
+
+العقد في هذا القسم محصور بالاعتماد القديم المصادق عليه واسمه **بالضبط** `nashr-sabq`؛ لا يمنح أي توكن آخر أو توكن شخصي صلاحيات إضافية. الأقسام السابقة تصف السلوك المتوافق للتوكنات الأخرى. يستخدم المسارات نفسها بقاعدتين: العربية `/api/internal/bot-drafts` والإنجليزية `/api/internal/bot-drafts/en`؛ الرمز `{base}` أدناه يعني إحدى القاعدتين. لا يغيّر التعديل مصدر الخبر. يمكن تعديل `authorId` و`reporterId` لحساب تحريري نشط، و`reporterId: null` يمسح إسناد المراسل. لا تختبر الكتابة أو الإرسال على الإنتاج بمحتوى تجريبي.
+
+| الطريقة والمسار | العقد |
+|---|---|
+| `GET {base}` | قائمة الأخبار `{items,nextCursor}`. المرشحات الاختيارية `q`, `status`, `source` (`bot` أو `manual` أو `all`)، و`status=ready` مرادف `ready_to_publish`، `categoryId`, `authorId`, `from`, `to`, `limit`, `cursor`. التواريخ ISO مع منطقة زمنية؛ `limit` من 1 إلى 100 والافتراضي 25. احتفظ بالمؤشر كما ورد واستعمله مع المرشحات نفسها. |
+| `GET {base}/:id?includeContent=1` | تفاصيل خبر، بما فيها المتن عند إرسال `includeContent=1`. غيابه يحذف المتن؛ القيم الأخرى غير صالحة. |
+| `GET {base}/categories`, `/authors`, `/tags` | قوائم مرجعية، تدعم `q`, `limit`, `cursor` وتعيد `{items,nextCursor}`؛ لا تعرض بيانات اتصال المؤلف. |
+| `GET {base}/:id/revisions` | سجل مراجعات الخبر `{items,nextOffset}`؛ `limit` من 1 إلى 100 (الافتراضي 25)، و`offset` من 0 إلى 1000 (الافتراضي صفر). أرسل `includeDetails=1` لإدراج اللقطات والقيم السابقة؛ بدونها لا تُعاد هذه البيانات. |
+| `PATCH {base}/:id` | تحديث حقول التحرير للمسودة أو الجاهز أو المجدول أو المنشور، بما فيها الغلاف ونقطة التركيز والفيديو والألبوم والظهور قبل النشر. يحافظ على المصدر ويقبل تعديل الإسناد لحساب تحريري نشط؛ المادة المؤرشفة تُستعاد أولاً. |
+| `POST {base}/:id/publish` | نشر فوري لأي مصدر من `draft` أو `ready_to_publish` أو `scheduled`. الجسم `{updateReason, expectedUpdatedAt}` و`operationId` اختياري يُقبل ولا يُستخدم كإيصال. لا يغيّر `source`. |
+| `POST {base}/:id/schedule` | جدولة أي مصدر من `draft` أو `ready_to_publish`. الجسم يضيف `publishAt` المستقبلي. المادة المجدولة أصلًا تُرفض وتُحال إلى `PATCH`. الإنجليزية لا تُختم `seoMetadata.source=bot` حتى يبقى نشرها على جدولة اللوحة. |
+| `PATCH {base}/:id/schedule` | تغيير موعد مادة `scheduled` من أي مصدر. |
+| `DELETE {base}/:id/schedule` | إلغاء الجدولة وإرجاعها `draft`. |
+| `PATCH {base}/:id/ready` و`POST {base}/:id/ready` | نقل `draft` إلى `ready_to_publish`. `POST` اسم إضافي لهذه الهوية فقط. |
+| `POST {base}/:id/revert-to-draft` | إرجاع `ready_to_publish` إلى `draft`. |
+| `POST {base}/:id/archive` و`DELETE {base}/:id` | أرشفة ناعمة من `draft` أو `ready_to_publish` أو `scheduled` أو `published`. المنشور يقبل `{}` أو `reason`. غير المنشور يتطلب `updateReason` و`expectedUpdatedAt`. ليست حذفاً نهائياً. |
+| `POST {base}/:id/resurface` | إنعاش خبر منشور. العربية تختم `resurfacedAt`، والإنجليزية تحدّث ترتيب العرض أيضاً. |
+| `POST {base}/:id/request-revision` | إرجاع الخبر مسودة مع `reviewStatus=needs_changes` ونص السبب في `reviewNotes`، ثم تنبيه أصحاب الخبر. الإنجليزية تُبطل كاش القرّاء والحافة بآثار السحب نفسها (`archive`). |
+| `POST {base}/:id/translate-to-english` | ترجمة خبر عربي منشور عبر `translateArticleToEnglish`. المسار الإنجليزي `422`. |
+| `POST {base}/:id/restore` | `{}` يعيد المؤرشف مسودة؛ لا ينشر. |
+| `POST {base}/:id/unpublish` | `{}` يسحب المنشور ويعيده مسودة. |
+| `PATCH {base}/:id/visibility` | ظهور الخبر المنشور؛ لا يرسل إشعارًا تلقائيًا. |
+| `POST {base}/images/generate` | توليد صورة محفوظة: `prompt` من 3 إلى 2000 حرف، `style` اختياري حتى 200، و`aspectRatio` اختياري (`1:1`, `16:9`, `4:3`, `9:16`, `21:9`, `3:4`). الرد يتضمن `deliveryUrl`, `media`, `isAiGenerated`, `model`. |
+| `POST {base}/:id/cover/generate` | توليد الغلاف من عنوان الخبر؛ `style` و`aspectRatio` اختياريان. يحفظ بشرط عدم تغير نسخة الخبر أثناء التوليد؛ التعارض `409 draft_changed`. |
+| `GET {base}/media/search?q=...&limit=20` | صور المكتبة مع معلومات الحقوق؛ `limit` من 1 إلى 50، و`total` عدد النتائج المعادة. افحص الحقوق قبل الاستخدام. |
+| `POST {base}/:id/regenerate-extras` | `{}` أو `fields` من `summary`, `keywords`, `seo`, `subtitle`, `excerpt`, `alternativeTitle`, `seoTitle`, `seoDescription`. الافتراضي `summary`, `keywords`, `seo`. التوليد يتطلب متنًا لا يقل عن 100 حرف ويحفظ بشرط عدم تغير نسخة الخبر. |
+| `POST {base}/:id/related` | `{}` أو `{"limit":5}`، الحد 1–20؛ يعيد `{items}` من أخبار منشورة في تصنيف الخبر نفسه. |
+| `GET {base}/:id/push/:pushId` | إيصال الدفع بحالات `sending`, `sent`, `partial`, `failed`, `delivery_unknown` وعدادات المزود. عند قراءة إيصال `sending` مضى عليه 30 دقيقة يُعرض مؤقتًا كـ `delivery_unknown` إلى أن تصل نتيجة مؤكدة؛ لا إعادة تلقائية. عند `409 duplicate_push` استخدم `details.pushId` لقراءة الإيصال. |
+| `POST {base}/:id/push` | `{}` لإرسال إشعار عاجل لخبر منشور وموسوم عاجلًا. يقبل محاولة واحدة لكل خبر ولغة. `sending` قبول للمعالجة لا إثبات وصول؛ لا إعادة تلقائية لحالة تسليم غير مؤكدة. الإنجليزية بلا رابط أو معرّف خبر لأن التطبيق لا يدعم فتح الخبر الإنجليزي من الإشعار. |
+
+مثال قراءة ثم تعديل عربي، واستخدم `/en` قبل المعرّف للإنجليزية:
+
+```http
+GET /api/internal/bot-drafts?status=draft&limit=25
+Authorization: Bearer <token>
+
+GET /api/internal/bot-drafts/ARTICLE_ID?includeContent=1
+Authorization: Bearer <token>
+
+PATCH /api/internal/bot-drafts/ARTICLE_ID
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"title":"عنوان مصحح","updateReason":"تصحيح العنوان"}
+```
+
+القفل والتعارض يعيدان `409`، والمعرّف غير الموجود `404`، والطلب المخالف `400` أو `422` بحسب فحصه. جسم النشر القديم (فارغ أو `operationId` فقط) وجسم الجدولة الذي يقتصر على `publishAt` يبقيان على مسار `source=bot` وإيصال العملية كما هما. إن وُجّه هذا الجسم القديم إلى خبر لم ينشئه البوت فالجواب `422` وليس `404`. الجسم الذي يحمل `updateReason` و`expectedUpdatedAt` يعمل على أي مصدر. إن تغيّر `updatedAt` فالرد `409 draft_changed`. قفل تحرير بشري قائم لا يُتجاوز ولا يُحذف، والرد `409 locked_by_editor`. السجل يكتب اسم الفاعل `nashr-sabq` و`updateReason` في `article_revisions` أو `en_article_revisions`، ومع العربية لقطة في `article_versions`. لا تُرسل `status` أو حقل المصدر ضمن تعديل المحتوى؛ استخدم إجراءات الحالة المنفصلة. يلزم تنفيذ هجرات سجل الإنجليزية وأقفالها وإيصالات الدفع يدويًا وفق سياسة الإنتاج قبل تشغيل المسارات المعتمدة عليهما.
+
+### حقول تعديل `nashr-sabq`
+
+يقبل `PATCH {base}/:id` الحقول `title`، `subtitle`، `content`، `contentFormat`، `excerpt`، `authorId`، `reporterId`، `categoryId`، `categorySlug`، `imageUrl`، `imageFocalPoint`، `thumbnailUrl`، `albumImages`، `isVideoTemplate`، `videoUrl`، `videoThumbnailUrl`، `hideFromHomepage`، `newsType`، `isFeatured`، `isReading`، `imageUrls`، `bodyImages`، `imageCaption`، `imageAltText`، `isAiGeneratedImage`، `infographic`، `infographicBannerUrl`، `sourceUrl`، `sourceArticleId`، `riskLabel`، `clientReference`، `notes`، `tagIds`، `keywords`، `alternativeTitle`، `seoTitle`، `seoDescription` و`updateReason`. الحدود الدقيقة في مخطط `BotNewsEditorUpdate` في OpenAPI. `sourceArticleId` للإنجليزية فقط؛ `clientReference` و`notes` و`infographic` لا تتغير بعد النشر. تحويل الإنفوجرافيك متاح لأي خبر، لا لمواد البوت وحدها. حقول الفيديو والألبوم والصورة المصغرة عربية فقط وترد `422 forbidden_fields` على الإنجليزية. `tagIds` معرّفات وسوم فريدة موجودة؛ تختلف عن `keywords`. ربط العربي بالإنجليزي عبر `sourceArticleId` في تعديل الخبر الإنجليزي. الظهور والترتيب والعاجل على المنشور يبقيان في `PATCH /visibility`.
+
+`bodyImages` حتى 40 عنصرًا من `{url, alt?, caption?}`، ويجب وجود `alt` أو `caption`؛ URL آمن HTTPS. `imageUrls` يضيف حتى 20 صورة متن. `imageCaption` و`imageAltText` للغلاف. `updateReason` حتى 500 حرف ويظهر في سجل التعديلات.
+
+في `PATCH {base}/:id/visibility` تقبل `specialSections` مصفوفة استبدال كامل من `featured` و`reading`، ولا تُجمع مع `isFeatured` أو `isReading`. `displayOrder` وزن غير سالب؛ الحد الأعلى 2147483647 للإنجليزية و9007199254740991 للعربية. يقبل أيضًا `newsType` و`hideFromHomepage` و`updateReason`. لا يرسل تغيير الظهور إشعارًا.
+
+البحث `q` (3 أحرف على الأقل) يشمل العنوان والمقدمة في العربية، والعنوان والمتن في الإنجليزية. القوائم والأخبار المرتبطة للأخبار فقط؛ قراءة الخبر تشمل أيضًا إنفوجرافيك البوت القديم.
+
+فهارس البحث موثقة في `migrations/20261118_bot_editor_search_indexes.sql`، ويجب بناء الفهارس خارج transaction بعد التحقق من `pg_trgm`. لم تُنفَّذ بمجرد إضافة الملف.
+
+## قدرات محرر نشر سبق الموسّعة — 2026-11-18
+
+كلها حصرية للاعتماد `nashr-sabq` (غير الشخصي) على القاعدتين العربية والإنجليزية؛ بقية التوكنات تبقى كما هي (`403 forbidden_action` على المسارات الحصرية).
+
+| المسار | الوصف |
+| --- | --- |
+| `DELETE {base}/:id` | «حذف» = أرشفة ناعمة فقط (لا حذف نهائي). `updateReason` (3–500) و`expectedUpdatedAt` (ISO مع منطقة) إلزاميان لكل الحالات بما فيها المنشور، ويُكتب الحدث والمراجعة وسجل `delete_article`. يقبل الجسم أو query. |
+| `POST {base}/images/generate` | أضيف `intent` (`realistic` \| `illustration` \| `explanatory`) و`model` (قائمة بيضاء: `gemini-nano-banana-2.1`، `gemini-3-pro-image-preview`، `recraft-v3`، `flux-1.1-pro`، `ideogram-2`) و`styleSlug` (نمط من لوحة الأنماط). |
+| `POST {base}/images/generate-gpt` + `GET .../:jobId` | صورة GPT مدفوعة. `202` ثم استعلام. سقف يومي `BOT_EDITOR_GPT_DAILY_CAP` (الافتراضي 20؛ `0` يوقفها) ويرد `429 daily_cap_reached`. بلا `OPENAI_IMAGES_API_KEY` يرد `503 not_configured`. التكلفة (tokens والثواني) في `bot_editor_operations` بلا نص البرومبت. |
+| `POST {base}/images/edit` | تعديل صورة موجودة على media.sabq.org أو Cloudflare Images فقط (حماية SSRF) وحفظ النتيجة في المكتبة. |
+| `DELETE {base}/media/:mediaId` | حذف من المكتبة لما رفعه/ولّده البوت وغير المستخدم في أي مادة. الصف يُحذف والملف الفعلي في التخزين يبقى، ولقطة الصف في سجل التدقيق. |
+| `POST {base}/ai/titles` · `/ai/proofread` · `/ai/compare-headlines` | عناوين مقترحة، تدقيق لغوي، ومقارنة ثلاثة نماذج. بلا حفظ. المدخل `articleId` أو `content`. |
+
+**بوابة رصيد الناشر:** نشر خبر له `publisherId` عبر نشر سبق يخصم رصيداً عبر `chargePublishInTx` (مرة واحدة لكل مادة) ويرد `403 forbidden_action` مع `details.reason = no_credits` عند انعدامه مع تراجع كامل. الجدولة تفحص الرصيد فقط والخصم عند النشر.
+
+**المواد المحمية:** `d05bc8d5…`، `690f5287…`، `8dab8d72…`، `4cfda185…`، `7696f378…` (بالمعرّف الكامل في `shared/botEditorCapabilities.ts`) أي كتابة عليها من أي توكن ترد `423 protected_article` وتُسجَّل في `bot_editor_operations`؛ القراءة مسموحة. إضافة معرّفات: `BOT_EDITOR_PROTECTED_ARTICLE_IDS` (قائمة مفصولة بفواصل).
+
+**مفتاح الإيقاف:** `BOT_EDITOR_DISABLED_CAPS` قائمة قدرات مفصولة بفواصل (أو `*`) ترد عليها المسارات `403 capability_disabled` فوراً بلا إعادة نشر. أسماء القدرات في `shared/botEditorCapabilities.ts`.
+
+## مقالات الرأي والتحليل والزاوية لـ `nashr-sabq` — 2026-11-18
+
+حصرية للاعتماد `nashr-sabq` على القاعدة العربية فقط (`/api/internal/bot-drafts`)، وبقدرات `opinion.read` و`opinion.edit` و`opinion.lifecycle` و`opinion.image` القابلة للإيقاف عبر `BOT_EDITOR_DISABLED_CAPS`. الفاعل هو حساب إسناد البوت، والدوال هي نفسها التي يستدعيها مكتب الرأي في تطبيق الديسك و`bot-desk` (`staffOpinionDeskService` وخدمات التجهيز والصورة والمحتوى) بلا منطق موازٍ.
+
+| المسار | الوصف |
+| --- | --- |
+| `GET /opinion/drafts` · `GET /opinion/drafts/:id` | لوحة الرأي المسطّحة (بانتظار المكتب ← مجدول ← منشور) وتفاصيل مقال مع المسودة وتحذيرات تعارض الموعد وحالة التجهيز. |
+| `PATCH /opinion/drafts/:id` | تعديل `title` و/أو `content` لمسودة بانتظار المكتب أو مجدول (الحالة والموعد كما هما). |
+| `POST /opinion/drafts/:id/prepare` (202) · `GET` | «جهّز وجدول»: تدقيق + ملحقات + صورة + جدولة. تُحتسب صورته ضمن السقف اليومي لصور GPT. |
+| `POST /opinion/drafts/:id/image` · `GET` | توليد الصورة وحدها (`force` اختياري). |
+| `GET /opinion/drafts/:id/slot-check?scheduledAt=` · `POST .../schedule` · `POST .../publish` · `POST .../return` | فحص التعارض، الجدولة (جسم فارغ = موعد الكاتب الثابت أو `scheduledAt`)، النشر الفوري، والإرجاع للكاتب بملاحظة (3–2000 حرف). |
+
+- **أرشفة/استعادة/سحب النشر/حذف ناعم** لمقالات `opinion` و`analysis` و`column` عبر المسارات المشتركة نفسها (`POST /:id/archive|restore|unpublish`، `DELETE /:id` بسبب و`expectedUpdatedAt` إلزاميين).
+- **`analysis` و`column`** تتبعان دورة الخبر كاملة (تعديل، جاهزية، جدولة، نشر، سحب…) بالمسارات المشتركة نفسها.
+- **نوع `opinion`** لا يُحرَّر ولا يُنشر ولا يُجدوَل عبر المسارات العامة (`403 forbidden_action`)؛ يمر بمكتب الرأي أعلاه.
+- **القراءة:** `GET /:id` تقرأ الأنواع الثلاثة، و`GET /?articleType=opinion|analysis|column` قائمتها (الافتراضي أخبار فقط).
+- **المحميتان رأياً** `8dab8d72…` و`4cfda185…` (ضمن الخمس المحمية): كل كتابة عليهما `423 protected_article` عبر مسارات نشر سبق ومسارات `bot-desk/opinion/drafts/:id` أيضاً؛ القراءة مسموحة.
+
+## تحرير مقال رأي منشور — `PATCH /opinion/published/:id` (2026-11-20)
+
+حصري للاعتماد `nashr-sabq` على القاعدة العربية، بقدرة مستقلة `opinion.edit_published` قابلة للإيقاف عبر `BOT_EDITOR_DISABLED_CAPS` (أو `*`). لنوع `opinion` **المنشور** فقط؛ المسودات والمجدولة تبقى على `/opinion/drafts/:id`، و`analysis`/`column` على `PATCH /:id`.
+
+| | |
+| --- | --- |
+| الجسم | حقول `PATCH /:id` نفسها (`title`, `content`+`contentFormat`, `excerpt`, `subtitle`, `imageUrl`, `imageCaption`, `imageAltText`, `imageUrls`, `bodyImages`, `tagIds`, `categoryId`/`categorySlug`, `keywords`, `seoTitle`, `seoDescription`, `alternativeTitle`, `isFeatured`, `hideFromHomepage`، …) **مع `expectedUpdatedAt` (ISO-8601 بمنطقة زمنية) و`updateReason` (٣ أحرف+) إلزاميين**. |
+| ممنوع | `authorId` / `reporterId` / `sourceArticleId` (422 `forbidden_fields`: كاتب الرأي ونسبته لا يتغيران)، و`newsType: "breaking"`. |
+| الأخطاء | `422` ناقص/خاطئ `expectedUpdatedAt` أو `updateReason`؛ `409 draft_changed` الإصدار قديم؛ `409 not_published` المقال ليس منشوراً؛ `403 forbidden_action` ليس `opinion` أو توكن آخر؛ `403 capability_disabled`؛ `423 protected_article` للمواد الخمس المحمية. |
+| الأثر | مراجعة (`article_revisions`) وحدث (`article_events`) وسجل عمليات (`edit_published_opinion`)، وإبطال الكاش/ISR (`invalidateArticleWrite`: قوائم الرأي والمقال وCloudflare والصفحة الرئيسية) وفحص الكلمات المحظورة والقفل التحريري. تعديل **تنسيقي فقط** (المتنان متطابقان بعد التنظيف المعروف، مع تطابق src/href/alt للوسائط والروابط) لا يُظهر «تم التحديث» للقارئ؛ استبدال صورة أو إضافتها يُظهره. |
+| تنظيف | يُحذف من متن كل حفظ للبوت (العربي): الفقرات الفارغة (`<p>&nbsp;</p>`, `<p><br></p>`) و`text-align: right|start` الزائد (تبقى center/left/justify). |
+
+الاستجابة: كائن المسودة نفسه (`id`, `status`, `updatedAt`, …) مع `updatable`. مثال: `PATCH /api/internal/bot-drafts/opinion/published/<id>` بجسم `{"content": "<p>…</p>", "contentFormat": "html", "updateReason": "إصلاح تنسيق", "expectedUpdatedAt": "2026-11-20T06:00:00.126Z"}`.
+
+
+## صور JSON (للموصل وطلبات JSON المباشرة)
+
+بالإضافة إلى multipart، يقبل `POST /api/internal/bot-drafts/images/inline` جسم `{ "dataBase64": "…", "mimeType": "image/jpeg", "filename": "cover.jpg" }`، ويقبل `POST /api/internal/bot-drafts/images/from-url` جسم `{ "url": "https://…" }`. يتوفر المساران نفسيهما تحت `/api/internal/bot-drafts/en/images/`. الاسم اختياري؛ الصيغ JPEG وPNG وWEBP وGIF، وبحد 10MB بعد فك base64. يُفحص محتوى الصورة الفعلي وتُشترط قدرة الصور للهوية الشخصية. لجلب الرابط تُقبل مضيفات الصور الموثوقة المحددة في `safeImageUrl` فقط، مع رفض التحويلات ومهلة وحجم محدودين. الرد 201 له شكل multipart نفسه، ومنه `deliveryUrl`، ويُخزّن في R2 عبر `newsImageStorageService`.
+
+> **عبر موصل MCP (2026-12-06):** المسارات الموصوفة أعلاه بأنها «حصرية لنشر سبق» تقبل أيضًا حساب بوت يصل عبر جسر الموصل، إن منحه المالك العملية في صفحة «صلاحيات البوتات» وسمح دور حسابه بالقدرة (التفاصيل في `docs/systems/mcp-connector/SYSTEM.md`). التنبيه (`push`) يبقى لنشر سبق وحده، والتوكن الشخصي المباشر لا يدخلها.

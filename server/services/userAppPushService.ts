@@ -38,6 +38,36 @@ export interface UserAppPushMessage {
   /** فئة إشعار APNs (أزرار iOS)؛ لا أثر لها على أندرويد. */
   category?: string;
   articleId?: string;
+  /**
+   * رقم أيقونة التطبيق (aps.badge، iOS فقط). إشعارات «مكتب سبق» تحسبه
+   * تلقائيًا عند غيابه؛ بقية التطبيقات لا ترسل رقمًا إلا إذا مُرِّر صراحة.
+   */
+  badge?: number;
+}
+
+const DESK_BADGE_TIMEOUT_MS = 3000;
+
+/**
+ * رقم أيقونة «مكتب سبق» للمستلم: مجموع GET /api/v1/staff/counts نفسه.
+ * استيراد متأخر (الخدمة تستورد staffAppService الذي يستورد هذا الملف).
+ * أي فشل أو تأخر = undefined، فيُرسل الإشعار بلا رقم ولا يتعطل.
+ */
+async function resolveDeskBadge(userId: string): Promise<number | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const { getStaffDeskBadgeForUser } = await import("./staffDeskCountsService");
+    const badge = await Promise.race([
+      getStaffDeskBadgeForUser(userId),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), DESK_BADGE_TIMEOUT_MS);
+      }),
+    ]);
+    return typeof badge === "number" ? badge : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export interface UserAppPushResult {
@@ -56,16 +86,27 @@ export async function sendPushToUserApp(
   return sendPushToUserApps(userId, [bundleId], message);
 }
 
+export interface PushDeviceInfo {
+  token: string;
+  provider: string;
+  bundleId: string | null;
+  platform: string;
+  appVersion: string | null;
+}
+
 async function sendPushToUserApps(
   userId: string,
   bundleIds: string[],
   message: UserAppPushMessage,
+  deviceFilter?: (device: PushDeviceInfo) => boolean,
 ): Promise<UserAppPushResult> {
   const rows = await db
     .select({
       token: pushDevices.deviceToken,
       provider: pushDevices.tokenProvider,
       bundleId: pushDevices.bundleId,
+      platform: pushDevices.platform,
+      appVersion: pushDevices.appVersion,
     })
     .from(pushDevices)
     .where(
@@ -82,8 +123,9 @@ async function sendPushToUserApps(
   const normalized = rows.map((row) =>
     row.bundleId && SABQ_ANDROID_BUNDLE_IDS.has(row.bundleId) ? { ...row, provider: "fcm" } : row,
   );
+  const eligible = deviceFilter ? normalized.filter(deviceFilter) : normalized;
   const devices = Array.from(
-    new Map(normalized.map((row) => [`${row.provider}:${row.token}`, row])).values(),
+    new Map(eligible.map((row) => [`${row.provider}:${row.token}`, row])).values(),
   );
   if (devices.length === 0) return { attempted: 0, sent: 0, failed: 0, errors: [] };
 
@@ -96,12 +138,16 @@ async function sendPushToUserApps(
 
   const apns = devices.filter((row) => row.provider === "apns");
   if (apns.length > 0) {
+    // «مكتب سبق» وحده: الرقم مع الإشعار يساوي مجموع /counts للمستلم.
+    const isDeskOnly = bundleIds.length === 1 && bundleIds[0] === SABQ_DESK_BUNDLE_ID;
+    const badge = message.badge ?? (isDeskOnly ? await resolveDeskBadge(userId) : undefined);
     const payload = createCustomNotificationPayload(message.title, message.body, {
       deeplink: message.deeplink,
       type: message.type,
       priority: message.interruptionLevel ?? "active",
       category: message.category,
       articleId: message.articleId,
+      ...(badge !== undefined ? { badge } : {}),
     });
     if (message.interruptionLevel === "passive") payload.aps.sound = undefined;
     Object.assign(payload, message.data ?? {});
@@ -180,6 +226,23 @@ export function sendPushToSabqReaderApps(
     userId,
     [SABQ_READER_BUNDLE_ID, ...SABQ_ANDROID_BUNDLE_IDS],
     message,
+  );
+}
+
+/**
+ * مثل sendPushToSabqReaderApps لكن لأجهزة يقبلها المرشّح فقط (مثلًا نسخة
+ * التطبيق التي تفهم رابطًا جديدًا).
+ */
+export function sendPushToSabqReaderAppsWhere(
+  userId: string,
+  message: UserAppPushMessage,
+  deviceFilter: (device: PushDeviceInfo) => boolean,
+): Promise<UserAppPushResult> {
+  return sendPushToUserApps(
+    userId,
+    [SABQ_READER_BUNDLE_ID, ...SABQ_ANDROID_BUNDLE_IDS],
+    message,
+    deviceFilter,
   );
 }
 

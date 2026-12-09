@@ -1,9 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import { getEffectiveUserPermissions, getRoleAssignmentAuthority, getUserRoleNames } from "../rbac";
 import { canAssignRole } from "@shared/rbac-constants";
+import { MCP_MANAGED_BOT_ID_PREFIX, isMcpManagedBotUserId } from "@shared/mcpBotsAdmin";
 import {
+  articles,
+  enArticles,
   canUserLogin,
   botPublisherTokens,
   users,
@@ -25,6 +29,17 @@ import {
 } from "./publisherPortalService";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** «آخر استخدام» يُكتب مرة كل 5 دقائق على الأكثر لكل توكن بدل كل طلب، لتخفيف الكتابة على Neon. */
+export const LAST_USED_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+/** نافذة عدّاد المواد المنشورة عبر كل توكن في صفحة التوكنات. */
+export const TOKEN_USAGE_WINDOW_DAYS = 30;
+/** سقف الإبطال الجماعي في طلب واحد. */
+export const MAX_BATCH_REVOKE = 50;
+
+export function shouldTouchLastUsed(lastUsedAt: Date | null | undefined, now: Date = new Date()): boolean {
+  if (!lastUsedAt) return true;
+  return now.getTime() - new Date(lastUsedAt).getTime() >= LAST_USED_TOUCH_INTERVAL_MS;
+}
 
 export class BotPublisherTokenError extends Error {
   constructor(
@@ -59,6 +74,10 @@ export type BotPublisherTokenListItem = {
   revokedAt: Date | null;
   createdAt: Date;
   lastUsedAt: Date | null;
+  /** اسم من أصدر التوكن (null إن لم يُسجَّل أو حُذف حسابه). */
+  issuedByName: string | null;
+  /** المواد المنشورة عبر هذا التوكن خلال آخر 30 يومًا؛ null إن تعذر الحساب. */
+  publishedLast30Days: number | null;
 };
 
 type RequiredIssuer =
@@ -138,6 +157,9 @@ async function capabilitiesForUser(userId: string, knownGate?: Awaited<ReturnTyp
   if (has("articles.feature")) capabilities.push("featured", "unfeatured");
   if (has("articles.news_type")) capabilities.push("breaking", "regular");
   if (has("articles.hide_homepage")) capabilities.push("hide", "show");
+  // اجتماعات سبق: نفس بوابة مركز الاجتماعات (meetings.view أو meetings.manage).
+  // الظهور والتفريغ والمحضر تُحسم لكل اجتماع لاحقاً بقواعد meetingsService.
+  if (has("meetings.view") || has("meetings.manage")) capabilities.push("meetingsRead");
 
   return capabilities;
 }
@@ -164,8 +186,20 @@ async function principalFromTokenRow(row: Awaited<ReturnType<typeof findActiveTo
   };
 }
 
-/** Authenticate one raw botpub_* value. Never pass a shared/global bot token here. */
+export { MCP_MANAGED_BOT_ID_PREFIX, isMcpManagedBotUserId };
+
+/** Authenticate one raw botpub_* value. Never pass a shared/global bot token here. Refuses MCP-managed bot accounts. */
 export async function authenticatePublisherToken(rawToken: string): Promise<BotPublisherPrincipal | null> {
+  const principal = await authenticateAnyPublisherToken(rawToken);
+  return principal && !isMcpManagedBotUserId(principal.userId) ? principal : null;
+}
+
+/** For POST /api/mcp only: also accepts MCP-managed bot accounts (their policy is enforced there). */
+export async function authenticateMcpBotToken(rawToken: string): Promise<BotPublisherPrincipal | null> {
+  return authenticateAnyPublisherToken(rawToken);
+}
+
+async function authenticateAnyPublisherToken(rawToken: string): Promise<BotPublisherPrincipal | null> {
   if (typeof rawToken !== "string" || !isBotPublisherToken(rawToken)) return null;
   const tokenHash = hashBotPublisherToken(rawToken);
   const [row] = await db
@@ -182,9 +216,10 @@ export async function authenticatePublisherToken(rawToken: string): Promise<BotP
     .limit(1);
 
   const principal = await principalFromTokenRow(row ?? null);
-  if (principal) {
+  if (principal && shouldTouchLastUsed(row?.token.lastUsedAt)) {
     // Usage telemetry must never contain the raw credential. A failed telemetry
     // write must not turn a valid authenticated request into a 5xx response.
+    // Throttled: one write per token per 5 minutes instead of one per request.
     void db
       .update(botPublisherTokens)
       .set({ lastUsedAt: new Date() })
@@ -194,10 +229,32 @@ export async function authenticatePublisherToken(rawToken: string): Promise<BotP
   return principal;
 }
 
+/** Only a verified MCP bridge request may resolve the credential used by that call. */
+export async function principalForMcpBridgeRequest(req: import("express").Request): Promise<BotPublisherPrincipal | null> {
+  const bridge = (req as import("express").Request & { sabqMcpBridge?: { userId: string; tokenId?: string } }).sabqMcpBridge;
+  if (!bridge?.tokenId) return null;
+  const principal = await principalFromTokenRow(await findActiveToken(bridge.tokenId));
+  return principal?.userId === bridge.userId ? principal : null;
+}
+
 /** Re-check an already recorded token id for scheduled/background work. */
 export async function authenticatePublisherTokenId(tokenId: string): Promise<BotPublisherPrincipal | null> {
   if (!tokenId) return null;
-  return principalFromTokenRow(await findActiveToken(tokenId));
+  const principal = await principalFromTokenRow(await findActiveToken(tokenId));
+  return principal && !isMcpManagedBotUserId(principal.userId) ? principal : null;
+}
+
+/** Scheduled MCP-created articles still require an active token and current MCP scheduling grant. */
+export async function authenticateScheduledPublisherTokenId(tokenId: string, language: "ar" | "en"): Promise<BotPublisherPrincipal | null> {
+  const principal = await principalFromTokenRow(await findActiveToken(tokenId));
+  if (!principal || !isMcpManagedBotUserId(principal.userId)) return principal;
+  const [{ loadMcpPolicy }, { decideMcpOperation, makeMcpOperation }] = await Promise.all([
+    import("./mcp/store"), import("@shared/mcpDashboard"),
+  ]);
+  const policy = await loadMcpPolicy();
+  const path = `/api/internal/bot-drafts${language === "en" ? "/en" : ""}/:id/schedule`;
+  const operation = makeMcpOperation("POST", path);
+  return policy.enabled && operation && decideMcpOperation(policy.bots[principal.userId], operation).allowed ? principal : null;
 }
 
 /** Alias used by worker integrations that speak in terms of resolving identity. */
@@ -271,13 +328,50 @@ export async function issueBotPublisherToken(input: IssueOptions): Promise<Issue
   return toIssuedToken(row, user, rawToken);
 }
 
-export async function listBotPublisherTokens(): Promise<BotPublisherTokenListItem[]> {
-  const rows = await db
-    .select({ token: botPublisherTokens, user: users })
-    .from(botPublisherTokens)
-    .innerJoin(users, eq(botPublisherTokens.userId, users.id))
-    .orderBy(sql`${botPublisherTokens.createdAt} DESC`);
-  return rows.map(({ token, user }) => ({
+/**
+ * عدد المواد المنشورة عبر كل توكن منذ `since`، عربيًا وإنجليزيًا. المادة العربية تحفظ
+ * `articles.source_metadata.publisherTokenId`، والإنجليزية `en_articles.seo_metadata.publisherTokenId`.
+ * يقرأ فقط المواد المنشورة في النافذة (فهارس published_at). يعيد null عند الفشل حتى لا تُعرض «0» خاطئة.
+ */
+export async function countPublishedArticlesByToken(since: Date): Promise<Map<string, number> | null> {
+  try {
+    const arTokenId = sql<string>`${articles.sourceMetadata}->>'publisherTokenId'`;
+    const enTokenId = sql<string>`${enArticles.seoMetadata}->>'publisherTokenId'`;
+    const [arRows, enRows] = await Promise.all([
+      db
+        .select({ tokenId: arTokenId, count: sql<number>`count(*)::int` })
+        .from(articles)
+        .where(and(eq(articles.status, "published"), gte(articles.publishedAt, since), sql`${arTokenId} IS NOT NULL`))
+        .groupBy(arTokenId),
+      db
+        .select({ tokenId: enTokenId, count: sql<number>`count(*)::int` })
+        .from(enArticles)
+        .where(and(eq(enArticles.status, "published"), gte(enArticles.publishedAt, since), sql`${enTokenId} IS NOT NULL`))
+        .groupBy(enTokenId),
+    ]);
+    const counts = new Map<string, number>();
+    for (const row of [...arRows, ...enRows]) {
+      if (row.tokenId) counts.set(row.tokenId, (counts.get(row.tokenId) ?? 0) + (Number(row.count) || 0));
+    }
+    return counts;
+  } catch {
+    console.error("[BotPublisherTokens] usage count failed");
+    return null;
+  }
+}
+
+export async function listBotPublisherTokens(now: Date = new Date()): Promise<BotPublisherTokenListItem[]> {
+  const issuer = alias(users, "issuer");
+  const [rows, usage] = await Promise.all([
+    db
+      .select({ token: botPublisherTokens, user: users, issuer: { id: issuer.id, firstName: issuer.firstName, lastName: issuer.lastName, email: issuer.email } })
+      .from(botPublisherTokens)
+      .innerJoin(users, eq(botPublisherTokens.userId, users.id))
+      .leftJoin(issuer, eq(botPublisherTokens.issuedBy, issuer.id))
+      .orderBy(sql`${botPublisherTokens.createdAt} DESC`),
+    countPublishedArticlesByToken(new Date(now.getTime() - TOKEN_USAGE_WINDOW_DAYS * DAY_MS)),
+  ]);
+  return rows.map(({ token, user, issuer: issuedBy }) => ({
     id: token.id,
     userId: user.id,
     email: user.email ?? "",
@@ -288,6 +382,8 @@ export async function listBotPublisherTokens(): Promise<BotPublisherTokenListIte
     revokedAt: token.revokedAt,
     createdAt: token.createdAt,
     lastUsedAt: token.lastUsedAt,
+    issuedByName: issuedBy && issuedBy.id ? displayName({ ...issuedBy, id: issuedBy.id }) : null,
+    publishedLast30Days: usage ? (usage.get(token.id) ?? 0) : null,
   }));
 }
 
@@ -298,6 +394,21 @@ export async function revokeBotPublisherToken(tokenId: string): Promise<boolean>
     .where(and(eq(botPublisherTokens.id, tokenId), isNull(botPublisherTokens.revokedAt)))
     .returning({ id: botPublisherTokens.id });
   return Boolean(row);
+}
+
+/** إبطال عدة توكنات نشطة دفعة واحدة؛ يعيد معرفات ما أُبطل فعلًا (المبطل مسبقًا يُتجاهل). */
+export async function revokeBotPublisherTokens(tokenIds: string[]): Promise<string[]> {
+  const ids = Array.from(new Set(tokenIds.filter((id) => typeof id === "string" && id.length > 0)));
+  if (ids.length === 0) return [];
+  if (ids.length > MAX_BATCH_REVOKE) {
+    throw new BotPublisherTokenError(`الحد الأقصى ${MAX_BATCH_REVOKE} توكنًا في المرة`, "INVALID_INPUT");
+  }
+  const rows = await db
+    .update(botPublisherTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(inArray(botPublisherTokens.id, ids), isNull(botPublisherTokens.revokedAt)))
+    .returning({ id: botPublisherTokens.id });
+  return rows.map((row) => row.id);
 }
 
 export async function rotateBotPublisherToken(
@@ -352,3 +463,45 @@ export function hasBotPublisherCapability(
 }
 
 export { hashBotPublisherToken };
+
+type TokenWriter = Pick<typeof db, "insert" | "update">;
+
+/**
+ * توكن لحساب بوت يديره الموصل (صفحة «صلاحيات البوتات»). لا يمر بفحص سلطة إسناد الأدوار
+ * لأن من يملك mcp_bots.manage يدير بوتات الموصل تحديدًا؛ المتصل مسؤول عن التحقق من أن
+ * الحساب مسجّل في سياسة الموصل وليس حساب إدارة عليا. يبطل كل توكنات الحساب النشطة أولًا.
+ */
+export async function issueManagedBotToken(
+  writer: TokenWriter,
+  input: { userId: string; issuedByUserId: string; label: string; expiresInDays?: number },
+): Promise<{ tokenId: string; token: string; tokenPrefix: string; expiresAt: Date }> {
+  await writer
+    .update(botPublisherTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(botPublisherTokens.userId, input.userId), isNull(botPublisherTokens.revokedAt)));
+  const rawToken = generateBotPublisherToken();
+  const expiresAt = expiryDate(input.expiresInDays ?? 365);
+  const [row] = await writer
+    .insert(botPublisherTokens)
+    .values({
+      userId: input.userId,
+      tokenHash: hashBotPublisherToken(rawToken),
+      tokenPrefix: rawToken.slice(0, 16),
+      label: input.label.trim().slice(0, 80) || null,
+      expiresAt,
+      issuedBy: input.issuedByUserId,
+    })
+    .returning({ id: botPublisherTokens.id, expiresAt: botPublisherTokens.expiresAt });
+  if (!row) throw new Error("تعذر إنشاء توكن البوت");
+  return { tokenId: row.id, token: rawToken, tokenPrefix: rawToken.slice(0, 16), expiresAt: row.expiresAt };
+}
+
+/** يبطل كل توكنات الحساب النشطة (إيقاف فوري لبوت). يعيد عددها. */
+export async function revokeAllTokensForUser(userId: string): Promise<number> {
+  const rows = await db
+    .update(botPublisherTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(botPublisherTokens.userId, userId), isNull(botPublisherTokens.revokedAt)))
+    .returning({ id: botPublisherTokens.id });
+  return rows.length;
+}

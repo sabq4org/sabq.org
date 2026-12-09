@@ -1,5 +1,6 @@
 package com.sabq.smart.feature.editorial
 
+import com.sabq.smart.util.displayZone
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -20,6 +21,7 @@ import retrofit2.Retrofit
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -38,7 +40,182 @@ data class EditorialMe(
     val name: String = "",
     val canReport: Boolean = false,
     val canNews: Boolean = false,
+    /** كاتب رأي (12-07). */
+    val canWrite: Boolean = false,
+    /** مكان إشعار «خبر جديد / طلب تعديل» للمحرر: auto | reader | desk | both. */
+    val pushTarget: String? = null,
+    val hasDesk: Boolean = false,
+    /** يقرر في «الأخبار المحجوزة» (المرحلة ٥). */
+    val canApproveHolds: Boolean = false,
+    /** مقالات الرأي بانتظار التحرير (المرحلة ٥ب). */
+    val canOpinion: EditorialOpinionCaps = EditorialOpinionCaps(),
 )
+
+/** قدرات تبويب «الرأي» في «مكتب سبق» — مطابق StaffCapabilities.canOpinion. */
+@Serializable
+data class EditorialOpinionCaps(
+    val view: Boolean = false,
+    val schedule: Boolean = false,
+    val publish: Boolean = false,
+    val returnToWriter: Boolean = false,
+)
+
+@Serializable
+data class EditorialOpinionWriter(val id: String = "", val name: String = "", val avatarUrl: String? = null)
+
+@Serializable
+data class EditorialOpinionArticle(
+    val id: String = "",
+    val title: String = "",
+    /** new_draft | in_prep */
+    val status: String = "new_draft",
+    val submittedAt: String? = null,
+)
+
+/** مقال رأي ينتظر التحرير — مطابق StaffOpinionItem. */
+@Serializable
+data class EditorialOpinionPending(
+    val writer: EditorialOpinionWriter = EditorialOpinionWriter(),
+    val slotAt: String? = null,
+    val article: EditorialOpinionArticle? = null,
+) {
+    val isApproved: Boolean get() = article?.status == "in_prep"
+}
+
+@Serializable
+data class EditorialOpinionPendingEnvelope(val items: List<EditorialOpinionPending> = emptyList())
+
+@Serializable
+data class EditorialOpinionCategory(val id: String = "", val name: String = "")
+
+@Serializable
+data class EditorialOpinionContent(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String? = null,
+    val status: String = "",
+    val content: String = "",
+    val excerpt: String? = null,
+    val imageUrl: String? = null,
+    val category: EditorialOpinionCategory? = null,
+    val publicUrl: String? = null,
+)
+
+/** `scheduledAt == null` = موعد الكاتب الثابت (`mode: fixed_slot`). */
+@Serializable
+data class OpinionScheduleBody(val mode: String? = null, val scheduledAt: String? = null)
+
+// ── أدوات المدير (المرحلة ٥، 12-07) ─────────────────────────────────
+
+/** خبر طُلب نشره وفيه كلمة محظورة — مطابق PublishHoldView في الخادم وiOS. */
+@Serializable
+data class EditorialPublishHold(
+    val id: String = "",
+    val articleId: String = "",
+    val language: String = "ar",
+    val articleTitle: String? = null,
+    val words: List<String> = emptyList(),
+    val requestedStatus: String = "published",
+    val requestedScheduledAt: String? = null,
+    val actorName: String? = null,
+    val actorLabel: String? = null,
+    val status: String = "pending",
+    val returnNote: String? = null,
+    val createdAt: String? = null,
+    val isOpinion: Boolean? = null,
+) {
+    val canDecideHere: Boolean get() = language == "ar" && isOpinion != true
+    val wantsSchedule: Boolean get() = requestedStatus == "scheduled" && requestedScheduledAt != null
+}
+
+/** أرقام لوحة «المشرف العام» (/editorial/summary). الصندوق للمشرف العام فقط. */
+@Serializable
+data class EditorialAdminSummary(
+    val today: Today = Today(),
+    val inbox: Inbox? = null,
+) {
+    @Serializable
+    data class Today(val published: Int = 0, val scheduled: Int = 0, val drafts: Int = 0, val editRequests: Int = 0)
+
+    @Serializable
+    data class Inbox(val contactPending: Int = 0, val ticketsOpen: Int = 0)
+}
+
+@Serializable
+data class EditorialHoldsBoard(
+    val canApprove: Boolean = false,
+    val pending: List<EditorialPublishHold> = emptyList(),
+)
+
+enum class EditorialHoldDecision(val wire: String) { Publish("publish"), Schedule("schedule"), Delete("delete") }
+
+@Serializable
+data class ActionBody(val action: String)
+
+/** مفاتيح «المنشور» — مطابق MOBILE_PUBLISHED_ACTIONS. */
+enum class EditorialPublishedAction(val wire: String) {
+    ToggleBreaking("toggle_breaking"),
+    ToggleFeatured("toggle_featured"),
+    ToggleHidden("toggle_hidden"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String): EditorialPublishedAction? = entries.firstOrNull { it.wire == raw }
+    }
+}
+
+@Serializable
+data class EditorialPublishedItem(
+    val id: String = "",
+    val title: String = "",
+    val slug: String = "",
+    val imageUrl: String? = null,
+    val publishedAt: String? = null,
+    val categoryName: String? = null,
+    val byline: String? = null,
+    val isBreaking: Boolean = false,
+    val isFeatured: Boolean = false,
+    val hideFromHomepage: Boolean = false,
+)
+
+@Serializable
+data class EditorialPublishedBoard(
+    val actions: List<String> = emptyList(),
+    val items: List<EditorialPublishedItem> = emptyList(),
+) {
+    /** إجراء أحدث من التطبيق يُتجاهل. */
+    val knownActions: List<EditorialPublishedAction> get() = actions.mapNotNull(EditorialPublishedAction::fromWire)
+}
+
+@Serializable
+data class EditorialPublishedToggle(
+    val id: String = "",
+    val isBreaking: Boolean = false,
+    val isFeatured: Boolean = false,
+    val hideFromHomepage: Boolean = false,
+)
+
+@Serializable
+data class EditorialPublishedToggleEnvelope(val item: EditorialPublishedToggle = EditorialPublishedToggle())
+
+/** أين يصل إشعار «خبر جديد / طلب تعديل» للمحرر — مطابق shared/editorialSupervisorPush.ts وiOS. */
+enum class EditorialPushTarget(val wire: String, val title: String) {
+    Auto("auto", "تلقائي: مكتب سبق إن كان مثبتًا"),
+    Reader("reader", "تطبيق سبق"),
+    Desk("desk", "مكتب سبق"),
+    Both("both", "الاثنان"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): EditorialPushTarget = entries.firstOrNull { it.wire == raw } ?: Auto
+    }
+}
+
+@Serializable
+data class PushTargetBody(val target: String)
+
+@Serializable
+data class PushTargetResponse(val pushTarget: String? = null)
 
 // ── أخباري (المراسل) ────────────────────────────────────────────────
 
@@ -161,9 +338,13 @@ data class EditRequestContentEditBody(val before: String, val after: String)
 @Serializable
 data class EditRequestProposedBody(
     val title: String? = null,
+    val subtitle: String? = null,
+    /** `after` فارغ = حذف الفقرة. */
     val contentEdits: List<EditRequestContentEditBody>? = null,
     val appendParagraph: String? = null,
     val imageUrl: String? = null,
+    /** وصف الصورة البارزة الجديدة (يظهر تحتها). */
+    val imageAlt: String? = null,
     val albumAdd: List<String>? = null,
 )
 
@@ -285,6 +466,9 @@ data class EditorialNewsPreview(
     val albumImages: List<String> = emptyList(),
     val category: EditorialCategory? = null,
     val isBreaking: Boolean = false,
+    /** «مميز» و«إخفاء من الرئيسية» للتعديل السريع (12-07). */
+    val isFeatured: Boolean = false,
+    val hideFromHomepage: Boolean = false,
     val channel: String? = null,
     val reporterName: String? = null,
     val submittedAt: String? = null,
@@ -321,6 +505,20 @@ data class ScheduleBody(
     val expectedUpdatedAt: String? = null,
     val categoryId: String? = null,
 )
+
+/** تعديل المحرر السريع قبل القرار (12-07). null لا يُرسل (Json التطبيق). */
+@Serializable
+data class QuickEditBody(
+    val expectedUpdatedAt: String,
+    val title: String? = null,
+    val subtitle: String? = null,
+    val isBreaking: Boolean? = null,
+    val isFeatured: Boolean? = null,
+    val hideFromHomepage: Boolean? = null,
+) {
+    val isEmpty: Boolean
+        get() = title == null && subtitle == null && isBreaking == null && isFeatured == null && hideFromHomepage == null
+}
 
 @Serializable
 data class NoteBody(val note: String)
@@ -413,6 +611,13 @@ interface EditorialApi {
     @GET("api/v1/editorial/me")
     suspend fun me(): EditorialMe
 
+    @PUT("api/v1/editorial/push-target")
+    suspend fun setPushTarget(@Body body: PushTargetBody): PushTargetResponse
+
+    /** «أدائي» / «أداء أخباري» — مرآة EditorialAPI.performance في iOS. */
+    @GET("api/v1/editorial/performance")
+    suspend fun performance(@Query("period") period: String): ContributorPerformance
+
     @GET("api/v1/editorial/my-news")
     suspend fun myNews(@Query("filter") filter: String): MyNewsBoard
 
@@ -440,6 +645,9 @@ interface EditorialApi {
     @POST("api/v1/editorial/news/{id}/schedule")
     suspend fun schedule(@Path("id") id: String, @Body body: ScheduleBody): EditorialOk
 
+    @POST("api/v1/editorial/news/{id}/quick-edit")
+    suspend fun quickEdit(@Path("id") id: String, @Body body: QuickEditBody): EditorialOk
+
     @POST("api/v1/editorial/news/{id}/return")
     suspend fun returnToReporter(@Path("id") id: String, @Body body: NoteBody): EditorialOk
 
@@ -451,6 +659,40 @@ interface EditorialApi {
 
     @POST("api/v1/editorial/news/edit-requests/{id}/reject")
     suspend fun rejectEditRequest(@Path("id") id: String, @Body body: ReasonBody): EditorialOk
+
+    // أدوات المدير (المرحلة ٥)
+    @GET("api/v1/editorial/summary")
+    suspend fun summary(): EditorialAdminSummary
+
+    @GET("api/v1/editorial/holds")
+    suspend fun holds(): EditorialHoldsBoard
+
+    @POST("api/v1/editorial/holds/{id}/decide")
+    suspend fun decideHold(@Path("id") id: String, @Body body: ActionBody): EditorialOk
+
+    @POST("api/v1/editorial/holds/{id}/return")
+    suspend fun returnHold(@Path("id") id: String, @Body body: NoteBody): EditorialOk
+
+    @GET("api/v1/editorial/opinion/pending")
+    suspend fun opinionPending(): EditorialOpinionPendingEnvelope
+
+    @GET("api/v1/editorial/opinion/{id}/content")
+    suspend fun opinionContent(@Path("id") id: String): EditorialOpinionContent
+
+    @POST("api/v1/editorial/opinion/{id}/publish")
+    suspend fun publishOpinion(@Path("id") id: String): EditorialOk
+
+    @POST("api/v1/editorial/opinion/{id}/schedule")
+    suspend fun scheduleOpinion(@Path("id") id: String, @Body body: OpinionScheduleBody): EditorialOk
+
+    @POST("api/v1/editorial/opinion/{id}/return-to-writer")
+    suspend fun returnOpinion(@Path("id") id: String, @Body body: NoteBody): EditorialOk
+
+    @GET("api/v1/editorial/published")
+    suspend fun published(): EditorialPublishedBoard
+
+    @POST("api/v1/editorial/published/{id}/action")
+    suspend fun togglePublished(@Path("id") id: String, @Body body: ActionBody): EditorialPublishedToggleEnvelope
 
     /** نفس رفع صور «إرسال خبر» (iOS uploadSubmissionImage). */
     @POST("api/v1/articles/images")
@@ -528,6 +770,25 @@ fun Throwable.editorialError(): EditorialError =
 // ── نصوص وتواريخ ───────────────────────────────────────────────────
 
 /** قاموس الحالات — منسوخ حرفيًا من `shared/editorialStates.ts` ومن iOS. */
+/** «لا تكتب تعليمات للإدارة» — مطابق iOS `EditRequestNoteHint` والويب. */
+object EditRequestNoteHint {
+    private val pattern = Regex("(عد\u0651?لوا|غي\u0651?روا|احذفوا|[أا]ضيفوا|بد\u0651?لوا|(يرجى|الرجاء|نرجو) (تعديل|تغيير|حذف|إضافة))")
+
+    fun looksLikeInstructions(note: String): Boolean = pattern.containsMatchIn(note)
+
+    const val MESSAGE = "لا تكتب تعليمات للإدارة. عدّل العنوان أو الفقرة أو الصورة بنفسك في الأعلى، واكتب هنا السبب أو المصدر فقط."
+    val REASONS = listOf("تصحيح رقم أو اسم", "معلومة جديدة", "خطأ لغوي", "صورة أوضح")
+}
+
+/** حالة الخبر بالعربية (بدل نص الخادم الإنجليزي). */
+fun editorialStatusLabel(status: String?): String = when (status) {
+    "published" -> EditorialStates.PUBLISHED
+    "scheduled" -> EditorialStates.SCHEDULED
+    "archived", "deleted" -> EditorialStates.ARCHIVED
+    "rejected" -> EditorialStates.NOT_PUBLISHED
+    else -> EditorialStates.DRAFT
+}
+
 object EditorialStates {
     const val DRAFT = "مسودة"
     const val PENDING = "أُرسل للمراجعة"
@@ -558,7 +819,7 @@ object EditorialStates {
 }
 
 object EditorialText {
-    private val riyadh: ZoneId = ZoneId.of("Asia/Riyadh")
+    private val riyadh: ZoneId get() = displayZone()
     private val arabic = Locale.forLanguageTag("ar")
 
     fun https(raw: String?): String? =
@@ -603,10 +864,10 @@ object EditorialText {
     fun dayTime(raw: String?, now: Instant = Instant.now()): String = dayTime(parse(raw), now)
 
     /** «أمس 21:10» أو «31 أكتوبر 08:40» بالأرقام اللاتينية والتقويم الميلادي. */
-    fun dayTime(date: Instant?, now: Instant = Instant.now()): String {
+    fun dayTime(date: Instant?, now: Instant = Instant.now(), zone: ZoneId = riyadh): String {
         date ?: return ""
-        val local = date.atZone(riyadh)
-        val today = now.atZone(riyadh).toLocalDate()
+        val local = date.atZone(zone)
+        val today = now.atZone(zone).toLocalDate()
         val time = format(local, "HH:mm")
         return when (local.toLocalDate()) {
             today -> "اليوم $time"

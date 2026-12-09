@@ -46,6 +46,9 @@ export function useTournamentBlockSettings(slug: TournamentBlockSlug) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [settingsKey] });
       queryClient.invalidateQueries({ queryKey: [OVERVIEW_KEY[slug]] });
+      if (slug === "kings-cup") {
+        queryClient.invalidateQueries({ queryKey: ["/api/kings-cup/overview?visibility=1"] });
+      }
     },
   });
 
@@ -55,6 +58,8 @@ export function useTournamentBlockSettings(slug: TournamentBlockSlug) {
     startAt: data?.startAt ?? null,
     endAt: data?.endAt ?? null,
     save: (patch: Partial<TournamentBlockSettings>) => updateMutation.mutate(patch),
+    /** مثل save لكن يعيد وعدًا يرفض عند الفشل. */
+    saveAsync: (patch: Partial<TournamentBlockSettings>) => updateMutation.mutateAsync(patch),
     isLoading,
     isSaving: updateMutation.isPending,
   };

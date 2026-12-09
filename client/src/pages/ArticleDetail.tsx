@@ -3,7 +3,7 @@ import "@/styles/article-detail.css";
 import { ArticleSummary } from "@/components/public/ArticleSummary";
 import { useArticleSummaryAudio } from "@/hooks/useArticleSummaryAudio";
 import { useParams } from "wouter";
-import { useArticleInsights, useArticleRecommendations } from "@/hooks/useArticleSidebarData";
+import { useArticleInsights } from "@/hooks/useArticleSidebarData";
 import { getObjectPosition, getCacheBustedImageUrl } from "@/lib/imageUtils";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Header } from "@/components/Header";
@@ -49,12 +49,13 @@ import {
   Zap,
   BookOpen,
   Eye,
+  BarChart3,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { formatArticleTimestamp } from "@/lib/formatTime";
 import type { ArticleWithDetails, CommentWithUser } from "@shared/schema";
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
-import DOMPurify from "isomorphic-dompurify";
+import { INTERACTIVE_EMBED_ATTRS, sanitizeArticleBodyHtml, useInteractiveEmbedHeights } from "@/lib/articleEmbeds";
 import { transformArticleHtml } from "@/lib/legacyHtmlTransformer";
 import { useHeroPreload } from "@/hooks/useHeroPreload";
 import { ARTICLE_HERO_QUALITY, ARTICLE_HERO_FALLBACK_WIDTH } from "@shared/articleHeroPreload";
@@ -64,6 +65,7 @@ import ArticleServiceDateLine from "@/components/mawaeed/ArticleServiceDateLine"
 import { serviceLinkForArticle } from "@shared/servicePages/articleLink";
 import { ArticleMobileDock } from "@/components/public/ArticleMobileDock";
 import { readArticleTextScale, writeArticleTextScale } from "@/lib/articleTextScale";
+import { displayTimeZone } from "@/lib/displayTimeZone";
 
 // الإعلان البارز أعلى صفحة المقال (تحت الهيدر). أُعيد إظهاره 2026-07-09 (بعد إخفاء المونديال). للإخفاء: بدّل إلى false.
 const SHOW_TOP_AD = true;
@@ -80,9 +82,6 @@ const ArticlePoll = lazy(() =>
 const RecommendationsWidget = lazy(() =>
   import("@/components/RecommendationsWidget").then(module => ({ default: module.RecommendationsWidget }))
 );
-const AIRecommendationsPanel = lazy(() =>
-  import("@/components/AIRecommendationsBlock").then(module => ({ default: module.AIRecommendationsPanel }))
-);
 const RelatedOpinionsSection = lazy(() =>
   import("@/components/RelatedOpinionsSection").then(module => ({ default: module.RelatedOpinionsSection }))
 );
@@ -96,9 +95,6 @@ const StoryTimeline = lazy(() => import("@/components/StoryTimeline"));
 const FollowStoryButton = lazy(() => import("@/components/FollowStoryButton"));
 const VideoPlayer = lazy(() =>
   import("@/components/VideoPlayer").then(module => ({ default: module.VideoPlayer }))
-);
-const InfographicDetail = lazy(() =>
-  import("@/components/InfographicDetail").then(module => ({ default: module.InfographicDetail }))
 );
 const DataInfographicPage = lazy(() =>
   import("@/components/data-infographic/DataInfographicPage").then(module => ({ default: module.DataInfographicPage }))
@@ -123,11 +119,10 @@ function DeferredArticleSection({ children, minHeight = 120 }: { children: React
   );
 }
 
-export default function ArticleDetail() {
+export default function ArticleDetail({ article, isLoading }: { article: ArticleWithDetails | undefined; isLoading: boolean }) {
   const { slug } = useParams<{ slug: string }>();
   // Start sidebar data before the article-loading return (the chart can stay lazy).
   const insightsQuery = useArticleInsights(slug);
-  const recommendationsQuery = useArticleRecommendations(slug);
   const { toast } = useToast();
   const { logBehavior } = useBehaviorTracking();
   const [, setLocation] = useLocation();
@@ -136,15 +131,6 @@ export default function ArticleDetail() {
   const { data: user } = useQuery<{ id: string; name?: string; email?: string; role?: string }>({
     queryKey: ["/api/auth/user"],
     retry: false,
-  });
-
-  const { data: article, isLoading } = useQuery<ArticleWithDetails>({
-    queryKey: ["/api/articles", slug],
-    // Editorial credibility: corrections must surface instantly. Override the
-    // global 5min staleTime and refetch on tab focus so editors verifying
-    // their own save (and readers returning to the tab) see the latest copy.
-    staleTime: 0,
-    refetchOnWindowFocus: true,
   });
 
   // المحتوى الرئيسي جاهز → حرّر طبقة الإعلانات المؤجلة (انظر index.html)
@@ -190,11 +176,11 @@ export default function ArticleDetail() {
 
   const sanitizedArticleHtml = useMemo(() => {
     if (!article?.content) return "";
-    const sanitized = DOMPurify.sanitize(article.content, {
+    const sanitized = sanitizeArticleBodyHtml(article.content, {
       ADD_TAGS: ['iframe', 'blockquote', 'img', 'figure', 'figcaption'],
       ADD_ATTR: [
         'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'src',
-        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url',
+        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url', ...INTERACTIVE_EMBED_ATTRS,
         'data-whatsapp-cta', 'data-phone', 'data-phrase', 'data-message',
         'data-align', 'data-width', 'data-caption',
         'class', 'alt', 'loading', 'width', 'height', 'srcset', 'sizes',
@@ -207,6 +193,7 @@ export default function ArticleDetail() {
   }, [article?.content]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
+  useInteractiveEmbedHeights();
   useNaturalAspectRatio(articleBodyRef, sanitizedArticleHtml);
 
   // Track local reading history (for personal "match score" computation)
@@ -314,7 +301,7 @@ export default function ArticleDetail() {
 
   const { data: bylineProfile } = useQuery<{ title?: string | null }>({
     queryKey: ["/api/reporters", article?.staff?.slug],
-    enabled: !!article?.staff?.slug && article?.articleType !== "infographic",
+    enabled: !!article?.staff?.slug,
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
@@ -950,8 +937,8 @@ export default function ArticleDetail() {
     const locale = "ar-SA-u-ca-gregory-nu-latn";
     return {
       iso: date.toISOString(),
-      date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Riyadh" }).format(date),
-      time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Riyadh" }).format(date),
+      date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: displayTimeZone() }).format(date),
+      time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: displayTimeZone() }).format(date),
     };
   }, [article?.publishedAt]);
   const editorialModifiedAt = (article as any)?.seoMetadata?.editorialModifiedAt as string | undefined;
@@ -1078,47 +1065,22 @@ export default function ArticleDetail() {
       );
     }
     
-    // Image-based infographic (صوري) - uses traditional visual infographic viewer
-    return (
-      <div className="min-h-screen bg-background/95 relative z-10" dir="rtl">
-        <Header user={user} />
-        
-        {/* Full-width Infographic Detail with integrated carousel */}
-        <Suspense fallback={<Skeleton className="h-96 w-full" />}>
-          <InfographicDetail
-            article={article}
-            onReact={handleReact}
-            onBookmark={handleBookmark}
-            hasReacted={article.hasReacted}
-            isBookmarked={article.isBookmarked}
-            shortLink={shortLink}
-          />
-        </Suspense>
-        
-        {/* Article Poll */}
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 mb-8">
-          <DeferredArticleSection minHeight={80}>
-            <ArticlePoll articleId={article.id} />
-          </DeferredArticleSection>
-        </div>
-
-        {/* Comments Section */}
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-12">
-          <Separator className="mb-8" />
-          <DeferredArticleSection minHeight={200}>
-            <CommentSection
-              articleId={article.id}
-              comments={comments}
-              currentUser={user}
-              onSubmitComment={handleComment}
-              onLikeComment={handleLikeComment}
-              likedCommentIds={likedCommentIds}
-            />
-          </DeferredArticleSection>
-        </div>
-      </div>
-    );
+    // Image-based infographic (صوري) renders inside the regular news layout below.
   }
+
+  // إنفوجرافيك صوري: نفس قالب صفحة الخبر، مع الموجز قبل الإنفوجرافيك الكامل (بلا قص)
+  const isImageInfographic = article.articleType === "infographic";
+  const summaryBlock = (summaryText || (shouldFetchBullets && isLoadingBullets)) ? (
+    <ArticleSummary
+      key={article.id}
+      text={summaryText}
+      loading={!summaryText && shouldFetchBullets && isLoadingBullets}
+      audioProvider={audioProvider}
+      isLoadingAudio={isLoadingAudio}
+      isPlaying={isPlaying}
+      onPlayAudio={handlePlayAudio}
+    />
+  ) : null;
 
   return (
     <div
@@ -1139,7 +1101,7 @@ export default function ArticleDetail() {
       <main className="article-detail-main container mx-auto px-4 sm:px-6 lg:px-8 py-8 max-w-7xl">
         <nav aria-label="مسار التنقل" className="article-breadcrumbs">
           <Link href="/">الرئيسية</Link>
-          {article.category && <><ChevronRight aria-hidden="true" /><Link href={`/category/${article.category.slug}`}>{article.category.nameAr}</Link></>}
+          {article.category && <><ChevronRight aria-hidden="true" /><Link href={`/category/${article.category.englishSlug || article.category.slug}`}>{article.category.nameAr}</Link></>}
           <ChevronRight aria-hidden="true" />
           <span aria-current="page">تفاصيل الخبر</span>
         </nav>
@@ -1157,6 +1119,16 @@ export default function ArticleDetail() {
                     data-testid="badge-article-category"
                   >
                     {article.category.icon} {article.category.nameAr}
+                  </Badge>
+                )}
+                {isImageInfographic && (
+                  <Badge
+                    variant="secondary"
+                    className="article-category-label article-infographic-label gap-1"
+                    data-testid="badge-article-infographic"
+                  >
+                    <BarChart3 className="h-3 w-3" aria-hidden="true" />
+                    إنفوجرافيك
                   </Badge>
                 )}
                 {/*
@@ -1279,6 +1251,8 @@ export default function ArticleDetail() {
               </div>
             </header>
 
+            {isImageInfographic && summaryBlock}
+
             {/* Featured Image or Video */}
             {(article as any).isVideoTemplate && (article as any).videoUrl ? (
               <Suspense fallback={<Skeleton className="aspect-video w-full rounded-xl" />}>
@@ -1302,10 +1276,10 @@ export default function ArticleDetail() {
                 ? `${heroW} / ${heroH}`
                 : undefined;
 
-              return (
+              const heroFigure = (
                 <ImageWithCaption
                   imageUrl={heroImageUrl ?? article.imageUrl}
-                  altText={heroImageAsset?.altText || article.title}
+                  altText={heroImageAsset?.altText || (isImageInfographic ? `إنفوجرافيك: ${article.title}` : article.title)}
                   captionHtml={heroImageAsset?.captionHtml}
                   captionPlain={heroImageAsset?.captionPlain || heroImageAsset?.altText || article.title}
                   sourceName={heroImageAsset?.sourceName}
@@ -1320,19 +1294,23 @@ export default function ArticleDetail() {
                   objectPosition={getObjectPosition(article)}
                 />
               );
+
+              // الإنفوجرافيك يُفتح بحجمه الكامل في تبويب جديد للتكبير
+              return isImageInfographic ? (
+                <a
+                  href={heroImageUrl ?? article.imageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block cursor-zoom-in"
+                  aria-label="عرض الإنفوجرافيك بالحجم الكامل"
+                  data-testid="link-infographic-full"
+                >
+                  {heroFigure}
+                </a>
+              ) : heroFigure;
             })()}
 
-            {(summaryText || (shouldFetchBullets && isLoadingBullets)) && (
-              <ArticleSummary
-                key={article.id}
-                text={summaryText}
-                loading={!summaryText && shouldFetchBullets && isLoadingBullets}
-                audioProvider={audioProvider}
-                isLoadingAudio={isLoadingAudio}
-                isPlaying={isPlaying}
-                onPlayAudio={handlePlayAudio}
-              />
-            )}
+            {!isImageInfographic && summaryBlock}
 
             <div className="article-detail-toolbar" data-testid="article-top-share">
               <div className="article-detail-toolbar-row">
@@ -1649,13 +1627,6 @@ export default function ArticleDetail() {
 
             {/* Advertisement Slot - Article Sidebar */}
             <AdSlot slotId="sidebar" className="my-6" />
-
-            {/* AI-Powered Smart Recommendations */}
-            <div className="article-sidebar-recommendations">
-              <DeferredArticleSection minHeight={160}>
-                <AIRecommendationsPanel query={recommendationsQuery} />
-              </DeferredArticleSection>
-            </div>
 
             {/* Related Opinion Articles */}
             {article?.category && (

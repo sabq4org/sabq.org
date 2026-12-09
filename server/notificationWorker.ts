@@ -1,4 +1,9 @@
-import { personalBotScheduledWriteCondition, stopUnauthorizedPersonalSchedule } from "./services/botPersonalScheduleService";
+import {
+  chargePersonalBotScheduledPublish,
+  personalBotScheduledWriteCondition,
+  ScheduledPublishNoCreditsError,
+  stopUnauthorizedPersonalSchedule,
+} from "./services/botPersonalScheduleService";
 import { isLeader } from "./leaderElection";
 import type { ScheduledTask } from "node-cron";
 import cron from "./leaderCron";
@@ -22,6 +27,7 @@ import {
 } from "./notificationMemoryService";
 
 import { retryWithBackoff } from "./utils/retryWithBackoff";
+import { scheduleTitleConsistencyCheck } from "./services/titleConsistencyService";
 
 function withRetry<T>(
   fn: () => Promise<T>,
@@ -353,6 +359,10 @@ async function publishScheduledArticles() {
           }
         }
 
+        // كلمة محظورة أُضيفت بعد جدولة الخبر: يعود مسودة بانتظار رئيس التحرير.
+        const { holdScheduledArticleIfBanned } = await import("./services/publishBannedWordsService");
+        if (await holdScheduledArticleIfBanned(article)) continue;
+
         const publishTime = new Date();
         let clearedBreaking: ClearedBreakingArticle[] = [];
         const [published] = await db.transaction(async (tx) => {
@@ -369,7 +379,16 @@ async function publishScheduledArticles() {
           if (rows[0] && isBreakingNewsType(article.newsType)) {
             clearedBreaking = await clearOtherBreakingArticles(article.id, tx);
           }
+          // خبر وكالة مجدول من «نشر سبق»: الخصم داخل المعاملة؛ بلا رصيد لا يُنشر.
+          if (rows[0] && article.source === "bot") {
+            await chargePersonalBotScheduledPublish(tx, article);
+          }
           return rows;
+        }).catch(async (error) => {
+          if (!(error instanceof ScheduledPublishNoCreditsError)) throw error;
+          console.warn(`[ScheduledPublisher] agency has no credits, schedule stopped for ${article.id}`);
+          await stopUnauthorizedPersonalSchedule(article, "no_credits");
+          return [];
         });
         if (!published) continue;
         if (clearedBreaking.length > 0) {
@@ -394,6 +413,7 @@ async function publishScheduledArticles() {
         }
 
         console.log(`[ScheduledPublisher] Published article: ${article.id} - ${article.title}`);
+        scheduleTitleConsistencyCheck({ ...article, status: "published" });
 
         // Make the freshly-published article visible immediately on every pod + edge.
         try {
@@ -530,6 +550,27 @@ async function publishScheduledArticles() {
 
     if (scheduledArticles.length > 0) {
       console.log(`[ScheduledPublisher] Successfully published ${scheduledArticles.length} scheduled articles`);
+    }
+
+    // مواد الإنجليزية المجدولة عبر البوت فقط. استعلام articles أعلاه لا يتغير.
+    try {
+      const { publishDueScheduledEnBotArticles } = await import("./services/enBotDraftsService");
+      const publishedEn = await publishDueScheduledEnBotArticles(now);
+      if (publishedEn > 0) {
+        console.log(`[ScheduledPublisher] Published ${publishedEn} scheduled English bot articles`);
+      }
+    } catch (error) {
+      console.error("[ScheduledPublisher] English bot schedule failed:", error);
+    }
+    // مواد الإنجليزية المجدولة من لوحة /en/dashboard (غير البوت).
+    try {
+      const { publishDueScheduledEnDashboardArticles } = await import("./services/enScheduledPublishService");
+      const publishedEnDashboard = await publishDueScheduledEnDashboardArticles(now);
+      if (publishedEnDashboard > 0) {
+        console.log(`[ScheduledPublisher] Published ${publishedEnDashboard} scheduled English dashboard articles`);
+      }
+    } catch (error) {
+      console.error("[ScheduledPublisher] English dashboard schedule failed:", error);
     }
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));

@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Edit, Star, Trash2, Send, Bell, Loader2, Languages, FilePenLine, HeartPulse, Share2, Zap, Archive, Undo2 } from "lucide-react";
 import { BOT_DRAFT_READY_STATUS } from "@shared/botDrafts";
 import { useBreakingToggle } from "@/components/admin/BreakingSwitch";
+import { TranslateArticleDialog } from "@/components/admin/TranslateArticleDialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,6 +17,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
+import { displayTimeZone } from "@/lib/displayTimeZone";
 
 interface RowActionsProps {
   articleId: string;
@@ -33,6 +35,8 @@ interface RowActionsProps {
   onRequestRevision?: () => void;
   /** يفتح نافذة «النشر على X» في الصفحة الأم (SocialPublishDialog). */
   onSocialPublish?: () => void;
+  /** «نشر» من القائمة لمسودة جاهزة: يفتح نافذة التأكيد في الصفحة الأم. */
+  onPublishDraft?: () => void;
   canEdit?: boolean;
   canDelete?: boolean;
   canFeature?: boolean;
@@ -125,6 +129,7 @@ export function RowActions({
   onDelete,
   onRequestRevision,
   onSocialPublish,
+  onPublishDraft,
   canEdit = true,
   canDelete = true,
   canFeature = true,
@@ -145,7 +150,6 @@ export function RowActions({
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
   const [isSendingNotification, setIsSendingNotification] = useState(false);
   const [translateDialogOpen, setTranslateDialogOpen] = useState(false);
-  const [isTranslating, setIsTranslating] = useState(false);
   const [resurfaceDialogOpen, setResurfaceDialogOpen] = useState(false);
   const [isResurfacing, setIsResurfacing] = useState(false);
 
@@ -175,29 +179,6 @@ export function RowActions({
       });
     } finally {
       setIsSendingNotification(false);
-    }
-  };
-
-  const handleTranslateToEnglish = async () => {
-    setIsTranslating(true);
-    try {
-      const data = await apiRequest<{ message: string; enArticleId: string; enArticleTitle: string }>(`/api/admin/articles/${articleId}/translate-to-english`, {
-        method: "POST",
-      });
-
-      toast({
-        title: "تمت الترجمة بنجاح",
-        description: `تم نشر الخبر في النسخة الإنجليزية: "${data.enArticleTitle}"`,
-      });
-      setTranslateDialogOpen(false);
-    } catch (error: any) {
-      toast({
-        title: "خطأ في الترجمة",
-        description: error.message || "فشلت عملية الترجمة",
-        variant: "destructive",
-      });
-    } finally {
-      setIsTranslating(false);
     }
   };
 
@@ -368,7 +349,7 @@ export function RowActions({
     const date = new Date(iso);
     return Number.isNaN(date.getTime())
       ? null
-      : date.toLocaleString("ar-SA-u-nu-latn", { timeZone: "Asia/Riyadh", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" });
+      : date.toLocaleString("ar-SA-u-nu-latn", { timeZone: displayTimeZone(), day: "numeric", month: "long", hour: "numeric", minute: "2-digit" });
   };
   const notifiedLabel = doneAt(notifiedAt);
   const socialLabel = doneAt(socialPublishedAt);
@@ -392,6 +373,18 @@ export function RowActions({
         >
           <Send className="h-4 w-4" />
         </WireBtn>
+      )}
+      {status === "draft" && canPublish && onPublishDraft && (
+        <button
+          type="button"
+          onClick={onPublishDraft}
+          disabled={isLoading}
+          className="no-min-touch-size inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1E9BE6] px-3.5 text-[13px] font-semibold text-white hover:bg-[#178ad0] disabled:opacity-60"
+          data-testid={`button-action-publish-draft-${articleId}`}
+        >
+          <Send className="h-3.5 w-3.5" aria-hidden="true" />
+          نشر
+        </button>
       )}
       {isReadyToPublish && canEdit && (
         <WireBtn
@@ -453,11 +446,11 @@ export function RowActions({
       {isPublished && canTranslate && (
         <WireBtn
           onClick={() => setTranslateDialogOpen(true)}
-          disabled={isLoading || isTranslating}
+          disabled={isLoading}
           data-testid={`button-action-translate-${articleId}`}
-          title="ترجم للإنجليزية"
+          title="ترجمة"
         >
-          {isTranslating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Languages className="h-4 w-4" />}
+          <Languages className="h-4 w-4" />
         </WireBtn>
       )}
       {isPublished && canPublish && (
@@ -519,6 +512,16 @@ export function RowActions({
             <Send className="w-4 h-4" />
           </ActionBtn>
         )}
+        {status === "draft" && canPublish && onPublishDraft && (
+          <ActionBtn
+            onClick={onPublishDraft}
+            disabled={isLoading}
+            data-testid={`button-action-publish-draft-${articleId}`}
+            title="نشر"
+          >
+            <Send className="w-4 h-4" />
+          </ActionBtn>
+        )}
         {isReadyToPublish && canEdit && (
           <ActionBtn
             onClick={() => void handleRevertToDraft()}
@@ -563,15 +566,11 @@ export function RowActions({
         {canTranslate && status === "published" && (
           <ActionBtn
             onClick={() => setTranslateDialogOpen(true)}
-            disabled={isLoading || isTranslating}
+            disabled={isLoading}
             data-testid={`button-action-translate-${articleId}`}
-            title="ترجم للإنجليزية"
+            title="ترجمة"
           >
-            {isTranslating ? (
-              <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
-            ) : (
-              <Languages className="w-4 h-4 text-emerald-500" />
-            )}
+            <Languages className="w-4 h-4 text-emerald-500" />
           </ActionBtn>
         )}
         {canPublish && status === "published" && (
@@ -611,41 +610,12 @@ export function RowActions({
       </ActionsRow>
       )}
 
-      <AlertDialog open={translateDialogOpen} onOpenChange={setTranslateDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>ترجمة الخبر للإنجليزية</AlertDialogTitle>
-            <AlertDialogDescription className="text-right">
-              سيتم ترجمة هذا الخبر بالذكاء الاصطناعي ونشره تلقائياً في لوحة تحكم سبق الإنجليزية والصفحة الرئيسية للنسخة الإنجليزية.
-              {articleTitle && (
-                <span className="block mt-2 font-medium text-foreground">
-                  "{articleTitle}"
-                </span>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel disabled={isTranslating}>إلغاء</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleTranslateToEnglish}
-              disabled={isTranslating}
-              className="bg-emerald-600 hover:bg-emerald-700"
-            >
-              {isTranslating ? (
-                <>
-                  <Loader2 className="w-4 h-4 ml-2 animate-spin" />
-                  جاري الترجمة...
-                </>
-              ) : (
-                <>
-                  <Languages className="w-4 h-4 ml-2" />
-                  ترجم ونشر
-                </>
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <TranslateArticleDialog
+        articleId={articleId}
+        articleTitle={articleTitle}
+        open={translateDialogOpen}
+        onOpenChange={setTranslateDialogOpen}
+      />
 
       <AlertDialog open={resurfaceDialogOpen} onOpenChange={setResurfaceDialogOpen}>
         <AlertDialogContent>

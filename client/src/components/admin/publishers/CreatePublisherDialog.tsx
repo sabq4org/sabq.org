@@ -288,6 +288,13 @@ export function CreatePublisherDialog({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/publishers"] });
+      // صفحة الوكالة تقرأ مفتاحًا مستقلًا (/api/admin/publishers/:id) لا يشمله
+      // المفتاح أعلاه؛ بدونه يبقى الإعداد القديم ظاهرًا ويُفتح به حوار التعديل
+      // التالي (بلاغ 2026-12-05: ظهر «بموافقة» والقاعدة على «نشر فوري»).
+      if (publisher?.id) {
+        queryClient.invalidateQueries({ queryKey: [`/api/admin/publishers/${publisher.id}`] });
+        queryClient.invalidateQueries({ queryKey: ["/api/publisher/portal/overview"] });
+      }
       toast({
         title: mode === "create" ? "تم إنشاء الناشر" : "تم تحديث الناشر",
         description: mode === "create" 
@@ -622,7 +629,7 @@ export function CreatePublisherDialog({
                       />
                     </FormControl>
                     <p className="text-xs text-muted-foreground">
-                      بعد هذا التاريخ يُمنع الناشر من إضافة أو نشر مواد جديدة. اتركه فارغاً لنشر مفتوح بلا تاريخ انتهاء.
+                      يُستخدم فقط حين لا توجد للوكالة باقة سارية؛ مع وجود باقة يتبع تاريخ انتهائها تلقائيًا. بعده يُمنع إضافة أو نشر مواد جديدة.
                     </p>
                     <FormMessage />
                   </FormItem>

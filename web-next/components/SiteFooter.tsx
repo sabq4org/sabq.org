@@ -16,9 +16,21 @@ const INFO_LINKS = [
   { label: "النشرة البريدية", href: "/newsletter" },
   { label: "مواعيدك: الرواتب والإجازات", href: "/mawaeed" },
   { label: "من نحن", href: "/about" },
-  { label: "سياسة الخصوصية", href: "/ar/privacy" },
-  { label: "شروط الاستخدام", href: "/ar/terms" },
+  { label: "سياسة الخصوصية", href: "/privacy" },
+  { label: "شروط الاستخدام", href: "/terms" },
   { label: "تواصل معنا", href: "/contact" },
+  // روابط قابلة للزحف إلى النسختين الإنجليزية والأردية من كل صفحة يراها الزاحف.
+  { label: "English", href: "/en" },
+  { label: "اردو", href: "/ur" },
+];
+
+// تطابق SERVICE_PAGES في shared/servicePages/catalog.ts (يُبنى web-next مستقلاً في Docker).
+export const SERVICE_FOOTER_LINKS = [
+  { label: "التقويم الدراسي 1448", href: "/services/school-calendar-date" },
+  { label: "موعد صرف حساب المواطن", href: "/services/citizen-account-date" },
+  { label: "موعد صرف رواتب موظفي الدولة", href: "/services/government-salaries-date" },
+  { label: "موعد صرف الضمان الاجتماعي المطوّر", href: "/services/social-security-date" },
+  { label: "موعد صرف معاشات التقاعد", href: "/services/pensions-date" },
 ];
 
 const SOCIAL: { label: string; href: string; path: string }[] = [
@@ -97,6 +109,23 @@ export function SiteFooter({
               </ul>
             </div>
           )}
+
+          {/* Service date pages (Mawaeed) */}
+          <div>
+            <h4 className="mb-3 text-sm font-medium">مواعيدك</h4>
+            <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
+              {SERVICE_FOOTER_LINKS.map((s) => (
+                <li key={s.href}>
+                  <a
+                    href={s.href}
+                    className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {s.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
 
           {/* Info links */}
           <div>

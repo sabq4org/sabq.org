@@ -63,6 +63,8 @@ export function useDmsTopAdsVisibility() {
   return {
     showTopAds: data?.showTopAds ?? true,
     setShowTopAds: (value: boolean) => updateMutation.mutate(value),
+    /** مثل setShowTopAds لكن يعيد وعدًا يرفض عند الفشل (لإشعار «تراجع» والأخطاء). */
+    setShowTopAdsAsync: (value: boolean) => updateMutation.mutateAsync(value),
     isLoading,
     isSaving: updateMutation.isPending,
   };

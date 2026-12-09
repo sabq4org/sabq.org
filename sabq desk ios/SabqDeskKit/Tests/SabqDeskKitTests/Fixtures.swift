@@ -253,7 +253,7 @@ enum Fixtures {
       "success": true,
       "message": "تم تسجيل الدخول بنجاح",
       "token": "session-abc",
-      "expiresAt": "2026-11-23T10:00:00.000Z",
+      "expiresAt": "2099-01-01T10:00:00.000Z",
       "user": { "id": "user-uuid", "email": "editor@sabq.org", "firstName": "ماجد", "lastName": "العتيبي", "role": "editor" }
     }
     """

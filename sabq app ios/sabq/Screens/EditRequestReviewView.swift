@@ -16,95 +16,107 @@ struct EditRequestReviewView: View {
     @State private var showReject = false
     @State private var rejectReason = ""
     @State private var doneMessage: String?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: SabqLayout.space12) {
+            VStack(alignment: .leading, spacing: 12) {
+                EdHeaderCard(title: "استعراض طلب تعديل", status: statusLabel, tone: statusTone) { dismiss() }
                 if let review {
                     content(review)
                 } else {
                     EditorialStatusView(error: error, loading: error == nil) { Task { await load() } }
                 }
             }
-            .padding(.horizontal, SabqLayout.pageMargin)
-            .padding(.top, SabqLayout.space8)
-            .padding(.bottom, 200)
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
         }
-        .background(SabqTheme.background)
-        .safeAreaInset(edge: .bottom) {
+        .background(Dash.canvas.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if let review { actionBar(review) }
         }
         .sabqRTL()
-        .navigationTitle("طلب تعديل")
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
         .task { await load() }
         .sheet(isPresented: $showReject) { rejectSheet }
     }
 
+    private var statusLabel: String? {
+        guard let review else { return nil }
+        if doneMessage != nil { return "أُغلق" }
+        if review.request.isPending { return "بانتظار قرارك" }
+        return review.request.status == "approved" ? "معتمد" : "مغلق"
+    }
+
+    private var statusTone: Dash.Tone {
+        guard let review, doneMessage == nil else { return .gray }
+        if review.request.isPending { return .amber }
+        return review.request.status == "approved" ? .green : .gray
+    }
+
     @ViewBuilder
     private func content(_ review: EditRequestReview) -> some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space8) {
+        EdCard {
             Text([review.request.requesterName,
                   EditorialText.relative(review.request.createdAt),
                   review.article.status == "published" ? "على خبر منشور" : "على مسودة"]
                 .filter { !$0.isEmpty }.joined(separator: " · "))
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.textSecondary)
+                .font(SabqFonts.app(size: 12.5))
+                .foregroundStyle(Ed.muted)
             Text(review.article.title)
-                .sabqText(SabqType.leadTitle)
-                .foregroundStyle(SabqTheme.textPrimary)
+                .font(SabqFonts.app(size: 18, weight: .bold))
+                .foregroundStyle(Ed.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            if let note = review.request.note, !note.isEmpty {
-                Text("«\(note)»")
-                    .sabqText(SabqType.excerpt)
-                    .foregroundStyle(SabqTheme.textPrimary)
-                    .padding(SabqLayout.space12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: SabqRadius.medium).fill(SabqTheme.surfaceMuted))
-            }
             if review.request.urgent {
-                Text("عاجل").sabqText(SabqType.tag).foregroundStyle(SabqTheme.breaking)
+                Text("عاجل")
+                    .font(SabqFonts.app(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Dash.Tone.red.fg)
+                    .padding(.horizontal, 10).padding(.vertical, 2)
+                    .background(Capsule().fill(Dash.Tone.red.bg))
+            }
+            if let note = review.request.note, !note.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("سبب المراسل")
+                        .font(SabqFonts.app(size: 12))
+                        .foregroundStyle(Ed.faint)
+                    Text("«\(note)»")
+                        .font(SabqFonts.app(size: 14))
+                        .foregroundStyle(Ed.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ed.well))
             }
         }
 
         if !review.fields.isEmpty {
-            VStack(spacing: 0) {
-                ForEach(review.fields) { field in
-                    if field != review.fields.first { Divider().overlay(SabqTheme.separator) }
-                    fieldRow(field, review: review)
+            EdCard(title: "التعديلات", trailing: review.request.isPending ? "المس لاختيار ما يُطبَّق" : nil) {
+                VStack(spacing: 0) {
+                    ForEach(review.fields) { field in
+                        if field != review.fields.first { EdHairline() }
+                        fieldRow(field, review: review)
+                    }
                 }
             }
-            .padding(.horizontal, SabqLayout.cardInset)
-            .sabqNewsSurface()
         }
 
         if review.request.isPending && !review.fields.isEmpty {
-            VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: SabqLayout.space4) {
-                    Text("سطر «تحديث:» للقارئ (اختياري)")
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                    TextField("تحديث: عُدّل … وفق …", text: $updateLine)
-                        .sabqText(SabqType.excerpt)
-                }
-                .padding(.vertical, SabqLayout.space12)
-                Divider().overlay(SabqTheme.separator)
-                Toggle(isOn: $regenerate) {
-                    Text("أعد توليد الموجز والسيو")
-                        .sabqText(SabqType.rowTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                }
-                .tint(SabqTheme.actionFill)
-                .frame(minHeight: 48)
+            EdCard(title: "عند الاعتماد") {
+                EdFieldLabel(text: "سطر «تحديث:» للقارئ (اختياري)")
+                EdWellField(placeholder: "تحديث: عُدّل … وفق …", text: $updateLine, lines: 1...3)
+                EdToggleRow(title: "أعد توليد الموجز والسيو", isOn: $regenerate, divider: false)
             }
-            .padding(.horizontal, SabqLayout.cardInset)
-            .sabqNewsSurface()
         }
 
         if review.hasMissingParagraphs {
             Text("بعض الفقرات تغيّرت في الخبر منذ الطلب، ولن تُطبَّق إلا من محرر الويب.")
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.warning)
+                .font(SabqFonts.app(size: 12.5, weight: .semibold))
+                .foregroundStyle(Dash.Tone.amber.fg)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Dash.Tone.amber.bg))
         }
     }
 
@@ -115,14 +127,14 @@ struct EditRequestReviewView: View {
             if isOn { selected.remove(field) } else { selected.insert(field) }
         } label: {
             HStack(alignment: .top, spacing: SabqLayout.space12) {
-                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                     .font(SabqFonts.app(size: 20, weight: .regular))
-                    .foregroundStyle(isOn ? SabqTheme.primary : SabqTheme.outline)
+                    .foregroundStyle(isOn ? Dash.blue : Ed.line)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: SabqLayout.space4) {
                     Text(field.title)
-                        .sabqText(SabqType.metaEmphasis)
-                        .foregroundStyle(SabqTheme.textSecondary)
+                        .font(SabqFonts.app(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Ed.muted)
                     fieldBody(field, review: review)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -176,56 +188,78 @@ struct EditRequestReviewView: View {
         }
     }
 
+    /// «قبل» مشطوب على خلفية حمراء هادئة، و«بعد» على خلفية خضراء.
     private func beforeAfter(_ before: String?, _ after: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 6) {
             if let before, !before.isEmpty {
                 Text(before)
-                    .sabqText(SabqType.excerpt)
-                    .foregroundStyle(SabqTheme.textTertiary)
+                    .font(SabqFonts.app(size: 14))
+                    .foregroundStyle(Dash.Tone.red.fg.opacity(0.8))
                     .strikethrough()
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Dash.Tone.red.bg))
             }
             if let after, !after.isEmpty {
                 Text(after)
-                    .sabqText(SabqType.excerpt)
-                    .foregroundStyle(SabqTheme.success)
+                    .font(SabqFonts.app(size: 14, weight: .semibold))
+                    .foregroundStyle(Dash.Tone.green.fg)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Dash.Tone.green.bg))
             }
         }
     }
 
     @ViewBuilder
     private func actionBar(_ review: EditRequestReview) -> some View {
-        VStack(spacing: SabqLayout.space8) {
+        VStack(spacing: 0) {
+            if let actionError, doneMessage == nil {
+                Text(actionError)
+                    .font(SabqFonts.app(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Dash.Tone.red.fg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Dash.Tone.red.bg)
+            }
             if let doneMessage {
                 Label(doneMessage, systemImage: "checkmark.circle.fill")
-                    .sabqText(SabqType.rowTitle)
-                    .foregroundStyle(SabqTheme.success)
-                    .frame(maxWidth: .infinity, minHeight: SabqLayout.controlHeight)
+                    .font(SabqFonts.app(size: 14.5, weight: .bold))
+                    .foregroundStyle(Dash.Tone.green.fg)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background(Dash.Tone.green.bg.ignoresSafeArea(edges: .bottom))
             } else if review.request.isPending {
-                if let actionError {
-                    Text(actionError)
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.danger)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                if review.fields.isEmpty {
+                    // طلب قديم بملاحظة فقط: اعتماده لا يغيّر شيئًا في الخبر ويبلّغ
+                    // المراسل أنه اعتُمد. الخادم يرفض هذه الطلبات من 12-07.
+                    EdBottomBar(
+                        meta: "ملاحظة بلا تعديل في الخبر. ارفضها واطلب من المراسل أن يعدّل الخبر نفسه.",
+                        primaryTitle: "ارفض مع سبب",
+                        primaryDisabled: busy,
+                        onPrimary: { showReject = true }
+                    )
+                } else {
+                    EdBottomBar(
+                        ready: "\(selected.count)/\(review.fields.count)",
+                        meta: "المحدد فقط يُطبَّق",
+                        secondaryTitle: "ارفض",
+                        onSecondary: { showReject = true },
+                        primaryTitle: EditRequestReview.approveTitle(selected: selected.count, total: review.fields.count),
+                        primaryLoading: busy,
+                        primaryDisabled: selected.isEmpty,
+                        onPrimary: { Task { await approve(review) } }
+                    )
                 }
-                EditorialActionButton(
-                    title: EditRequestReview.approveTitle(selected: selected.count, total: review.fields.count),
-                    busy: busy,
-                    enabled: !selected.isEmpty || review.fields.isEmpty
-                ) { Task { await approve(review) } }
-                EditorialActionButton(title: "ارفض مع سبب", style: .secondary, enabled: !busy) { showReject = true }
             } else {
                 Text(review.request.status == "approved" ? "اعتُمد هذا الطلب" : "أُغلق هذا الطلب")
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: SabqLayout.controlHeight)
+                    .font(SabqFonts.app(size: 13.5, weight: .semibold))
+                    .foregroundStyle(Ed.muted)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background(Ed.card.ignoresSafeArea(edges: .bottom))
             }
         }
-        .padding(.horizontal, SabqLayout.pageMargin)
-        .padding(.top, SabqLayout.space12)
-        .padding(.bottom, SabqLayout.space8)
-        .background(SabqTheme.surface.shadow(color: SabqTheme.shadow, radius: 12, y: -4))
     }
 
     private var rejectSheet: some View {
@@ -234,10 +268,7 @@ struct EditRequestReviewView: View {
                 Text("السبب يصل للمراسل مع الإشعار.")
                     .sabqText(SabqType.meta)
                     .foregroundStyle(SabqTheme.textSecondary)
-                TextField("سبب الرفض", text: $rejectReason, axis: .vertical)
-                    .lineLimit(3...8)
-                    .sabqText(SabqType.excerpt)
-                    .modifier(SabqInputSurface())
+                EdWellField(placeholder: "سبب الرفض", text: $rejectReason, lines: 3...8)
                 EditorialActionButton(title: "ارفض الطلب", style: .danger, busy: busy,
                                       enabled: rejectReason.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3) {
                     Task { await reject() }

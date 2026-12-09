@@ -425,6 +425,10 @@ interface SabqApi {
     @POST("api/v1/articles/submit")
     suspend fun submitArticle(@Body body: ArticleSubmissionRequest): ApiArticleSubmissionResponse
 
+    /** One image per request before [submitArticle] (iOS `uploadSubmissionImage`). */
+    @POST("api/v1/articles/images")
+    suspend fun uploadSubmissionImage(@Body body: SubmissionImageUploadRequest): SubmissionImageUploadResponse
+
     // -- editorial notifications -------------------------------------
 
     /**
@@ -584,6 +588,16 @@ interface SabqApi {
     /** بصمة الكاتب الأسلوبية */
     @GET("api/v1/contributor/style-profile")
     suspend fun getContributorStyleProfile(): ApiWriterStyleProfile
+
+    /** «اقتراح منشور X» لمقال منشور (72 ساعة) — مرآة WriterSocialProposalSheet في iOS */
+    @GET("api/v1/contributor/articles/{id}/social-proposal")
+    suspend fun getWriterSocialProposal(@Path("id") id: String): ApiWriterSocialProposalStatus
+
+    @POST("api/v1/contributor/articles/{id}/social-proposal")
+    suspend fun postWriterSocialProposal(
+        @Path("id") id: String,
+        @Body body: WriterSocialProposalBody,
+    ): kotlinx.serialization.json.JsonElement
 
     // -- مُقترب (Muqtarab analytical angles) -------------------------
     // Public namespace (NOT v1), no auth. Paths mirror iOS

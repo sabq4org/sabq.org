@@ -14,6 +14,7 @@ import {
   publisherRequests,
   publishers,
   roles,
+  socialPosts,
   userRoles,
   users,
   type Publisher,
@@ -22,7 +23,9 @@ import { storage } from "../storage";
 import { deductPublisherCreditSafely } from "./publisherCreditService";
 import { invalidatePublishedContent } from "./contentInvalidation";
 import { PUBLISHER_GUIDE_DEFAULT_SECTIONS } from "@shared/publisherGuideDefaults";
-import { getUserPermissionData } from "../rbac";
+import { effectivePublishingEndsAt } from "@shared/publisherWindow";
+import { getUserPermissionData, invalidateUserPermissionCache } from "../rbac";
+import { logArchiveEvents } from "./articleArchiverService";
 import { getArticlePlacements, getPublisherBenchmark, withUsualComparison } from "./publisherInsightsService";
 import {
   LIVE_REQUEST_STATUSES,
@@ -63,6 +66,23 @@ export async function resolvePublisherForUser(userId: string): Promise<Publisher
   return linked ?? null;
 }
 
+/**
+ * نهاية نافذة النشر الفعلية: تتبع الباقة (انظر shared/publisherWindow.ts).
+ * للقراءة فقط — لا تُكتب في publishers.publishing_ends_at.
+ */
+export async function loadEffectivePublishingEndsAt(publisher: Publisher, now = new Date()): Promise<Date | null> {
+  const packages = await db
+    .select({ isActive: publisherCredits.isActive, expiryDate: publisherCredits.expiryDate })
+    .from(publisherCredits)
+    .where(eq(publisherCredits.publisherId, publisher.id));
+  return effectivePublishingEndsAt(publisher.publishingEndsAt, packages, now);
+}
+
+/** نسخة للعرض والتنبيهات بنافذة تتبع الباقة. لا تُمرَّر لأي كتابة على جدول الناشرين. */
+async function withEffectiveWindow(publisher: Publisher, now = new Date()): Promise<Publisher> {
+  return { ...publisher, publishingEndsAt: await loadEffectivePublishingEndsAt(publisher, now) };
+}
+
 export type PublishingGate = {
   allowed: boolean;
   /** machine-readable سبب المنع */
@@ -72,13 +92,17 @@ export type PublishingGate = {
 };
 
 /**
- * بوابة النشر الموحدة: نشط + داخل نافذة النشر (publishingEndsAt).
+ * بوابة النشر الموحدة: نشط + داخل نافذة النشر (تتبع الباقة؛ loadEffectivePublishingEndsAt).
  * تُستدعى قبل إنشاء/نشر أي مادة لحساب مرتبط بناشر.
  */
 export async function getPublishingGate(userId: string): Promise<PublishingGate> {
   const publisher = await resolvePublisherForUser(userId);
   if (!publisher) return { allowed: true, code: "NO_PUBLISHER", publisher: null };
+  return getPublisherGate(publisher);
+}
 
+/** بوابة وكالة بعينها (التعطيل ونافذة النشر) — تُستخدم أيضًا عند النشر نيابة عنها. */
+export async function getPublisherGate(publisher: Publisher): Promise<PublishingGate> {
   if (!publisher.isActive) {
     return {
       allowed: false,
@@ -88,8 +112,9 @@ export async function getPublishingGate(userId: string): Promise<PublishingGate>
     };
   }
 
-  if (publisher.publishingEndsAt && publisher.publishingEndsAt.getTime() < Date.now()) {
-    const endDate = publisher.publishingEndsAt.toLocaleDateString("ar-SA-u-ca-gregory");
+  const windowEndsAt = await loadEffectivePublishingEndsAt(publisher);
+  if (windowEndsAt && windowEndsAt.getTime() < Date.now()) {
+    const endDate = windowEndsAt.toLocaleDateString("ar-SA-u-ca-gregory");
     return {
       allowed: false,
       code: "WINDOW_CLOSED",
@@ -153,6 +178,18 @@ export async function notifyPublisherUser(
   }
 }
 
+/** نفس LIVE_STATUSES في publisherSocialService: أي تغريدة منشورة/مجدولة للخبر تغلق الطلب. */
+const LIVE_SOCIAL_STATUSES = ["scheduled", "processing", "published"];
+
+async function getLiveSocialArticleIds(articleIds: string[]): Promise<Set<string>> {
+  if (articleIds.length === 0) return new Set();
+  const rows = await db
+    .select({ articleId: socialPosts.articleId })
+    .from(socialPosts)
+    .where(and(inArray(socialPosts.articleId, articleIds), inArray(socialPosts.status, LIVE_SOCIAL_STATUSES)));
+  return new Set(rows.map((row) => row.articleId).filter((id): id is string => Boolean(id)));
+}
+
 export async function getPortalArticles(
   publisher: Publisher,
   opts: { status?: string; searchQuery?: string; page?: number; limit?: number } = {},
@@ -185,9 +222,10 @@ export async function getPortalArticles(
     db.select({ count: sql<number>`count(*)` }).from(articles).where(where),
   ]);
 
-  const [compared, placements] = await Promise.all([
+  const [compared, placements, socialLiveIds] = await Promise.all([
     withUsualComparison(rows),
     getArticlePlacements(rows),
+    getLiveSocialArticleIds(rows.filter((row) => row.status === "published").map((row) => row.id)),
   ]);
 
   return {
@@ -211,6 +249,8 @@ export async function getPortalArticles(
       authorName: formatAuthorName(row.authorFirstName, row.authorLastName),
       vsUsual: row.vsUsual,
       placements: placements.get(row.id) ?? null,
+      // للخبر تغريدة منشورة أو مجدولة: لا يُطلب له نشر اجتماعي آخر (حالة live في publisherSocialService).
+      socialPostLive: socialLiveIds.has(row.id),
     })),
     total: Number(count) || 0,
     page,
@@ -466,6 +506,7 @@ export async function deletePortalArticle(
     .returning({ id: articles.id, slug: articles.slug, englishSlug: articles.englishSlug });
 
   if (!updated) return { ok: false, status: 404, message: "تعذر حذف المادة" };
+  await logArchiveEvents([articleId], userId, "حُذفت من بوابة الناشر");
 
   if (article.status === "published") {
     invalidatePublishedContent({
@@ -725,13 +766,33 @@ export async function getPortalOverview(userId: string) {
 
   // لوحة الوكالة كانت ~2.2ث بعد الإقلاع (5+ استعلامات). كاش دقيقة يكفي للأرقام.
   return withCache(`publisher:portal:overview:${publisher.id}`, 60_000, async () => {
-    return buildPortalOverview(publisher);
+    return buildPortalOverview(await withEffectiveWindow(publisher));
   });
 }
 
 /** إبطال كاش نظرة عامة بعد نشر/حذف حتى لا تبقى الأرقام دقيقة واحدة خاطئة. */
 export function invalidatePortalOverviewCache(publisherId: string): void {
   memoryCache.delete(`publisher:portal:overview:${publisherId}`);
+}
+
+/**
+ * بعد تعديل إعدادات وكالة من الإدارة (مثل «نشر فوري» ↔ «بموافقة»): كاش
+ * النظرة العامة و/api/auth/user لمالكها وحساباتها المرتبطة كان يبقى دقيقة،
+ * فيظل الناشر يرى المحرر الكامل وزر «نشر» بعد إعادته إلى «بموافقة».
+ * محلي لهذه النسخة فقط؛ النسخة الأخرى تلحق خلال دقيقة، والخادم يفحص
+ * auto_publish من القاعدة في كل حفظ/نشر.
+ */
+export async function invalidatePublisherAccountCaches(publisherId: string): Promise<void> {
+  invalidatePortalOverviewCache(publisherId);
+  try {
+    const [owner] = await db.select({ userId: publishers.userId }).from(publishers).where(eq(publishers.id, publisherId)).limit(1);
+    const linked = await db.select({ id: users.id }).from(users).where(eq(users.linkedPublisherId, publisherId));
+    const ids = new Set<string>(linked.map((u) => u.id));
+    if (owner?.userId) ids.add(owner.userId);
+    for (const id of ids) invalidateUserPermissionCache(id);
+  } catch (err) {
+    console.error("[publishers] cache invalidation failed:", err);
+  }
 }
 
 async function buildPortalOverview(publisher: Publisher) {
@@ -845,7 +906,8 @@ async function buildPortalOverview(publisher: Publisher) {
         message: "انتهت فترة النشر المتاحة لحسابكم.",
         action: extendAction,
       });
-    } else if (daysLeft <= 14) {
+    } else if (daysLeft <= 14 && !activeCredit) {
+      // مع باقة سارية تتبعها النافذة، فتنبيه الباقة (أو الشريط الأحمر للمفتوحة) يكفي
       attention.push({
         type: "window_ending",
         severity: "warning",
@@ -856,28 +918,12 @@ async function buildPortalOverview(publisher: Publisher) {
   }
 
   if (activeCredit) {
-    const ratio = activeCredit.totalCredits > 0
-      ? activeCredit.remainingCredits / activeCredit.totalCredits
-      : 0;
-    // الباقة المفتوحة لا تنبيهات رصيد لها — تنبيه الانتهاء فقط
-    if (!activeCredit.isUnlimited && activeCredit.remainingCredits <= 0) {
-      attention.push({
-        type: "credits_exhausted",
-        severity: "critical",
-        message: "نفد رصيد باقتكم الحالية. لا يمكن نشر مواد جديدة حتى التجديد.",
-        action: renewAction,
-      });
-    } else if (!activeCredit.isUnlimited && ratio <= 0.2) {
-      attention.push({
-        type: "credits_low",
-        severity: "warning",
-        message: `تبقى ${activeCredit.remainingCredits} فقط من رصيد باقة «${activeCredit.packageName}».`,
-        action: renewAction,
-      });
-    }
-    // التجديد: الباقة المفتوحة قبل 90 يومًا، والمحدودة قبل 30 — ما لم يكن
-    // للوكالة طلب تجديد حي أو باقة لاحقة مفعلة (تظهر حينها في بطاقة التجديد).
-    if (activeCredit.expiryDate && renewal.due && !renewal.request) {
+    // تنبيه الرصيد (قارب على النفاد أو نفد) يغطيه الشريط الأحمر أعلى البوابة
+    // (PublisherAgreementBanner) حسب نسبة المتبقي، فلا نكرره هنا.
+    // التجديد للباقة المحدودة قبل 30 يومًا — ما لم يكن للوكالة طلب تجديد حي
+    // أو باقة لاحقة مفعلة (تظهر حينها في بطاقة التجديد). الباقة المفتوحة يغطيها
+    // الشريط الأحمر أعلى البوابة (PublisherAgreementBanner) فلا نكرر التنبيه هنا.
+    if (!activeCredit.isUnlimited && activeCredit.expiryDate && renewal.due && !renewal.request) {
       const expiryDays = Math.ceil((activeCredit.expiryDate.getTime() - now.getTime()) / 86_400_000);
       if (currentRenewalMilestone(expiryDays, activeCredit.isUnlimited) !== null) {
         attention.push({
@@ -1180,7 +1226,7 @@ export async function runPublisherDailyAlerts(): Promise<{ publishersChecked: nu
     try {
       const activeCredit = await findActivePublisherCredit(publisher.id, now);
 
-      const events = collectAlertEvents(publisher, activeCredit, now);
+      const events = collectAlertEvents(await withEffectiveWindow(publisher, now), activeCredit, now);
       const reminder = renewalRemindersEnabled() ? await buildRenewalReminder(publisher, now) : null;
       if (reminder) {
         events.push({
@@ -1594,6 +1640,12 @@ export async function listOwnPublisherRequests(publisherId: string) {
  * سجل الطلبات. الافتراضي «المفتوحة» فقط كما كان، لكن الإدارة تحتاج أيضاً
  * رؤية المعالج والمرفوض — الطلب كان يختفي بلا أثر بعد إغلاقه.
  */
+/**
+ * طلب ينتظر قرار سبق: جديد، أو عرض قبلته الوكالة (بانتظار تأكيد الدفع)، أو عرض
+ * ردّت عليه الوكالة بطلب التواصل. هذا ما تعدّه «بانتظار إجراء» وتبويب «بانتظار قرارك».
+ */
+const needsSabqDecisionSql = sql`(${publisherRequests.status} in ('open', 'accepted') or (${publisherRequests.status} = 'offered' and ${publisherRequests.offer}->>'response' = 'contact'))`;
+
 export async function listPublisherRequests(status: PublisherRequestStatus | "all" = "open") {
   return db
     .select({
@@ -1614,7 +1666,8 @@ export async function listPublisherRequests(status: PublisherRequestStatus | "al
     })
     .from(publisherRequests)
     .innerJoin(publishers, eq(publisherRequests.publisherId, publishers.id))
-    .where(status === "all" ? undefined : eq(publisherRequests.status, status))
+    // «open» = كل ما ينتظر قرار سبق (انظر needsSabqDecisionSql)، لا الحالة الحرفية فقط
+    .where(status === "all" ? undefined : status === "open" ? needsSabqDecisionSql : eq(publisherRequests.status, status))
     .orderBy(desc(publisherRequests.createdAt))
     .limit(200);
 }
@@ -1763,12 +1816,19 @@ export async function listPublishersRich(opts: { page?: number; limit?: number; 
         openRequests: sql<number>`count(*)`,
       })
       .from(publisherRequests)
-      .where(and(inArray(publisherRequests.publisherId, ids), inArray(publisherRequests.status, ["open", "accepted"])))
+      .where(and(inArray(publisherRequests.publisherId, ids), needsSabqDecisionSql))
       .groupBy(publisherRequests.publisherId),
   ]);
 
   const isCreditUsable = (credit: typeof credits[number]) =>
     credit.isActive && (!credit.expiryDate || new Date(credit.expiryDate) >= now);
+
+  const creditsByPublisher = new Map<string, Array<typeof credits[number]>>();
+  for (const credit of credits) {
+    const list = creditsByPublisher.get(credit.publisherId) ?? [];
+    list.push(credit);
+    creditsByPublisher.set(credit.publisherId, list);
+  }
 
   const activeCreditByPublisher = new Map<string, typeof credits[number]>();
   const lastCreditByPublisher = new Map<string, typeof credits[number]>();
@@ -1788,6 +1848,7 @@ export async function listPublishersRich(opts: { page?: number; limit?: number; 
       const credit = activeCreditByPublisher.get(publisher.id) ?? null;
       const lastCredit = lastCreditByPublisher.get(publisher.id) ?? null;
       const agg = articlesByPublisher.get(publisher.id);
+      const windowEndsAt = effectivePublishingEndsAt(publisher.publishingEndsAt, creditsByPublisher.get(publisher.id) ?? [], now);
       return {
         id: publisher.id,
         agencyName: publisher.agencyName,
@@ -1795,7 +1856,7 @@ export async function listPublishersRich(opts: { page?: number; limit?: number; 
         contactPerson: publisher.contactPerson,
         isActive: publisher.isActive,
         autoPublish: publisher.autoPublish,
-        publishingEndsAt: publisher.publishingEndsAt,
+        publishingEndsAt: windowEndsAt,
         createdAt: publisher.createdAt,
         activeCredit: credit
           ? {
@@ -1817,7 +1878,7 @@ export async function listPublishersRich(opts: { page?: number; limit?: number; 
             : null,
         health: derivePublisherHealth({
           isActive: publisher.isActive,
-          publishingEndsAt: publisher.publishingEndsAt,
+          publishingEndsAt: windowEndsAt,
           activeCredit: credit,
           hadPackageBefore: !!lastCredit,
           now,
@@ -1852,11 +1913,19 @@ export async function getPublishersSummary() {
 
   // الأقواس ضرورية: `NOT` أعلى أولوية من `AND` في Postgres، فبدونها
   // يصبح `not (a and b)` هو `(not a) and b` — شرط لا يتحقق أبداً.
-  const windowEndedSql = sql`(${publishers.publishingEndsAt} is not null
-    and ${publishers.publishingEndsAt} < now())`;
+  /** نهاية النافذة الفعلية = أبعد انتهاء لباقة سارية، وإلا المخزّنة (مثل effectivePublishingEndsAt). */
+  const windowEndsSql = sql`coalesce((
+    select max(pc.expiry_date) from ${publisherCredits} pc
+    where pc.publisher_id = ${publishers.id}
+      and pc.is_active
+      and pc.expiry_date >= now()
+  ), ${publishers.publishingEndsAt})`;
+
+  const windowEndedSql = sql`(${windowEndsSql} is not null
+    and ${windowEndsSql} < now())`;
 
   const expiringSoonSql = sql`(
-    (${publishers.publishingEndsAt} between now() and now() + ${warningInterval})
+    (${windowEndsSql} between now() and now() + ${warningInterval})
     or exists (
       select 1 from ${publisherCredits} pc
       where pc.publisher_id = ${publishers.id}
@@ -1890,8 +1959,8 @@ export async function getPublishersSummary() {
     db
       .select({ openRequests: sql<number>`count(*)` })
       .from(publisherRequests)
-      // بانتظار قرار الإدارة: طلب جديد، أو عرض قبلته الوكالة وينتظر تأكيد الدفع
-      .where(inArray(publisherRequests.status, ["open", "accepted"])),
+      // بانتظار قرار الإدارة: طلب جديد، أو عرض قبلته الوكالة، أو وكالة طلبت التواصل
+      .where(needsSabqDecisionSql),
   ]);
 
   return {

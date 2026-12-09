@@ -347,7 +347,8 @@ export async function sendDraftSubmittedNotification(
     console.log(`📝 [DRAFT-NOTIFY] Reporter "${reporterName}" submitted draft: ${article.title}`);
 
     // Get all users with editor or admin roles who should receive draft notifications
-    const editorRoleNames = ['admin', 'editor', 'senior_editor', 'editor_in_chief'];
+    // مدير المحتوى يعتمد أخبار المراسلين؛ كان خارج الجرس (2026-12-07).
+    const editorRoleNames = ['admin', 'editor', 'senior_editor', 'editor_in_chief', 'content_manager'];
     
     const eligibleEditors = await db
       .select({
@@ -431,6 +432,18 @@ export async function sendDraftSubmittedNotification(
         ? "draft"
         : null;
     if (deskKind) {
+      // أثر في جرس «مكتب سبق» (2026-11-10): من فاته الإشعار يجده في مركز التنبيهات.
+      import("./services/staffDeskEventsService")
+        .then(({ recordNewsDeskItemEvent }) =>
+          recordNewsDeskItemEvent({
+            kind: deskKind,
+            articleId: article.id,
+            requestId: typeof meta.editRequestId === "string" ? meta.editRequestId : null,
+            title: article.title,
+            senderName: reporterName,
+            senderId: reporterId,
+          }))
+        .catch((error) => console.error("❌ [DRAFT-NOTIFY] desk timeline event failed:", error));
       import("./services/staffAppPushService")
         .then(({ notifyStaffDeskOfNewsItem }) =>
           notifyStaffDeskOfNewsItem({
@@ -444,6 +457,21 @@ export async function sendDraftSubmittedNotification(
             label: typeof meta.label === "string" ? meta.label : null,
           }))
         .catch((error) => console.error("❌ [DRAFT-NOTIFY] desk push failed:", error));
+      // تطبيق «سبق» للمحررين بلا «مكتب سبق» (2026-12-07).
+      import("./services/editorialSupervisorPush")
+        .then(({ notifyEditorsInReaderApp }) =>
+          notifyEditorsInReaderApp({
+            kind: deskKind,
+            articleId: article.id,
+            requestId: typeof meta.editRequestId === "string" ? meta.editRequestId : null,
+            title: article.title,
+            senderName: reporterName,
+            senderId: reporterId,
+            urgent: meta.urgent === true,
+            label: typeof meta.label === "string" ? meta.label : null,
+            resubmitted: meta.resubmitted === true,
+          }))
+        .catch((error) => console.error("❌ [DRAFT-NOTIFY] reader-app editor push failed:", error));
     }
 
   } catch (error) {

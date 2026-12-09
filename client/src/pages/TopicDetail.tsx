@@ -2,6 +2,7 @@ import { useParams, Link, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useCallback, useMemo, type CSSProperties } from "react";
 import DOMPurify from "isomorphic-dompurify";
+import { INTERACTIVE_EMBED_ATTRS, sanitizeArticleBodyHtml, useInteractiveEmbedHeights } from "@/lib/articleEmbeds";
 import "@/styles/article-detail.css";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
@@ -54,6 +55,7 @@ import { getLucideIcon } from "@/lib/lucideIconMap";
 import { angleTheme } from "@/lib/angleTheme";
 import { formatNumber, formatDate } from "@/lib/format";
 import type { Topic, Angle, DisplayComment } from "@shared/schema";
+import { displayTimeZone } from "@/lib/displayTimeZone";
 
 type AngleWriter = {
   id?: string | null;
@@ -249,7 +251,7 @@ function enrichHtmlAndExtractToc(rawHtml: string): {
   let headingIdx = 0;
   let standoutQuote: string | null = null;
 
-  const sanitized = DOMPurify.sanitize(rawHtml, {
+  const sanitized = sanitizeArticleBodyHtml(rawHtml, {
     ADD_TAGS: ["iframe", "blockquote", "img", "figure", "figcaption"],
     ADD_ATTR: [
       "allow",
@@ -262,6 +264,7 @@ function enrichHtmlAndExtractToc(rawHtml: string): {
       "data-video-embed",
       "data-url",
       "data-embed-url",
+      ...INTERACTIVE_EMBED_ATTRS,
       "data-align",
       "data-width",
       "data-caption",
@@ -804,6 +807,7 @@ export default function TopicDetail() {
 
   // ---- شريط تقدم القراءة + زر العودة للأعلى ----
   const articleRef = useRef<HTMLDivElement | null>(null);
+  useInteractiveEmbedHeights();
   const progressRef = useRef<HTMLDivElement | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
 
@@ -1149,13 +1153,13 @@ export default function TopicDetail() {
         day: "numeric",
         month: "long",
         year: "numeric",
-        timeZone: "Asia/Riyadh",
+        timeZone: displayTimeZone(),
       }).format(date),
       time: new Intl.DateTimeFormat(locale, {
         hour: "2-digit",
         minute: "2-digit",
         hour12: true,
-        timeZone: "Asia/Riyadh",
+        timeZone: displayTimeZone(),
       }).format(date),
       relative: formatArticleTimestamp(topic.publishedAt, { format: "relative", locale: "ar" }),
     };

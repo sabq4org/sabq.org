@@ -1,5 +1,6 @@
 package com.sabq.smart.feature.economy
 
+import com.sabq.smart.ui.components.sabqNewsSurfaceOrFlat
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -242,8 +243,7 @@ private fun EconomyWeeklyHomeCard(weekly: EconomyWeeklySummary, isFresh: Boolean
     Column(
         Modifier
             .fillMaxWidth()
-            .sabqNewsSurface(shape)
-            .background(SabqTheme.colors.surface, shape)
+            .sabqNewsSurfaceOrFlat(shape)
             .clickable { onClick() }
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -314,8 +314,7 @@ private fun EconomyTeaser(title: String, figure: String, caption: String, badge:
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(SabqTheme.dimens.cardRadius)
     androidx.compose.foundation.layout.Box(
         Modifier.fillMaxWidth()
-            .sabqNewsSurface(shape)
-            .background(SabqTheme.colors.surface, shape)
+            .sabqNewsSurfaceOrFlat(shape)
             .clickable { onClick() },
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -4,6 +4,9 @@
 // ونفس إشعارات /api/dashboard/opinion/:id/publish و request-revision.
 import { and, desc, eq, gte, inArray, lt, ne, or } from "drizzle-orm";
 import { db } from "../db";
+import { draftLockMessageFor } from "./draftLockService";
+import { markEditedOpinionTitles } from "./staffOpinionTitleFlags";
+import { draftLockAllowsWriter } from "./articleWriteVersion";
 import { articles, categories, opinionWriterSchedules, users } from "@shared/schema";
 import {
   resolveStaffOpinionArticleStatus,
@@ -19,11 +22,13 @@ import {
   getNextSlotForWriter,
   resendOpinionDraftDeskAlert,
   riyadhDateParts,
+  findWriterGapConflicts,
   scheduleApprovedOpinionArticle,
   type OpinionDraftDeskChannelsResult,
 } from "./opinionWritersService";
 import {
   buildOpinionSlotClashWarnings,
+  buildWriterGapWarnings,
   findOpinionSlotClashes,
   type OpinionSlotCandidate,
 } from "./opinionSlotClash";
@@ -162,12 +167,14 @@ export async function getStaffOpinionBoard(options: {
     [...schedules.map((s) => s.writerId), ...articleRows.map((a) => a.authorId)],
     schedules,
   );
-  return buildStaffOpinionBoard({
+  const board = buildStaffOpinionBoard({
     now,
     weekStart,
     writers,
     articles: articleRows as StaffOpinionArticleRow[],
   });
+  await markEditedOpinionTitles([...board.slots, ...board.unslotted]);
+  return board;
 }
 
 async function loadOpinionArticle(articleId: string): Promise<StaffOpinionArticleRow & {
@@ -214,16 +221,15 @@ export async function getStaffOpinionItem(articleId: string): Promise<{
         : writer.fixedSlot
           ? nextSlot
           : null;
-  return {
-    item: {
-      writer,
-      slotAt,
-      state: status === "scheduled" ? "scheduled" : status === "published" ? "published" : "arrived",
-      article: toStaffOpinionArticle(row, status),
-      deeplink: `sabqdesk://opinion/${row.id}`,
-    },
-    nextSlot,
+  const item: StaffOpinionItem = {
+    writer,
+    slotAt,
+    state: status === "scheduled" ? "scheduled" : status === "published" ? "published" : "arrived",
+    article: toStaffOpinionArticle(row, status),
+    deeplink: `sabqdesk://opinion/${row.id}`,
   };
+  await markEditedOpinionTitles([item]);
+  return { item, nextSlot };
 }
 
 /** نص المسودة وملحقاتها كما هي في المقال (قراءة فقط) — لبوت «مكتب سبق» الذي لا يرى الشاشة. */
@@ -315,7 +321,11 @@ export async function getStaffOpinionPreview(
   return { ...content, publicUrl: opinionPublicUrl(content.status, content.slug) };
 }
 
-/** مقالات رأي مجدولة في الدقيقة نفسها لكتّاب آخرين (تنبيه لا منع). */
+/**
+ * تحذيرات الموعد: writer_gap (مقال آخر للكاتب نفسه داخل الفاصل الأسبوعي —
+ * الجدولة ترفضه 409 إلا مع overrideWeeklyGap) ثم slot_clash (كاتب آخر في
+ * الدقيقة نفسها — تنبيه لا منع).
+ */
 export async function checkOpinionSlotClashes(
   articleId: string,
   scheduledAt: Date,
@@ -350,12 +360,30 @@ export async function checkOpinionSlotClashes(
       writerName: writerName(o),
       scheduledAt: o.scheduledAt as Date,
     }));
-  return buildOpinionSlotClashWarnings(
-    findOpinionSlotClashes({ scheduledAt, articleId, writerId: row.authorId, candidates }),
-  );
+  const gap = buildWriterGapWarnings(await findWriterGapConflicts(articleId, row.authorId, scheduledAt));
+  return [
+    ...gap,
+    ...buildOpinionSlotClashWarnings(
+      findOpinionSlotClashes({ scheduledAt, articleId, writerId: row.authorId, candidates }),
+    ),
+  ];
 }
 
-export type StaffOpinionScheduleRequest = { mode: "fixed_slot" } | { scheduledAt: string };
+/** هل في التحذيرات ما ستُرفض به الجدولة (409) دون overrideWeeklyGap؟ */
+export function hasWeeklyGapConflict(warnings: readonly StaffOpinionWarning[]): boolean {
+  return warnings.some((w) => w.code === "writer_gap");
+}
+
+export type StaffOpinionScheduleRequest = (
+  | { mode: "fixed_slot" }
+  | { scheduledAt: string }
+) & { overrideWeeklyGap?: boolean };
+
+/** «قفل المسودات»: مسودة مقفلة عند زميل لا تُجدول ولا تُنشر ولا تُعاد من المكتب. */
+async function assertNoDraftLock(articleId: string, actorId: string): Promise<void> {
+  const message = await draftLockMessageFor(articleId, actorId);
+  if (message) throw new StaffOpinionDeskError(409, "conflict", message);
+}
 
 export async function scheduleOpinionFromDesk(input: {
   articleId: string;
@@ -366,8 +394,10 @@ export async function scheduleOpinionFromDesk(input: {
   previous: { status: string; scheduledAt: string | null; reviewStatus: string | null };
   scheduledAt: string;
   warnings: StaffOpinionWarning[];
+  overrodeWeeklyGap: boolean;
 }> {
   const existing = await loadOpinionArticle(input.articleId);
+  await assertNoDraftLock(existing.id, input.actorId);
   let scheduledAt: Date;
   if ("mode" in input.request) {
     if (!existing.authorId) {
@@ -382,7 +412,9 @@ export async function scheduleOpinionFromDesk(input: {
     scheduledAt = new Date(input.request.scheduledAt);
   }
 
-  const result = await scheduleApprovedOpinionArticle(existing.id, scheduledAt);
+  const result = await scheduleApprovedOpinionArticle(existing.id, scheduledAt, {
+    overrideWeeklyGap: input.request.overrideWeeklyGap === true,
+  });
   if (!result.ok) {
     throw new StaffOpinionDeskError(
       result.status,
@@ -423,6 +455,7 @@ export async function scheduleOpinionFromDesk(input: {
     },
     scheduledAt: scheduledAt.toISOString(),
     warnings,
+    overrodeWeeklyGap: result.overrodeWeeklyGap,
   };
 }
 
@@ -441,6 +474,7 @@ export async function publishOpinionFromDesk(input: {
   if (existing.status === "published") {
     throw new StaffOpinionDeskError(409, "conflict", "هذا المقال منشور بالفعل");
   }
+  await assertNoDraftLock(existing.id, input.actorId);
   const status = resolveStaffOpinionArticleStatus(existing);
   if (status !== "new_draft" && status !== "in_prep" && status !== "scheduled") {
     throw new StaffOpinionDeskError(409, "conflict", "هذا المقال لم يعد بانتظار المكتب");
@@ -457,7 +491,7 @@ export async function publishOpinionFromDesk(input: {
       reviewedAt: now,
       updatedAt: now,
     })
-    .where(and(eq(articles.id, existing.id), ne(articles.status, "published")))
+    .where(and(eq(articles.id, existing.id), ne(articles.status, "published"), draftLockAllowsWriter(input.actorId)))
     .returning();
   if (!updated) {
     throw new StaffOpinionDeskError(409, "conflict", "هذا المقال منشور بالفعل");
@@ -529,6 +563,7 @@ export async function returnOpinionToWriterFromDesk(input: {
   if (existing.status === "published") {
     throw new StaffOpinionDeskError(409, "conflict", "لا يمكن إعادة مقال منشور إلى الكاتب");
   }
+  await assertNoDraftLock(existing.id, input.actorId);
   const now = new Date();
   const [updated] = await db
     .update(articles)
@@ -540,7 +575,7 @@ export async function returnOpinionToWriterFromDesk(input: {
       status: "draft",
       updatedAt: now,
     })
-    .where(and(eq(articles.id, existing.id), ne(articles.status, "published")))
+    .where(and(eq(articles.id, existing.id), ne(articles.status, "published"), draftLockAllowsWriter(input.actorId)))
     .returning();
   if (!updated) {
     throw new StaffOpinionDeskError(409, "conflict", "لا يمكن إعادة مقال منشور إلى الكاتب");

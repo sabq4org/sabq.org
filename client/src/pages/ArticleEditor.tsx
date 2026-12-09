@@ -1,4 +1,5 @@
 import { draftDiffersFromArticle } from "@/lib/articleDraft";
+import { featuredFieldForSave } from "@/lib/articleFeaturedField";
 import {
   draftCompareIgnoredKeys,
   draftIsStillRestorable,
@@ -6,13 +7,14 @@ import {
   stableLocalDraftKey,
 } from "@/lib/articleAutosave";
 import { useArticleServerAutosave } from "@/hooks/useArticleServerAutosave";
+import { OpinionExtrasEditorPanel } from "@/components/opinion/OpinionExtrasEditorPanel";
 /* eslint-disable no-console, no-restricted-syntax -- legacy debt, predates the
    guardrails: 93 console.log (stripped from prod by vite esbuild.pure) and 14
    raw fetch('/api') callsites. Both get fixed properly as pieces are extracted
    during the article-editor-split refactor; remove this disable at the end. */
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Link, useParams, useLocation } from "wouter";
+import { Link, useParams, useLocation, useSearch } from "wouter";
 import {
   DndContext,
   closestCenter,
@@ -54,6 +56,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import {
   Save,
@@ -89,6 +97,7 @@ import {
   ImageDown,
   Download,
   ExternalLink,
+  Maximize2,
   Play,
   Paperclip,
   Star,
@@ -111,12 +120,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { BannedWordNotice, type BannedWordBlock } from "@/components/editor/BannedWordNotice";
+import { bannedWordHoldMessage, type BannedWordMatch, type PublishHoldSummary } from "@shared/publishBannedWords";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { SeoPreview } from "@/components/SeoPreview";
 import { useToast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
 import { useAuth, hasAnyPermission, hasPermission } from "@/hooks/useAuth";
-import { isContributorRoleOnly } from "@shared/effectiveRoles";
+import { isContributorRoleOnly, isOpinionAndNewsContributor, isOpinionOnlyContributor } from "@shared/effectiveRoles";
 import { useArticleAiTools } from "@/hooks/useArticleAiTools";
 import { TitleProofreadDialog } from "@/components/article-editor/TitleProofreadDialog";
 import { ProofreadDialog } from "@/components/article-editor/ProofreadDialog";
@@ -125,6 +136,8 @@ import { SabqEditorAssistant } from "@/components/article-editor/SabqEditorAssis
 import { PublishFirstPanel } from "@/components/article-editor/PublishFirstPanel";
 import { editorialCategoryChoices, type PublishFirstRiskLabel } from "@shared/publishFirst";
 import { useArticleEditLock } from "@/hooks/useArticleEditLock";
+import { DraftLockedEditorBanner, type DraftLockArticle } from "@/components/articles/DraftLockControls";
+import { draftLockBlocksUser, type DraftLockFields } from "@shared/draftLock";
 import { useEditorPresence } from "@/hooks/useEditorPresence";
 import { PERMISSION_CODES, SUPERUSER_ROLE_NAMES } from "@shared/rbac-constants";
 import { apiRequest, apiUrl, queryClient, getCsrfToken } from "@/lib/queryClient";
@@ -147,9 +160,17 @@ import { OpinionAuthorSelect } from "@/components/OpinionAuthorSelect";
 import { MEDIA_LICENSE_DASHBOARD_WARNING, MEDIA_LICENSE_REQUIRED_MESSAGE } from "@shared/mediaLicense";
 import { useMediaLicenseGate } from "@/hooks/useMediaLicenseGate";
 import {
-  WriterEditorialNoticesAside,
   WriterEditorialNoticesMobile,
 } from "@/components/WriterEditorialNotices";
+import {
+  WriterEditorCanvas,
+  WriterEditorNoteCard,
+  WriterEditorTopBar,
+  WriterMobileReadinessBar,
+  WriterSubmitRail,
+  highlightPassageInEditor,
+} from "@/components/writer/editor/WriterEditorChrome";
+import { buildWriterReadiness, findQuotedPassage, formatWriterSlot } from "@/lib/writerSubmitReadiness";
 import { ImageFocalPointPicker } from "@/components/ImageFocalPointPicker";
 import { SmartLinksPanel } from "@/components/SmartLinksPanel";
 import { MediaLibraryPicker } from "@/components/dashboard/MediaLibraryPicker";
@@ -170,11 +191,15 @@ import {
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { WriterDayPicker } from "@/pages/opinion-author/WriterPriorityRail";
+import { WriterUnsentDraftDialog, type WriterUnsentDraftState } from "@/components/writer/editor/WriterUnsentDraftDialog";
 import { AIImageGeneratorDialog } from "@/components/AIImageGeneratorDialog";
 import { OpenAIImageGeneratorDialog } from "@/components/OpenAIImageGeneratorDialog";
 import { InfographicGeneratorDialog } from "@/components/InfographicGeneratorDialog";
 import { InfographicAiDialog } from "@/components/InfographicAiDialog";
 import { InfographicDataEditor } from "@/components/dashboard/InfographicDataEditor";
+import { InfographicBannerCropDialog } from "@/components/dashboard/InfographicBannerCropDialog";
+import { InfographicFrontImageCard } from "@/components/dashboard/InfographicFrontImageCard";
+import { InfographicStudioCard } from "@/components/dashboard/InfographicStudioCard";
 import { StoryCardsGenerator } from "@/components/StoryCardsGenerator";
 import { AutoImageGenerator } from "@/components/AutoImageGenerator";
 import { ThumbnailGenerator } from "@/components/ThumbnailGenerator";
@@ -193,16 +218,385 @@ import {
 import { generateSlug } from "@/lib/slug";
 import { cn } from "@/lib/utils";
 import { ArticleEditRequestsBanner } from "@/components/articles/ArticleEditRequests";
+import { EditorTitleCheckNotice } from "@/components/articles/TitleCheckBadge";
 import { isAvifFile, transcodeAvifInBrowser } from "@/lib/browserImageTranscode";
 import { uploadNewsImage, newsImageUploadLabel, NEWS_IMAGE_MAX_BYTES, type NewsImageUploadProgress } from "@/lib/newsImageUpload";
+import { displayTimeZone } from "@/lib/displayTimeZone";
+import { PublisherOnBehalfField } from "@/components/PublisherOnBehalfField";
+import { useEditorUiFlags } from "@/hooks/useEditorUiFlags";
+import { HibrBot, HIBR_CSS, useHibrHidden, type HibrScene } from "@/components/editor/HibrBot";
+import { EDITOR_BOT } from "@shared/editorUiFlags";
+import { EditorFoldPanel } from "@/components/editor/EditorFoldPanel";
+import { ON_BEHALF_PUBLISHER_FIELD, type PublisherChoicesResponse } from "@shared/publisherOnBehalf";
 
 // تعطيل مؤقت لحاجز توثيق حقوق الصورة عند النشر.
 // غيّر القيمة إلى true لإعادة الخطوة دون استرجاع الكود المحذوف.
 const HERO_RIGHTS_GATE_ENABLED = false;
 
+// المحرر الجديد: شكل النموذج المعتمد (12-06) فوق المكونات القائمة نفسها.
+// كل القواعد محصورة في .editor-v2، فالمحرر السابق لا يتأثر؛ وفي الوضع الداكن يبقى شكل الثيم كما هو.
+const EDITOR_V2_CSS = `
+  html:not(.dark) .article-editor-stage.editor-v2 {
+    --ev-bg: #F4F7FB; --ev-ink: #0F172A; --ev-mut: #475569; --ev-line: #E8EEF5;
+    --ev-bd: #CBD8E6; --ev-blue: #1E9BE6; --ev-link: #0B6FA8; --ev-soft: #E6F4FD;
+    --ev-amb: #9A5B08; --ev-ambs: #FFF3DF; --ev-grn: #166534; --ev-grns: #E5F5EC;
+    background: var(--ev-bg);
+    border-radius: 22px;
+    padding: 12px;
+    color: var(--ev-ink);
+  }
+  @media (min-width: 1024px) {
+    html:not(.dark) .article-editor-stage.editor-v2 { padding: 16px 20px; }
+  }
+  /* الشريط العلوي */
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] {
+    border: 1px solid var(--ev-line) !important;
+    border-radius: 18px !important;
+    background: #fff !important;
+    box-shadow: 0 1px 2px rgba(15,23,42,.04) !important;
+    padding: 9px 14px !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] h1 { font-size: 17px; font-weight: 800; }
+  /* البطاقات: بيضاء هادئة بحد خفيف وزوايا 18 */
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card,
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="publish-readiness"],
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="fold-ai-image-studio"] {
+    border: 1px solid var(--ev-line) !important;
+    border-radius: 18px !important;
+    background: #fff !important;
+    box-shadow: 0 1px 2px rgba(15,23,42,.04) !important;
+    transition: box-shadow .2s ease, border-color .2s ease;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card .shadcn-card {
+    box-shadow: inset 0 0 0 1px var(--ev-line) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card:focus-within {
+    border-color: #9ED3F6 !important;
+    box-shadow: 0 0 0 1.5px #9ED3F6, 0 4px 14px rgba(30,155,230,.08) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:first-child { padding: 14px 20px 6px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:last-child {
+    padding-left: 20px; padding-right: 20px; padding-bottom: 16px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:first-child .text-2xl {
+    font-size: 15px; font-weight: 700; color: var(--ev-ink); letter-spacing: 0;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:first-child .text-2xl > svg,
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] .text-2xl > span:first-child:has(> svg) {
+    display: none;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [class*="border-t"],
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [class*="border-b"] { border-color: var(--ev-line); }
+  html:not(.dark) .article-editor-stage.editor-v2 .text-muted-foreground { color: var(--ev-mut); }
+  /* الحقول */
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0),
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card textarea,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card select,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card button[role="combobox"] {
+    border: 1px solid var(--ev-bd) !important;
+    border-radius: 12px !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    font-size: 14px;
+    color: var(--ev-ink);
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card div.border:has(> input.border-0) {
+    border: 1px solid var(--ev-bd) !important; border-radius: 12px !important; background: #fff !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input::placeholder,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card textarea::placeholder { font-style: normal; color: #64748B; }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input:focus-visible,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card textarea:focus-visible,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card button[role="combobox"]:focus-visible {
+    border-color: var(--ev-blue) !important;
+    box-shadow: 0 0 0 3px rgba(30,155,230,.14) !important;
+    outline: none;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card label { color: var(--ev-mut); font-weight: 600; }
+  /* العنوان والفرعي: بلا إطار، العنوان كبير وعريض بتباين واضح */
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    min-height: 48px;
+    padding: 2px 0 !important;
+    font-size: clamp(22px, 2.3vw, 28px) !important;
+    font-weight: 800 !important;
+    letter-spacing: -0.015em;
+    line-height: 1.45;
+    /* العنوان الطويل يلتف على سطر ثانٍ بدل أن يختفي آخره تحت الأزرار. */
+    resize: none !important;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]::placeholder {
+    font-size: clamp(19px, 2vw, 24px); font-weight: 700; color: #64748B;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-subtitle"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+    border: 0 !important;
+    background: transparent !important;
+    height: auto !important;
+    min-height: 36px;
+    padding: 2px 0 !important;
+    font-size: 15px !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="title-char-count"] {
+    background: none !important; color: var(--ev-mut) !important; font-weight: 600;
+  }
+  /* الأزرار: حبوب بإطار رفيع وتباين واضح */
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"],
+  html:not(.dark) .article-editor-stage.editor-v2 a[class*="button-outline"] {
+    border-radius: 999px !important;
+    border-color: var(--ev-bd) !important;
+    background: #fff !important;
+    color: var(--ev-link) !important;
+    box-shadow: none !important;
+    min-height: 34px;
+    font-weight: 600;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"]:disabled {
+    opacity: .64 !important;
+    color: var(--ev-mut) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"]:hover:not(:disabled) {
+    background: #F5FBFF !important; border-color: #9ED3F6 !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"] svg { color: currentColor !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="border-primary-border"],
+  html:not(.dark) .article-editor-stage.editor-v2 a[class*="border-primary-border"] {
+    border-radius: 999px !important;
+    background: var(--ev-blue) !important;
+    border-color: var(--ev-blue) !important;
+    color: #fff !important;
+    min-height: 36px;
+    padding-inline: 18px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] button { min-height: 36px !important; padding-inline: 14px; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] a { display: inline-flex; align-items: center; white-space: nowrap; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] button[data-testid="button-editor-more"] { padding-inline: 0 !important; width: 36px; }
+  /* شريط أدوات المحتوى: «تحرير وتوليد شامل» كبير متدرّج، والباقي رقائق */
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon {
+    border: 0 !important; background: none !important; padding: 4px 0 0 !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon > div { align-items: flex-start; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button {
+    min-height: 38px !important; height: auto !important; padding: 6px 14px !important;
+    font-size: 13.5px !important; border-radius: 999px !important;
+    background: #F5FBFF !important; border: 1px solid #CFE6F7 !important; color: var(--ev-link) !important;
+    font-weight: 600 !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button svg { color: currentColor !important; width: 16px; height: 16px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button[data-testid="button-edit-and-generate"] {
+    background: linear-gradient(90deg, #1E9BE6, #4CBCFD) !important;
+    border: 0 !important;
+    color: #fff !important;
+    font-weight: 600 !important;
+    padding: 8px 20px !important;
+    min-height: 40px !important;
+    box-shadow: 0 6px 16px rgba(30,155,230,.25) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button:disabled { opacity: .62; }
+  /* محرر النص */
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor { border-color: var(--ev-line) !important; border-radius: 16px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar { background: #fff !important; border-color: var(--ev-line) !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__chrome { box-shadow: 0 1px 0 var(--ev-line); background: #fff; }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card .ProseMirror,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-editor-shell],
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card .tiptap { background: #fff !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__content { font-size: 17px; line-height: 1.95; }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar button {
+    border-radius: 10px !important; padding-inline: 6px !important; min-height: 32px !important; box-shadow: none !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar button:not([class*="border-primary-border"]),
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar button[class*="button-outline"] {
+    border-color: transparent !important; background: none !important; color: var(--ev-ink) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar button:not([class*="border-primary-border"]):hover:not(:disabled) {
+    background: #F1F5F9 !important;
+  }
+  /* الصورة البارزة: منطقة إسقاط منقطة مدمجة ونظيفة */
+  html:not(.dark) .article-editor-stage.editor-v2 #editor-section-hero-image .border-dashed {
+    border: 1.5px dashed #C7DBEC !important;
+    border-radius: 14px !important;
+    background: #FAFCFE !important;
+    padding: 12px 14px !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="featured-image-guidance"],
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="infographic-mode-note"] {
+    border: 0 !important; border-radius: 14px !important; background: var(--ev-soft) !important; color: var(--ev-link);
+  }
+  /* توليد الصور: صندوق متدرّج ناعم، والأنماط رقائق */
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] {
+    background: linear-gradient(120deg, #EEF7FF, #F3F1FF) !important;
+    box-shadow: none !important;
+    border-radius: 16px !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] button[class*="button-outline"] {
+    font-weight: 600 !important; font-size: 13px !important; min-height: 36px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] [class*="bg-muted/50"] {
+    background: rgba(255,255,255,.75) !important; border: 0 !important; border-radius: 14px !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] .grid:has(> [data-testid^="image-style-"]) {
+    display: flex !important; flex-wrap: wrap; gap: 8px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] {
+    flex-direction: row !important; align-items: center !important; width: auto;
+    border: 1px solid var(--ev-bd) !important; border-radius: 999px !important;
+    background: #fff !important; color: var(--ev-link) !important;
+    padding: 6px 16px !important; min-height: 38px; box-shadow: none !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] * { color: inherit !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] > span,
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] > div > span,
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] > div > div > span:first-child { display: none !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] > div { width: auto !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"][aria-pressed="true"] {
+    background: var(--ev-blue) !important; border-color: var(--ev-blue) !important; color: #fff !important;
+  }
+  /* جاهزية النشر: شبكة رقائق مضغوطة من عمودين لإبراز بيانات المادة فوق الطيّة */
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk {
+    list-style: none; margin: 10px 0 0; padding: 0;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk button {
+    display: flex; width: 100%; align-items: center; gap: 6px; padding: 6px 8px; font-size: 12.5px; font-weight: 600;
+    background: #F8FAFC; border: 1px solid var(--ev-line); border-radius: 10px; cursor: pointer; text-align: start; color: var(--ev-ink);
+    transition: background .15s, border-color .15s;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk button:hover {
+    background: #F1F5F9; border-color: var(--ev-bd);
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk i {
+    width: 18px; height: 18px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    font-style: normal; font-size: 11px; font-weight: 700; background: var(--ev-ambs); color: var(--ev-amb);
+    transition: .3s;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk .w { color: var(--ev-amb); }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk .y { background: #F0FDF4; border-color: #DCFCE7; color: var(--ev-grn); }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk .y i { background: var(--ev-grns); color: var(--ev-grn); }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-bar { height: 5px; border-radius: 99px; background: var(--ev-line); overflow: hidden; margin-top: 8px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-bar i {
+    display: block; height: 100%; border-radius: 99px; transition: width .6s;
+    background: linear-gradient(90deg, #4CBCFD, #1E9BE6);
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill {
+    display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px;
+    background: var(--ev-soft); color: var(--ev-link); font-size: 12.5px; font-weight: 700;
+    padding: 3px 12px 3px 6px; min-height: 36px; cursor: pointer; white-space: nowrap;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill img { width: 26px; height: 26px; object-fit: contain; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill.ok { background: var(--ev-grns); color: var(--ev-grn); }
+  /* ===== الجوال والآيباد (تخطيط فقط، في الوضعين الفاتح والداكن) ===== */
+  /* مفاتيح التشغيل والاختيار: قاعدة اللمس العامة (44px) كانت تضخّمها إلى دوائر كبيرة. */
+  @media (max-width: 768px) {
+    .article-editor-stage.editor-v2 button[role="switch"],
+    .article-editor-stage.editor-v2 button[role="radio"],
+    .article-editor-stage.editor-v2 button[role="checkbox"] {
+      min-width: 0 !important;
+      min-height: 0 !important;
+    }
+  }
+  @media (max-width: 1023px) {
+    /* الحفظ والنشر والجاهزية موجودة في الشريط السفلي الثابت؛ لا نكررها أعلى الصفحة. */
+    .article-editor-stage.editor-v2 [data-editor-topbar] [data-testid="button-save-draft"],
+    .article-editor-stage.editor-v2 [data-editor-topbar] [data-testid="button-publish"],
+    .article-editor-stage.editor-v2 [data-editor-topbar] [data-testid="ev2-readiness-pill"] {
+      display: none !important;
+    }
+    .article-editor-stage.editor-v2 [data-editor-topbar] {
+      flex-direction: row !important;
+      flex-wrap: wrap;
+      align-items: center !important;
+    }
+    .article-editor-stage.editor-v2 [data-editor-topbar] > div:first-child { flex: 1 1 0; min-width: 0; }
+    .article-editor-stage.editor-v2 [data-editor-topbar] > div:has([data-testid="button-editor-more"]) {
+      width: auto !important;
+      flex-direction: row !important;
+      align-items: center !important;
+    }
+    .article-editor-stage.editor-v2 [data-editor-topbar] div:has(> [data-testid="button-editor-more"]) {
+      display: flex !important;
+      width: auto !important;
+      gap: 8px;
+    }
+    /* لا يختفي آخر المحتوى خلف الشريط السفلي. */
+    .article-editor-stage.editor-v2 { padding-bottom: 96px !important; }
+  }
+  @media (max-width: 640px) {
+    .article-editor-stage.editor-v2 { padding: 8px 6px 96px !important; border-radius: 0; }
+    .article-editor-stage.editor-v2 .shadcn-card > div:first-child { padding: 14px 14px 6px !important; }
+    .article-editor-stage.editor-v2 .shadcn-card > div:last-child {
+      padding-left: 14px !important; padding-right: 14px !important; padding-bottom: 14px !important;
+    }
+    /* العنوان يأخذ السطر كاملًا، وزرّا التدقيق والاقتراح ينزلان تحته صغيرين بأسمائهما. */
+    .article-editor-stage.editor-v2 div:has(> [data-testid="input-title"]) { flex-wrap: wrap; row-gap: 6px; }
+    .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+      flex: 1 0 100% !important;
+      min-height: 44px;
+      font-size: 20px !important;
+    }
+    .article-editor-stage.editor-v2 [data-testid="button-proofread-title"],
+    .article-editor-stage.editor-v2 [data-testid="button-ai-title"] {
+      height: 34px !important; min-height: 34px !important; padding: 0 12px !important;
+    }
+    .article-editor-stage.editor-v2 [data-testid="button-proofread-title"] span,
+    .article-editor-stage.editor-v2 [data-testid="button-ai-title"] span { display: inline !important; }
+  }
+`;
+
+/** عنوان المحرر الجديد: يلتف على أكثر من سطر ويطول مع النص، ويبقى سطرًا منطقيًا واحدًا (Enter لا يضيف سطرًا). */
+function AutoGrowTitle({
+  value,
+  onChange,
+  placeholder,
+  disabled,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  disabled?: boolean;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+  useEffect(() => {
+    fit();
+  }, [value, fit]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => fit());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fit]);
+  return (
+    <Textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/[\r\n]+/g, " "))}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.preventDefault();
+      }}
+      placeholder={placeholder}
+      disabled={disabled}
+      className="min-h-11 min-w-0 flex-1 resize-none overflow-hidden text-base font-bold sm:text-lg"
+      data-testid="input-title"
+    />
+  );
+}
+
 export default function ArticleEditor() {
   const params = useParams<{ id: string }>();
   const [location, navigate] = useLocation();
+  // wouter v3 يستبعد ?query من location — نقرأها من useSearch (مثل ?type=opinion في القائمة)
+  const search = useSearch();
   
   // Extract pathname without query string
   const pathname = location.split('?')[0].replace(/\/+$/, '');
@@ -213,7 +607,7 @@ export default function ArticleEditor() {
   const id = (!isNewArticle && rawId && rawId !== 'new' && rawId !== 'articles') ? rawId : undefined;
   
   // Extract query parameters from URL
-  const queryParams = new URLSearchParams(location.split('?')[1] || '');
+  const queryParams = new URLSearchParams(search || location.split('?')[1] || '');
   const typeParam = queryParams.get('type') as "news" | "opinion" | "analysis" | "column" | "infographic" | "weekly_photos" | null;
   
   console.log('[ArticleEditor] params:', params);
@@ -239,6 +633,8 @@ export default function ArticleEditor() {
   const NEWSPAPER_ACCOUNT_ID = 'RnP7eDOAl5T5rGpib9_8d';
   const [reporterId, setReporterId] = useState<string | null>(isNewArticle ? NEWSPAPER_ACCOUNT_ID : null);
   const [opinionAuthorId, setOpinionAuthorId] = useState<string | null>(null);
+  // «الناشر»: undefined = لم يُحدد بعد (لا يُرسل)، null = خبر سبق، وإلا معرّف الوكالة.
+  const [onBehalfPublisherId, setOnBehalfPublisherId] = useState<string | null | undefined>(undefined);
   const [articleType, setArticleType] = useState<"news" | "opinion" | "analysis" | "column" | "infographic" | "weekly_photos">(
     typeParam || "news"
   );
@@ -262,6 +658,11 @@ export default function ArticleEditor() {
   const [isUploadingInfographicBanner, setIsUploadingInfographicBanner] = useState(false);
   const [bannerUploadProgress, setBannerUploadProgress] = useState<NewsImageUploadProgress>({ phase: "preparing", percent: 0 });
   const [isGeneratingInfographicBanner, setIsGeneratingInfographicBanner] = useState(false);
+  const [showInfographicCropDialog, setShowInfographicCropDialog] = useState(false);
+  // آخر إنفوجرافيك رُفع من الجهاز (مع رابطه) — يغني نافذة الاقتطاع عن تحميل الرابط
+  const [heroLocalFile, setHeroLocalFile] = useState<{ file: File; url: string } | null>(null);
+  // أبعاد الإنفوجرافيك الكامل كما تحمّلت في المعاينة
+  const [heroNaturalSize, setHeroNaturalSize] = useState<{ w: number; h: number } | null>(null);
   
   // Debug: Track reporterId changes
   useEffect(() => {
@@ -283,6 +684,8 @@ export default function ArticleEditor() {
   // New fields
   const [newsType, setNewsType] = useState<"breaking" | "regular">("regular");
   const [isFeatured, setIsFeatured] = useState(false);
+  // يصبح true فقط حين يضغط المحرر مربع «خبر مميز» بنفسه (lib/articleFeaturedField.ts)
+  const featuredTouchedRef = useRef(false);
   const [isReading, setIsReading] = useState(false);
   const [publishType, setPublishType] = useState<"instant" | "scheduled">("instant");
   const [scheduledAt, setScheduledAt] = useState("");
@@ -424,6 +827,7 @@ export default function ArticleEditor() {
     setKeywords([]);
     setNewsType("regular");
     setIsFeatured(false);
+    featuredTouchedRef.current = false;
     setIsReading(false);
     setPublishType("instant");
     setScheduledAt("");
@@ -454,8 +858,18 @@ export default function ArticleEditor() {
   // Check if user is a reporter-only - reporters without supervisory roles have restricted AI features
   const isReporter = isContributorRoleOnly(user, "reporter");
   
-  // Check if user is an opinion author-only - opinion authors without supervisory roles have restricted editor interface
-  const isOpinionAuthor = isContributorRoleOnly(user, "opinion_author");
+  // صاحب الدورين (كاتب رأي + مراسل) يختار بين خبر ومقال رأي؛ ولا تُفرض عليه واجهة كاتب الرأي
+  // إلا حين يكتب مقال رأي. كاتب الرأي فقط تبقى واجهته مقيدة كما هي.
+  const isOpinionAndReporter = isOpinionAndNewsContributor(user);
+  const isOpinionAuthor =
+    isOpinionOnlyContributor(user) || (isOpinionAndReporter && articleType === "opinion");
+  // المحرر الجديد مع «حِبر» خلف مفتاح system_settings.article_editor_v2 (الرجوع فوري بلا نشر).
+  // محرر كاتب الرأي له مساره الخاص ولا يتأثر.
+  const editorUiFlags = useEditorUiFlags();
+  const editorV2 = editorUiFlags.editorV2 && !isOpinionAuthor;
+  const canSwitchEditor = hasPermission(user, "system.manage_settings");
+  const { hidden: hibrHidden, setHidden: setHibrHidden } = useHibrHidden();
+  const editorStageRef = useRef<HTMLDivElement>(null);
 
   const {
     createBlocked,
@@ -511,12 +925,19 @@ export default function ArticleEditor() {
       user.permissions?.includes("*")
     ),
   );
+  // حساب وكالة في وضع «بموافقة»: المحرر نفسه، وبدل «نشر» زر «إرسال للمراجعة»
+  // يحفظ مسودة ثم يرسلها لطابور الوكالات (/api/publisher/portal/articles/:id/submit).
+  // الخادم يرفض النشر بـPUBLISHER_REVIEW_REQUIRED (publishGateRules.decidePublish).
+  const publisherAccount = (user as { publisherAccount?: { autoPublish?: boolean } | null } | undefined)
+    ?.publisherAccount;
+  const agencyNeedsReview = Boolean(
+    publisherAccount && publisherAccount.autoPublish !== true && !canRollbackRevisions,
+  );
   const canPublish = Boolean(
     !isOpinionAuthor &&
       user &&
-      (hasPermission(user, PERMISSION_CODES.ARTICLES_PUBLISH) ||
-        (user as { publisherAccount?: { autoPublish?: boolean } }).publisherAccount
-          ?.autoPublish === true),
+      !agencyNeedsReview &&
+      (hasPermission(user, PERMISSION_CODES.ARTICLES_PUBLISH) || publisherAccount?.autoPublish === true),
   );
   // يطابق canTakeOverLock في server/routes/articleEditLocks.ts
   const canTakeOverLock = Boolean(
@@ -575,6 +996,8 @@ export default function ArticleEditor() {
   const canUseSmartLinks = user && hasPermission(user, PERMISSION_CODES.ARTICLES_SMART_LINKS);
   const canGenerateImages = user && hasPermission(user, PERMISSION_CODES.ARTICLES_GENERATE_IMAGES);
   const canUseInfographics = user && hasPermission(user, PERMISSION_CODES.ARTICLES_INFOGRAPHICS);
+  // وضع الإنفوجرافيك: الصورة البارزة = الإنفوجرافيك الكامل (بلا قص)، وصورة الواجهة 16:9 بجانبها
+  const isInfographicMode = articleType === "infographic" && !isOpinionAuthor;
   const canUseNewsType = user && hasPermission(user, PERMISSION_CODES.ARTICLES_NEWS_TYPE);
   const canUseComprehensiveEdit = user && hasPermission(user, PERMISSION_CODES.ARTICLES_COMPREHENSIVE_EDIT);
   const canUseContentTypeSelector = user && hasPermission(user, PERMISSION_CODES.ARTICLES_CONTENT_TYPE_SELECTOR);
@@ -620,6 +1043,15 @@ export default function ArticleEditor() {
     articleSummary: presenceSummary,
     currentUserId: user?.id ?? null,
   });
+
+  // التنقل بين «خبر جديد» و«مقال رأي جديد» يبقى على نفس الصفحة؛ عند تغيّر ?type=
+  // (بما فيه إزالته) نطبّق النوع الجديد، والافتراضي خبر. أول تحميل يتولاه تأثير التصفير.
+  const lastTypeParamRef = useRef(typeParam);
+  useEffect(() => {
+    if (lastTypeParamRef.current === typeParam) return;
+    lastTypeParamRef.current = typeParam;
+    if (isNewArticle) setArticleType(typeParam || "news");
+  }, [isNewArticle, typeParam]);
 
   // Opinion author restrictions: force articleType to "opinion" and auto-set author
   useEffect(() => {
@@ -675,9 +1107,22 @@ export default function ArticleEditor() {
     staleTime: 0,
   });
 
+  // النشر نيابة عن الناشرين: من يرى حقل «الناشر» وما يختار منه (الخادم يقرر).
+  const { data: publisherChoicesRaw } = useQuery<PublisherChoicesResponse | null>({
+    queryKey: ["/api/publisher-choices"],
+    enabled: !!user && !isUserLoading,
+    staleTime: 60_000,
+  });
+  const publisherChoices = publisherChoicesRaw?.mode === "choose" ? publisherChoicesRaw : null;
+  useEffect(() => {
+    if (!isNewArticle || !publisherChoices || onBehalfPublisherId !== undefined) return;
+    setOnBehalfPublisherId(publisherChoices.defaultPublisherId ?? null);
+  }, [isNewArticle, publisherChoices, onBehalfPublisherId]);
+
   // Fetch media assets for this article
   const { data: mediaAssetsRaw, refetch: refetchMediaAssets } = useQuery<any[]>({
-    queryKey: ["/api/articles", article?.id, "media-assets"],
+    // fresh: قائمة المرفقات في المحرر تُقرأ بلا كاش، فلا يعود مرفق حُذف للتو
+    queryKey: ["/api/articles", article?.id, "media-assets", { fresh: "1" }],
     enabled: !isNewArticle && !!article?.id,
   });
   const mediaAssets = Array.isArray(mediaAssetsRaw) ? mediaAssetsRaw : [];
@@ -713,6 +1158,7 @@ export default function ArticleEditor() {
   // بوابة اليوم الأسبوعي: كاتب رأي بلا يوم محدد يختاره من حوار في مكانه
   // (دون مغادرة المحرر وفقدان المسودة)، ثم يُستكمل الإرسال تلقائياً.
   const { data: writerOwnSchedule } = useQuery<{
+    banner?: { weekday: number; publishTime: string; nextPublishAt: string } | null;
     canChoose?: boolean;
     dayLoads?: number[];
     activeArticle?: {
@@ -734,6 +1180,17 @@ export default function ArticleEditor() {
       writerOwnSchedule?.activeArticle &&
       (isNewArticle || writerOwnSchedule.activeArticle.id !== id),
   );
+
+  // ملاحظة المحرر لكاتب الرأي: إن اقتبست جملة من المقال نظلّل فقرتها مرة عند الفتح.
+  // يُعاد التظليل بعد كل تغيير في النص لأن المحرر قد يعيد رسم الفقرة فيسقط الصنف.
+  useEffect(() => {
+    if (!isOpinionAuthor || reviewStatus !== "needs_changes" || !reviewNotes || !editorInstance) return;
+    const timer = window.setTimeout(() => {
+      const passage = findQuotedPassage(reviewNotes, editorInstance.getText());
+      if (passage) highlightPassageInEditor(editorInstance, passage, { scroll: false });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [isOpinionAuthor, reviewStatus, reviewNotes, editorInstance, content]);
 
   const handleSubmitForReviewGated = () => {
     if (hasBlockingActiveOpinionArticle && writerOwnSchedule?.activeArticle) {
@@ -759,7 +1216,9 @@ export default function ArticleEditor() {
   useEffect(() => {
     if (!showDayGate) return;
     // ثبّت الكاتب يومه من داخل الحوار — أغلقه، وأكمل الإرسال إن كان قد بدأه
-    if (writerOwnSchedule && writerOwnSchedule.canChoose === false) {
+    // بعد التثبيت يعيد /api/opinion-author/schedule «banner» بلا canChoose (undefined لا false)،
+    // فكان الشرط === false لا يتحقق: تبقى نافذة اليوم مفتوحة ولا يُرسل المقال رغم تثبيت اليوم.
+    if (writerOwnSchedule && !writerOwnSchedule.canChoose) {
       const shouldSubmit = dayGateContinueRef.current;
       dayGateContinueRef.current = false;
       setShowDayGate(false);
@@ -798,12 +1257,18 @@ export default function ArticleEditor() {
 
   // ===== Article Edit Lock Management =====
   // Extracted to hooks/useArticleEditLock.ts (refactor: article-editor-split)
-  const { lockStatus, isLockedByOther, takeOverLock, isTakingOverLock } = useArticleEditLock({
+  // «قفل المسودات»: مسودة مقفلة عند زميل تُفتح للقراءة فقط، بلا قفل تحرير ولا حفظ تلقائي.
+  const draftLockedByOther = !isNewArticle && Boolean(article?.id) && draftLockBlocksUser(article as DraftLockFields, user?.id);
+  const isSystemAdmin = !!user?.permissions?.includes("*");
+  const { lockStatus, isLockedByOther: editLockedByOther, takeOverLock, isTakingOverLock } = useArticleEditLock({
     articleId: id,
     isNewArticle,
     user,
     isUserLoading,
+    // ننتظر المادة أولًا حتى لا نطلب قفل تحرير على مسودة مقفلة عند زميل
+    skipAcquire: draftLockedByOther || (!isNewArticle && !article?.id),
   });
+  const isLockedByOther = editLockedByOther || draftLockedByOther;
 
   // Load article data when editing
   useEffect(() => {
@@ -847,6 +1312,7 @@ export default function ArticleEditor() {
         validated: validReporterId,
       });
       setReporterId(validReporterId);
+      setOnBehalfPublisherId((article as { publisherId?: string | null }).publisherId ?? null);
       // Set opinionAuthorId from article.authorId for opinion articles
       if (article.articleType === "opinion") {
         setOpinionAuthorId(article.authorId || null);
@@ -911,6 +1377,7 @@ export default function ArticleEditor() {
       setNewsType(loadedNewsType === "featured" ? "regular" : loadedNewsType);
       // Load isFeatured separately
       setIsFeatured(article.isFeatured || false);
+      featuredTouchedRef.current = false;
       // Load isReading
       setIsReading(article.isReading || false);
       // For published articles, always reset publishType to "instant" to avoid re-scheduling
@@ -997,7 +1464,6 @@ export default function ArticleEditor() {
       imageFocalPoint,
       keywords,
       newsType,
-      isFeatured,
       isReading,
       publishType,
       scheduledAt,
@@ -1021,7 +1487,7 @@ export default function ArticleEditor() {
   }, [
     autoSaveKey, isNewArticle, title, subtitle, slug, content, excerpt, categoryId,
     reporterId, opinionAuthorId, articleType, imageUrl, thumbnailUrl, 
-    albumImages, imageFocalPoint, keywords, newsType, isFeatured, isReading, publishType, scheduledAt, 
+    albumImages, imageFocalPoint, keywords, newsType, isReading, publishType, scheduledAt, 
     hideFromHomepage, isVideoTemplate, videoUrl, videoThumbnailUrl, metaTitle, metaDescription
   ]);
 
@@ -1052,7 +1518,7 @@ export default function ArticleEditor() {
     if (draft.imageFocalPoint !== undefined) setImageFocalPoint(draft.imageFocalPoint);
     if (draft.keywords !== undefined) setKeywords(draft.keywords);
     if (draft.newsType !== undefined) setNewsType(draft.newsType === "featured" ? "regular" : draft.newsType);
-    if (draft.isFeatured !== undefined) setIsFeatured(draft.isFeatured);
+    // «مميز» لا يُستعاد من نسخة المتصفح: قرار ظهور لا يُطبّق إلا بضغطة المحرر.
     if (draft.isReading !== undefined) setIsReading(draft.isReading);
     if (draft.publishType !== undefined) setPublishType(draft.publishType);
     if (draft.scheduledAt !== undefined) setScheduledAt(draft.scheduledAt);
@@ -1142,7 +1608,7 @@ export default function ArticleEditor() {
   ]);
 
   const serverAutosave = useArticleServerAutosave({
-    enabled: Boolean(user?.id) && (isNewArticle || Boolean(article?.id)),
+    enabled: Boolean(user?.id) && (isNewArticle || Boolean(article?.id)) && !draftLockedByOther,
     isNewArticle,
     articleId: id,
     userId: user?.id,
@@ -1391,6 +1857,7 @@ export default function ArticleEditor() {
       setImageUrl(uploaded.url);
       setIsAiGeneratedImage(false);
       setHeroImageMediaId(uploaded.id);
+      setHeroLocalFile({ file: declaredFile, url: uploaded.url });
 
       if (uploaded.duplicateOf) {
         toast({
@@ -1452,6 +1919,7 @@ export default function ArticleEditor() {
   // Handler for uploading infographic banner image (horizontal 16:9 for card displays)
   const handleInfographicBannerUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
@@ -1472,6 +1940,11 @@ export default function ArticleEditor() {
       return;
     }
 
+    await uploadInfographicBannerFile(file);
+  };
+
+  // رفع صورة الواجهة (16:9) — من الجهاز أو من نافذة «اقتطاع من الإنفوجرافيك»
+  const uploadInfographicBannerFile = async (file: File): Promise<boolean> => {
     setIsUploadingInfographicBanner(true);
     setBannerUploadProgress({ phase: "preparing", percent: 0 });
 
@@ -1485,16 +1958,18 @@ export default function ArticleEditor() {
       setIsAiGeneratedInfographicBanner(false);
 
       toast({
-        title: "تم رفع البانر بنجاح",
-        description: "تم رفع بانر الإنفوجرافيك الأفقي",
+        title: "تم رفع صورة الواجهة",
+        description: "ستظهر في الرئيسية والبطاقات وعند المشاركة",
       });
+      return true;
     } catch (error) {
       console.error("Error uploading infographic banner:", error);
       toast({
         title: "خطأ",
-        description: "فشل رفع البانر",
+        description: "فشل رفع صورة الواجهة",
         variant: "destructive",
       });
+      return false;
     } finally {
       setIsUploadingInfographicBanner(false);
     }
@@ -1563,6 +2038,24 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     }
   };
 
+  const [bannedWordBlock, setBannedWordBlock] = useState<BannedWordBlock | null>(null);
+  // خبر محجوز لرئيس التحرير (كلمة محظورة): الإشعار يبقى عند فتح المسودة لاحقًا.
+  const { data: publishHoldMap } = useQuery<Record<string, PublishHoldSummary> | null>({
+    queryKey: [`/api/admin/publish-holds/status?ids=${id ?? ""}`],
+    enabled: !isNewArticle && Boolean(id),
+    staleTime: 30_000,
+  });
+  const openPublishHold = id ? publishHoldMap?.[id] : undefined;
+  useEffect(() => {
+    if (!openPublishHold) return;
+    setBannedWordBlock((current) => current ?? {
+      message: bannedWordHoldMessage(openPublishHold.words.map((word) => ({ id: word, word, fields: [] }))),
+      bannedWords: openPublishHold.words.map((word) => ({ id: word, word, fields: [] })),
+      held: true,
+      returned: openPublishHold.status === "returned",
+      returnNote: openPublishHold.returnNote,
+    });
+  }, [openPublishHold]);
   const saveArticleMutation = useMutation({
     mutationFn: async ({
       publishNow,
@@ -1738,8 +2231,16 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
         articleData.newsletterSubtitle = newsletterSubtitle;
         articleData.newsletterExcerpt = newsletterExcerpt;
         articleData.reporterId = validReporterId;
+        if (publisherChoices && onBehalfPublisherId !== undefined) {
+          articleData[ON_BEHALF_PUBLISHER_FIELD] = onBehalfPublisherId;
+        }
         articleData.newsType = newsType;
-        articleData.isFeatured = isFeatured;
+        const featuredForSave = featuredFieldForSave({
+          isNewArticle,
+          touchedByEditor: featuredTouchedRef.current,
+          value: isFeatured,
+        });
+        if (featuredForSave !== undefined) articleData.isFeatured = featuredForSave;
         articleData.isReading = isReading;
       } else {
         // Opinion articles always use regular newsType
@@ -1804,6 +2305,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       }
     },
     onSuccess: async (data, variables) => {
+      // حُفظ مسودة بانتظار رئيس التحرير بدل النشر (كلمة محظورة).
+      const publishHold = data?.publishHold as { message?: string; bannedWords?: BannedWordMatch[] } | undefined;
+      setBannedWordBlock(publishHold && Array.isArray(publishHold.bannedWords)
+        ? { message: publishHold.message ?? "", bannedWords: publishHold.bannedWords, held: true }
+        : null);
       // Get the article ID (from response for new articles, or from params for existing)
       const savedArticleId = data?.id || id;
 
@@ -1815,7 +2321,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
       // تذكير فقاعي بعد النشر: الصورة البارزة بلا نص بديل → اعرض زر التوليد الذكي
       // (غير مُعطِّل للنشر — الخبر منشور فعلًا، وهذا تحسين لاحق بضغطة واحدة)
-      if (variables?.publishNow && imageUrl) {
+      if (variables?.publishNow && imageUrl && !publishHold) {
         const heroAsset = (Array.isArray(mediaAssets) ? mediaAssets : []).find((a: any) => a?.displayOrder === 0);
         if (!heroAsset?.altText) {
           toast({
@@ -1880,7 +2386,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       const isScheduled = !isOpinionAuthor && variables.publishNow && publishType === "scheduled";
       const scheduledLabel = isScheduled && scheduledAt
         ? new Date(scheduledAt).toLocaleString("ar-SA-u-ca-gregory-nu-latn", {
-            timeZone: "Asia/Riyadh",
+            timeZone: displayTimeZone(),
             dateStyle: "medium",
             timeStyle: "short",
           })
@@ -1896,6 +2402,13 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           ? (isUpdate ? "تم تحديث الخبر بنجاح" : "تم نشر المقال بنجاح")
           : "تم حفظ المقال كمسودة";
       
+      if (publishHold) {
+        queryClient.invalidateQueries({ queryKey: [`/api/admin/publish-holds/status?ids=${savedArticleId}`] });
+        toast({ title: "الخبر موقوف عند رئيس التحرير", description: "محفوظ كما هو. لا تحذفه، وسيصلك قراره." });
+        // يبقى المحرر مفتوحًا على الخبر ليرى الرسالة ويعدّل إن شاء.
+        if (isNewArticle && savedArticleId) navigate(`/dashboard/articles/${savedArticleId}/edit`, { replace: true });
+        return;
+      }
       if (!variables.skipToast) {
         toast({
           title: successTitle,
@@ -1911,6 +2424,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     onError: (error: Error) => {
       serverAutosave.resumeAfterManualSave();
       console.error('[Save Article] Error:', error.message, error);
+      const banned = error as Error & { code?: string; bannedWords?: BannedWordBlock["bannedWords"] };
+      if (banned.code === "BANNED_WORD" && Array.isArray(banned.bannedWords)) {
+        setBannedWordBlock({ message: banned.message, bannedWords: banned.bannedWords });
+        return;
+      }
       toast({
         title: "خطأ",
         description: error.message || "فشل في حفظ المقال",
@@ -2075,7 +2593,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   const handleSave = async (
     publishNow = false,
     options?: { skipNavigate?: boolean; skipToast?: boolean; submitForReview?: boolean },
-  ): Promise<{ ok: true; articleId: string } | { ok: false }> => {
+  ): Promise<{ ok: true; articleId: string; agencyMessage?: string } | { ok: false }> => {
     console.log('[handleSave] Called with publishNow:', publishNow, 'albumImages:', albumImages?.length, 'isSaving:', isSaving, 'isLockedByOther:', isLockedByOther);
 
     if (isSaving) {
@@ -2138,15 +2656,26 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     let savedArticleIdForReview: string | null = null;
     try {
       console.log('[handleSave] Calling saveArticleMutation.mutateAsync');
+      const agencySubmit = Boolean(options?.submitForReview && agencyNeedsReview);
       const saved = await saveArticleMutation.mutateAsync({
         publishNow,
         skipNavigate: options?.skipNavigate,
         skipToast: options?.skipToast,
-        submitForReview: options?.submitForReview,
+        // وكالة «بموافقة»: حفظ مسودة عادي، ثم الإرسال لطابور الوكالات أدناه.
+        submitForReview: agencySubmit ? undefined : options?.submitForReview,
       });
       const articleId = saved?.id || id;
       if (!articleId) return { ok: false };
       savedArticleIdForReview = articleId;
+      if (agencySubmit) {
+        const result = await apiRequest<{ message: string; published: boolean }>(
+          `/api/publisher/portal/articles/${articleId}/submit`,
+          { method: "POST", headers: { "Content-Type": "application/json" } },
+        );
+        queryClient.invalidateQueries({ queryKey: ["/api/publisher/portal/articles"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/publisher/portal/overview"] });
+        return { ok: true, articleId, agencyMessage: result?.message };
+      }
       if (options?.submitForReview && savedArticleIdForReview) {
         // Some deployed server versions save the new row successfully but
         // ignore submitForReview on the create request. Never show a success
@@ -2232,6 +2761,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       return;
     }
 
+    if (agencyNeedsReview) {
+      toast({
+        title: "أُرسل الخبر للمراجعة",
+        description: saveResult.agencyMessage || "وصل الخبر إلى فريق سبق، ويُنشر بعد اعتماده",
+      });
+      setTimeout(() => navigate("/dashboard/publisher/articles"), 600);
+      return;
+    }
+
     const isOpinionSubmission = isOpinionAuthor || articleType === "opinion";
     toast({
       title: isOpinionSubmission ? "تم إرسال المقالة لهيئة التحرير" : "تم إرسال الخبر لهيئة التحرير",
@@ -2241,6 +2779,45 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     });
     navigateAfterContributorSubmit();
   };
+
+  // «حفظ دون إرسال» لكاتب الرأي: المسودة لا تصل للتحرير، فنقول ذلك صراحة بدل «تم الحفظ بنجاح».
+  const [unsentDraftState, setUnsentDraftState] = useState<WriterUnsentDraftState | null>(null);
+  const writerDraftIsUnsent =
+    isOpinionAuthor &&
+    (isNewArticle || status === "draft") &&
+    reviewStatus !== "pending_review" &&
+    reviewStatus !== "approved";
+  const handleWriterSaveDraft = async () => {
+    if (!writerDraftIsUnsent) {
+      void handleSave(false);
+      return;
+    }
+    const result = await handleSave(false, { skipNavigate: true, skipToast: true });
+    if (!result.ok) return;
+    setAutoSaveStatus("saved");
+    setLastAutoSaveTime(new Date());
+    if (isNewArticle && result.articleId) {
+      // مثل الحفظ التلقائي: ثبّت رقم المقال في الرابط كي يعدّل الإرسال الصف نفسه.
+      createdDraftIdRef.current = result.articleId;
+      navigate(`/dashboard/articles/${result.articleId}/edit`, { replace: true, state: { keepScroll: true } });
+    }
+    const active = writerOwnSchedule?.activeArticle;
+    setUnsentDraftState(
+      active && active.id !== result.articleId ? { kind: "busy", activeTitle: active.title } : { kind: "unsent" },
+    );
+  };
+
+  // «إرسال للمراجعة» من شريط «مسودة لم تُرسل» في لوحة الكاتب يفتح المحرر بـ ?send=1،
+  // فيمر الإرسال بالمسار نفسه (اختيار اليوم، الترخيص، المقال الجاري) بعد تحميل المقال.
+  const sendOnOpenRef = useRef(queryParams.get("send") === "1");
+  useEffect(() => {
+    if (!sendOnOpenRef.current || !isOpinionAuthor || !id) return;
+    if (!article || article.id !== id || !title.trim() || !content.trim() || !writerOwnSchedule) return;
+    sendOnOpenRef.current = false;
+    navigate(`/dashboard/articles/${id}/edit`, { replace: true, state: { keepScroll: true } });
+    if (writerDraftIsUnsent) handleSubmitForReviewGated();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpinionAuthor, id, article, title, content, writerOwnSchedule, writerDraftIsUnsent]);
 
   const handleAddLink = (suggestion: { text: string; position: number; length: number }, url: string) => {
     if (!editorInstance) {
@@ -2616,6 +3193,182 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     }
   };
 
+  // «حِبر»: حالة واحدة في كل لحظة من بيانات المحرر نفسها (بلا نداءات ذكاء إضافية).
+  const hibrBannedWords = (bannedWordBlock?.bannedWords ?? [])
+    .map((w) => w.word)
+    .filter((w): w is string => Boolean(w));
+  const hibrPending = publishReadiness.filter((item) => !item.ok).length + (hibrBannedWords.length > 0 ? 1 : 0);
+  const hibrScene: HibrScene | null = (() => {
+    if (!editorV2) return null;
+    if (hibrBannedWords.length > 0) {
+      return {
+        key: `banned-${hibrBannedWords.join("|")}`,
+        targetId: "editor-section-content",
+        mood: "worry",
+        text: `في النص عبارة ممنوعة: «${hibrBannedWords[0]}»${
+          hibrBannedWords.length > 1 ? ` و${hibrBannedWords.length - 1} غيرها` : ""
+        }. عدّلها، وإلا يُحجز الخبر لرئيس التحرير.`,
+        actions: [{ label: "اذهب للنص", primary: true, onClick: () => scrollToEditorSection("editor-section-content") }],
+      };
+    }
+    if (!title?.trim()) {
+      return {
+        key: "title",
+        targetId: "editor-section-title",
+        mood: "hop",
+        text: "ابدأ بالعنوان: من فعل ماذا، وأين. وأنا أتابع معك الباقي.",
+      };
+    }
+    if (plainContentLength < 20) {
+      return {
+        key: "content",
+        targetId: "editor-section-content",
+        mood: "read",
+        text: "اكتب نص الخبر. وأنت تكتب أهدأ وأبتعد، وإذا احتجتني اضغط عليّ.",
+      };
+    }
+    if (!imageUrl && !isInfographicMode) {
+      const actions: HibrScene["actions"] = [
+        { label: "من المكتبة", primary: true, onClick: () => setShowMediaPicker(true) },
+      ];
+      if (canGenerateImages) {
+        actions.push({
+          label: "توليد بالذكاء",
+          onClick: () =>
+            document
+              .querySelector('[data-testid="ai-image-studio-block"]')
+              ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+        });
+      }
+      return {
+        key: "image",
+        targetId: "editor-section-hero-image",
+        mood: "worry",
+        text: "الخبر بلا صورة بارزة. اختر من المكتبة أو ولّد صورة بالنمط المختار.",
+        actions,
+      };
+    }
+    if (!categoryId) {
+      return {
+        key: "category",
+        targetId: "editor-section-category",
+        mood: "hop",
+        text: "ما اخترت تصنيفًا بعد.",
+        actions: [{ label: "تصنيف ذكي", primary: true, onClick: () => autoClassifyMutation.mutate() }],
+      };
+    }
+    if (!publishReadiness.find((item) => item.id === "seo")?.ok) {
+      return {
+        key: "seo",
+        targetId: "editor-section-seo",
+        mood: "hop",
+        text: "عنوان ووصف الظهور في البحث ناقصان.",
+        actions: [{ label: "توليد SEO", primary: true, onClick: () => generateSeoMutation.mutate() }],
+      };
+    }
+    if (status === "published") {
+      return {
+        key: "live",
+        targetId: "editor-section-readiness",
+        mood: "idle",
+        text: "الخبر منشور. أي تعديل يُحفظ بزر «تحديث».",
+      };
+    }
+    const goLabel = canPublish ? (publishType === "scheduled" ? "جدولة" : "نشر") : "إرسال للمراجعة";
+    return {
+      key: "ready",
+      targetId: "editor-section-readiness",
+      mood: "joy",
+      celebrate: true,
+      text: `كل شيء جاهز. اضغط «${goLabel}» متى ما أردت.`,
+    };
+  })();
+
+  // ── محرر كاتب الرأي (المرحلة 4): «قبل الإرسال» وملاحظة المحرر وكتلة الصورة ──
+  const writerReadinessItems = buildWriterReadiness({
+    title: title || "",
+    hasImage: Boolean(imageUrl),
+    words: plainContentWords,
+    slotMissing: Boolean(isOpinionAuthor && writerOwnSchedule?.canChoose),
+    slotLabel: formatWriterSlot(writerOwnSchedule?.banner?.weekday, writerOwnSchedule?.banner?.publishTime),
+  });
+  const writerNoteVisible = Boolean(isOpinionAuthor && reviewStatus === "needs_changes" && reviewNotes);
+  const writerNotePassage = writerNoteVisible ? findQuotedPassage(reviewNotes, plainContentText) : null;
+  const writerNoteCard = writerNoteVisible ? (
+    <WriterEditorNoteCard
+      notes={reviewNotes || ""}
+      passage={writerNotePassage}
+      onShowPassage={() => highlightPassageInEditor(editorInstance, writerNotePassage)}
+    />
+  ) : null;
+  const writerImageBlock = isOpinionAuthor ? (
+    <div className="space-y-2" data-testid="writer-image-block">
+      {imageUrl ? (
+        <div className="relative overflow-hidden rounded-[18px] bg-[#EEF2F6]">
+          <img src={imageUrl} alt="" className="aspect-[16/9] w-full object-cover" data-testid="img-preview" />
+          <div className="absolute bottom-3 start-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => document.getElementById("writer-image-upload")?.click()}
+              disabled={isUploadingImage || isLockedByOther}
+              className="h-9 rounded-full bg-white/95 px-4 text-sm text-[#1B2B3A] shadow-sm"
+              data-testid="button-upload-image"
+            >
+              تغيير الصورة
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setImageUrl("");
+                setIsAiGeneratedImage(false);
+                setThumbnailUrl("");
+                setHeroImageMediaId(null);
+                setImageFocalPoint(null);
+              }}
+              disabled={isLockedByOther}
+              className="h-9 rounded-full bg-white/95 px-4 text-sm text-[#B42318] shadow-sm"
+              data-testid="button-delete-image"
+            >
+              حذف
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3.5 rounded-[22px] bg-white px-4 py-4 shadow-[0_2px_14px_rgba(27,43,58,0.06)] dark:bg-card sm:px-6">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EAF5FD] text-[#1E9BE6] dark:bg-primary/10 dark:text-primary">
+            {isUploadingImage ? <Loader2 className="h-5 w-5 animate-spin" /> : <ImagePlus className="h-5 w-5" />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold text-[#1B2B3A] dark:text-foreground">صورة المقال</span>
+            <span className="block text-[13px] text-[#55667A] dark:text-muted-foreground">اختيارية. قد تستبدلها هيئة التحرير إن لم تناسب.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => document.getElementById("writer-image-upload")?.click()}
+            disabled={isUploadingImage || isLockedByOther}
+            className="inline-flex h-10 shrink-0 items-center rounded-full px-3 text-sm font-semibold text-[#0B6FA8] hover:bg-[#EAF5FD] disabled:opacity-60 dark:text-primary dark:hover:bg-muted"
+            data-testid="button-upload-image"
+          >
+            أضف صورة
+          </button>
+        </div>
+      )}
+      {isUploadingImage && (
+        <div className="space-y-1.5" role="status" aria-live="polite" data-testid="hero-upload-progress">
+          <p className="text-xs text-muted-foreground">{newsImageUploadLabel(imageUploadProgress)}</p>
+          <Progress value={imageUploadProgress.percent} className="h-1.5" />
+        </div>
+      )}
+      <input
+        id="writer-image-upload"
+        type="file"
+        accept="image/jpeg,image/jpg,image/png,image/webp,image/avif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.avif,.heic,.heif"
+        onChange={handleImageUpload}
+        className="hidden"
+      />
+    </div>
+  ) : null;
+
   const statusBadgeInfo = (() => {
     if (isNewArticle) {
       return { label: "مسودة جديدة", className: "border-border/80 bg-muted/60 text-muted-foreground" };
@@ -2638,8 +3391,183 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     return { label: "مسودة", className: "border-border/80 bg-muted/60 text-muted-foreground" };
   })();
 
+  {/* ألبوم الصور + مرفقات كاملة — في الوسائط وليس تحت SEO (مخفي عن كتّاب الرأي).
+                يظهر في الخبر الجديد أيضًا: الصور تُرفع دون رقم خبر وتُحفظ مع أول حفظ أو إرسال للمراجعة. */}
+  // في المحرر الجديد: الألبوم تحت بوكس المحتوى مباشرة، ومرفقاته في الشريط الجانبي فقط (كانت مكررة).
+  const albumCardNode = !isOpinionAuthor ? (
+              <Collapsible open={albumOpen} onOpenChange={setAlbumOpen}>
+              <Card data-testid="card-media-album">
+                <CollapsibleTrigger asChild>
+                <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors" data-testid="collapsible-media-album">
+                  <CardTitle className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      <LayoutGrid className="h-4 w-4 text-primary" />
+                      ألبوم الصور
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <Badge variant="outline" className="text-xs">
+                        {albumImages.length} صورة
+                      </Badge>
+                      <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${albumOpen ? 'rotate-180' : ''}`} />
+                    </span>
+                  </CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    صور إضافية تظهر داخل المقال
+                  </p>
+                </CardHeader>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                <CardContent className="space-y-4 pt-0">
+                  <div className="flex justify-end">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowAlbumUploadDialog(true)}
+                      disabled={isUploadingAlbumImage}
+                      className="gap-2"
+                      data-testid="button-add-album-image"
+                    >
+                      {isUploadingAlbumImage ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ImagePlus className="h-4 w-4" />
+                      )}
+                      إضافة صور
+                    </Button>
+                  </div>
+                  {albumImages.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      {albumImages.map((url, index) => (
+                        <div
+                          key={`album-${index}`}
+                          className="relative group rounded-lg overflow-hidden border bg-muted/30"
+                          data-testid={`album-image-${index}`}
+                        >
+                          <img
+                            src={url}
+                            alt={`صورة الألبوم ${index + 1}`}
+                            className="block w-full max-w-full h-auto transition-transform group-hover:scale-105"
+                            loading="lazy"
+                          />
+                          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-center justify-center opacity-0 group-hover:opacity-100">
+                            <Button
+                              variant="destructive"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => {
+                                const newImages = albumImages.filter((_, i) => i !== index);
+                                setAlbumImages(newImages);
+                                toast({
+                                  title: "تم حذف الصورة",
+                                  description: "تم حذف الصورة من الألبوم",
+                                });
+                              }}
+                              aria-label={`حذف صورة الألبوم ${index + 1}`}
+                              title={`حذف صورة الألبوم ${index + 1}`}
+                              data-testid={`button-delete-album-image-${index}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                          <div className="absolute top-2 right-2 bg-black/60 text-white text-xs px-2 py-1 rounded-full">
+                            {index + 1}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="border-2 border-dashed rounded-lg p-8 text-center bg-muted/20">
+                      <LayoutGrid className="h-10 w-10 mx-auto mb-3 text-muted-foreground/50" />
+                      <p className="text-sm text-muted-foreground mb-2">لا توجد صور في الألبوم</p>
+                      <p className="text-xs text-muted-foreground">اضغط على «إضافة صور» لرفع صور جديدة</p>
+                    </div>
+                  )}
+                  {isUploadingAlbumImage && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="text-muted-foreground">جاري رفع الصور...</span>
+                        <span className="font-medium">{uploadingAlbumProgress}%</span>
+                      </div>
+                      <Progress value={uploadingAlbumProgress} className="h-2" />
+                    </div>
+                  )}
+
+                  {/* المرفقات تُربط برقم الخبر (/api/articles/:id/media-assets)، فتنتظر إنشاء المسودة */}
+                  {!isNewArticle && !editorV2 && (
+                  <div className="space-y-4 pt-4 border-t">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-base flex items-center gap-2">
+                          <Paperclip className="h-4 w-4" />
+                          المرفقات
+                        </Label>
+                        <p className="text-xs text-muted-foreground">
+                          صور من البريد أو واتساب — يمكن إعادة ترتيبها بالسحب
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline" className="text-xs">
+                          {editableAttachments.length} مرفق
+                        </Badge>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShowAttachmentUploadDialog(true)}
+                          className="gap-2"
+                          data-testid="button-add-attachment"
+                        >
+                          <ImagePlus className="h-4 w-4" />
+                          إضافة
+                        </Button>
+                      </div>
+                    </div>
+                    {editableAttachments.some((a) => !mediaAssetUrl(a)) && (
+                      <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2">
+                        يوجد مرجع مرفق بلا صورة ظاهرة — احذفه من البطاقة التي تحمل علامة «!» إن لم تعد تحتاجه.
+                      </p>
+                    )}
+                    {editableAttachments.length > 0 ? (
+                      <div className="max-h-[400px] overflow-y-auto rounded-lg border bg-muted/10 p-2" dir="rtl">
+                        <DndContext
+                          sensors={sensors}
+                          collisionDetection={closestCenter}
+                          onDragEnd={handleAttachmentDragEnd}
+                        >
+                          <SortableContext
+                            items={editableAttachments.map((asset: any) => asset.id)}
+                            strategy={rectSortingStrategy}
+                          >
+                            <div className="grid grid-cols-2 gap-3">
+                              {editableAttachments.map((asset: any, index: number) => (
+                                  <SortableAttachmentItem
+                                    key={asset.id}
+                                    asset={asset}
+                                    index={index}
+                                    onDelete={(id) => deleteAttachmentMutation.mutate(id)}
+                                    isDeleting={deleteAttachmentMutation.isPending}
+                                  />
+                                ))}
+                            </div>
+                          </SortableContext>
+                        </DndContext>
+                      </div>
+                    ) : (
+                      <div className="border-2 border-dashed rounded-lg p-6 text-center bg-muted/20">
+                        <Paperclip className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
+                        <p className="text-sm text-muted-foreground">لا توجد مرفقات</p>
+                      </div>
+                    )}
+                  </div>
+                  )}
+                </CardContent>
+                </CollapsibleContent>
+              </Card>
+              </Collapsible>
+  ) : null;
+
   return (
-    <DashboardLayout>
+    <DashboardLayout fullBleed={isOpinionAuthor}>
+      <BannedWordNotice block={bannedWordBlock} content={content} onDismiss={() => setBannedWordBlock(null)} />
       {/* Draft Recovery Dialog */}
       {/* Title Proofread Dialog */}
       <TitleProofreadDialog
@@ -2740,7 +3668,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       {/* Scope wrapper for the per-card CSS below. Page background is
           deliberately left at the DashboardLayout default so this
           editor matches the rest of the dashboard. */}
-      <div className="article-editor-stage" dir="rtl">
+      <div
+        ref={editorStageRef}
+        className={cn("article-editor-stage", isOpinionAuthor && "px-3 pb-28 md:px-6 lg:pb-12", editorV2 && "editor-v2 relative")}
+        dir="rtl"
+      >
         <style>{`
           /* محايد: بطاقات بيضاء مضغوطة ومنظمة بصرياً لغرفة الأخبار */
           .article-editor-stage .shadcn-card {
@@ -2790,7 +3722,9 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           .article-editor-stage .rich-text-editor {
             overflow: visible;
           }
-          .article-editor-stage .rich-text-editor__toolbar {
+          /* اللاصق هو الغلاف (شريط الأدوات + أدوات الجدول) لا الشريط وحده،
+             وإلا بقيت أدوات الجدول خارج الشاشة والجدول في منتصف خبر طويل. */
+          .article-editor-stage .rich-text-editor__chrome {
             position: sticky;
             /* DashboardLayout scrolls below its header, so no header offset is needed. */
             top: 0;
@@ -2799,11 +3733,24 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             border-start-start-radius: inherit;
             border-start-end-radius: inherit;
           }
+          .article-editor-stage .rich-text-editor__toolbar {
+            border-start-start-radius: inherit;
+            border-start-end-radius: inherit;
+          }
           .article-editor-stage .rich-text-editor__surface {
             border-end-start-radius: inherit;
             border-end-end-radius: inherit;
           }
+          ${editorV2 ? EDITOR_V2_CSS + HIBR_CSS : ""}
         `}</style>
+        {editorV2 && !hibrHidden && (
+          <HibrBot
+            containerRef={editorStageRef}
+            scene={hibrScene}
+            pending={hibrPending}
+            onHide={() => setHibrHidden(true)}
+          />
+        )}
        <div className="w-full min-w-0">
         {/* Concurrent Editors Alert - Warns when other editors are working on the same article */}
         {coEditors.length > 0 && (
@@ -2845,8 +3792,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           </div>
         )}
 
+        {draftLockedByOther && article?.id && (
+          <DraftLockedEditorBanner article={article as DraftLockArticle} userId={user?.id} isSystemAdmin={isSystemAdmin} />
+        )}
         {/* Lock Alert - When article is locked by another user */}
-        {isLockedByOther && lockStatus?.lockedBy && (
+        {editLockedByOther && !draftLockedByOther && lockStatus?.lockedBy && (
           <div 
             className="mb-4 flex items-center gap-3 p-3.5 bg-red-50 dark:bg-card border border-red-500 dark:border-border rounded-xl"
             data-testid="lock-alert"
@@ -2899,7 +3849,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
         {/* Lock Status Indicator - When current user owns the lock.
             لا تظهر مع وجود محررين آخرين — رسالة «حصري» بجوار «فلان يحرّر الآن
             أيضًا» كانت تقرأ كتناقض وتوحي بتصريحٍ بالمتابعة رغم التحذير. */}
-        {!isNewArticle && lockStatus?.isOwner && coEditors.length === 0 && (
+        {!isNewArticle && lockStatus?.isOwner && coEditors.length === 0 && !isOpinionAuthor && (
           <div 
             className="mb-3 flex items-center gap-2 text-xs text-muted-foreground"
             data-testid="lock-status"
@@ -2914,8 +3864,34 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           <ArticleEditRequestsBanner articleId={id} enabled={!!user && hasAnyPermission(user, "articles.edit_any", "articles.publish")} />
         )}
 
+        {isOpinionAuthor && (
+          <WriterEditorTopBar
+            heading={isNewArticle ? "مقال جديد" : "تعديل مقالي"}
+            statusLabel={writerDraftIsUnsent && reviewStatus !== "needs_changes" ? "لم يُرسل بعد" : statusBadgeInfo.label}
+            statusTone={writerDraftIsUnsent ? "warn" : "neutral"}
+            saveState={autoSaveStatus === "saving" || autoSaveStatus === "saved" ? autoSaveStatus : "idle"}
+            lastSavedAt={lastAutoSaveTime}
+            onPreview={!isNewArticle && id ? () => window.open(`/dashboard/article/${id}/preview`, "_blank") : undefined}
+            onSaveDraft={() => void handleWriterSaveDraft()}
+            onSubmit={handleSubmitForReviewGated}
+            isSaving={isSaving || submitReviewMutation.isPending}
+            submitDisabled={isSaving || submitReviewMutation.isPending || isLockedByOther || hasBlockingActiveOpinionArticle}
+            isResubmit={reviewStatus === "needs_changes"}
+            saveLabel={status === "scheduled" || status === "published" ? "حفظ التعديلات" : "حفظ دون إرسال"}
+          />
+        )}
+        {isOpinionAuthor && ownSubmissionBlocked ? (
+          <div
+            className="mx-auto mb-4 max-w-[1120px] rounded-[18px] bg-[#FFF8EC] px-4 py-3 text-sm text-[#7A4B00] shadow-[inset_0_0_0_1px_#F5DDB0]"
+            data-testid="alert-media-license-required"
+          >
+            {MEDIA_LICENSE_REQUIRED_MESSAGE}
+          </div>
+        ) : null}
+
         {/* Page Header with Actions - Newsroom Command Bar */}
-        <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-border/80 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
+        {!isOpinionAuthor && (
+        <div data-editor-topbar={editorV2 ? "" : undefined} className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-border/80 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
           {/* Title & Status Row */}
           <div className="flex items-center gap-2.5 min-w-0 flex-wrap sm:flex-nowrap">
             <Button
@@ -2956,13 +3932,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </span>
                 )}
               </div>
-              <p className="hidden sm:block text-xs text-muted-foreground mt-0.5 truncate">
-                {isNewArticle
-                  ? isOpinionAuthor
-                    ? "اكتب مقالك واحفظه أو أرسله إلى فريق التحرير"
-                    : `اكتب ${contentNounAccusative} جديداً وحدد إعدادات النشر`
-                  : `حدّث محتوى ال${contentNoun} وأعدّ إرساله`}
-              </p>
+              {!editorV2 && (
+                <p className="hidden sm:block text-xs text-muted-foreground mt-0.5 truncate">
+                  {isNewArticle
+                    ? isOpinionAuthor
+                      ? "اكتب مقالك واحفظه أو أرسله إلى فريق التحرير"
+                      : `اكتب ${contentNounAccusative} جديداً وحدد إعدادات النشر`
+                    : `حدّث محتوى ال${contentNoun} وأعدّ إرساله`}
+                </p>
+              )}
             </div>
             {/* Auto-save indicator - visible on desktop */}
             {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
@@ -2995,6 +3973,32 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             )}
           </div>
 
+          {canSwitchEditor && !editorV2 && (
+            <button
+              type="button"
+              disabled={editorUiFlags.saving}
+              onClick={async () => {
+                const next = !editorUiFlags.editorV2;
+                const ok = window.confirm(
+                  next
+                    ? "تشغيل المحرر الجديد مع «حِبر» لكل المحررين؟ يصل خلال نصف دقيقة تقريبًا."
+                    : "الرجوع إلى المحرر السابق لكل المحررين؟ يصل خلال نصف دقيقة تقريبًا، ويمكن تشغيل الجديد مرة أخرى.",
+                );
+                if (!ok) return;
+                try {
+                  await editorUiFlags.setEditorV2(next);
+                  toast({ title: next ? "تم تشغيل المحرر الجديد" : "رجع المحرر السابق لكل المحررين" });
+                } catch (error: any) {
+                  toast({ title: "تعذر التبديل", description: error?.message, variant: "destructive" });
+                }
+              }}
+              className="no-min-touch-size shrink-0 self-start text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground sm:self-center"
+              data-testid="button-switch-editor-version"
+            >
+              تشغيل المحرر الجديد
+            </button>
+          )}
+
           {ownSubmissionBlocked ? (
             <div
               className="mb-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs sm:text-sm text-amber-950 dark:text-amber-100"
@@ -3006,6 +4010,17 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
           {/* Actions Row */}
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:justify-end">
+            {editorV2 && (
+              <button
+                type="button"
+                onClick={() => scrollToEditorSection("editor-section-readiness")}
+                className={cn("ev2-pill no-min-touch-size self-start sm:self-auto", readinessReady === readinessTotal && hibrBannedWords.length === 0 && "ok")}
+                data-testid="ev2-readiness-pill"
+              >
+                <img src={EDITOR_BOT.image} alt="" aria-hidden />
+                <span className="tabular-nums">{readinessReady} من {readinessTotal} جاهز</span>
+              </button>
+            )}
             {/* Auto-save indicator - visible on mobile only */}
             {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
               <div className="flex sm:hidden items-center gap-1.5 text-[11px] text-muted-foreground" data-testid="autosave-indicator-mobile">
@@ -3099,7 +4114,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   void handleSave(true);
                 }}
                 disabled={isSaving || submitReviewMutation.isPending || isLockedByOther || hasBlockingActiveOpinionArticle}
-                className="no-min-touch-size h-9 gap-1.5 sm:gap-2 w-full sm:w-auto justify-center font-semibold"
+                className={cn(
+                  "no-min-touch-size h-9 gap-1.5 sm:gap-2 w-full sm:w-auto justify-center font-semibold",
+                  editorV2 && readinessReady === readinessTotal && hibrBannedWords.length === 0 && "hibr-publish-glow",
+                )}
                 data-testid="button-publish"
               >
                 {isSaving ? (
@@ -3116,13 +4134,58 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   : <span>{isOpinionAuthor ? "إرسال للتحرير" : "إرسال للمراجعة"}</span>
                 }
               </Button>
+              {editorV2 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="no-min-touch-size h-9 w-9 shrink-0"
+                      aria-label="خيارات المحرر"
+                      data-testid="button-editor-more"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="min-w-[11rem]">
+                    <DropdownMenuItem
+                      onClick={() => setHibrHidden(!hibrHidden)}
+                      data-testid="menu-toggle-hibr"
+                    >
+                      {hibrHidden ? `إظهار ${EDITOR_BOT.name}` : `إخفاء ${EDITOR_BOT.name}`}
+                    </DropdownMenuItem>
+                    {canSwitchEditor && (
+                      <DropdownMenuItem
+                        disabled={editorUiFlags.saving}
+                        onClick={async () => {
+                          const ok = window.confirm(
+                            "الرجوع إلى المحرر السابق لكل المحررين؟ يصل خلال نصف دقيقة تقريبًا، ويمكن تشغيل الجديد مرة أخرى.",
+                          );
+                          if (!ok) return;
+                          try {
+                            await editorUiFlags.setEditorV2(false);
+                            toast({ title: "رجع المحرر السابق لكل المحررين" });
+                          } catch (error: any) {
+                            toast({ title: "تعذر التبديل", description: error?.message, variant: "destructive" });
+                          }
+                        }}
+                        data-testid="button-switch-editor-version"
+                      >
+                        الرجوع للمحرر السابق
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
           </div>
         </div>
+        )}
 
         {hasBlockingActiveOpinionArticle && writerOwnSchedule?.activeArticle && (
           <div
-            className="mb-4 flex flex-col gap-2 rounded-xl border border-amber-400/70 bg-amber-50 p-3 dark:border-amber-700/60 dark:bg-amber-900/25 sm:flex-row sm:items-center sm:justify-between"
+            className="mx-auto mb-4 flex max-w-[1120px] flex-col gap-2 rounded-xl border border-amber-400/70 bg-amber-50 p-3 dark:border-amber-700/60 dark:bg-amber-900/25 sm:flex-row sm:items-center sm:justify-between"
             data-testid="banner-opinion-pipeline-busy"
           >
             <div className="flex items-start gap-2.5">
@@ -3154,28 +4217,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           </div>
         )}
 
-        {isOpinionAuthor && writerOwnSchedule?.canChoose && (
-          <div className="mb-4 flex flex-col gap-2 rounded-xl border border-amber-300/60 bg-amber-50 p-3 dark:border-amber-700/50 dark:bg-amber-900/20 sm:flex-row sm:items-center sm:justify-between" data-testid="banner-day-missing">
-            <div className="flex items-start gap-2.5">
-              <Calendar className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
-              <div>
-                <p className="text-sm font-bold">لم تحدد يومك الأسبوعي للنشر بعد</p>
-                <p className="text-xs text-muted-foreground">
-                  اكتب مقالك واحفظه بحرية — لكن لن يمكن إرساله للمراجعة قبل تحديد يوم نشرك الأسبوعي.
-                </p>
-              </div>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="shrink-0 border-amber-400 text-amber-700 hover:bg-amber-100 dark:border-amber-600 dark:text-amber-300 dark:hover:bg-amber-900/40"
-              onClick={() => setShowDayGate(true)}
-              data-testid="button-pick-day-now"
-            >
-              تحديد اليوم الآن
-            </Button>
-          </div>
-        )}
+        {/* اليوم الأسبوعي لكاتب الرأي صار بندًا في «قبل الإرسال» (الشريط الجانبي، وشريط الجوال السفلي). */}
 
         <Dialog open={showDayGate} onOpenChange={(open) => { if (!open) { dayGateContinueRef.current = false; } setShowDayGate(open); }}>
           <DialogContent className="max-w-lg" data-testid="dialog-day-gate">
@@ -3190,15 +4232,60 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           </DialogContent>
         </Dialog>
 
-        <div className={isOpinionAuthor ? "grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-start" : "flex flex-col gap-5 pb-24 lg:grid lg:grid-cols-12 lg:items-start lg:pb-10"}>
+        <div className={isOpinionAuthor ? "mx-auto grid max-w-[1120px] grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start" : "flex flex-col gap-5 pb-24 lg:grid lg:grid-cols-12 lg:items-start lg:pb-10"}>
           {/* Main Content Area — contents على الموبايل لدمج الترتيب مع الشريط الجانبي */}
           <div className={isOpinionAuthor ? "flex min-w-0 flex-col gap-5" : "contents lg:col-span-8 lg:flex lg:min-w-0 lg:flex-col lg:gap-5"}>
             {isOpinionAuthor && (
-              <div className="lg:hidden">
+              <WriterEditorCanvas
+                title={title}
+                onTitleChange={handleTitleChange}
+                titleDisabled={isLockedByOther}
+                topNotice={writerNoteCard}
+                image={writerImageBlock}
+              >
+                <RichTextEditor
+                  content={content}
+                  onChange={setContent}
+                  placeholder="ابدأ مقالك هنا..."
+                  editorRef={setEditorInstance}
+                  disabled={isLockedByOther}
+                  imageUploadPurpose="article-inline"
+                  toolbarVariant="compact"
+                />
+              </WriterEditorCanvas>
+            )}
+            {isOpinionAuthor && (
+              <div className="mx-auto w-full max-w-[760px] lg:hidden">
                 <WriterEditorialNoticesMobile />
               </div>
             )}
-            {reviewStatus === "needs_changes" && reviewNotes && isContributorRole && (
+            {/* صاحب الدورين (كاتب رأي + مراسل): يختار خبراً أو مقال رأي ما دامت المادة مسودة */}
+            {isOpinionAndReporter && (isNewArticle || article?.status === "draft") && (
+              <div
+                className="order-[5] flex flex-wrap items-center gap-3 rounded-xl border border-border/70 bg-card p-3 shadow-sm lg:order-none"
+                data-testid="dual-role-type-picker"
+              >
+                <span className="text-sm font-semibold">ماذا تكتب؟</span>
+                <RadioGroup
+                  value={articleType === "opinion" ? "opinion" : "news"}
+                  onValueChange={(value: "news" | "opinion") => {
+                    setArticleType(value);
+                    setPreviousArticleType(value);
+                  }}
+                  className="flex gap-2"
+                >
+                  <Label htmlFor="dual-type-news" className="flex cursor-pointer items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-sm">
+                    <RadioGroupItem value="news" id="dual-type-news" data-testid="dual-type-news" />
+                    خبر
+                  </Label>
+                  <Label htmlFor="dual-type-opinion" className="flex cursor-pointer items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-sm">
+                    <RadioGroupItem value="opinion" id="dual-type-opinion" data-testid="dual-type-opinion" />
+                    مقال رأي
+                  </Label>
+                </RadioGroup>
+              </div>
+            )}
+            {reviewStatus === "needs_changes" && reviewNotes && isContributorRole && !isOpinionAuthor && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-card dark:border-border p-4 space-y-3">
                 <p className="text-sm font-medium text-amber-900 dark:text-amber-100">
                   يؤسفنا إبلاغكم بوجود بعض الملاحظات على {articleType === "opinion" ? "المقال" : "الخبر"}
@@ -3287,6 +4374,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               );
             })()}
             {/* Content panel — title/subtitle unified; order يتحكم بترتيب الموبايل */}
+            {!isOpinionAuthor && (<>
             <div className="contents" data-editor-panel="content-head">
             {/* Title & Subtitle with AI */}
             <Collapsible
@@ -3343,7 +4431,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </CardHeader>
               <CollapsibleContent>
               <CardContent className="space-y-3 pt-0">
-                <div className="flex items-center gap-2">
+                <div className={cn("flex gap-2", editorV2 ? "items-start" : "items-center")}>
+                  {editorV2 ? (
+                    <AutoGrowTitle
+                      value={title}
+                      onChange={handleTitleChange}
+                      placeholder="اكتب عنوان المقال الرئيسي..."
+                      disabled={isLockedByOther}
+                    />
+                  ) : (
                   <Input
                     value={title}
                     onChange={(e) => handleTitleChange(e.target.value)}
@@ -3352,6 +4448,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     disabled={isLockedByOther}
                     data-testid="input-title"
                   />
+                  )}
                   {!isOpinionAuthor && (
                     <Button
                       variant="outline"
@@ -3389,7 +4486,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     </Button>
                   )}
                 </div>
-                {!isOpinionAuthor && (
+                {!isOpinionAuthor && <EditorTitleCheckNotice articleId={id} />}
+                {!isOpinionAuthor && (!editorV2 || plainContentWords >= 15) && (
                   <InlineHeadlineSuggestions
                     language="ar"
                     editorInstance={editorInstance}
@@ -3432,10 +4530,25 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             </Collapsible>
             </div>
 
+            </>)}
+
             {/* Media panel — مباشرة بعد العنوان وقبل المحتوى */}
+            {!isOpinionAuthor && (
             <div className="order-[40] space-y-3.5 lg:order-none" data-editor-panel="media" id="editor-section-media">
             {/* Featured Image */}
-            {!isOpinionAuthor && showFeaturedImageHint && (
+            {isInfographicMode && (
+              <div
+                className="flex items-center gap-2.5 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs leading-6 text-foreground"
+                role="note"
+                data-testid="infographic-mode-note"
+              >
+                <BarChart3 className="h-4 w-4 shrink-0 text-primary" />
+                <p className="min-w-0 flex-1">
+                  <span className="font-semibold">وضع الإنفوجرافيك:</span> ارفع الإنفوجرافيك الكامل ليظهر داخل المادة، وصورة عرضية للواجهة والبطاقات.
+                </p>
+              </div>
+            )}
+            {!editorV2 && !isOpinionAuthor && !isInfographicMode && showFeaturedImageHint && (
               <div
                 className="flex items-center gap-2.5 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2 text-xs"
                 role="note"
@@ -3458,12 +4571,17 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </Button>
               </div>
             )}
-            <Card>
+            <div className={cn(isInfographicMode && "grid items-start gap-3.5 2xl:grid-cols-2")}>
+            <Card id="editor-section-hero-image">
               <CardHeader>
                 <div className="flex items-center justify-between gap-2">
                   <CardTitle className="flex items-center gap-2">
                     <ImageIcon className="h-4 w-4 text-primary" />
-                    <span>الصورة البارزة</span>
+                    {isInfographicMode ? (
+                      <span><span className="text-primary">1</span> · الإنفوجرافيك الكامل</span>
+                    ) : (
+                      <span>الصورة البارزة</span>
+                    )}
                   </CardTitle>
                   <span
                     className={cn(
@@ -3476,11 +4594,14 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     {imageUrl ? (isAiGeneratedImage ? "مرفقة · AI" : "مرفقة") : "غير محددة"}
                   </span>
                 </div>
+                {isInfographicMode && (
+                  <p className="text-xs text-muted-foreground">يظهر داخل المادة بطوله كاملًا، دون قص</p>
+                )}
               </CardHeader>
               <CardContent className="space-y-3.5">
                 {/* شريط الاقتراح التلقائي: لا صورة بعد + عنوان مكتوب → أفضل صور
                     الأرشيف ملاءمةً للخبر، باختيار بنقرة واحدة */}
-                {!imageUrl && !isOpinionAuthor && (
+                {!imageUrl && !isOpinionAuthor && !isInfographicMode && (
                   <HeroImageSuggestions
                     articleTitle={title}
                     articleContent={content}
@@ -3509,7 +4630,37 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     </div>
                   );
                 })()}
-                {imageUrl && (
+                {imageUrl && isInfographicMode && (
+                  <div className="relative flex max-h-[680px] w-full justify-center overflow-y-auto rounded-xl border bg-muted/30 p-3">
+                    <img
+                      src={imageUrl}
+                      alt="الإنفوجرافيك الكامل"
+                      className="h-auto max-h-[650px] w-auto max-w-full rounded-md object-contain shadow-sm"
+                      onLoad={(e) => setHeroNaturalSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                      data-testid="img-preview"
+                    />
+                    {heroNaturalSize && (
+                      <span
+                        dir="ltr"
+                        className="absolute left-2 top-2 rounded-full bg-background/90 px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                        data-testid="text-infographic-size"
+                      >
+                        {heroNaturalSize.w} × {heroNaturalSize.h}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {imageUrl && isInfographicMode && (
+                  <div className="flex justify-start">
+                    <Button asChild type="button" variant="outline" size="sm" className="no-min-touch-size h-8 gap-2 rounded-full">
+                      <a href={imageUrl} target="_blank" rel="noopener noreferrer" data-testid="link-infographic-full-size">
+                        <Maximize2 className="h-4 w-4" />
+                        عرض بالحجم الكامل
+                      </a>
+                    </Button>
+                  </div>
+                )}
+                {imageUrl && !isInfographicMode && (
                   <div className="relative aspect-video w-full overflow-hidden rounded-xl border bg-muted/20">
                     <img
                       src={imageUrl}
@@ -3540,13 +4691,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </div>
                 )}
                 <div className={cn("space-y-3", !imageUrl && "rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5")}>
-                  {!imageUrl && (
+                  {!imageUrl && (!editorV2 || isInfographicMode) && (
                     <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-background border border-border/60">
                         <ImagePlus className="h-4 w-4 text-primary" />
                       </div>
                       <p className="min-w-0 flex-1 leading-relaxed">
-                        اختر صورة جاهزة من المكتبة أو جهازك، أو استخدم بلك توليد الصور بالذكاء الاصطناعي أدناه.
+                        {isInfographicMode
+                          ? "ارفع الإنفوجرافيك الطولي كاملًا من جهازك أو اختره من المكتبة. يظهر للقارئ داخل المادة دون قص."
+                          : "اختر صورة جاهزة من المكتبة أو جهازك، أو استخدم بلك توليد الصور بالذكاء الاصطناعي أدناه."}
                       </p>
                     </div>
                   )}
@@ -3584,7 +4737,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                       )}
                       {isOpinionAuthor ? (imageUrl ? "تغيير الصورة" : "رفع صورة") : "رفع من الجهاز"}
                     </Button>
-                    {!isOpinionAuthor && (
+                    {!isOpinionAuthor && !isInfographicMode && (
                       <Button
                         type="button"
                         variant="outline"
@@ -3616,7 +4769,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         </Button>
                       </span>
                     )}
-                    {!isOpinionAuthor && canGenerateImages && (
+                    {!editorV2 && !isOpinionAuthor && !isInfographicMode && canGenerateImages && (
                       <Button
                         type="button"
                         variant="ghost"
@@ -3652,6 +4805,19 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 {imageUrl && !isOpinionAuthor && (
                   <div className="flex flex-col gap-3 mt-3">
                     <div className="flex items-center justify-between flex-wrap gap-2">
+                      {editorV2 ? (
+                        isAiGeneratedImage ? (
+                          <span
+                            className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2.5 py-1 text-xs font-medium text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+                            data-testid="badge-ai-image-fixed"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            صورة مولدة بالذكاء الاصطناعي، وتظهر عليها العلامة دائمًا
+                          </span>
+                        ) : (
+                          <span />
+                        )
+                      ) : (
                       <div className="flex items-center gap-3">
                         <Switch
                           id="ai-image-toggle"
@@ -3677,6 +4843,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           </Badge>
                         )}
                       </div>
+                      )}
                       <Button
                         variant="destructive"
                         size="sm"
@@ -3735,8 +4902,71 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </CardContent>
             </Card>
 
+            {/* «إنفو للموقع»: العمودي + الواجهة + العنوان + النص من نص الخبر */}
+            {canUseInfographics && isInfographicMode && (
+              <InfographicStudioCard
+                articleId={article?.id}
+                title={title}
+                content={content}
+                disabled={isLockedByOther}
+                onApply={(r) => {
+                  // التصميم صوري: نوع «بياني» قديم كان سيعرض الرسوم القديمة للقارئ.
+                  setInfographicType("image");
+                  setImageUrl(r.infographicUrl);
+                  setIsAiGeneratedImage(true);
+                  setHeroImageMediaId(null);
+                  setImageFocalPoint(null);
+                  setInfographicBannerUrl(r.bannerUrl);
+                  setIsAiGeneratedInfographicBanner(true);
+                  setTitle(r.headline);
+                  if (editorInstance) editorInstance.commands.setContent(r.bodyHtml);
+                  setContent(r.bodyHtml);
+                  toast({ title: "طُبّق الإنفوجرافيك على الخبر", description: "راجع الحقول ثم احفظ." });
+                }}
+              />
+            )}
+
+            {/* صورة الواجهة للإنفوجرافيك (16:9) — بجانب الإنفوجرافيك الكامل */}
+            {canUseInfographics && isInfographicMode && (
+              <InfographicFrontImageCard
+                bannerUrl={infographicBannerUrl}
+                isAiGenerated={isAiGeneratedInfographicBanner}
+                isUploading={isUploadingInfographicBanner}
+                isGenerating={isGeneratingInfographicBanner}
+                canGenerate={!!canGenerateImages}
+                hasInfographic={!!imageUrl}
+                title={title}
+                progress={
+                  isUploadingInfographicBanner ? (
+                    <div className="space-y-2" role="status" aria-live="polite" data-testid="banner-upload-progress">
+                      <p className="text-xs text-muted-foreground">{newsImageUploadLabel(bannerUploadProgress)}</p>
+                      <Progress value={bannerUploadProgress.percent} className="h-1.5" />
+                    </div>
+                  ) : null
+                }
+                onUploadClick={() => document.getElementById("infographic-banner-upload")?.click()}
+                onCropClick={() => setShowInfographicCropDialog(true)}
+                onGenerateClick={handleGenerateInfographicBanner}
+                onDelete={() => {
+                  setInfographicBannerUrl("");
+                  setIsAiGeneratedInfographicBanner(false);
+                  toast({ title: "تم حذف صورة الواجهة" });
+                }}
+              />
+            )}
+            </div>
+            {canUseInfographics && isInfographicMode && (
+              <input
+                id="infographic-banner-upload"
+                type="file"
+                accept="image/jpeg,image/jpg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                onChange={handleInfographicBannerUpload}
+                className="hidden"
+              />
+            )}
+
             {/* Focal Point Picker - Collapsible */}
-            {imageUrl && !isOpinionAuthor && (
+            {imageUrl && !isOpinionAuthor && !isInfographicMode && (
               <Collapsible open={focalPointOpen} onOpenChange={setFocalPointOpen}>
                 <Card>
                   <CollapsibleTrigger asChild>
@@ -3766,31 +4996,39 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
             )}
             
-            {/* بلك توليد الصور بالذكاء الاصطناعي الموحد — يجمع صور GPT + استوديو التوليد + الأنماط التلقائية + الإنفوجرافيك والقصص المصورة */}
+            {/* بلك توليد الصور بالذكاء الاصطناعي الموحد — مطوي افتراضيًا في المحرر الجديد لإظهار مساحة الكتابة فوق الطيّة */}
             {!isOpinionAuthor && canGenerateImages && articleType !== "infographic" && (
-              <AutoImageGenerator
-                articleId={id}
-                title={title}
-                content={content}
-                excerpt={excerpt}
-                category={categories.find(c => c.id === categoryId)?.nameAr}
-                language="ar"
-                articleType={articleType}
-                hasImage={!!imageUrl}
-                canUseInfographics={!!canUseInfographics}
-                onOpenGptDialog={() => setShowOpenAIImageDialog(true)}
-                onOpenCustomAiDialog={() => setShowAIImageDialog(true)}
-                onOpenInfographicDialog={() => setShowInfographicDialog(true)}
-                onOpenStoryCardsDialog={() => setShowStoryCardsDialog(true)}
-                onImageGenerated={(url, altText) => {
-                  setImageUrl(url);
-                  setIsAiGeneratedImage(true);
-                  toast({
-                    title: "تم توليد الصورة بنجاح",
-                    description: `${altText}`,
-                  });
-                }}
-              />
+              <EditorFoldPanel
+                enabled={editorV2}
+                title="توليد الصور بالذكاء الاصطناعي"
+                hint="صور GPT · وصف مخصص · إنفوجرافيك · قصص مصورة"
+                icon={<Sparkles className="h-4 w-4 text-primary" />}
+                testId="fold-ai-image-studio"
+              >
+                <AutoImageGenerator
+                  articleId={id}
+                  title={title}
+                  content={content}
+                  excerpt={excerpt}
+                  category={categories.find(c => c.id === categoryId)?.nameAr}
+                  language="ar"
+                  articleType={articleType}
+                  hasImage={!!imageUrl}
+                  canUseInfographics={!!canUseInfographics}
+                  onOpenGptDialog={() => setShowOpenAIImageDialog(true)}
+                  onOpenCustomAiDialog={() => setShowAIImageDialog(true)}
+                  onOpenInfographicDialog={() => setShowInfographicDialog(true)}
+                  onOpenStoryCardsDialog={() => setShowStoryCardsDialog(true)}
+                  onImageGenerated={(url, altText) => {
+                    setImageUrl(url);
+                    setIsAiGeneratedImage(true);
+                    toast({
+                      title: "تم توليد الصورة بنجاح",
+                      description: `${altText}`,
+                    });
+                  }}
+                />
+              </EditorFoldPanel>
             )}
             
             {/* Thumbnail Generation - Collapsible - Hidden for infographics */}
@@ -3833,284 +5071,14 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
             )}
 
-            {/* Infographic Banner Section - Only for infographic articles */}
-            {canUseInfographics && articleType === "infographic" && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <LayoutGrid className="h-4 w-4" />
-                    بانر الإنفوجرافيك (للبطاقات)
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <p className="text-sm text-muted-foreground">
-                    صورة أفقية بنسبة 16:9 تُستخدم لعرض الإنفوجرافيك في البطاقات والصور المصغرة. 
-                    الصورة الرئيسية تحتوي على الإنفوجرافيك الكامل (عمودي)، بينما هذا البانر للعرض في القوائم.
-                  </p>
-                  
-                  {infographicBannerUrl && (
-                    <div className="relative w-full overflow-hidden rounded-lg border" style={{ aspectRatio: '16/9' }}>
-                      <img
-                        src={infographicBannerUrl}
-                        alt="بانر الإنفوجرافيك"
-                        className="h-full w-full object-cover"
-                        data-testid="img-infographic-banner-preview"
-                      />
-                      {isAiGeneratedInfographicBanner && (
-                        <Badge variant="secondary" className="absolute top-2 right-2 text-xs">
-                          <Sparkles className="h-3 w-3 ml-1" />
-                          مُولّد بالذكاء الاصطناعي
-                        </Badge>
-                      )}
-                    </div>
-                  )}
-                  
-                  {isUploadingInfographicBanner && (
-                    <div className="space-y-2" role="status" aria-live="polite" data-testid="banner-upload-progress">
-                      <p className="text-xs text-muted-foreground">{newsImageUploadLabel(bannerUploadProgress)}</p>
-                      <Progress value={bannerUploadProgress.percent} className="h-1.5" />
-                    </div>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      onClick={() => document.getElementById("infographic-banner-upload")?.click()}
-                      disabled={isUploadingInfographicBanner || isGeneratingInfographicBanner}
-                      className="gap-2"
-                      data-testid="button-upload-infographic-banner"
-                    >
-                      {isUploadingInfographicBanner ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <ImagePlus className="h-4 w-4" />
-                      )}
-                      {infographicBannerUrl ? "تغيير البانر" : "رفع بانر"}
-                    </Button>
-                    <input
-                      id="infographic-banner-upload"
-                      type="file"
-                      accept="image/*"
-                      onChange={handleInfographicBannerUpload}
-                      className="hidden"
-                    />
-                    {canGenerateImages && (
-                      <Button
-                        variant="outline"
-                        onClick={handleGenerateInfographicBanner}
-                        disabled={isGeneratingInfographicBanner || isUploadingInfographicBanner || !title.trim()}
-                        className="gap-2"
-                        data-testid="button-ai-generate-infographic-banner"
-                        title={!title.trim() ? "يجب إدخال عنوان المقال أولاً" : "توليد بانر تجريدي باستخدام الذكاء الاصطناعي"}
-                      >
-                        {isGeneratingInfographicBanner ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-4 w-4" />
-                        )}
-                        توليد بالذكاء الاصطناعي
-                      </Button>
-                    )}
-                  </div>
-                  
-                  {infographicBannerUrl && (
-                    <div className="flex justify-end">
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => {
-                          setInfographicBannerUrl("");
-                          setIsAiGeneratedInfographicBanner(false);
-                          toast({
-                            title: "تم حذف البانر",
-                            description: "تم حذف بانر الإنفوجرافيك بنجاح",
-                          });
-                        }}
-                        className="gap-2"
-                        data-testid="button-delete-infographic-banner"
-                      >
-                        <X className="h-4 w-4" />
-                        حذف البانر
-                      </Button>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            )}
-
-
-            {/* ألبوم الصور + مرفقات كاملة — في الوسائط وليس تحت SEO (مخفي عن كتّاب الرأي) */}
-            {!isNewArticle && !isOpinionAuthor && (
-              <Collapsible open={albumOpen} onOpenChange={setAlbumOpen}>
-              <Card data-testid="card-media-album">
-                <CollapsibleTrigger asChild>
-                <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors" data-testid="collapsible-media-album">
-                  <CardTitle className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2">
-                      <LayoutGrid className="h-4 w-4 text-primary" />
-                      ألبوم الصور
-                    </span>
-                    <span className="flex items-center gap-2">
-                      <Badge variant="outline" className="text-xs">
-                        {albumImages.length} صورة
-                      </Badge>
-                      <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${albumOpen ? 'rotate-180' : ''}`} />
-                    </span>
-                  </CardTitle>
-                  <p className="text-xs text-muted-foreground">
-                    صور إضافية تظهر داخل المقال
-                  </p>
-                </CardHeader>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                <CardContent className="space-y-4 pt-0">
-                  <div className="flex justify-end">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setShowAlbumUploadDialog(true)}
-                      disabled={isUploadingAlbumImage}
-                      className="gap-2"
-                      data-testid="button-add-album-image"
-                    >
-                      {isUploadingAlbumImage ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <ImagePlus className="h-4 w-4" />
-                      )}
-                      إضافة صور
-                    </Button>
-                  </div>
-                  {albumImages.length > 0 ? (
-                    <div className="grid grid-cols-2 gap-3">
-                      {albumImages.map((url, index) => (
-                        <div
-                          key={`album-${index}`}
-                          className="relative group rounded-lg overflow-hidden border bg-muted/30"
-                          data-testid={`album-image-${index}`}
-                        >
-                          <img
-                            src={url}
-                            alt={`صورة الألبوم ${index + 1}`}
-                            className="block w-full max-w-full h-auto transition-transform group-hover:scale-105"
-                            loading="lazy"
-                          />
-                          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-center justify-center opacity-0 group-hover:opacity-100">
-                            <Button
-                              variant="destructive"
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => {
-                                const newImages = albumImages.filter((_, i) => i !== index);
-                                setAlbumImages(newImages);
-                                toast({
-                                  title: "تم حذف الصورة",
-                                  description: "تم حذف الصورة من الألبوم",
-                                });
-                              }}
-                              aria-label={`حذف صورة الألبوم ${index + 1}`}
-                              title={`حذف صورة الألبوم ${index + 1}`}
-                              data-testid={`button-delete-album-image-${index}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                          <div className="absolute top-2 right-2 bg-black/60 text-white text-xs px-2 py-1 rounded-full">
-                            {index + 1}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="border-2 border-dashed rounded-lg p-8 text-center bg-muted/20">
-                      <LayoutGrid className="h-10 w-10 mx-auto mb-3 text-muted-foreground/50" />
-                      <p className="text-sm text-muted-foreground mb-2">لا توجد صور في الألبوم</p>
-                      <p className="text-xs text-muted-foreground">اضغط على «إضافة صور» لرفع صور جديدة</p>
-                    </div>
-                  )}
-                  {isUploadingAlbumImage && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-muted-foreground">جاري رفع الصور...</span>
-                        <span className="font-medium">{uploadingAlbumProgress}%</span>
-                      </div>
-                      <Progress value={uploadingAlbumProgress} className="h-2" />
-                    </div>
-                  )}
-
-                  <div className="space-y-4 pt-4 border-t">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="space-y-1">
-                        <Label className="text-base flex items-center gap-2">
-                          <Paperclip className="h-4 w-4" />
-                          المرفقات
-                        </Label>
-                        <p className="text-xs text-muted-foreground">
-                          صور من البريد أو واتساب — يمكن إعادة ترتيبها بالسحب
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-xs">
-                          {editableAttachments.length} مرفق
-                        </Badge>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setShowAttachmentUploadDialog(true)}
-                          className="gap-2"
-                          data-testid="button-add-attachment"
-                        >
-                          <ImagePlus className="h-4 w-4" />
-                          إضافة
-                        </Button>
-                      </div>
-                    </div>
-                    {editableAttachments.some((a) => !mediaAssetUrl(a)) && (
-                      <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2">
-                        يوجد مرجع مرفق بلا صورة ظاهرة — احذفه من البطاقة التي تحمل علامة «!» إن لم تعد تحتاجه.
-                      </p>
-                    )}
-                    {editableAttachments.length > 0 ? (
-                      <div className="max-h-[400px] overflow-y-auto rounded-lg border bg-muted/10 p-2" dir="rtl">
-                        <DndContext
-                          sensors={sensors}
-                          collisionDetection={closestCenter}
-                          onDragEnd={handleAttachmentDragEnd}
-                        >
-                          <SortableContext
-                            items={editableAttachments.map((asset: any) => asset.id)}
-                            strategy={rectSortingStrategy}
-                          >
-                            <div className="grid grid-cols-2 gap-3">
-                              {editableAttachments.map((asset: any, index: number) => (
-                                  <SortableAttachmentItem
-                                    key={asset.id}
-                                    asset={asset}
-                                    index={index}
-                                    onDelete={(id) => deleteAttachmentMutation.mutate(id)}
-                                    isDeleting={deleteAttachmentMutation.isPending}
-                                  />
-                                ))}
-                            </div>
-                          </SortableContext>
-                        </DndContext>
-                      </div>
-                    ) : (
-                      <div className="border-2 border-dashed rounded-lg p-6 text-center bg-muted/20">
-                        <Paperclip className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
-                        <p className="text-sm text-muted-foreground">لا توجد مرفقات</p>
-                      </div>
-                    )}
-                  </div>
-                </CardContent>
-                </CollapsibleContent>
-              </Card>
-              </Collapsible>
-            )}
+            {!editorV2 && albumCardNode}
 
             </div>
+            )}
 
             <div className="contents" data-editor-panel="content-body">
-            {/* Content Editor */}
+            {/* Content Editor (كاتب الرأي يكتب في WriterEditorCanvas أعلاه) */}
+            {!isOpinionAuthor && (
             <Card className="order-[50] lg:order-none" id="editor-section-content">
               <CardHeader className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4134,7 +5102,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </div>
                 {/* AI Studio Ribbon - 2x2 grid on mobile, inline flex on desktop */}
                 {!isOpinionAuthor && canUseAIGenerate && (
-                  <div className="rounded-xl border border-primary/15 bg-gradient-to-l from-primary/[0.06] via-primary/[0.02] to-transparent p-2.5 space-y-2">
+                  <div className={cn("rounded-xl border border-primary/15 bg-gradient-to-l from-primary/[0.06] via-primary/[0.02] to-transparent p-2.5 space-y-2", editorV2 && "ev2-ribbon")}>
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/85">
                         <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
@@ -4172,7 +5140,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         </Button>
                         )}
                         
-                        {/* محرر سبق — نظام التحرير الموحد (حرر/طور/ادمج/راجع/فحص...) */}
+                        {/* محرر سبق — نظام التحرير الموحد (حرر/طور/ادمج/راجع/فحص...)؛ أُزيل من المحرر الجديد بطلب المالك */}
+                        {!editorV2 && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -4184,6 +5153,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           <NotebookPen className="h-3.5 w-3.5 text-primary" />
                           محرر سبق
                         </Button>
+                        )}
 
                         {/* Proofread Button - Spell check only, no auto-modification */}
                         <Button
@@ -4256,6 +5226,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 )}
               </CardContent>
             </Card>
+            )}
+
+            {editorV2 && albumCardNode && (
+              <div className="order-[52] lg:order-none">{albumCardNode}</div>
+            )}
 
             {/* Excerpt */}
             {!isOpinionAuthor && <Card className="order-[55] lg:order-none">
@@ -4414,18 +5389,33 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             {/* Poll Editor — أسفل الصفحة على الموبايل */}
             {!isOpinionAuthor && canUsePolls && (
               <div className="order-[91] lg:order-none">
+              <EditorFoldPanel
+                enabled={editorV2}
+                title="استطلاع رأي"
+                hint="سؤال وخيارات تظهر للقارئ داخل الخبر"
+                badge={pollData?.enabled ? "مفعّل" : null}
+                testId="fold-poll"
+              >
               <PollEditor 
                 poll={pollData} 
                 onChange={setPollData}
                 articleContent={content}
                 articleTitle={title}
               />
+              </EditorFoldPanel>
               </div>
             )}
 
             {/* زر واتساب — يُدرج داخل نص الخبر (نهاية النص أو عند المؤشر) */}
             {!isOpinionAuthor && articleType !== "infographic" && (
               <div className="order-[91] lg:order-none">
+                <EditorFoldPanel
+                  enabled={editorV2}
+                  title="زر واتساب"
+                  hint="زر داخل نص الخبر يفتح محادثة واتساب"
+                  badge={whatsappCta?.enabled ? "مفعّل" : null}
+                  testId="fold-whatsapp"
+                >
                 <WhatsAppCtaEditor
                   value={whatsappCta}
                   onChange={(next) => {
@@ -4456,6 +5446,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                       .run();
                   }}
                 />
+                </EditorFoldPanel>
               </div>
             )}
 
@@ -4489,6 +5480,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
             )}
 
+            {/* جملة المقال + «أوافق / لا أوافق» — لمقالات الرأي فقط، بحفظ مستقل */}
+            {articleType === "opinion" && (
+              <OpinionExtrasEditorPanel articleId={id} content={content} className="order-[92] lg:order-none" />
+            )}
+
             {/* Article Timeline - Collapsible - Only shown when editing existing articles */}
             {!isOpinionAuthor && !isNewArticle && id && (
               <Collapsible open={timelineOpen} onOpenChange={setTimelineOpen} className="order-[93] lg:order-none">
@@ -4506,7 +5502,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </CollapsibleTrigger>
                   <CollapsibleContent>
                     <CardContent className="pt-0">
-                      <ArticleTimeline articleId={id} canRestore={canRestoreVersions} />
+                      <ArticleTimeline articleId={id} canRestore={canRestoreVersions} canSeeSmartEditRuns={Boolean(user?.permissions?.includes("*"))} />
                     </CardContent>
                   </CollapsibleContent>
                 </Card>
@@ -4517,7 +5513,13 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
           </div>
 
-          {isOpinionAuthor && <WriterEditorialNoticesAside />}
+          {isOpinionAuthor && (
+            <WriterSubmitRail
+              items={writerReadinessItems}
+              onPickDay={() => setShowDayGate(true)}
+              note={writerNoteCard}
+            />
+          )}
 
           {/* Settings Sidebar — contents على الموبايل لدمج الترتيب مع المحتوى.
               لا نستخدم sticky+max-h هنا: كانت تقصّ أسفل السايدبار (SEO/الكلمات)
@@ -4529,7 +5531,57 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             <div
               className="order-[10] rounded-xl border border-border/70 bg-card p-3.5 shadow-sm lg:order-none"
               data-testid="publish-readiness"
+              id="editor-section-readiness"
             >
+              {editorV2 ? (
+                <div data-testid="ev2-readiness">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[14px] font-bold">قبل النشر</p>
+                    <span className="flex items-center gap-2 text-[12px] text-muted-foreground tabular-nums">
+                      {readinessReady} من {readinessTotal}
+                      {hibrHidden && (
+                        <button
+                          type="button"
+                          onClick={() => setHibrHidden(false)}
+                          className="no-min-touch-size font-semibold text-[#0B6FA8] underline underline-offset-2"
+                          data-testid="button-show-hibr"
+                        >
+                          أظهر حِبر
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                  <div className="ev2-bar" aria-hidden>
+                    <i style={{ width: `${Math.round((readinessReady / Math.max(1, readinessTotal)) * 100)}%` }} />
+                  </div>
+                  <ul className="ev2-chk">
+                    {publishReadiness.map((item) => (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => scrollToEditorSection(item.targetId)}
+                          className={cn("no-min-touch-size", item.ok ? "y" : "w")}
+                          data-testid={`readiness-chip-${item.id}`}
+                        >
+                          <i aria-hidden>{item.ok ? "✓" : "!"}</i>
+                          {item.label}
+                        </button>
+                      </li>
+                    ))}
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => scrollToEditorSection("editor-section-content")}
+                        className={cn("no-min-touch-size", hibrBannedWords.length === 0 ? "y" : "w")}
+                        data-testid="readiness-chip-banned"
+                      >
+                        <i aria-hidden>{hibrBannedWords.length === 0 ? "✓" : "!"}</i>
+                        {hibrBannedWords.length === 0 ? "لا عبارات ممنوعة" : `عبارة ممنوعة: «${hibrBannedWords[0]}»`}
+                      </button>
+                    </li>
+                  </ul>
+                </div>
+              ) : (<>
               <div className="flex items-center gap-3">
                 <div
                   className="relative flex h-11 w-11 shrink-0 items-center justify-center"
@@ -4566,7 +5618,18 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-bold tracking-tight">جاهزية النشر</p>
-                    <span className="text-[11px] text-muted-foreground">اضغط للانتقال</span>
+                    {editorV2 && hibrHidden ? (
+                      <button
+                        type="button"
+                        onClick={() => setHibrHidden(false)}
+                        className="no-min-touch-size text-[11px] font-semibold text-primary underline underline-offset-2"
+                        data-testid="button-show-hibr"
+                      >
+                        أظهر حِبر
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">اضغط للانتقال</span>
+                    )}
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {readinessReady === readinessTotal
@@ -4598,6 +5661,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </button>
                 ))}
               </div>
+              </>)}
             </div>
 
             {/* Unified Classification, Content Type & Reporter/Author Card */}
@@ -4652,7 +5716,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </div>
 
                 {/* Article Type - Hidden for opinion authors and users without content type permission */}
-                {!isOpinionAuthor && canUseContentTypeSelector && (
+                {!isOpinionAuthor && !isOpinionAndReporter && canUseContentTypeSelector && (
                   <div className="space-y-3 pt-3 border-t border-border/60">
                     <div className="space-y-1.5">
                       <Label className="text-xs font-semibold text-muted-foreground">نوع المحتوى</Label>
@@ -4732,6 +5796,20 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                             </Label>
                           </div>
                         </RadioGroup>
+                        <div className="divide-y divide-border/60 rounded-lg border border-border/60 px-2.5" data-testid="infographic-readiness">
+                          {[
+                            { label: "العنوان", ok: !!title.trim(), okText: "مكتمل", missing: "اكتب العنوان" },
+                            { label: "الإنفوجرافيك الكامل", ok: !!imageUrl, okText: "مرفوع", missing: "ارفعه" },
+                            { label: "صورة الواجهة", ok: !!infographicBannerUrl, okText: "مرفوعة", missing: "ناقصة" },
+                          ].map((row) => (
+                            <div key={row.label} className="flex items-center justify-between py-2 text-xs">
+                              <span>{row.label}</span>
+                              <span className={row.ok ? "font-semibold text-emerald-700" : "font-semibold text-amber-700"}>
+                                {row.ok ? row.okText : row.missing}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -4741,11 +5819,29 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 <div className="space-y-1.5 pt-3 border-t border-border/60">
                   {articleType !== "opinion" ? (
                     <>
+                      {publisherChoices && (
+                        <div className="pb-3">
+                          <PublisherOnBehalfField
+                            choices={publisherChoices}
+                            value={onBehalfPublisherId ?? null}
+                            onChange={setOnBehalfPublisherId}
+                            locked={article?.status === "published" && !publisherChoices.canChangeAfterPublish}
+                            publishedPublisherId={article?.status === "published" ? ((article as { publisherId?: string | null }).publisherId ?? null) : undefined}
+                          />
+                        </div>
+                      )}
                       <Label className="text-xs font-semibold text-muted-foreground">المراسل</Label>
-                      <ReporterSelect
-                        value={reporterId}
-                        onChange={setReporterId}
-                      />
+                      {publisherChoices && onBehalfPublisherId ? (
+                        <div className="flex items-center justify-between rounded-md bg-muted px-3 py-2 text-sm font-medium" data-testid="reporter-locked-sabq">
+                          <span>صحيفة سبق</span>
+                          <span className="text-xs text-muted-foreground">خبر ناشر</span>
+                        </div>
+                      ) : (
+                        <ReporterSelect
+                          value={reporterId}
+                          onChange={setReporterId}
+                        />
+                      )}
                     </>
                   ) : (
                     <>
@@ -5004,7 +6100,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         <Checkbox 
                           id="isFeatured"
                           checked={isFeatured}
-                          onCheckedChange={(checked) => setIsFeatured(checked as boolean)}
+                          onCheckedChange={(checked) => {
+                            featuredTouchedRef.current = true;
+                            setIsFeatured(checked === true);
+                          }}
                           data-testid="checkbox-is-featured"
                         />
                         <Label htmlFor="isFeatured" className="flex items-center gap-2 cursor-pointer text-xs flex-1">
@@ -5361,11 +6460,39 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <p className="text-xs text-muted-foreground">
-                    صور مرفقة من البريد أو واتساب — بما فيها المراجع اليتيمة بلا معاينة
+                    {editorV2
+                      ? "صور مرفقة من البريد أو واتساب — اسحبها لإعادة الترتيب"
+                      : "صور مرفقة من البريد أو واتساب — بما فيها المراجع اليتيمة بلا معاينة"}
                   </p>
                   
-                  {/* Quick preview of attachments (يشمل اليتامى) */}
-                  {editableAttachments.length > 0 ? (
+                  {/* المحرر الجديد: القائمة كاملة مع الترتيب بالسحب هنا (حُذف القسم المكرر تحت الألبوم).
+                      السابق: معاينة سريعة لأول 6 (يشمل اليتامى). */}
+                  {editableAttachments.length > 0 && editorV2 ? (
+                    <div className="max-h-[420px] overflow-y-auto rounded-lg border bg-muted/10 p-2" dir="rtl" data-testid="sidebar-attachments-sortable">
+                      <DndContext
+                        sensors={sensors}
+                        collisionDetection={closestCenter}
+                        onDragEnd={handleAttachmentDragEnd}
+                      >
+                        <SortableContext
+                          items={editableAttachments.map((asset: any) => asset.id)}
+                          strategy={rectSortingStrategy}
+                        >
+                          <div className="grid grid-cols-2 gap-2">
+                            {editableAttachments.map((asset: any, index: number) => (
+                              <SortableAttachmentItem
+                                key={asset.id}
+                                asset={asset}
+                                index={index}
+                                onDelete={(id) => deleteAttachmentMutation.mutate(id)}
+                                isDeleting={deleteAttachmentMutation.isPending}
+                              />
+                            ))}
+                          </div>
+                        </SortableContext>
+                      </DndContext>
+                    </div>
+                  ) : editableAttachments.length > 0 ? (
                     <div className="grid grid-cols-3 gap-2">
                       {editableAttachments.slice(0, 6).map((asset: any, index: number) => {
                           const previewUrl = mediaAssetUrl(asset);
@@ -5419,7 +6546,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     </div>
                   )}
                   
-                  {editableAttachments.length > 6 && (
+                  {!editorV2 && editableAttachments.length > 6 && (
                     <p className="text-xs text-center text-muted-foreground">
                       +{editableAttachments.length - 6} مرفق آخر
                     </p>
@@ -5468,13 +6595,9 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </p>
               </CardHeader>
               <CardContent>
-                <Tabs defaultValue="seo" className="w-full">
-                  <TabsList className="grid w-full grid-cols-2">
-                    <TabsTrigger value="seo">الحقول</TabsTrigger>
-                    <TabsTrigger value="preview">المعاينة</TabsTrigger>
-                  </TabsList>
-                  
-                  <TabsContent value="seo" className="space-y-4">
+                {(() => {
+                  const seoFields = (
+                  <>
                     {/* SEO AI Analysis Button */}
                     {!isNewArticle && (
                       <div className="flex items-center justify-between gap-3 p-3 bg-muted/50 rounded-lg">
@@ -5628,7 +6751,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         value={metaDescription}
                         onChange={(e) => setMetaDescription(e.target.value)}
                         placeholder={excerpt || "وصف قصير..."}
-                        rows={3}
+                        rows={editorV2 ? 5 : 3}
                         maxLength={160}
                         data-testid="textarea-meta-description"
                       />
@@ -5643,22 +6766,76 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     />
                     {/* مساحة سفلية حتى لا يُقطع آخر صف من الكلمات عند نهاية الصفحة */}
                     <div className="h-6 lg:h-10" aria-hidden />
-                  </TabsContent>
-
-                  <TabsContent value="preview">
+                  </>
+                  );
+                  const seoPreview = (
+                  <>
                     <SeoPreview
                       title={metaTitle || title}
                       description={metaDescription || excerpt}
                       slug={slug}
                     />
+                  </>
+                  );
+                  // المحرر الجديد: الحقول بعرض كامل ثم المعاينة تحتها مباشرة (بلا تبويبات).
+                  return editorV2 ? (
+                    <div className="space-y-4" data-testid="seo-v2">
+                      {seoFields}
+                      <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3">
+                        <p className="text-xs font-semibold text-muted-foreground">المعاينة</p>
+                        {seoPreview}
+                      </div>
+                    </div>
+                  ) : (
+                <Tabs defaultValue="seo" className="w-full">
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="seo">الحقول</TabsTrigger>
+                    <TabsTrigger value="preview">المعاينة</TabsTrigger>
+                  </TabsList>
+                  
+                  <TabsContent value="seo" className="space-y-4">
+                    {seoFields}
+                  </TabsContent>
+
+                  <TabsContent value="preview">
+                    {seoPreview}
                   </TabsContent>
                 </Tabs>
+                  );
+                })()}
               </CardContent>
             </Card>
           </div>}
         </div>
        </div>
       </div>
+
+      {isOpinionAuthor && (
+        <WriterMobileReadinessBar
+          items={writerReadinessItems}
+          onPickDay={() => setShowDayGate(true)}
+          onSaveDraft={() => void handleWriterSaveDraft()}
+          onSubmit={handleSubmitForReviewGated}
+          isSaving={isSaving || submitReviewMutation.isPending}
+          submitDisabled={isSaving || submitReviewMutation.isPending || isLockedByOther || hasBlockingActiveOpinionArticle}
+          isResubmit={reviewStatus === "needs_changes"}
+        />
+      )}
+      {isOpinionAuthor && (
+        <WriterUnsentDraftDialog
+          state={unsentDraftState}
+          onSubmitNow={() => {
+            setUnsentDraftState(null);
+            // الحفظ اليدوي الناجح يوقف الحفظ التلقائي؛ نعيده هنا بعد أن ثبت رقم المقال في الرابط.
+            serverAutosave.resumeAfterManualSave();
+            handleSubmitForReviewGated();
+          }}
+          onLater={() => {
+            setUnsentDraftState(null);
+            navigate("/dashboard/opinion-author");
+          }}
+        />
+      )}
 
       {/* Mobile sticky actions */}
       {!isOpinionAuthor && (
@@ -5752,6 +6929,17 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
         }}
         onCancel={() => setRightsGateMediaId(null)}
       />
+
+      {/* اقتطاع صورة الواجهة (16:9) من الإنفوجرافيك الكامل */}
+      {isInfographicMode && (
+        <InfographicBannerCropDialog
+          open={showInfographicCropDialog}
+          onOpenChange={setShowInfographicCropDialog}
+          sourceUrl={imageUrl}
+          localFile={heroLocalFile && heroLocalFile.url === imageUrl ? heroLocalFile.file : null}
+          onCropped={uploadInfographicBannerFile}
+        />
+      )}
 
       {/* Logo Composer Dialog - fit/merge logos on white 16:9 canvas */}
       <LogoComposerDialog

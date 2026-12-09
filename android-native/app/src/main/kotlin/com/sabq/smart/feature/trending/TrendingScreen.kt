@@ -251,6 +251,9 @@ private fun TrendingRow(index: Int, article: Article, onClick: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 com.sabq.smart.ui.components.SabqCategoryPill(title = article.categoryLabel.ifBlank { article.category.title })
+                if (article.isInfographic) {
+                    com.sabq.smart.ui.components.SabqCategoryPill(title = "إنفوجرافيك", fillAlpha = 0.12f)
+                }
                 Text(
                     text = article.dateFormatted,
                     style = SabqTheme.typography.metaSmall,

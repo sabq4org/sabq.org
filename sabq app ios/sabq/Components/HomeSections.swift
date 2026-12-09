@@ -136,8 +136,8 @@ struct LatestTimelineRail: View {
     var body: some View {
         HStack(spacing: 0) {
             Rectangle()
-                .fill(SabqTheme.outline)
-                .frame(width: LatestTimelineStyle.railLine)
+                .fill(SabqTheme.outline.opacity(0.65))
+                .frame(width: 1.5)
                 .frame(width: LatestTimelineStyle.railWidth)
             Spacer(minLength: 0)
         }
@@ -211,6 +211,11 @@ struct LatestTimelineRow: View {
                 .fill(article.category.tint)
                 .frame(width: LatestTimelineStyle.dotSize, height: LatestTimelineStyle.dotSize)
                 .overlay(Circle().stroke(SabqTheme.surface, lineWidth: 3))
+                .background(
+                    Circle()
+                        .fill(isNew ? article.category.tint.opacity(0.18) : .clear)
+                        .frame(width: LatestTimelineStyle.dotSize + 7, height: LatestTimelineStyle.dotSize + 7)
+                )
                 .frame(width: LatestTimelineStyle.railWidth)
                 .padding(.top, 5)
                 .accessibilityHidden(true)
@@ -305,15 +310,11 @@ struct OpinionWriterRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            OpinionAuthorAvatar(name: opinion.authorName, imageURL: opinion.authorImageURL, size: compactType ? 44 : 52)
+            OpinionAuthorAvatar(name: opinion.authorName, imageURL: opinion.authorImageURL, size: compactType ? 44 : 64)
                 .overlay(Circle().stroke(SabqTheme.surface, lineWidth: 2))
 
-            VStack(alignment: .leading, spacing: 3) {
-                if !compactType {
-                    Text("\(nameText)\(timeText)")
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                }
-
+            // الهاتف: العنوان أولًا ثم اسم الكاتب والزمن تحته (طلب المالك 2026-12-05).
+            VStack(alignment: .leading, spacing: 4) {
                 SabqRTLText(
                     opinion.title,
                     uiFont: SabqType.rowTitle.scaled(compactType).uiFont,
@@ -322,6 +323,11 @@ struct OpinionWriterRow: View {
                     lineSpacing: SabqType.rowTitle.scaled(compactType).lineSpacing,
                     textStyle: SabqType.rowTitle.scaled(compactType).uiTextStyle
                 )
+
+                if !compactType {
+                    Text("\(nameText)\(timeText)")
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                }
 
                 if compactType {
                     // عمود الأقسام: ترتيب مُقترب نفسه — العنوان، فالاسم، فالزمن بخط صغير

@@ -66,11 +66,26 @@ nonisolated enum SabqFormatters {
         }
     }
 
+    /// منطقة العرض: منطقة جهاز المستخدم (قارئ في القاهرة يرى وقت القاهرة)، مطابقةً للويب
+    /// (`client/src/lib/displayTimeZone.ts`). `autoupdatingCurrent` يتبع تغيير منطقة الجهاز.
+    /// المنسّقات التي ما زال اسمها `riyadh…` تعرض بتوقيت الجهاز، عدا `riyadhTime`
+    /// و`riyadhWeekdayDate` اللذين يبقيان بتوقيت الرياض لمواعيد التحرير بجوار حقل الجدولة.
+    static let displayTimeZone: TimeZone = .autoupdatingCurrent
+
+    /// «HH:mm» بتوقيت جهاز المستخدم (التغطية الحية، صندوق الرسائل).
+    static let localTime: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = saudiArabicLatinDigits
+        f.timeZone = displayTimeZone
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
     static let riyadhDayMonth: DateFormatter = {
         let f = DateFormatter()
         f.locale = saudiArabicLatinDigits
         f.calendar = Calendar(identifier: .gregorian)
-        f.timeZone = TimeZone(identifier: "Asia/Riyadh")
+        f.timeZone = displayTimeZone
         f.dateFormat = "d MMMM"
         return f
     }()
@@ -99,7 +114,7 @@ nonisolated enum SabqFormatters {
     static let riyadhHourMinute: DateFormatter = {
         let f = DateFormatter()
         f.locale = saudiArabicLatinDigits
-        f.timeZone = TimeZone(identifier: "Asia/Riyadh")
+        f.timeZone = displayTimeZone
         f.dateFormat = "h:mm"
         return f
     }()
@@ -108,7 +123,7 @@ nonisolated enum SabqFormatters {
     static let riyadhPeriod: DateFormatter = {
         let f = DateFormatter()
         f.locale = saudiArabicLatinDigits
-        f.timeZone = TimeZone(identifier: "Asia/Riyadh")
+        f.timeZone = displayTimeZone
         f.dateFormat = "a"
         return f
     }()
@@ -118,34 +133,34 @@ nonisolated enum SabqFormatters {
         let f = DateFormatter()
         f.locale = saudiArabicLatinDigits
         f.calendar = Calendar(identifier: .gregorian)
-        f.timeZone = TimeZone(identifier: "Asia/Riyadh")
+        f.timeZone = displayTimeZone
         f.dateFormat = "EEEE d MMMM"
         return f
     }()
 
-    /// تقويم ميلادي بتوقيت الرياض لمقارنة الأيام في الشريط الزمني.
+    /// تقويم ميلادي بتوقيت جهاز القارئ لمقارنة الأيام في الشريط الزمني.
     static let riyadhCalendar: Calendar = {
         var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "Asia/Riyadh") ?? .current
+        c.timeZone = displayTimeZone
         return c
     }()
 
-    /// تاريخ النشر بتوقيت الرياض بأرقام لاتينية — «12 سبتمبر 2026» (سطر الكاتب في الويب).
+    /// تاريخ النشر بتوقيت جهاز القارئ بأرقام لاتينية — «12 سبتمبر 2026» (سطر الكاتب في الويب).
     static let riyadhDate: DateFormatter = {
         let f = DateFormatter()
         f.locale = saudiArabicLatinDigits
         f.calendar = Calendar(identifier: .gregorian)
-        f.timeZone = TimeZone(identifier: "Asia/Riyadh")
+        f.timeZone = displayTimeZone
         f.dateFormat = "d MMMM yyyy"
         return f
     }()
 
-    /// ساعة النشر 12-ساعة بتوقيت الرياض — «07:23 ص» كما في الويب (`hour12: true`).
+    /// ساعة النشر 12-ساعة بتوقيت جهاز القارئ — «07:23 ص» كما في الويب (`hour12: true`).
     static let riyadhClock12: DateFormatter = {
         let f = DateFormatter()
         f.locale = saudiArabicLatinDigits
         f.calendar = Calendar(identifier: .gregorian)
-        f.timeZone = TimeZone(identifier: "Asia/Riyadh")
+        f.timeZone = displayTimeZone
         f.dateFormat = "hh:mm a"
         return f
     }()
@@ -155,7 +170,7 @@ nonisolated enum SabqFormatters {
         let f = DateFormatter()
         f.locale = saudiArabicLatinDigits
         f.calendar = Calendar(identifier: .gregorian)
-        f.timeZone = TimeZone(identifier: "Asia/Riyadh")
+        f.timeZone = displayTimeZone
         f.dateFormat = "d MMMM yyyy، hh:mm a"
         return f
     }()
@@ -397,20 +412,22 @@ enum ArticleCategory: String, CaseIterable, Identifiable {
         }
     }
 
+    /// لوحة تصنيفات تحريرية متزنة وعالية التباين في الوضعين النهاري والليلي،
+    /// تتجنب التنافر مع أزرق الإجراءات وأحمر العاجل.
     var tint: Color {
         switch self {
-        case .saudi:      Self.color(hex: "3498db")
-        case .regions:    Self.color(hex: "84cc16")
-        case .culture:    Self.color(hex: "d946ef")
-        case .community:  Self.color(hex: "f97316")
-        case .sports:     Self.color(hex: "2ecc71")
-        case .tourism:    Self.color(hex: "14b8a6")
-        case .technology: Self.color(hex: "6366f1")
-        case .business:   Self.color(hex: "ca8a04")
-        case .life:       Self.color(hex: "F472B6")
-        case .cars:       Self.color(hex: "0EA5E9")
-        case .stations:   Self.color(hex: "FBBF24")
-        case .world:      Self.color(hex: "e74c3c")
+        case .saudi:      SabqTheme.adaptive(0x096EBD, 0x5CC4FF)
+        case .regions:    SabqTheme.adaptive(0x4E7E42, 0x8CD17D)
+        case .culture:    SabqTheme.adaptive(0x7C4D8B, 0xC09AD0)
+        case .community:  SabqTheme.adaptive(0xB8561A, 0xF09B64)
+        case .sports:     SabqTheme.adaptive(0x08785F, 0x70DCC0)
+        case .tourism:    SabqTheme.adaptive(0x0E7490, 0x5EC7DF)
+        case .technology: SabqTheme.adaptive(0x4F46B8, 0x9995F7)
+        case .business:   SabqTheme.adaptive(0x946000, 0xE2B45A)
+        case .life:       SabqTheme.adaptive(0xA64272, 0xE48CB6)
+        case .cars:       SabqTheme.adaptive(0x0A78B8, 0x67C4F7)
+        case .stations:   SabqTheme.adaptive(0xA16207, 0xE2B45A)
+        case .world:      SabqTheme.adaptive(0x0F5E9C, 0x7CCFFF)
         }
     }
 
@@ -549,6 +566,8 @@ struct Article: Identifiable, Equatable, Hashable {
     /// today (triggers the photo-pack gallery inside the detail view).
     /// Plain news articles leave this nil.
     var articleType: String? = nil
+    /// الإنفوجرافيك الطولي الكامل — يُعرض في التفاصيل بعد الموجز. nil لغير الإنفوجرافيك.
+    var infographicImageURL: String? = nil
     /// Photo packs for weekly-photos articles. Nil for everything else.
     var weeklyPhotos: [APIWeeklyPhoto]? = nil
     var mediaAssets: [APIMediaAsset]? = nil
@@ -606,6 +625,10 @@ struct Article: Identifiable, Equatable, Hashable {
     /// نافذة الخبر «الجديد» منذ نشره (10 دقائق): خلالها تظهر شارة «جديد» بدل الوقت،
     /// وبعد انقضائها يظهر الوقت الفعلي للنشر تلقائياً.
     static let freshPublishWindow: TimeInterval = 10 * 60
+
+    /// مادة إنفوجرافيك: البطاقة تُظهر ليبل «إنفوجرافيك» بجانب القسم، والتفاصيل
+    /// تعرض الموجز ثم الإنفوجرافيك كاملًا.
+    var isInfographic: Bool { articleType == "infographic" }
 
     func isFreshlyPublished(relativeTo now: Date = Date()) -> Bool {
         let age = now.timeIntervalSince(publishDate)
@@ -709,6 +732,7 @@ struct Article: Identifiable, Equatable, Hashable {
             articleURL: articleURL,
             viewsCount: api.viewsCount ?? 0,
             articleType: api.articleType,
+            infographicImageURL: api.infographicImageUrl,
             weeklyPhotos: api.weeklyPhotos,
             mediaAssets: api.mediaAssets,
             whatsappCta: api.whatsappCta,

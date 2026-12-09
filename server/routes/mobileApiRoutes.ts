@@ -22,6 +22,7 @@ import { normalizePhone } from "../services/phoneAuth";
 import { isUniqueViolation } from "../utils/pgError";
 import { parseLimit, paginationOrReject, boundedLimit } from "../utils/pagination";
 import { EMAIL_FORMAT_REGEX } from "../services/phoneRegistrationService";
+import { logArchiveEvents } from "../services/articleArchiverService";
 import {
   assertOpinionAuthorPipelineOpen,
   canSelfAssignSchedule,
@@ -33,6 +34,7 @@ import {
 } from "../services/opinionWritersService";
 import { scheduleOpinionResubmitNotification } from "../services/opinionResubmitNotify";
 import { parseExpectedVersion, resubmitMobileArticle, saveMobileAdminArticle } from "../services/mobileArticleWriteService";
+import { resolveContributorSubmissionKind } from "@shared/effectiveRoles";
 import {
   isOwnSubmissionImageUrl,
   loadMobileSubmitter,
@@ -395,8 +397,9 @@ router.post("/articles/batch-view", async (req: Request, res: Response) => {
     let invalidCount = 0;
     
     for (const view of viewsToProcess) {
-      const articleId = view.articleId || view.article_id;
-      if (articleId) {
+      const articleId = view?.articleId || view?.article_id;
+      // مجهول الهوية: نص قصير فقط — غير ذلك يُعدّ غير صالح ولا يدخل الذاكرة.
+      if (typeof articleId === "string" && articleId.length > 0 && articleId.length <= 64) {
         const boost = boostOptions[Math.floor(Math.random() * boostOptions.length)];
         aggregatedViews.set(articleId, (aggregatedViews.get(articleId) || 0) + boost);
       } else {
@@ -1069,7 +1072,7 @@ router.post("/auth/register", async (req: Request, res: Response) => {
       firstName: firstName?.trim(),
       lastName: lastName?.trim(),
       phoneNumber: normalizedRegisterPhone,
-      gender,
+      gender: gender === "male" || gender === "female" ? gender : null, // «غير ذلك» removed 2026-11-08
       city: city?.trim(),
       country: country || "SA",
       locale: locale || "ar",
@@ -1158,7 +1161,7 @@ router.post("/auth/register", async (req: Request, res: Response) => {
         firstName: firstName?.trim() ?? null,
         lastName: lastName?.trim() ?? null,
         phone: phone?.trim() ?? null,
-        gender: gender ?? null,
+        gender: gender === "male" || gender === "female" ? gender : null,
         city: city?.trim() ?? null,
         country: country || "SA",
         locale: locale || "ar",
@@ -2092,7 +2095,7 @@ router.put("/members/profile", async (req: Request, res: Response) => {
       updates.lastName = lastName.trim();
     }
     if (typeof profileImageUrl === "string") updates.profileImageUrl = profileImageUrl.trim();
-    if (typeof gender === "string") updates.gender = gender;
+    if (gender === "male" || gender === "female" || gender === "") updates.gender = gender; // no «other»
     if (birthDate) updates.birthDate = new Date(birthDate);
     if (typeof bio === "string") updates.bio = bio.trim();
     if (typeof city === "string") updates.city = city.trim();
@@ -2878,121 +2881,9 @@ router.delete("/members/account", async (req: Request, res: Response) => {
   }
 });
 
-// ==========================================
-// اختبار APNs مباشر - Test APNs Direct
-// GET /api/v1/members/push-notifications/test-apns/:deviceToken
-// ==========================================
-router.get("/members/push-notifications/test-apns/:deviceToken?", async (req: Request, res: Response) => {
-  try {
-    const { deviceToken } = req.params;
-    
-    // Import APNs service
-    const { 
-      sendPushNotification, 
-      createCustomNotificationPayload,
-      isApnsConfigured 
-    } = await import("../services/apnsService");
-    
-    if (!isApnsConfigured()) {
-      return res.json({
-        success: false,
-        error: "APNs not configured",
-        config: {
-          keyId: process.env.APNS_KEY_ID || "not set",
-          teamId: process.env.APNS_TEAM_ID || "not set",
-          bundleId: process.env.APNS_BUNDLE_ID || "not set",
-          hasPrivateKey: !!process.env.APNS_KEY_P8,
-          environment: process.env.APNS_ENVIRONMENT || "production (default)"
-        }
-      });
-    }
-    
-    // Get device token from param or database
-    let targetToken = deviceToken;
-    
-    if (!targetToken) {
-      // Get most recent active iOS device
-      const [device] = await db
-        .select({ deviceToken: pushDevices.deviceToken })
-        .from(pushDevices)
-        .where(and(
-          eq(pushDevices.platform, 'ios'),
-          eq(pushDevices.isActive, true)
-        ))
-        .orderBy(desc(pushDevices.createdAt))
-        .limit(1);
-      
-      if (!device) {
-        return res.json({
-          success: false,
-          error: "No active iOS device found"
-        });
-      }
-      
-      targetToken = device.deviceToken;
-    }
-    
-    // Create test payload
-    const payload = createCustomNotificationPayload(
-      "اختبار APNs ✅",
-      `تم إرسال هذا الإشعار في ${new Date().toLocaleTimeString('ar-SA')}`,
-      {
-        sound: "default",
-        badge: 1,
-        type: "test"
-      }
-    );
-    
-    console.log(`[APNs Test] Sending test notification to ${targetToken.substring(0, 16)}...`);
-    console.log(`[APNs Test] Payload:`, JSON.stringify(payload, null, 2));
-    
-    const result = await sendPushNotification(targetToken, payload);
-    
-    console.log(`[APNs Test] Result:`, result);
-    
-    res.json({
-      success: result.success,
-      token: targetToken.substring(0, 20) + "...",
-      result: {
-        statusCode: result.statusCode,
-        apnsId: result.apnsId,
-        reason: result.reason
-      },
-      payload,
-      config: {
-        keyId: process.env.APNS_KEY_ID,
-        teamId: process.env.APNS_TEAM_ID,
-        bundleId: process.env.APNS_BUNDLE_ID,
-        environment: process.env.APNS_ENVIRONMENT || "production (default)"
-      },
-      timestamp: new Date().toISOString()
-    });
-  } catch (error: any) {
-    console.error("[APNs Test] Error:", error);
-    res.status(500).json({
-      success: false,
-      error: error.message
-    });
-  }
-});
-
 // ==================================================
 // iOS App Content Endpoints
 // ==================================================
-
-function stripHtml(html: string): string {
-  return html.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
-}
-
-function makeExcerpt(text: string, maxLen = 200): string {
-  const plain = stripHtml(text);
-  return plain.length > maxLen ? plain.slice(0, maxLen) + "…" : plain;
-}
-
-function estimateReadingMinutes(text: string): number {
-  const words = stripHtml(text).split(/\s+/).length;
-  return Math.max(1, Math.round(words / 200));
-}
 
 const BASE_URL = "https://sabq.org";
 
@@ -3007,71 +2898,13 @@ router.use((_req, res, next) => {
   next();
 });
 
-function formatArticleForMobile(row: any, baseUrl: string) {
-  const article = row.article;
-  // The byline shown to readers is the **reporter** chosen from the editor's
-  // dropdown (`articles.reporterId`), NOT the staff member who entered the
-  // article (`articles.authorId`, auto-set to req.user.id). Fall through to
-  // author only when no reporter was selected, then to the generic newspaper
-  // label as a last resort.
-  const byline = row.reporter
-    ? `${row.reporter.firstName || ""} ${row.reporter.lastName || ""}`.trim()
-    : row.author
-    ? `${row.author.firstName || ""} ${row.author.lastName || ""}`.trim()
-    : "";
-  return {
-    id: article.id,
-    title: article.title,
-    subtitle: article.subtitle || null,
-    slug: article.slug,
-    body: stripHtml(article.content || ""),
-    excerpt: article.excerpt || makeExcerpt(article.content || ""),
-    // Dashboard-generated AI summary. iOS uses this for the "الموجز الذكي"
-    // card; web reads `aiSummary` directly. Falls through to null when the
-    // article hasn't been processed yet so the iOS card can fall back to
-    // `excerpt` the same way the web does.
-    ai_summary: article.aiSummary || null,
-    section: row.category?.nameAr || "عام",
-    section_id: row.category?.id || null,
-    author: byline || "سبق",
-    published_at: article.publishedAt?.toISOString() || null,
-    updated_at: article.updatedAt?.toISOString() || null,
-    image_url: article.imageUrl || article.thumbnailUrl || null,
-    // Editorial focal point ({x, y} as percentages 0–100 from top-left)
-    // — drives the .fill-mode crop on iOS so the subject of the hero
-    // stays in frame on featured cards, story rails, and detail. The
-    // articleCardSelect was already including imageFocalPoint in the
-    // SQL projection, but this serializer used to drop it; the iOS
-    // FocalCachedAsyncImage fell back to centre on every card. Pass
-    // it through verbatim — iOS's decodeFocalPoint accepts both
-    // camelCase and snake_case keys.
-    image_focal_point: article.imageFocalPoint || null,
-    // True when the hero (or thumbnail, when no hero exists) was
-    // produced by the dashboard's AI image generator. iOS uses this
-    // to overlay a "مولّدة بالذكاء الاصطناعي" badge on the image —
-    // same convention as ImageWithCaption.tsx on the web.
-    is_ai_generated_image: article.isAiGeneratedImage
-      || (article.imageUrl == null && article.isAiGeneratedThumbnail)
-      || false,
-    ai_image_model: article.aiImageModel || null,
-    article_url: `${baseUrl}/article/${article.slug}`,
-    is_breaking: article.newsType === "breaking",
-    is_featured: article.isFeatured || false,
-    // شارة «قراءة» التحريرية: كانت في الإسقاط (articleCardSelect) والصف الكامل
-    // لكن المُسلسِل يُسقطها، فلا يعرف iOS/Android الشارة التي يعرضها الويب
-    // (بلاغ المالك 2026-09-13). العميلان يفكّان is_reading/isReading معًا.
-    is_reading: article.isReading === true,
-    reading_minutes: estimateReadingMinutes(article.content || ""),
-    views_count: article.viewsCount || article.views || 0,
-    shares_count: article.sharesCount || article.shares || 0,
-  };
-}
-
 import { memoryCache as sharedMemoryCache, withSWR, withCache, CACHE_TTL } from "../memoryCache";
 import { readWithFreshWindow } from "../utils/freshWindowCache";
 import { getApprovedCommentTree } from "../services/mobileCommentTreeService";
 import { getLiveArticleViews } from "../services/articleViewCounterService";
 import { getMobileAuthorPage } from "../services/mobileAuthorPageService";
+import { formatArticleForMobile } from "../services/mobileArticleFormat";
+import { sanitizeArticleHtml } from "../utils/sanitizeHtml";
 
 function getCached(key: string) {
   return sharedMemoryCache.get(key);
@@ -3426,7 +3259,7 @@ async function buildMobileArticlePayload(articleId: string): Promise<any | null>
       author: authorFirstName ? { firstName: authorFirstName, lastName: authorLastName } : null,
       reporter: reporterFirstName ? { firstName: reporterFirstName, lastName: reporterLastName } : null,
     };
-    const formatted = formatArticleForMobile(formattedResult, BASE_URL);
+    const formatted = formatArticleForMobile(formattedResult, BASE_URL, { detail: true });
 
     return {
       ...formatted,
@@ -4619,9 +4452,8 @@ router.post("/newsletter/unsubscribe", async (req: Request, res: Response) => {
 function toMobileArticleHTML(raw: string): string {
   const text = raw.trim();
   if (!text) return "";
-
   if (/<(p|div|h[1-6]|ul|ol|li|blockquote|br)\b/i.test(text)) {
-    return text;
+    return sanitizeArticleHtml(text); // محرر التطبيق المنسّق يرسل HTML: يُعقَّم (DOMPurify)
   }
 
   const escapeHTML = (s: string) =>
@@ -4649,7 +4481,7 @@ function toMobileArticleHTML(raw: string): string {
 //                                  writer, author
 //   News (up to 10 images, first is hero, rest go into albumImages):
 //                                  reporter, correspondent, journalist
-//   Admin / editor roles can submit either by passing `kind`.
+//   Admin / editor roles, and writer+reporter accounts, choose via `kind`.
 //
 // Images come as base64 data URIs (same shape as /members/profile/image)
 // and are uploaded to Cloudflare Images. The endpoint never re-encodes the
@@ -4711,20 +4543,8 @@ router.post("/articles/submit", async (req: Request, res: Response) => {
       }
     }
 
-    // Decide article kind. Explicit `kind` wins for admin-likes; otherwise
-    // derive from role: writers always submit opinion, reporters always
-    // submit news.
-    let kind: "opinion" | "news";
-    if (data.kind && isAdminLike) {
-      kind = data.kind;
-    } else if (isWriter) {
-      kind = "opinion";
-    } else if (isReporter) {
-      kind = "news";
-    } else {
-      // admin without explicit kind — default to news
-      kind = data.kind || "news";
-    }
+    // نوع المادة: الكاتب فقط → مقال، والمراسل فقط → خبر، وصاحب الدورين أو الإداري يُحترم `kind` الذي اختاره.
+    const kind = resolveContributorSubmissionKind({ isWriter, isReporter, isAdminLike, requested: data.kind });
 
     // بوابة يوم النشر: كاتب الرأي لا يرسل مقالاً قبل اختيار يومه الأسبوعي.
     // الواجهة تعرض منتقي اليوم قبل الإرسال، لكن الخادم هو الحكم النهائي —
@@ -5123,7 +4943,7 @@ router.get("/articles/:id/draft", async (req: Request, res: Response) => {
         // Convert stored block HTML back to a plain-text body that
         // matches the textarea the submission form uses. The
         // resubmit endpoint will re-wrap it via toMobileArticleHTML.
-        body: htmlToPlain(article.content || ""),
+        body: htmlToPlain(article.content || ""), bodyHtml: sanitizeArticleHtml(article.content || ""),
         excerpt: article.excerpt || "",
         imageUrl: article.imageUrl,
         albumImages: article.albumImages || [],
@@ -5421,7 +5241,7 @@ router.post("/behavior/track", async (req: Request, res: Response) => {
       // /articles/:id/view so trending stays internally consistent).
       const boostOptions = [5, 6, 7, 8, 9, 10];
       const randomBoost = boostOptions[Math.floor(Math.random() * boostOptions.length)];
-      bufferArticleViewIncrement(data.articleId, randomBoost);
+      bufferArticleViewIncrement(data.articleId, randomBoost, 0); // opens: counted by /articles/:id/view
 
       // Seed a reading_history row so insights/today and trending can
       // count this open. We do NOT upsert here — every open is a
@@ -8198,6 +8018,7 @@ router.post("/admin/articles/:id/archive", async (req: Request, res: Response) =
       .update(articles)
       .set({ status: "archived", reviewStatus: null, reviewNotes: reason, updatedAt: new Date() })
       .where(eq(articles.id, req.params.id));
+    await logArchiveEvents([req.params.id], admin.userId, reason);
 
     await notifyArticleStakeholders(article, "archived", reason, { excludeUserId: admin.userId });
 

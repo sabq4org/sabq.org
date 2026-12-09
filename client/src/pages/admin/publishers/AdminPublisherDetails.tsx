@@ -25,6 +25,7 @@ import { EditCreditExpiryDialog } from "@/components/admin/publishers/EditCredit
 import { PublisherSocialModeCard } from "@/components/admin/publishers/PublisherSocialModeCard";
 import { CreatePublisherDialog } from "@/components/admin/publishers/CreatePublisherDialog";
 import { PublisherMembersCard } from "@/components/admin/publishers/PublisherMembersCard";
+import { PublisherEditorsCard } from "@/components/admin/publishers/PublisherEditorsCard";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { formatDate, formatDateShort, formatNumber } from "@/lib/format";
@@ -41,12 +42,15 @@ import {
   MapPin,
   FileCheck,
   FileClock,
-  FileX,
   Plus,
   CheckCircle,
   XCircle,
   Zap,
   Infinity as InfinityIcon,
+  Copy,
+  Check,
+  User,
+  Hash,
 } from "lucide-react";
 import type { Publisher, PublisherCredit, Article } from "@shared/schema";
 
@@ -61,33 +65,70 @@ interface PublisherStats {
   totalCreditsPurchased: number;
 }
 
-function StatTile({
+function KpiCell({
   label,
   value,
+  sublabel,
   icon: Icon,
   valueClass,
+  sublabelClass,
   testId,
 }: {
   label: string;
   value: ReactNode;
+  sublabel?: ReactNode;
   icon: ComponentType<{ className?: string }>;
   valueClass?: string;
+  sublabelClass?: string;
   testId?: string;
 }) {
   return (
-    <Card className="border-border/60 shadow-none">
-      <CardContent className="flex items-start gap-3 p-4">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-          <Icon className="h-4 w-4" />
-        </span>
-        <div className="min-w-0">
-          <p className="text-xs text-muted-foreground">{label}</p>
-          <p className={cn("mt-0.5 text-xl font-bold tracking-tight", valueClass)} data-testid={testId}>
-            {value}
+    <div className="flex items-start justify-between gap-3 px-5 py-4">
+      <div className="min-w-0 text-right">
+        <p className="text-xs font-medium text-muted-foreground">{label}</p>
+        <p className={cn("mt-1 text-2xl font-bold tracking-tight tabular-nums", valueClass)} data-testid={testId}>
+          {value}
+        </p>
+        {sublabel && (
+          <p className={cn("mt-1 truncate text-xs text-muted-foreground tabular-nums", sublabelClass)}>
+            {sublabel}
           </p>
-        </div>
-      </CardContent>
-    </Card>
+        )}
+      </div>
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-muted/70 text-muted-foreground">
+        <Icon className="h-4 w-4" />
+      </span>
+    </div>
+  );
+}
+
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  const { toast } = useToast();
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      toast({ title: `تم نسخ ${label}` });
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast({ title: "تعذر النسخ", variant: "destructive" });
+    }
+  };
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+      onClick={handleCopy}
+      title={`نسخ ${label}`}
+      aria-label={`نسخ ${label}`}
+    >
+      {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+    </Button>
   );
 }
 
@@ -251,12 +292,12 @@ export default function AdminPublisherDetails() {
         <AdminPublisherNav />
 
         {/* رأس الوكالة */}
-        <header className="relative overflow-hidden rounded-2xl border bg-card p-5 shadow-none sm:p-6">
+        <header className="relative overflow-hidden rounded-2xl border border-border/60 bg-card p-5 shadow-none sm:p-6">
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-primary/[0.04] to-transparent"
+            className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-primary/[0.03] to-transparent"
           />
-          <div className="relative flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex min-w-0 items-start gap-3">
               <Link href="/dashboard/admin/publishers">
                 <Button variant="ghost" size="icon" className="mt-1 shrink-0" data-testid="button-back">
@@ -267,25 +308,27 @@ export default function AdminPublisherDetails() {
                 <img
                   src={publisher.logoUrl}
                   alt={publisher.agencyName}
-                  className="h-14 w-14 shrink-0 rounded-xl border bg-white object-contain p-1"
+                  className="h-14 w-14 shrink-0 rounded-xl border border-border/60 bg-white object-contain p-1"
                 />
               ) : (
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border bg-muted">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-muted">
                   <Building2 className="h-6 w-6 text-muted-foreground" />
                 </div>
               )}
-              <div className="min-w-0">
-                <h1 className="truncate text-2xl font-bold tracking-tight" data-testid="text-page-title">
+              <div className="min-w-0 text-right">
+                <h1 className="truncate text-xl font-bold tracking-tight sm:text-2xl" data-testid="text-page-title">
                   {publisher.agencyName}
                 </h1>
                 {publisher.agencyNameEn && (
-                  <p className="text-sm text-muted-foreground" dir="ltr">
-                    {publisher.agencyNameEn}
+                  <p className="mt-0.5 truncate text-right text-sm text-muted-foreground">
+                    <span dir="ltr" className="inline-block">
+                      {publisher.agencyNameEn}
+                    </span>
                   </p>
                 )}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                   {publisher.isActive && !publisher.suspendedUntil ? (
-                    <Badge className="gap-1" variant="default">
+                    <Badge className="gap-1 bg-emerald-600 text-white hover:bg-emerald-600/90" variant="default">
                       <CheckCircle className="h-3 w-3" />
                       نشط
                     </Badge>
@@ -314,9 +357,18 @@ export default function AdminPublisherDetails() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+              <Button onClick={() => setShowEditDialog(true)} data-testid="button-edit">
+                <Edit className="ml-2 h-4 w-4" />
+                تعديل البيانات
+              </Button>
               <Button
-                variant={publisher.isActive ? "destructive" : "default"}
+                variant={publisher.isActive ? "outline" : "default"}
+                className={
+                  publisher.isActive
+                    ? "border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    : undefined
+                }
                 onClick={() => setShowSuspendConfirm(true)}
                 disabled={toggleActiveMutation.isPending}
                 data-testid="button-toggle-active"
@@ -332,10 +384,6 @@ export default function AdminPublisherDetails() {
                     تفعيل الوكالة
                   </>
                 )}
-              </Button>
-              <Button onClick={() => setShowEditDialog(true)} data-testid="button-edit">
-                <Edit className="ml-2 h-4 w-4" />
-                تعديل البيانات
               </Button>
             </div>
           </div>
@@ -354,178 +402,226 @@ export default function AdminPublisherDetails() {
           </div>
         )}
 
-        {/* مؤشرات سريعة */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-7">
-          <StatTile
-            label="الرصيد المتبقي"
-            value={
-              hasActiveUnlimited ? (
-                <span className="inline-flex items-center gap-1">
-                  مفتوح <InfinityIcon className="h-4 w-4" />
+        {/* مؤشرات سريعة موحدة */}
+        <section
+          aria-label="ملخص أداء الناشر"
+          className="overflow-hidden rounded-2xl border border-border/60 bg-card"
+        >
+          <div className="grid grid-cols-1 divide-y divide-border/60 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x lg:divide-x-reverse">
+            <KpiCell
+              label="الرصيد المتبقي"
+              value={
+                hasActiveUnlimited ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    مفتوح <InfinityIcon className="h-5 w-5 text-primary" />
+                  </span>
+                ) : (
+                  formatNumber(totalRemainingCredits)
+                )
+              }
+              sublabel={
+                hasActiveUnlimited
+                  ? `المستخدم: ${formatNumber(stats?.totalCreditsUsed ?? 0)} مقال`
+                  : `المستخدم ${formatNumber(stats?.totalCreditsUsed ?? 0)} من ${formatNumber(stats?.totalCreditsPurchased ?? 0)}`
+              }
+              icon={CreditCard}
+              testId="text-total-credits"
+            />
+            <KpiCell
+              label="المقالات المنشورة"
+              value={formatNumber(stats?.publishedArticles ?? 0)}
+              sublabel={`من إجمالي ${formatNumber(stats?.totalArticles ?? 0)} مقال`}
+              icon={FileCheck}
+              valueClass="text-emerald-600 dark:text-emerald-400"
+            />
+            <KpiCell
+              label="قيد المراجعة"
+              value={formatNumber(stats?.pendingArticles ?? 0)}
+              sublabel={`المرفوض: ${formatNumber(stats?.rejectedArticles ?? 0)}`}
+              icon={FileClock}
+              valueClass={(stats?.pendingArticles ?? 0) > 0 ? "text-amber-600 dark:text-amber-400" : undefined}
+              sublabelClass={(stats?.rejectedArticles ?? 0) > 0 ? "text-red-600 dark:text-red-400" : undefined}
+            />
+            <KpiCell
+              label="الباقة النشطة"
+              value={
+                <span className="block truncate text-lg font-bold">
+                  {activeCredit ? activeCredit.packageName : "بلا باقة"}
                 </span>
-              ) : (
-                formatNumber(totalRemainingCredits)
-              )
-            }
-            icon={CreditCard}
-            testId="text-total-credits"
-          />
-          <StatTile
-            label="إجمالي المقالات"
-            value={formatNumber(stats?.totalArticles ?? 0)}
-            icon={FileText}
-          />
-          <StatTile
-            label="المنشور"
-            value={formatNumber(stats?.publishedArticles ?? 0)}
-            icon={FileCheck}
-            valueClass="text-emerald-600"
-          />
-          <StatTile
-            label="قيد المراجعة"
-            value={formatNumber(stats?.pendingArticles ?? 0)}
-            icon={FileClock}
-            valueClass="text-amber-600"
-          />
-          <StatTile
-            label="المرفوض"
-            value={formatNumber(stats?.rejectedArticles ?? 0)}
-            icon={FileX}
-            valueClass="text-red-600"
-          />
-          <StatTile
-            label="الرصيد المستخدم"
-            value={formatNumber(stats?.totalCreditsUsed ?? 0)}
-            icon={FileText}
-          />
-          <StatTile
-            label="إجمالي المشترى"
-            value={formatNumber(stats?.totalCreditsPurchased ?? 0)}
-            icon={CreditCard}
-          />
-        </div>
-
-        {/* معلومات + مستخدمون */}
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
-          <Card className="border-border/60 xl:col-span-2">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Building2 className="h-4 w-4" />
-                معلومات الناشر
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <p className="text-xs text-muted-foreground">الشخص المسؤول</p>
-                <p className="font-medium">{publisher.contactPerson}</p>
-                {publisher.contactPersonEn && (
-                  <p className="text-sm text-muted-foreground" dir="ltr">
-                    {publisher.contactPersonEn}
-                  </p>
-                )}
-              </div>
-
-              <Separator />
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="flex items-start gap-2">
-                  <Mail className="mt-0.5 h-4 w-4 text-muted-foreground" />
-                  <div className="min-w-0">
-                    <p className="text-xs text-muted-foreground">البريد</p>
-                    <a
-                      href={`mailto:${publisher.email}`}
-                      className="block truncate text-sm text-primary hover:underline"
-                      dir="ltr"
-                    >
-                      {publisher.email}
-                    </a>
-                  </div>
-                </div>
-                <div className="flex items-start gap-2">
-                  <Phone className="mt-0.5 h-4 w-4 text-muted-foreground" />
-                  <div>
-                    <p className="text-xs text-muted-foreground">الهاتف</p>
-                    <a href={`tel:${publisher.phoneNumber}`} className="text-sm hover:underline" dir="ltr">
-                      {publisher.phoneNumber}
-                    </a>
-                  </div>
-                </div>
-              </div>
-
-              {(publisher.commercialRegistration || publisher.taxNumber) && (
-                <>
-                  <Separator />
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {publisher.commercialRegistration && (
-                      <div>
-                        <p className="text-xs text-muted-foreground">السجل التجاري</p>
-                        <p className="font-medium" dir="ltr">
-                          {publisher.commercialRegistration}
-                        </p>
-                      </div>
-                    )}
-                    {publisher.taxNumber && (
-                      <div>
-                        <p className="text-xs text-muted-foreground">الرقم الضريبي</p>
-                        <p className="font-medium" dir="ltr">
-                          {publisher.taxNumber}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-
-              {publisher.address && (
-                <>
-                  <Separator />
-                  <div className="flex items-start gap-2">
-                    <MapPin className="mt-0.5 h-4 w-4 text-muted-foreground" />
-                    <div>
-                      <p className="text-xs text-muted-foreground">العنوان</p>
-                      <p className="text-sm">{publisher.address}</p>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {publisher.notes && (
-                <>
-                  <Separator />
-                  <div>
-                    <p className="text-xs text-muted-foreground">ملاحظات الإدارة</p>
-                    <p className="mt-1 rounded-lg bg-muted p-3 text-sm" dir="rtl">
-                      {publisher.notes}
-                    </p>
-                  </div>
-                </>
-              )}
-
-              <Separator />
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Calendar className="h-3.5 w-3.5" />
-                تاريخ الإنشاء: {formatDate(publisher.createdAt)}
-              </div>
-            </CardContent>
-          </Card>
-
-          <div className="xl:col-span-3">
-            <PublisherMembersCard publisherId={publisherId!} />
+              }
+              sublabel={
+                activeCredit?.expiryDate
+                  ? `تنتهي ${formatDateShort(activeCredit.expiryDate)}`
+                  : activeCredit?.isUnlimited
+                    ? "صلاحية مفتوحة"
+                    : "أضف باقة لتفعيل النشر"
+              }
+              icon={FileText}
+            />
           </div>
-          <div className="xl:col-span-3">
+        </section>
+
+        {/* معلومات الناشر + الفريق والصلاحيات */}
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+          {/* العمود الأيمن: بيانات الناشر وإعداد النشر الاجتماعي */}
+          <div className="space-y-5 lg:col-span-5 xl:col-span-4">
+            <Card className="border-border/60 shadow-none">
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Building2 className="h-4 w-4 text-muted-foreground" />
+                  معلومات الناشر
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4 text-right">
+                <div className="flex items-start gap-2.5">
+                  <User className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-muted-foreground">الشخص المسؤول</p>
+                    <p className="mt-0.5 text-sm font-medium">{publisher.contactPerson}</p>
+                    {publisher.contactPersonEn && (
+                      <p className="mt-0.5 text-right text-xs text-muted-foreground">
+                        <span dir="ltr" className="inline-block">
+                          {publisher.contactPersonEn}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <Separator />
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <Mail className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <p className="text-xs text-muted-foreground">البريد الإلكتروني</p>
+                        <a
+                          href={`mailto:${publisher.email}`}
+                          className="mt-0.5 block truncate text-right text-sm text-primary hover:underline"
+                        >
+                          <span dir="ltr" className="inline-block">
+                            {publisher.email}
+                          </span>
+                        </a>
+                      </div>
+                    </div>
+                    <CopyButton value={publisher.email} label="البريد الإلكتروني" />
+                  </div>
+
+                  {publisher.phoneNumber && (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <Phone className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
+                        <div className="min-w-0">
+                          <p className="text-xs text-muted-foreground">رقم الهاتف</p>
+                          <a
+                            href={`tel:${publisher.phoneNumber}`}
+                            className="mt-0.5 block text-right text-sm font-medium hover:underline"
+                          >
+                            <span dir="ltr" className="inline-block tabular-nums">
+                              {publisher.phoneNumber}
+                            </span>
+                          </a>
+                        </div>
+                      </div>
+                      <CopyButton value={publisher.phoneNumber} label="رقم الهاتف" />
+                    </div>
+                  )}
+                </div>
+
+                {(publisher.commercialRegistration || publisher.taxNumber) && (
+                  <>
+                    <Separator />
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {publisher.commercialRegistration && (
+                        <div className="rounded-xl bg-muted/40 px-3 py-2.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                              <Hash className="h-3 w-3" />
+                              السجل التجاري
+                            </p>
+                            <CopyButton value={publisher.commercialRegistration} label="السجل التجاري" />
+                          </div>
+                          <p className="mt-0.5 text-right text-sm font-semibold">
+                            <span dir="ltr" className="inline-block tabular-nums">
+                              {publisher.commercialRegistration}
+                            </span>
+                          </p>
+                        </div>
+                      )}
+                      {publisher.taxNumber && (
+                        <div className="rounded-xl bg-muted/40 px-3 py-2.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                              <Hash className="h-3 w-3" />
+                              الرقم الضريبي
+                            </p>
+                            <CopyButton value={publisher.taxNumber} label="الرقم الضريبي" />
+                          </div>
+                          <p className="mt-0.5 text-right text-sm font-semibold">
+                            <span dir="ltr" className="inline-block tabular-nums">
+                              {publisher.taxNumber}
+                            </span>
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {publisher.address && (
+                  <>
+                    <Separator />
+                    <div className="flex items-start gap-2.5">
+                      <MapPin className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <p className="text-xs text-muted-foreground">العنوان</p>
+                        <p className="mt-0.5 text-sm leading-relaxed">{publisher.address}</p>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {publisher.notes && (
+                  <>
+                    <Separator />
+                    <div>
+                      <p className="text-xs text-muted-foreground">ملاحظات الإدارة</p>
+                      <p className="mt-1.5 rounded-xl bg-muted/60 p-3 text-sm leading-relaxed" dir="rtl">
+                        {publisher.notes}
+                      </p>
+                    </div>
+                  </>
+                )}
+
+                <Separator />
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Calendar className="h-3.5 w-3.5 shrink-0" />
+                  <span>تاريخ الإنشاء: {formatDate(publisher.createdAt)}</span>
+                </div>
+              </CardContent>
+            </Card>
+
             <PublisherSocialModeCard publisherId={publisherId!} mode={publisher.socialPublishMode} />
+          </div>
+
+          {/* العمود الأيسر: مستخدمو الوكالة ومحررو سبق */}
+          <div className="space-y-5 lg:col-span-7 xl:col-span-8">
+            <PublisherMembersCard publisherId={publisherId!} />
+            <PublisherEditorsCard publisherId={publisherId!} publisherName={publisher.agencyName} />
           </div>
         </div>
 
         {/* باقات الرصيد */}
-        <Card className="border-border/60">
+        <Card className="border-border/60 shadow-none">
           <CardHeader>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <CardTitle className="flex items-center gap-2 text-base">
-                <CreditCard className="h-4 w-4" />
+                <CreditCard className="h-4 w-4 text-muted-foreground" />
                 باقات الرصيد
               </CardTitle>
-              <Button onClick={() => setShowAddPackageDialog(true)} data-testid="button-add-package">
+              <Button size="sm" onClick={() => setShowAddPackageDialog(true)} data-testid="button-add-package">
                 <Plus className="ml-2 h-4 w-4" />
                 إضافة باقة جديدة
               </Button>
@@ -637,10 +733,10 @@ export default function AdminPublisherDetails() {
         <EditCreditExpiryDialog publisherId={publisherId!} credit={editingExpiry} onClose={() => setEditingExpiry(null)} />
 
         {/* أخبار الوكالة */}
-        <Card className="border-border/60">
+        <Card className="border-border/60 shadow-none">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <FileText className="h-4 w-4" />
+              <FileText className="h-4 w-4 text-muted-foreground" />
               أخبار الوكالة
               {articlesTotal > 0 && <Badge variant="secondary">{formatNumber(articlesTotal)}</Badge>}
             </CardTitle>

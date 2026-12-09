@@ -26,6 +26,7 @@ export default tseslint.config(
       "android/**",
       "ios/**",
       "cloudflare-worker/**",
+      "tools/elections-worker/**",
       "functions/**",
       "attached_assets/**",
       "public/**",
@@ -135,7 +136,10 @@ export default tseslint.config(
     // 2026-10-22: حذف بريد الكاتب من مسارَي الرأي العامّين → 36307.
     // 2026-10-23: نقل مسار «استمع» إلى routes/articleSummaryAudio.ts → 36271.
     // 2026-10-30: نقل خط الترجمة للإنجليزية إلى enArticleTranslationService → 36060.
-    rules: { "max-lines": ["error", { max: 36060 }] },
+    // 2026-11-16: نقل مخطط /api/seo/generate إلى services/seoGenerateRequest.ts → 35794.
+    // 2026-11-16: تنظيف مسارات EN dashboard (حذف تسجيل خاطئ داخل catch) → 35765.
+    // 2026-11-16: عدّ قراءات EN انتقل إلى routes/enArticleViews.ts → 35761.
+    rules: { "max-lines": ["error", { max: 35743 }] },
   },
   {
     files: ["server/storage.ts"],
@@ -188,8 +192,12 @@ export default tseslint.config(
     // RATCHETED DOWN 2026-10-31 (iPhone dashboards save safety): resubmit +
     // admin PATCH logic moved to services/mobileArticleWriteService.ts. File is
     // now 9742 lines.
+    // RATCHETED DOWN 2026-11-07 (infographic in apps): formatArticleForMobile +
+    // text helpers moved to services/mobileArticleFormat.ts. File is now 9670 lines.
+    // RATCHETED DOWN 2026-11-07 (writer+reporter accounts): submit kind logic
+    // moved to shared/effectiveRoles.ts. File is now 9659 lines.
     files: ["server/routes/mobileApiRoutes.ts"],
-    rules: { "max-lines": ["error", { max: 9742 }] },
+    rules: { "max-lines": ["error", { max: 9563 }] },
   },
   {
     // AI Hub (issue #589, Phase 3): every AI call goes through

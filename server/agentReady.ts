@@ -5,6 +5,8 @@ import crypto from "crypto";
 import { db } from "./db";
 import { articles, categories, users } from "@shared/schema";
 import { and, desc, eq, or } from "drizzle-orm";
+import { MCP_ENDPOINT_PATH, MCP_SERVER_NAME, MCP_SERVER_VERSION } from "@shared/mcpDashboard";
+import { MCP_TOOL_NAMES } from "./services/mcp/server";
 
 type SkillFile = {
   name: string;
@@ -140,6 +142,7 @@ async function renderHomeMarkdown(origin: string): Promise<string> {
     .select({
       title: articles.title,
       slug: articles.slug,
+      englishSlug: articles.englishSlug,
       excerpt: articles.excerpt,
       publishedAt: articles.publishedAt,
     })
@@ -162,7 +165,7 @@ async function renderHomeMarkdown(origin: string): Promise<string> {
   lines.push("## أحدث الأخبار");
   lines.push("");
   for (const a of latest) {
-    const url = `${origin}/article/${a.slug}`;
+    const url = `${origin}/article/${a.englishSlug || a.slug}`;
     lines.push(`- [${(a.title || "").trim()}](${url})`);
     if (a.excerpt) lines.push(`  - ${a.excerpt.trim()}`);
   }
@@ -178,6 +181,7 @@ async function renderArticleMarkdown(slug: string, origin: string): Promise<stri
       title: articles.title,
       subtitle: articles.subtitle,
       slug: articles.slug,
+      englishSlug: articles.englishSlug,
       content: articles.content,
       excerpt: articles.excerpt,
       imageUrl: articles.imageUrl,
@@ -221,7 +225,7 @@ async function renderArticleMarkdown(slug: string, origin: string): Promise<stri
   if (categoryName) meta.push(`القسم: ${categoryName}`);
   if (authorName) meta.push(`الكاتب: ${authorName}`);
   if (article.publishedAt) meta.push(`النشر: ${new Date(article.publishedAt).toISOString()}`);
-  meta.push(`الرابط: ${origin}/article/${article.slug}`);
+  meta.push(`الرابط: ${origin}/article/${article.englishSlug || article.slug}`);
   if (meta.length) {
     lines.push(meta.join(" · "));
     lines.push("");
@@ -254,6 +258,7 @@ async function renderCategoryMarkdown(slug: string, origin: string): Promise<str
     .select({
       title: articles.title,
       slug: articles.slug,
+      englishSlug: articles.englishSlug,
       excerpt: articles.excerpt,
       publishedAt: articles.publishedAt,
     })
@@ -270,12 +275,12 @@ async function renderCategoryMarkdown(slug: string, origin: string): Promise<str
     lines.push(cat.description);
     lines.push("");
   }
-  lines.push(`الرابط: ${origin}/category/${cat.slug}`);
+  lines.push(`الرابط: ${origin}/category/${cat.englishSlug || cat.slug}`);
   lines.push("");
   lines.push("## آخر المقالات");
   lines.push("");
   for (const a of list) {
-    lines.push(`- [${(a.title || "").trim()}](${origin}/article/${a.slug})`);
+    lines.push(`- [${(a.title || "").trim()}](${origin}/article/${a.englishSlug || a.slug})`);
     if (a.excerpt) lines.push(`  - ${a.excerpt.trim()}`);
   }
   return lines.join("\n");
@@ -536,12 +541,14 @@ export function setupAgentReady(app: Express): void {
     res.json({
       $schema: "https://modelcontextprotocol.io/schemas/2025-06/server-card.json",
       schemaVersion: "2025-06",
+      // البطاقة كانت تعلن خادمًا مجهول الدخول على /mcp لا وجود له (404). الخادم
+      // الفعلي هو موصل لوحة التحكم للبوتات الداخلية: /api/mcp بتوكن botpub_ (2026-12-06).
       serverInfo: {
-        name: "sabq-news-mcp",
-        title: "Sabq Smart News MCP Server",
-        version: "1.0.0",
+        name: MCP_SERVER_NAME,
+        title: "Sabq Dashboard MCP (staff bots only)",
+        version: MCP_SERVER_VERSION,
         description:
-          "MCP server exposing Sabq Smart News read tools (search, latest, breaking, categories, article fetch).",
+          "Internal MCP server for Sabq staff bots. Requires a personal Sabq bot token; there is no anonymous access.",
         vendor: "Sabq Newspaper",
         homepage: origin,
         contact: "info@sabq.org",
@@ -549,55 +556,19 @@ export function setupAgentReady(app: Express): void {
       transports: [
         {
           type: "streamable-http",
-          endpoint: `${origin}/mcp`,
-          documentation: `${origin}/api-docs`,
+          endpoint: `${origin}${MCP_ENDPOINT_PATH}`,
         },
       ],
       authentication: {
-        type: "none",
-        anonymous_allowed: true,
-        protected_resource_metadata: `${origin}/.well-known/oauth-protected-resource`,
+        type: "bearer",
+        anonymous_allowed: false,
       },
       capabilities: {
         tools: {
           listChanged: false,
         },
-        resources: {
-          subscribe: false,
-          listChanged: false,
-        },
-        prompts: {
-          listChanged: false,
-        },
-        logging: {},
       },
-      tools: [
-        {
-          name: "search_news",
-          description: "Search Sabq published articles by keyword.",
-          api: `${origin}/api/v1/search`,
-        },
-        {
-          name: "get_article",
-          description: "Fetch a Sabq article by ID.",
-          api: `${origin}/api/v1/articles/{id}`,
-        },
-        {
-          name: "list_latest",
-          description: "List the latest Sabq articles.",
-          api: `${origin}/api/v1/articles`,
-        },
-        {
-          name: "list_breaking",
-          description: "List Sabq breaking news.",
-          api: `${origin}/api/v1/breaking`,
-        },
-        {
-          name: "list_categories",
-          description: "List Sabq content categories.",
-          api: `${origin}/api/v1/categories`,
-        },
-      ],
+      tools: MCP_TOOL_NAMES.map((name) => ({ name })),
       skills: `${origin}/.well-known/agent-skills/index.json`,
       policy: `${origin}/.well-known/ai-usage.json`,
     });

@@ -40,11 +40,11 @@ export function PublisherSocialModeCard({ publisherId, mode }: { publisherId: st
   });
 
   return (
-    <Card className="border-border/60">
-      <CardHeader>
+    <Card className="border-border/60 shadow-none">
+      <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <Share2 className="h-4 w-4" />
-          النشر الاجتماعي
+          <Share2 className="h-4 w-4 text-muted-foreground" />
+          النشر الاجتماعي (X)
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -52,7 +52,7 @@ export function PublisherSocialModeCard({ publisherId, mode }: { publisherId: st
           value={current}
           onValueChange={(v) => save.mutate(v as Mode)}
           disabled={save.isPending}
-          className="grid gap-2 md:grid-cols-3"
+          className="grid gap-2"
           dir="rtl"
         >
           {OPTIONS.map((o) => (
@@ -60,14 +60,14 @@ export function PublisherSocialModeCard({ publisherId, mode }: { publisherId: st
               key={o.value}
               htmlFor={`social-mode-${o.value}`}
               className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-xl border p-3 font-normal",
-                current === o.value && "border-primary bg-primary/5",
+                "flex cursor-pointer items-start gap-3 rounded-xl border border-border/60 p-3 font-normal transition-colors hover:bg-muted/40",
+                current === o.value && "border-primary/60 bg-primary/[0.04]",
               )}
             >
-              <RadioGroupItem value={o.value} id={`social-mode-${o.value}`} className="mt-1" data-testid={`radio-social-${o.value}`} />
-              <span className="space-y-0.5">
-                <span className="block text-sm font-semibold">{o.title}</span>
-                <span className="block text-xs text-muted-foreground">{o.hint}</span>
+              <RadioGroupItem value={o.value} id={`social-mode-${o.value}`} className="mt-0.5 shrink-0" data-testid={`radio-social-${o.value}`} />
+              <span className="space-y-0.5 text-right">
+                <span className="block text-sm font-medium">{o.title}</span>
+                <span className="block text-xs leading-relaxed text-muted-foreground">{o.hint}</span>
               </span>
             </Label>
           ))}

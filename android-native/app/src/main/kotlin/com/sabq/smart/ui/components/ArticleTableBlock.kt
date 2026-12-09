@@ -114,7 +114,7 @@ private fun TableRow(
                 fontSize = cellSize.sp,
                 lineHeight = (cellSize + lineSpacing + 1).sp,
                 fontWeight = if (emphasised) FontWeight.Bold else FontWeight.Normal,
-                fontFamily = if (useSerif) FontFamily.Serif else FontFamily.Default,
+                fontFamily = if (useSerif) FontFamily.Serif else com.sabq.smart.ui.theme.SabqTextFamily,
                 color = if (emphasised) SabqTheme.colors.ink else SabqTheme.colors.ink.copy(alpha = 0.92f),
                 modifier = cellModifier,
             )

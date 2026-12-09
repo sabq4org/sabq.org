@@ -1,16 +1,19 @@
 import { db } from '../db';
 import { articleEvents, users } from '@shared/schema';
 import { eq, desc } from 'drizzle-orm';
+import { scheduleTitleConsistencyCheckById } from './titleConsistencyService';
 
 interface LogArticleEventParams {
   articleId: string;
-  eventType: 'created' | 'updated' | 'published' | 'unpublished' | 'archived' | 'deleted' | 'restored' | 'approved' | 'rejected';
+  eventType: 'created' | 'updated' | 'published' | 'unpublished' | 'archived' | 'deleted' | 'restored' | 'approved' | 'rejected' | 'draft_locked' | 'draft_unlocked';
   actorId?: string | null;
   summary: string;
   metadata?: Record<string, any>;
 }
 
 export async function logArticleEvent(params: LogArticleEventParams) {
+  // كل مسار نشر يسجّل حدث «published»؛ فحص ظل للعنوان (مطفأ افتراضياً، لا يرمي).
+  if (params.eventType === 'published') scheduleTitleConsistencyCheckById(params.articleId);
   return db.insert(articleEvents).values({
     articleId: params.articleId,
     eventType: params.eventType,

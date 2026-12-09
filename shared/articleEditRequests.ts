@@ -127,10 +127,36 @@ export function parseEditRequestInput(body: unknown): Ok<EditRequestInput> | Fai
     if (urls.length) proposed.albumAdd = urls;
   }
 
-  if (!note && proposalFields(proposed).length === 0) {
-    return { ok: false, message: "اكتب ملاحظتك أو اقترح تعديلًا واحدًا على الأقل" };
+  // الطلب يحمل التعديل نفسه لا تعليمات للإدارة: ملاحظة بلا أي تغيير مقترح تُرفض،
+  // لأن اعتمادها لا يغيّر شيئًا في الخبر ويُبلَّغ المراسل بأنه اعتُمد (12-07).
+  if (proposalFields(proposed).length === 0) {
+    return { ok: false, message: EDIT_REQUEST_NO_CHANGE_MESSAGE };
   }
   return { ok: true, value: { articleId, urgent: raw.urgent === true, note, proposed } };
+}
+
+/** رسالة رفض طلب بلا تعديل فعلي (تظهر كما هي في التطبيقات المثبتة). */
+export const EDIT_REQUEST_NO_CHANGE_MESSAGE =
+  "عدّل في الخبر نفسه: العنوان أو الفقرة أو الصورة. الملاحظة لسبب التعديل فقط";
+
+/** شارات «لماذا التعديل؟» — نفسها في iOS وأندرويد. */
+export const EDIT_REQUEST_REASONS = ["تصحيح رقم أو اسم", "معلومة جديدة", "خطأ لغوي", "صورة أوضح"] as const;
+
+/** تنبيه حين تبدو الملاحظة تعليمات للإدارة بدل تعديل المراسل بنفسه. */
+export const EDIT_REQUEST_INSTRUCTIONS_HINT =
+  "لا تكتب تعليمات للإدارة. عدّل العنوان أو الفقرة أو الصورة بنفسك في الأعلى، واكتب هنا السبب أو المصدر فقط.";
+
+const INSTRUCTION_PATTERN = /(عدّ?لوا|غيّ?روا|احذفوا|[أا]ضيفوا|بدّ?لوا|(يرجى|الرجاء|نرجو) (تعديل|تغيير|حذف|إضافة))/;
+
+/** مطابق `EditRequestNoteHint` في iOS وأندرويد. */
+export function looksLikeEditInstructions(note: string): boolean {
+  return INSTRUCTION_PATTERN.test(note);
+}
+
+/** السبب المرسل = الشارات المختارة (بترتيبها الثابت) + الملاحظة الحرة. */
+export function composeEditRequestNote(reasons: readonly string[], note: string): string {
+  const line = EDIT_REQUEST_REASONS.filter((r) => reasons.includes(r)).join("، ");
+  return [line, note.trim()].filter(Boolean).join(" — ");
 }
 
 /** الحقول التي يحملها الطلب فعلًا، بترتيب العرض. */
@@ -357,6 +383,40 @@ export function isEditRequestOwner(
   return [article.authorId, article.reporterId, article.submitterId].some((id) => Boolean(id) && id === userId);
 }
 
-export function articleAcceptsEditRequests(status: string | null | undefined): boolean {
-  return (EDIT_REQUEST_ARTICLE_STATUSES as readonly string[]).includes(status ?? "");
+/** بعد النشر يبقى «طلب تعديل» متاحًا لصاحب الخبر 48 ساعة فقط، ثم يُغلق. */
+export const EDIT_REQUEST_PUBLISHED_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+type EditRequestArticleState = {
+  status: string | null | undefined;
+  publishedAt?: Date | string | null;
+};
+
+function toMs(value: Date | string | null | undefined): number | null {
+  if (!value) return null;
+  const ms = value instanceof Date ? value.getTime() : Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * هل تقبل المادة طلب تعديل الآن؟ المسودة والمجدولة نعم. المنشورة خلال 48 ساعة
+ * من نشرها فقط، وبلا تاريخ نشر صالح تُعامل كقديمة. المؤرشفة لا.
+ * يُقبل نص الحالة وحده للفحص العام (هل الحالة نفسها تقبل الطلبات).
+ */
+export function articleAcceptsEditRequests(
+  article: string | null | undefined | EditRequestArticleState,
+  now: number = Date.now(),
+): boolean {
+  const state: EditRequestArticleState = typeof article === "object" && article !== null ? article : { status: article };
+  if (!(EDIT_REQUEST_ARTICLE_STATUSES as readonly string[]).includes(state.status ?? "")) return false;
+  if (state.status !== "published" || typeof article !== "object" || article === null) return true;
+  const published = toMs(state.publishedAt);
+  if (published === null || published > now) return false;
+  return now - published < EDIT_REQUEST_PUBLISHED_WINDOW_MS;
+}
+
+/** سبب إغلاق الطلب، لعرضه لصاحب الخبر. */
+export function editRequestClosedMessage(status: string | null | undefined): string {
+  return status === "published"
+    ? "انتهت مدة طلب التعديل: تُتاح 48 ساعة بعد النشر. للتعديل الآن تواصل مع المحرر."
+    : "لا يمكن طلب تعديل خبر مؤرشف";
 }

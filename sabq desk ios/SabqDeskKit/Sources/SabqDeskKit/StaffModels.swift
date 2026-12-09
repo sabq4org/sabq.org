@@ -42,6 +42,52 @@ public struct StaffCapabilities: Codable, Sendable, Equatable {
     public var canReport: Bool
     /// Sends opinion articles from the app (writer roles). Phase 3; decoded now.
     public var canWrite: Bool
+    /// «شبكة البوتات» (agent studio, since 2026-12-01). All false when an older server omits it.
+    public var canAgentStudio: AgentStudio
+    /// «ناشرو سبق» (since 2026-12-05): read the publishers section / decide in it.
+    /// All false when an older server omits it.
+    public var canPublishers: Publishers
+
+    /// `publishers.manage` or `articles.review` to read; admin roles to decide.
+    public struct Publishers: Codable, Sendable, Equatable {
+        public var view: Bool
+        public var decide: Bool
+
+        public init(view: Bool = false, decide: Bool = false) {
+            self.view = view
+            self.decide = decide
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            view = try container.decodeIfPresent(Bool.self, forKey: .view) ?? false
+            decide = try container.decodeIfPresent(Bool.self, forKey: .decide) ?? false
+        }
+
+        private enum CodingKeys: String, CodingKey { case view, decide }
+    }
+
+    /// `agent_studio.view` / `.chat` (talk, run, «نفّذ») / `.manage` (pause and resume).
+    public struct AgentStudio: Codable, Sendable, Equatable {
+        public var view: Bool
+        public var chat: Bool
+        public var manage: Bool
+
+        public init(view: Bool = false, chat: Bool = false, manage: Bool = false) {
+            self.view = view
+            self.chat = chat
+            self.manage = manage
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            view = try container.decodeIfPresent(Bool.self, forKey: .view) ?? false
+            chat = try container.decodeIfPresent(Bool.self, forKey: .chat) ?? false
+            manage = try container.decodeIfPresent(Bool.self, forKey: .manage) ?? false
+        }
+
+        private enum CodingKeys: String, CodingKey { case view, chat, manage }
+    }
 
     /// Opinion desk rights, computed server-side from live RBAC
     /// (`computeStaffOpinionCapabilities` in shared/staffApp.ts).
@@ -71,14 +117,16 @@ public struct StaffCapabilities: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case canTickets, canSocial, canSystemHealth, canAdminAlerts, canManageBalances, canOpinion, canPublisherNews
-        case canNews, canReport, canWrite
+        case canNews, canReport, canWrite, canAgentStudio, canPublishers
     }
 
     public init(canTickets: Bool = false, canSocial: Social = Social(),
                 canSystemHealth: Bool = false, canAdminAlerts: Bool = false,
                 canManageBalances: Bool = false, canOpinion: Opinion = Opinion(),
                 canPublisherNews: Bool = false, canNews: Bool = false,
-                canReport: Bool = false, canWrite: Bool = false) {
+                canReport: Bool = false, canWrite: Bool = false,
+                canAgentStudio: AgentStudio = AgentStudio(),
+                canPublishers: Publishers = Publishers()) {
         self.canTickets = canTickets
         self.canSocial = canSocial
         self.canSystemHealth = canSystemHealth
@@ -89,6 +137,8 @@ public struct StaffCapabilities: Codable, Sendable, Equatable {
         self.canNews = canNews
         self.canReport = canReport
         self.canWrite = canWrite
+        self.canAgentStudio = canAgentStudio
+        self.canPublishers = canPublishers
     }
 
     public init(from decoder: Decoder) throws {
@@ -103,6 +153,8 @@ public struct StaffCapabilities: Codable, Sendable, Equatable {
         canNews = try container.decodeIfPresent(Bool.self, forKey: .canNews) ?? false
         canReport = try container.decodeIfPresent(Bool.self, forKey: .canReport) ?? false
         canWrite = try container.decodeIfPresent(Bool.self, forKey: .canWrite) ?? false
+        canAgentStudio = (try? container.decodeIfPresent(AgentStudio.self, forKey: .canAgentStudio)) ?? AgentStudio()
+        canPublishers = (try? container.decodeIfPresent(Publishers.self, forKey: .canPublishers)) ?? Publishers()
     }
 
     public static let none = StaffCapabilities()
@@ -315,6 +367,48 @@ public struct StaffUnreadCounts: Codable, Sendable, Equatable {
         self.tickets = tickets
         self.social = social
         self.total = total
+    }
+}
+
+/// `GET /api/v1/staff/counts`: every tab badge and the app icon number in one
+/// response. The server zeroes whatever the member may not see.
+public struct StaffDeskCounts: Codable, Sendable, Equatable {
+    public var inbox: StaffUnreadCounts
+    public var opinionPending: Int
+    public var news: StaffNewsBoard.Counts
+    public var notifications: StaffNotificationsUnread
+    public var urgentAlerts: Int
+    /// The number for the app icon.
+    public var badge: Int
+    public var generatedAt: Date?
+
+    public init(inbox: StaffUnreadCounts = StaffUnreadCounts(), opinionPending: Int = 0,
+                news: StaffNewsBoard.Counts = StaffNewsBoard.Counts(),
+                notifications: StaffNotificationsUnread = StaffNotificationsUnread(),
+                urgentAlerts: Int = 0, badge: Int = 0, generatedAt: Date? = nil) {
+        self.inbox = inbox
+        self.opinionPending = opinionPending
+        self.news = news
+        self.notifications = notifications
+        self.urgentAlerts = urgentAlerts
+        self.badge = badge
+        self.generatedAt = generatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        inbox = try container.decodeIfPresent(StaffUnreadCounts.self, forKey: .inbox) ?? StaffUnreadCounts()
+        opinionPending = try container.decodeIfPresent(Int.self, forKey: .opinionPending) ?? 0
+        news = try container.decodeIfPresent(StaffNewsBoard.Counts.self, forKey: .news) ?? StaffNewsBoard.Counts()
+        notifications = try container.decodeIfPresent(StaffNotificationsUnread.self, forKey: .notifications)
+            ?? StaffNotificationsUnread()
+        urgentAlerts = try container.decodeIfPresent(Int.self, forKey: .urgentAlerts) ?? 0
+        badge = try container.decodeIfPresent(Int.self, forKey: .badge) ?? 0
+        generatedAt = try? container.decodeIfPresent(Date.self, forKey: .generatedAt)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case inbox, opinionPending, news, notifications, urgentAlerts, badge, generatedAt
     }
 }
 
