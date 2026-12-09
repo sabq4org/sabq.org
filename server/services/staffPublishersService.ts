@@ -3,7 +3,7 @@
 // طلبات الانضمام، التجديد) ويضيف ما يحتاجه الجوال فقط: ملف وكالة مختصر،
 // معاينة مادة، وتعميد/إعادة باسم الموظف. لا جداول ولا أعمدة جديدة.
 
-import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
 import {
@@ -173,12 +173,23 @@ export function agencyArticleCondition(publisherId: string): SQL {
     eq(articles.publisherId, publisherId),
     and(
       isNull(articles.publisherId),
+      // نُقل من الوكالة إلى «خبر سبق» (أُعيد خصمه): لم يعد خبرها.
+      sql`not exists (select 1 from ${publisherCreditLogs} r where r.article_id = ${articles.id} and r.publisher_id = ${publisherId} and r.action_type = 'credit_refunded')`,
       or(
         sql`${articles.id} in (select ${publisherCreditLogs.articleId} from ${publisherCreditLogs} where ${publisherCreditLogs.publisherId} = ${publisherId} and ${publisherCreditLogs.actionType} = 'credit_used')`,
         sql`${articles.authorId} in (select ${publishers.userId} from ${publishers} where ${publishers.id} = ${publisherId} union select ${users.id} from ${users} where ${users.linkedPublisherId} = ${publisherId})`,
       ),
     ),
   ) as SQL;
+}
+
+/**
+ * خبر بلا ختم نُقل خصمه من هذه الوكالة (غيّر المحرر ناشره إلى «خبر سبق» فكُتب
+ * `credit_refunded`). يبقى في سجلّه `credit_used` وقد يبقى كاتبه من الوكالة،
+ * لكنه لم يعد خبرها.
+ */
+export function notMovedAwayFrom(publisherIdColumn: SQLWrapper): SQL {
+  return sql`not exists (select 1 from ${publisherCreditLogs} r where r.article_id = ${articles.id} and r.publisher_id = ${publisherIdColumn} and r.action_type = 'credit_refunded')`;
 }
 
 const DECIDED_LIMIT = 200;
@@ -223,14 +234,21 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
       .from(publisherCreditLogs)
       .innerJoin(articles, eq(publisherCreditLogs.articleId, articles.id))
       .innerJoin(publishers, eq(publisherCreditLogs.publisherId, publishers.id))
-      .where(and(eq(publisherCreditLogs.actionType, "credit_used"), gte(publisherCreditLogs.createdAt, since), isNull(articles.publisherId)))
+      .where(
+        and(
+          eq(publisherCreditLogs.actionType, "credit_used"),
+          gte(publisherCreditLogs.createdAt, since),
+          isNull(articles.publisherId),
+          notMovedAwayFrom(publishers.id),
+        ),
+      )
       .limit(DECIDED_LIMIT),
     db
       .select(articleFields)
       .from(articles)
       .innerJoin(users, eq(articles.authorId, users.id))
       .innerJoin(publishers, or(eq(publishers.userId, users.id), eq(publishers.id, users.linkedPublisherId)))
-      .where(and(touched, isNull(articles.publisherId), inArray(articles.status, ["published", "scheduled"])))
+      .where(and(touched, isNull(articles.publisherId), inArray(articles.status, ["published", "scheduled"]), notMovedAwayFrom(publishers.id)))
       .orderBy(desc(articles.updatedAt))
       .limit(DECIDED_LIMIT),
     db
@@ -409,11 +427,20 @@ async function resolveUnstampedAgency(
     .where(and(eq(publisherCreditLogs.articleId, articleId), eq(publisherCreditLogs.actionType, "credit_used")))
     .orderBy(desc(publisherCreditLogs.createdAt))
     .limit(1);
-  if (charged) return charged.publisherId;
-  if (linkedPublisherId) return linkedPublisherId;
+  // آخر حركة إعادة لهذه الوكالة تعني أن الخبر نُقل منها إلى «خبر سبق».
+  const refunded = new Set(
+    (
+      await db
+        .select({ publisherId: publisherCreditLogs.publisherId })
+        .from(publisherCreditLogs)
+        .where(and(eq(publisherCreditLogs.articleId, articleId), eq(publisherCreditLogs.actionType, "credit_refunded")))
+    ).map((r) => r.publisherId),
+  );
+  if (charged && !refunded.has(charged.publisherId)) return charged.publisherId;
+  if (linkedPublisherId) return refunded.has(linkedPublisherId) ? null : linkedPublisherId;
   if (!authorId) return null;
   const [owned] = await db.select({ id: publishers.id }).from(publishers).where(eq(publishers.userId, authorId)).limit(1);
-  return owned?.id ?? null;
+  return owned && !refunded.has(owned.id) ? owned.id : null;
 }
 
 export async function getStaffPublisherArticle(articleId: string): Promise<StaffPublisherArticleDetail> {
