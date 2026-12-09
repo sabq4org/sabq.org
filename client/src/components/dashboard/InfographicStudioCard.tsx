@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Check, Download, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { AlertTriangle, Check, Download, Loader2, PenLine, RefreshCw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { InfographicTextEditorDialog } from "./InfographicTextEditorDialog";
 import {
   INFOGRAPHIC_STUDIO_STEP_LABELS,
   type InfographicStudioJob,
@@ -72,6 +74,8 @@ export function InfographicStudioCard({ articleId, title, content, disabled, onA
   const [headline, setHeadline] = useState("");
   const [body, setBody] = useState("");
   const [applied, setApplied] = useState(false);
+  const [editingTexts, setEditingTexts] = useState(false);
+  const { toast } = useToast();
   const shownResult = useRef<string | null>(null);
   const prevKey = useRef<string | null>(null);
   const jobIdRef = useRef<string | null>(null);
@@ -321,6 +325,20 @@ export function InfographicStudioCard({ articleId, title, content, disabled, onA
                   <Check className="ml-2 h-4 w-4" />
                   {applied ? "طُبّق على الخبر" : "تطبيق على الخبر"}
                 </Button>
+                {result.editable && job && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setEditingTexts(true)}
+                    disabled={disabled || working}
+                    className="bg-[#E6F4FD] text-[#0B6FA8] hover:bg-[#D6EDFC]"
+                    data-testid="button-infographic-studio-edit-texts"
+                  >
+                    <PenLine className="ml-2 h-4 w-4" />
+                    عدّل النصوص
+                  </Button>
+                )}
                 <Button type="button" size="sm" variant="outline" onClick={run} disabled={disabled || working} data-testid="button-infographic-studio-rerun">
                   <RefreshCw className="ml-2 h-4 w-4" />
                   إعادة التصميم
@@ -338,6 +356,21 @@ export function InfographicStudioCard({ articleId, title, content, disabled, onA
                   </a>
                 </Button>
               </div>
+              {result.editable && job && (
+                <InfographicTextEditorDialog
+                  open={editingTexts}
+                  onOpenChange={setEditingTexts}
+                  jobId={job.id}
+                  storyHtml={content}
+                  textEdits={result.textEdits}
+                  kashida={result.kashida}
+                  onSaved={(updated) => {
+                    queryClient.setQueryData(["/api/infographic-studio/jobs", updated.id], updated);
+                    setApplied(false);
+                    toast({ title: "حُدّثت الصورتان", description: "اضغط «تطبيق على الخبر» لوضعهما في الخبر." });
+                  }}
+                />
+              )}
               <p className="text-xs text-muted-foreground">
                 «تطبيق على الخبر» يضع العمودي صورةً للإنفوجرافيك والعرضي صورةً للواجهة، ويستبدل العنوان ونص الخبر. يبقى الخبر مسودة حتى تنشره.
               </p>

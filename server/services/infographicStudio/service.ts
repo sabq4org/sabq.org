@@ -21,6 +21,8 @@ import {
   type InfographicStudioRequest,
   type InfographicStudioResult,
   type InfographicStudioStep,
+  type InfographicTextEditsRequest,
+  plainInfographicText,
 } from "@shared/infographicStudio";
 import { newsImageStorageService } from "../newsImageStorageService";
 import { areOpenAIImagesConfigured, EditorialImageError, generateOpenAIEditorialImage } from "../openaiImagesProvider";
@@ -45,6 +47,7 @@ import {
   sanitizeDesignHtml,
   type InfographicDesign,
 } from "./designer";
+import { applyTextEdits, loadDesignSvg, storeDesignSvg, svgWithFonts } from "./textEdits";
 import { composeSabqSvg, generateLayeredSvg, isNb3Enabled, nb3CanvasProblems, nb3Prompt, renderComposedSvg, type Nb3Canvas, type Nb3Render } from "./nanoBanana3";
 
 export const INFOGRAPHIC_STUDIO_JOB_TTL_MS = 12 * 60_000;
@@ -59,6 +62,8 @@ interface JobMeta {
   step?: InfographicStudioStep;
   result?: InfographicStudioResult;
   brief?: InfographicBrief;
+  /** Private storage keys of the original composed SVGs (Nano Banana 3 designs only). */
+  svgKeys?: Partial<Record<Nb3Canvas, string>>;
 }
 
 export class InfographicStudioError extends Error {
@@ -173,10 +178,11 @@ async function coverDataUri(png: Buffer, width: number, height: number): Promise
   return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
 }
 
-async function upload(id: string, kind: "infographic" | "banner", png: Buffer): Promise<string> {
+async function upload(id: string, kind: "infographic" | "banner", png: Buffer, version = ""): Promise<string> {
+  const suffix = version ? `-${version}` : "";
   const uploaded = await newsImageStorageService.upload({
     buffer: png,
-    filename: `infographic-${kind}-${id}.png`,
+    filename: `infographic-${kind}-${id}${suffix}.png`,
     mimeType: "image/png",
     purpose: "article-infographic-ai-generated",
     rolloutKey: `${id}-${kind}`,
@@ -219,9 +225,9 @@ export function designedCanvasProblems(canvases: RenderedCanvas[], source: strin
 }
 
 /** Creative engine: free layered-SVG design by Nano Banana 3, Sabq identity applied on top. */
-async function runNb3Canvases(brief: InfographicBrief, source: string, userId: string): Promise<{ canvases: Nb3Render[]; warnings: string[] }> {
+async function runNb3Canvases(brief: InfographicBrief, source: string, userId: string): Promise<{ canvases: Nb3Render[]; svgs: string[]; warnings: string[] }> {
   const assets = loadAssets();
-  const one = async (canvas: Nb3Canvas): Promise<{ render: Nb3Render; warnings: string[] }> => {
+  const one = async (canvas: Nb3Canvas): Promise<{ render: Nb3Render; svg: string; warnings: string[] }> => {
     let fixes: string[] = [];
     for (let attempt = 0; attempt < 2; attempt++) {
       const { svg } = await generateLayeredSvg(nb3Prompt(brief, canvas, fixes), canvas, userId);
@@ -230,14 +236,14 @@ async function runNb3Canvases(brief: InfographicBrief, source: string, userId: s
       fixes = nb3CanvasProblems(render, composed.missingTitle, source);
       if (!fixes.length) {
         const name = canvas === "vertical" ? "الإنفوجرافيك" : "صورة الواجهة";
-        return { render, warnings: render.overflow.length ? [`${name}: نص قريب من الحافة أو الشعار: ${render.overflow.join("، ")}`] : [] };
+        return { render, svg: composed.svg, warnings: render.overflow.length ? [`${name}: نص قريب من الحافة أو الشعار: ${render.overflow.join("، ")}`] : [] };
       }
       console.warn("[infographic-studio] nb3 canvas refused", JSON.stringify({ canvas, attempt, problems: fixes.slice(0, 6) }));
     }
     throw new InfographicStudioError(422, "nb3_refused", "لم يجتز تصميم Nano Banana 3 الفحص");
   };
   const [v, w] = await Promise.all([one("vertical"), one("wide")]);
-  return { canvases: [v.render, w.render], warnings: [...v.warnings, ...w.warnings] };
+  return { canvases: [v.render, w.render], svgs: [v.svg, w.svg], warnings: [...v.warnings, ...w.warnings] };
 }
 
 async function finishJob(
@@ -251,6 +257,7 @@ async function finishJob(
   warnings: string[],
   concept: string,
   imagePrompts: string[],
+  svgKeys?: JobMeta["svgKeys"],
 ): Promise<void> {
   await setStep(id, userId, "upload");
   const [infographicUrl, bannerUrl] = await Promise.all([upload(id, "infographic", verticalPng), upload(id, "banner", bannerPng)]);
@@ -266,6 +273,7 @@ async function finishJob(
     ],
     points: brief.points,
     warnings: Array.from(new Set(warnings)),
+    ...(svgKeys?.vertical && svgKeys.wide ? { editable: true, textEdits: [], kashida: true } : {}),
   };
   await db
     .update(aiImageGenerations)
@@ -275,9 +283,77 @@ async function finishJob(
       thumbnailUrl: bannerUrl,
       generationTime: Math.round((Date.now() - started) / 1000),
       updatedAt: new Date(),
-      metadata: sql`coalesce(${aiImageGenerations.metadata}, '{}'::jsonb) || ${JSON.stringify({ step: "done", result, imagePrompts, design: { concept } })}::jsonb`,
+      metadata: sql`coalesce(${aiImageGenerations.metadata}, '{}'::jsonb) || ${JSON.stringify({ step: "done", result, imagePrompts, design: { concept }, ...(svgKeys ? { svgKeys } : {}) })}::jsonb`,
     })
     .where(filter);
+}
+
+/** Keeps both composed SVGs for later text edits. Best effort: a failure only means the design is not editable. */
+async function storeDesignSvgs(id: string, svgs: string[]): Promise<JobMeta["svgKeys"] | undefined> {
+  try {
+    const fonts = loadAssets().fonts;
+    const [vertical, wide] = await Promise.all([storeDesignSvg(id, "vertical", svgs[0], fonts), storeDesignSvg(id, "wide", svgs[1], fonts)]);
+    return { vertical, wide };
+  } catch (error) {
+    console.warn("[infographic-studio] could not store design svg; texts will not be editable", { generationId: id, error: (error as Error)?.message });
+    return undefined;
+  }
+}
+
+async function editableJob(userId: string, id: string): Promise<{ row: JobRow; meta: JobMeta; keys: Record<Nb3Canvas, string> }> {
+  const [row] = await db
+    .select()
+    .from(aiImageGenerations)
+    .where(and(eq(aiImageGenerations.id, id), eq(aiImageGenerations.userId, userId), eq(aiImageGenerations.status, "completed"), jobFilter));
+  const meta = (row?.metadata ?? {}) as JobMeta;
+  if (!row || !meta.result) throw new InfographicStudioError(404, "not_found", "التصميم غير موجود.");
+  if (!meta.svgKeys?.vertical || !meta.svgKeys.wide) throw new InfographicStudioError(409, "not_editable", "هذا التصميم لا يدعم تعديل النصوص. أعد التصميم ليصبح قابلًا للتعديل.");
+  return { row, meta, keys: { vertical: meta.svgKeys.vertical, wide: meta.svgKeys.wide } };
+}
+
+/** The original design of one canvas with its fonts, for the editor's live preview. */
+export async function getInfographicDesignSvg(userId: string, id: string, canvas: Nb3Canvas): Promise<string> {
+  const { keys } = await editableJob(userId, id);
+  return svgWithFonts(await loadDesignSvg(keys[canvas]), loadAssets().fonts);
+}
+
+/**
+ * Applies the editor's text edits to the original SVGs of both canvases, renders and uploads them, and
+ * stores the new images on the job. Always starts from the original, so edits never pile up.
+ */
+export async function saveInfographicTextEdits(userId: string, id: string, input: InfographicTextEditsRequest): Promise<InfographicStudioJob> {
+  const { meta, keys } = await editableJob(userId, id);
+  const fonts = loadAssets().fonts;
+  const edits = input.edits.filter((e) => e.hidden || plainInfographicText(e.text) !== plainInfographicText(e.original));
+  const [vSvg, wSvg] = await Promise.all([loadDesignSvg(keys.vertical), loadDesignSvg(keys.wide)]);
+  const vertical = await renderComposedSvg(svgWithFonts(applyTextEdits(vSvg, edits, input.kashida), fonts), "vertical");
+  const wide = await renderComposedSvg(svgWithFonts(applyTextEdits(wSvg, edits, input.kashida), fonts), "wide");
+  if (!vertical.fontsLoaded || !wide.fontsLoaded) throw new InfographicStudioError(502, "render_failed", "تعذر تجهيز الصورتين. حاول مجددًا.");
+  const version = randomUUID().slice(0, 8);
+  const [infographicUrl, bannerUrl] = await Promise.all([
+    upload(id, "infographic", vertical.png, version),
+    upload(id, "banner", wide.png, version),
+  ]);
+  const overflow = [...vertical.overflow.map((t) => `الإنفوجرافيك: ${t}`), ...wide.overflow.map((t) => `صورة الواجهة: ${t}`)];
+  const result: InfographicStudioResult = {
+    ...meta.result!,
+    infographicUrl,
+    bannerUrl,
+    textEdits: edits,
+    kashida: input.kashida,
+    warnings: overflow.length ? [`نص قريب من الحافة أو الشعار بعد التعديل: ${overflow.join("، ")}`] : [],
+  };
+  const [row] = await db
+    .update(aiImageGenerations)
+    .set({
+      imageUrl: infographicUrl,
+      thumbnailUrl: bannerUrl,
+      updatedAt: new Date(),
+      metadata: sql`coalesce(${aiImageGenerations.metadata}, '{}'::jsonb) || ${JSON.stringify({ result })}::jsonb`,
+    })
+    .where(and(eq(aiImageGenerations.id, id), eq(aiImageGenerations.userId, userId), jobFilter))
+    .returning();
+  return publicJob(row);
 }
 
 /** Runs after the 202 response; every outcome is persisted on the job row. */
@@ -301,7 +377,8 @@ export async function runInfographicStudioJob(userId: string, input: Infographic
       await setStep(id, userId, "design");
       try {
         const nb3 = await runNb3Canvases(brief, numbersFromStory(story), userId);
-        await finishJob(id, userId, filter, started, brief, nb3.canvases[0].png, nb3.canvases[1].png, nb3.warnings, "Nano Banana 3", []);
+        const svgKeys = await storeDesignSvgs(id, nb3.svgs);
+        await finishJob(id, userId, filter, started, brief, nb3.canvases[0].png, nb3.canvases[1].png, nb3.warnings, "Nano Banana 3", [], svgKeys);
         return;
       } catch (error) {
         console.warn("[infographic-studio] nb3 engine failed, falling back", { generationId: id, error: (error as Error)?.message });
