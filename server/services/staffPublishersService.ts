@@ -174,7 +174,7 @@ export function agencyArticleCondition(publisherId: string): SQL {
     and(
       isNull(articles.publisherId),
       // نُقل من الوكالة إلى «خبر سبق» (أُعيد خصمه): لم يعد خبرها.
-      sql`not exists (select 1 from ${publisherCreditLogs} r where r.article_id = ${articles.id} and r.publisher_id = ${publisherId} and r.action_type = 'credit_refunded')`,
+      notMovedAwayFrom(sql`${publisherId}`),
       or(
         sql`${articles.id} in (select ${publisherCreditLogs.articleId} from ${publisherCreditLogs} where ${publisherCreditLogs.publisherId} = ${publisherId} and ${publisherCreditLogs.actionType} = 'credit_used')`,
         sql`${articles.authorId} in (select ${publishers.userId} from ${publishers} where ${publishers.id} = ${publisherId} union select ${users.id} from ${users} where ${users.linkedPublisherId} = ${publisherId})`,
@@ -184,12 +184,16 @@ export function agencyArticleCondition(publisherId: string): SQL {
 }
 
 /**
- * خبر بلا ختم نُقل خصمه من هذه الوكالة (غيّر المحرر ناشره إلى «خبر سبق» فكُتب
- * `credit_refunded`). يبقى في سجلّه `credit_used` وقد يبقى كاتبه من الوكالة،
- * لكنه لم يعد خبرها.
+ * خبر بلا ختم آخر حركة له مع هذه الوكالة إعادة خصم (غيّر المحرر ناشره إلى
+ * «خبر سبق» فكُتب `credit_refunded`). يبقى في سجلّه `credit_used` وقد يبقى
+ * كاتبه من الوكالة، لكنه لم يعد خبرها ما لم يُخصم منها مجددًا.
  */
 export function notMovedAwayFrom(publisherIdColumn: SQLWrapper): SQL {
-  return sql`not exists (select 1 from ${publisherCreditLogs} r where r.article_id = ${articles.id} and r.publisher_id = ${publisherIdColumn} and r.action_type = 'credit_refunded')`;
+  // آخر حركة خصم/إعادة هي الفاصلة: إعادة النشر بعد النقل تخصم من جديد فيعود خبرها.
+  return sql`(select r.action_type from ${publisherCreditLogs} r
+     where r.article_id = ${articles.id} and r.publisher_id = ${publisherIdColumn}
+       and r.action_type in ('credit_used', 'credit_settled', 'credit_refunded')
+     order by r.created_at desc limit 1) is distinct from 'credit_refunded'`;
 }
 
 const DECIDED_LIMIT = 200;
@@ -427,15 +431,20 @@ async function resolveUnstampedAgency(
     .where(and(eq(publisherCreditLogs.articleId, articleId), eq(publisherCreditLogs.actionType, "credit_used")))
     .orderBy(desc(publisherCreditLogs.createdAt))
     .limit(1);
-  // آخر حركة إعادة لهذه الوكالة تعني أن الخبر نُقل منها إلى «خبر سبق».
-  const refunded = new Set(
-    (
-      await db
-        .select({ publisherId: publisherCreditLogs.publisherId })
-        .from(publisherCreditLogs)
-        .where(and(eq(publisherCreditLogs.articleId, articleId), eq(publisherCreditLogs.actionType, "credit_refunded")))
-    ).map((r) => r.publisherId),
-  );
+  // وكالة آخر حركة لها على الخبر «إعادة» = نُقل منها إلى «خبر سبق» ولم يُخصم منها بعد.
+  const moves = await db
+    .select({ publisherId: publisherCreditLogs.publisherId, actionType: publisherCreditLogs.actionType })
+    .from(publisherCreditLogs)
+    .where(
+      and(
+        eq(publisherCreditLogs.articleId, articleId),
+        inArray(publisherCreditLogs.actionType, ["credit_used", "credit_settled", "credit_refunded"]),
+      ),
+    )
+    .orderBy(desc(publisherCreditLogs.createdAt));
+  const lastAction = new Map<string, string>();
+  for (const m of moves) if (!lastAction.has(m.publisherId)) lastAction.set(m.publisherId, m.actionType);
+  const refunded = new Set([...lastAction].filter(([, action]) => action === "credit_refunded").map(([id]) => id));
   if (charged && !refunded.has(charged.publisherId)) return charged.publisherId;
   if (linkedPublisherId) return refunded.has(linkedPublisherId) ? null : linkedPublisherId;
   if (!authorId) return null;

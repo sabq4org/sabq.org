@@ -227,9 +227,12 @@ export async function listStaffPublisherNews(
           where u.linked_publisher_id is not null and a.publisher_id is null
       ) x
       -- نُقل من الوكالة إلى «خبر سبق» (أُعيد خصمه): لم يعد خبرها.
-      where x.rank = 1 or not exists (
-        select 1 from publisher_credit_logs r
-         where r.article_id = x.article_id and r.publisher_id = x.publisher_id and r.action_type = 'credit_refunded')
+      -- آخر حركة خصم/إعادة هي الفاصلة (إعادة النشر بعد النقل تخصم من جديد).
+      where x.rank = 1 or (
+        select r.action_type from publisher_credit_logs r
+         where r.article_id = x.article_id and r.publisher_id = x.publisher_id
+           and r.action_type in ('credit_used', 'credit_settled', 'credit_refunded')
+         order by r.created_at desc limit 1) is distinct from 'credit_refunded'
       order by x.article_id, x.rank
     )`;
   const filters = sql`not (a.status = 'draft' and a.publisher_status is null)
