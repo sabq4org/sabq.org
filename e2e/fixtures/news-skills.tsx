@@ -26,6 +26,42 @@ function makeQueryClient() {
   return new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "returnNull" }), retry: false, staleTime: Infinity } } });
 }
 
+
+// «شريط الزمن»: الأخبار المحلية تُنشر على فواصل ثابتة قبل وقت التحميل حتى تظهر مجموعات الوقت.
+const fixtureNow = Date.now();
+function feedRows() {
+  if (mode === "error") return [];
+  return (datasets[mode as keyof typeof datasets] as typeof datasets.demo).map((a, i) => ({
+    id: a.id, title: a.title, slug: a.slug, englishSlug: null, excerpt: a.excerpt ?? null,
+    imageUrl: a.imageUrl ?? null, thumbnailUrl: null, imageFocalPoint: null, infographicBannerUrl: null,
+    articleType: "news", newsType: "regular", isAiGeneratedImage: false, isAiGeneratedThumbnail: false, isVideoTemplate: false,
+    views: a.views ?? 0, publishedAt: new Date(fixtureNow - (i * 23 + 6) * 60_000).toISOString(), updatedAt: null,
+    category: a.category ? { id: a.category.id, nameAr: a.category.nameAr, slug: a.category.slug, color: a.category.color ?? null } : null,
+  }));
+}
+function feedFiltered(url: URL) {
+  const q = url.searchParams.get("q") ?? "";
+  const cat = url.searchParams.get("category");
+  return feedRows().filter(r => (!q || r.title.includes(q)) && (!cat || r.category?.id === cat));
+}
+function feedPage(url: URL) {
+  const rows = feedFiltered(url);
+  const limit = Number(url.searchParams.get("limit") ?? 20);
+  const cursor = url.searchParams.get("cursor");
+  const start = cursor ? rows.findIndex(r => r.id === cursor.slice(cursor.indexOf("_") + 1)) + 1 : 0;
+  const items = rows.slice(start, start + limit);
+  const last = items[items.length - 1];
+  return { items, nextCursor: start + limit < rows.length && last ? `${last.publishedAt}_${last.id}` : null };
+}
+function feedSummary(url: URL) {
+  const u = new URL(url.href); u.searchParams.delete("category");
+  const rows = feedFiltered(u);
+  const counts = new Map<string, { id: string; nameAr: string; slug: string; color: string | null; count: number }>();
+  rows.forEach(r => { if (r.category) { const c = counts.get(r.category.id) ?? { ...r.category, count: 0 }; c.count++; counts.set(r.category.id, c); } });
+  const all = feedRows();
+  return { range: "today", total: rows.length, categories: [...counts.values()].sort((a, b) => b.count - a.count), todayCount: all.length, lastPublishedAt: all[0]?.publishedAt ?? null, topToday: [...all].sort((a, b) => b.views - a.views).slice(0, 5) };
+}
+
 // All API reads resolve to local synthetic data. Any non-GET network request is blocked.
 const localFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
@@ -40,7 +76,11 @@ const localFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const search = url.searchParams.get("search")?.toLocaleLowerCase("ar");
     const category = url.searchParams.get("category");
     payload = (datasets[mode as keyof typeof datasets] as typeof datasets.demo).filter(a => (!search || a.title.toLocaleLowerCase("ar").includes(search)) && (!category || a.categoryId === category));
-  } else if (path === "/api/news/stats") payload = { totalNews: 1284, todayNews: 24, topViewedThisWeek: { article: { title: "خبر تجريبي" }, views: 987654321 }, averageViews: 142000 };
+  } else if (path === "/api/news-feed" || path === "/api/news-feed/summary") {
+    if (mode === "error" && path === "/api/news-feed") return new Response(JSON.stringify({ message: "Fixture API failure" }), { status: 503, headers: { "Content-Type": "application/json" } });
+    payload = path === "/api/news-feed" ? feedPage(url) : feedSummary(url);
+  } else if (path === "/api/trending-keywords") payload = mode === "error" ? [] : [{ keyword: "الرياض", count: 9 }, { keyword: "الأرصاد", count: 6 }, { keyword: "دوري روشن", count: 4 }];
+  else if (path === "/api/news/stats") payload = { totalNews: 1284, todayNews: 24, topViewedThisWeek: { article: { title: "خبر تجريبي" }, views: 987654321 }, averageViews: 142000 };
   else if (path === "/api/news/analytics") payload = { period: { today: 24, week: 120, month: 480 }, growth: { percentage: 18, trend: "up", previousMonth: 400 }, topCategory: { name: "محليات", count: 24 }, topAuthor: { name: "محرر تجريبي", count: 12 }, totalViews: 987654321, totalInteractions: 1284 };
   else if (path === "/api/homepage-lite") payload = { forYou: [] };
   else if (path === "/api/kings-cup/overview") payload = { blockHidden: true };
