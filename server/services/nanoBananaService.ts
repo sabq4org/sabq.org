@@ -10,7 +10,7 @@ import pRetry, { AbortError } from "p-retry";
 import { normalizeProviderError } from "../ai/gateway/errors";
 import { newsImageStorageService } from "./newsImageStorageService";
 import { withAiProvenance } from "../utils/aiImageProvenance";
-import { DEFAULT_IMAGE_MODEL, LEGACY_IMAGE_MODEL } from "@shared/imageStyles";
+import { DEFAULT_IMAGE_MODEL, IMAGE_MODEL_FALLBACKS, LEGACY_IMAGE_MODEL } from "@shared/imageStyles";
 
 // Validate required environment variables - Try both possible key names
 const apiKey = process.env.GEMINI_API_KEY || process.env.AI_INTEGRATIONS_GEMINI_API_KEY;
@@ -58,6 +58,9 @@ const MODEL_IMAGE_COSTS: Record<string, { standard: number; fourK: number }> = {
   // سعر قوقل المعلن 2026-10-06: 0.0336 (1K) و0.0504 (2K)؛ مصادر 4K متضاربة
   // (0.0756 أو 0.113) فنأخذ الأعلى. standard يغطي 1K و2K فنحسبه بسعر 2K.
   "gemini-nano-banana-2.1": { standard: 0.0504, fourK: 0.113 },
+  // Nano Banana 3 (GA 2026-12-08): 1120/1680/3780 توكن صورة لـ 1K/2K/4K بسعر 2.1
+  // نفسه (0.0336/0.0504/0.1134$). التفكير يُحسب فوقها (~0.005–0.01$ في تجربتنا).
+  "gemini-nano-banana-3": { standard: 0.0504, fourK: 0.1134 },
   "recraft-v3": { standard: 0.08, fourK: 0.08 },
   "flux-1.1-pro": { standard: 0.05, fourK: 0.05 },
   "ideogram-2": { standard: 0.08, fourK: 0.08 },
@@ -111,10 +114,56 @@ export interface ImageGenerationResult {
   error?: string;
 }
 
+// فشل يصيب كل نماذج المفتاح نفسه، فلا فائدة من تجربة البديل
+function isProjectWideGeminiFailure(errorText: string): boolean {
+  return /api key not valid|invalid api key|api_key_invalid|credits are depleted|billing/i.test(errorText);
+}
+
+// معرّفات غير Gemini تُنفَّذ على نموذج Gemini مكافئ
+const GOOGLE_MODEL_MAP: Record<string, string> = {
+  "recraft-v3": DEFAULT_IMAGE_MODEL,
+  "flux-1.1-pro": "gemini-3-pro-image-preview",
+  "ideogram-2": DEFAULT_IMAGE_MODEL,
+};
+
+/** النموذج الذي سيُنفَّذ فعلًا لطلب معيّن (بعد خريطة المعرّفات غير Gemini) */
+export function resolveExecutionImageModel(model?: string): string {
+  const requested = model?.trim() || LEGACY_IMAGE_MODEL;
+  return GOOGLE_MODEL_MAP[requested] || requested;
+}
+
+/**
+ * توليد صورة بنموذج Nano Banana المطلوب، مع رجوع تلقائي إلى بديله
+ * (IMAGE_MODEL_FALLBACKS، مثل 3 → 2.1) إذا فشل الطلب على الأساسي.
+ * لا رجوع عند مفتاح غير صالح أو رصيد منتهٍ لأنهما يصيبان البديل أيضًا (المفتاح
+ * والمشروع نفسيهما)؛ أما رفض الصلاحية على النموذج أو حدّه الخاص فيرجع.
+ * metadata.model يحمل النموذج الذي ولّد الصورة فعلًا، وmetadata.fallbackFrom
+ * النموذج الذي فشل.
+ */
+export async function generateImage(
+  request: ImageGenerationRequest
+): Promise<ImageGenerationResult> {
+  const primary = resolveExecutionImageModel(request.model);
+  const result = await generateImageOnce(request);
+  const fallbackModel = IMAGE_MODEL_FALLBACKS[primary];
+  if (result.success || !fallbackModel) return result;
+
+  const errorText = result.error || "unknown error";
+  if (isProjectWideGeminiFailure(errorText)) return result;
+
+  console.warn(`[Nano Banana Pro] ${primary} failed (${errorText.slice(0, 160)}) — falling back to ${fallbackModel}`);
+  const fallback = await generateImageOnce({ ...request, model: fallbackModel });
+  return {
+    ...fallback,
+    generationTime: result.generationTime + fallback.generationTime,
+    metadata: { ...(fallback.metadata || {}), fallbackFrom: primary, fallbackReason: errorText.slice(0, 300) },
+  };
+}
+
 /**
  * Generate image using Nano Banana Pro (Gemini 3 Pro Image)
  */
-export async function generateImage(
+async function generateImageOnce(
   request: ImageGenerationRequest
 ): Promise<ImageGenerationResult> {
   const startTime = Date.now();
@@ -210,19 +259,15 @@ export async function generateImage(
     // النموذج المطلوب، مع fallback تلقائي للنموذج القديم المجرَّب إذا كان
     // المطلوب غير متاح لدى المزود (حماية الإنتاج من معرّف نموذج خاطئ في الإعدادات)
     let modelUsed = request.model?.trim() || LEGACY_IMAGE_MODEL;
-    const GOOGLE_MODEL_MAP: Record<string, string> = {
-      "recraft-v3": DEFAULT_IMAGE_MODEL,
-      "flux-1.1-pro": "gemini-3-pro-image-preview",
-      "ideogram-2": DEFAULT_IMAGE_MODEL,
-    };
-    const executionModel = GOOGLE_MODEL_MAP[modelUsed] || modelUsed;
+    const executionModel = resolveExecutionImageModel(modelUsed);
     // وسم السجل «Nano Banana Pro» عام — هذا السطر هو الدليل على النموذج الفعلي
     console.log(`[Nano Banana Pro] Engine: ${executionModel} (requested: ${request.model || "default"}), grounding=${!!request.enableSearchGrounding}`);
     let response: Awaited<ReturnType<typeof callModel>>;
     try {
       response = await callModel(executionModel);
     } catch (error: any) {
-      if (executionModel !== LEGACY_IMAGE_MODEL && isModelUnavailableError(error)) {
+      // نموذج له بديل محدد (3 → 2.1) يتولى رجوعه generateImage، لا Pro الأغلى
+      if (executionModel !== LEGACY_IMAGE_MODEL && !IMAGE_MODEL_FALLBACKS[executionModel] && isModelUnavailableError(error)) {
         console.warn(
           `[Nano Banana Pro] Model "${modelUsed}" (engine: ${executionModel}) unavailable — falling back to ${LEGACY_IMAGE_MODEL}`
         );

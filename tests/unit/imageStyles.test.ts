@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_IMAGE_MODEL,
+  IMAGE_MODEL_FALLBACKS,
   DEFAULT_IMAGE_STYLES,
   DEFAULT_IMAGE_STYLE_SETTINGS,
   GLOBAL_IMAGE_GUARDS,
@@ -251,16 +252,22 @@ describe("resolveImageModel — النمط التوضيحي المعتمد", () 
 describe("النموذج الافتراضي بعد إيقاف Nano Banana 2 (2026-10-13)", () => {
   const deprecated = "gemini-3.1-flash-image-preview";
 
-  it("الافتراضي المزروع هو Nano Banana 2.1", () => {
-    expect(DEFAULT_IMAGE_MODEL).toBe("gemini-nano-banana-2.1");
+  it("الافتراضي المزروع هو Nano Banana 3 (2026-12-10) وبديله عند الفشل 2.1", () => {
+    expect(DEFAULT_IMAGE_MODEL).toBe("gemini-nano-banana-3");
+    expect(IMAGE_MODEL_FALLBACKS["gemini-nano-banana-3"]).toBe("gemini-nano-banana-2.1");
   });
 
-  it("إعداد محفوظ بالنموذج الموقوف يتحول إلى 2.1 عند التطبيع وعند الحسم", () => {
+  it("إعداد محفوظ بالنموذج الموقوف يتحول إلى الافتراضي عند التطبيع وعند الحسم", () => {
     const raw = { ...DEFAULT_IMAGE_STYLE_SETTINGS, defaultModel: deprecated };
-    expect(normalizeImageStyleSettings(raw).defaultModel).toBe("gemini-nano-banana-2.1");
+    expect(normalizeImageStyleSettings(raw).defaultModel).toBe("gemini-nano-banana-3");
     expect(resolveImageModel(makeSettings([makeStyle()], deprecated), makeStyle())).toBe(
-      "gemini-nano-banana-2.1"
+      "gemini-nano-banana-3"
     );
+  });
+
+  it("اختيار 2.1 صراحة في الإعدادات يبقى 2.1 (طريق التراجع دون نشر)", () => {
+    const raw = { ...DEFAULT_IMAGE_STYLE_SETTINGS, defaultModel: "gemini-nano-banana-2.1" };
+    expect(normalizeImageStyleSettings(raw).defaultModel).toBe("gemini-nano-banana-2.1");
   });
 
   it("اختيار المحرر الصريح أو نموذج النمط لا يُغيَّر", () => {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
 import { mediaFiles } from "@shared/schema";
-import { DEFAULT_IMAGE_MODEL, LEGACY_IMAGE_MODEL } from "@shared/imageStyles";
+import { DEFAULT_IMAGE_MODEL, LEGACY_IMAGE_MODEL, NANO_BANANA_2_1_MODEL, NANO_BANANA_3_MODEL } from "@shared/imageStyles";
 import { isNewsImageR2DeliveryUrl } from "./newsImageStorageService";
 import { db } from "../db";
 import { buildMediaSearch } from "../mediaSearch";
@@ -17,7 +17,8 @@ export const BOT_IMAGE_INTENTS = ["realistic", "illustration", "explanatory"] as
 export type BotImageIntent = (typeof BOT_IMAGE_INTENTS)[number];
 const INTENT_TO_TASK = { realistic: "photo", illustration: "opinion_art", explanatory: "infographic" } as const;
 /** قائمة بيضاء: نفس نماذج مسار المحرر البشري (nanoBananaService.GOOGLE_MODEL_MAP). */
-export const BOT_IMAGE_MODELS = [DEFAULT_IMAGE_MODEL, LEGACY_IMAGE_MODEL, "recraft-v3", "flux-1.1-pro", "ideogram-2"] as const;
+// 2.1 يبقى مقبولًا لعقد البوتات القائم بعد أن صار الافتراضي Nano Banana 3 (2026-12-10)
+export const BOT_IMAGE_MODELS = [NANO_BANANA_3_MODEL, NANO_BANANA_2_1_MODEL, LEGACY_IMAGE_MODEL, "recraft-v3", "flux-1.1-pro", "ideogram-2"] as const;
 
 const aspectRatio = z.enum(["1:1", "16:9", "4:3", "9:16", "21:9", "3:4"]);
 const imageInput = z.object({
