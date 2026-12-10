@@ -22,7 +22,7 @@
 //   POST  /api/internal/bot-desk/social/tweets   (تغريدة المحرر: نشر مباشر أو مجدول أو مقترح للمكتب حسب الصلاحية)
 //   POST  /api/internal/bot-desk/social/tweets/:id/cancel   (صاحب التغريدة يلغي المجدولة أو المقترح)
 //   POST  /api/internal/bot-desk/social/tweets/video-upload-url   (رابط رفع موقّع لفيديو التغريدة)
-//   GET   /api/internal/bot-desk/opinion/drafts
+//   GET   /api/internal/bot-desk/opinion/drafts   (?status=new_draft&since=<ISO> للفحص الدوري)
 //   GET   /api/internal/bot-desk/opinion/drafts/:id
 //   PATCH /api/internal/bot-desk/opinion/drafts/:id   (تعديل content/title لمسودة أو مجدول؛ الموعد كما هو)
 //   GET   /api/internal/bot-desk/opinion/drafts/:id/slot-check
@@ -98,6 +98,7 @@ import {
   schedulePost,
   updateDeskPostText,
 } from "../services/socialPublishing/socialPublishingService";
+import { botDeskOpinionListQuerySchema, filterBotDeskOpinionItems } from "@shared/botDeskOpinionList";
 import { X_MAX_PREMIUM_WEIGHTED_LENGTH, xLengthReport } from "@shared/socialPostText";
 import { SocialProviderError } from "../services/socialPublishing/types";
 import {
@@ -141,7 +142,6 @@ import {
 import { reconcileLiveMeetings } from "../services/meetingsService";
 import { resolveStaffCapabilitiesAndRoles } from "../services/staffAppService";
 import {
-  staffOpinionBoardQuerySchema,
   staffOpinionPrepareSchema,
   staffOpinionReturnSchema,
   staffOpinionScheduleSchema,
@@ -1045,7 +1045,7 @@ router.get(
   requireBotDeskAuth,
   requireOpinionCapability("view"),
   async (req: BotDeskRequest, res: Response) => {
-    const parsed = staffOpinionBoardQuerySchema.safeParse(req.query ?? {});
+    const parsed = botDeskOpinionListQuerySchema.safeParse(req.query ?? {});
     if (!parsed.success) {
       return sendError(res, 400, {
         code: "validation_error",
@@ -1054,7 +1054,8 @@ router.get(
     }
     try {
       const board = await getStaffOpinionBoard({ weekStart: parsed.data.weekStart });
-      res.json({ ...board, items: flattenOpinionBoard(board) });
+      const items = filterBotDeskOpinionItems(flattenOpinionBoard(board), parsed.data);
+      res.json({ ...board, items });
     } catch (error) {
       handleOpinionError(res, error, "تعذر جلب مقالات الرأي");
     }
