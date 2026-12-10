@@ -988,7 +988,7 @@ Content-Type: application/json
 | المسار | الوصف |
 | --- | --- |
 | `DELETE {base}/:id` | «حذف» = أرشفة ناعمة فقط (لا حذف نهائي). `updateReason` (3–500) و`expectedUpdatedAt` (ISO مع منطقة) إلزاميان لكل الحالات بما فيها المنشور، ويُكتب الحدث والمراجعة وسجل `delete_article`. يقبل الجسم أو query. |
-| `POST {base}/images/generate` | أضيف `intent` (`realistic` \| `illustration` \| `explanatory`) و`model` (قائمة بيضاء: `gemini-nano-banana-2.1`، `gemini-3-pro-image-preview`، `recraft-v3`، `flux-1.1-pro`، `ideogram-2`) و`styleSlug` (نمط من لوحة الأنماط). |
+| `POST {base}/images/generate` | أضيف `intent` (`realistic` \| `illustration` \| `explanatory`) و`model` (قائمة بيضاء: `gemini-nano-banana-3` (الافتراضي منذ 2026-12-10، يرجع تلقائيًا إلى 2.1 عند الفشل)، `gemini-nano-banana-2.1`، `gemini-3-pro-image-preview`، `recraft-v3`، `flux-1.1-pro`، `ideogram-2`) و`styleSlug` (نمط من لوحة الأنماط). |
 | `POST {base}/images/generate-gpt` + `GET .../:jobId` | صورة GPT مدفوعة. `202` ثم استعلام. سقف يومي `BOT_EDITOR_GPT_DAILY_CAP` (الافتراضي 20؛ `0` يوقفها) ويرد `429 daily_cap_reached`. بلا `OPENAI_IMAGES_API_KEY` يرد `503 not_configured`. التكلفة (tokens والثواني) في `bot_editor_operations` بلا نص البرومبت. |
 | `POST {base}/images/edit` | تعديل صورة موجودة على media.sabq.org أو Cloudflare Images فقط (حماية SSRF) وحفظ النتيجة في المكتبة. |
 | `DELETE {base}/media/:mediaId` | حذف من المكتبة لما رفعه/ولّده البوت وغير المستخدم في أي مادة. الصف يُحذف والملف الفعلي في التخزين يبقى، ولقطة الصف في سجل التدقيق. |
