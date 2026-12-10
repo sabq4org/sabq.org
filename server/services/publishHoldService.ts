@@ -209,7 +209,11 @@ export async function withActorNames(rows: Array<typeof publishBannedWordHolds.$
  * بعد أن نجح النشر فعلًا، لا عند الفحص (قد يفشل النشر بعده لقسم أو قفل أو رصيد).
  */
 export async function settleDecidedHolds<T extends { id: string; articleId: string; language: string; status: string }>(rows: T[]): Promise<T[]> {
-  const candidates = rows.filter((row) => row.status === "pending" && row.language === "ar");
+  // المعادة من الإحالات تُغلق أيضًا حين يُنشر الخبر أو يُجدول أو يُحذف بعدها،
+  // فلا يبقى «أعاده رئيس التحرير» على خبر منشور (حجوزات الكلمات المعادة يغلقها resolvePublishHolds).
+  const candidates = rows.filter((row) => row.language === "ar" && (
+    row.status === "pending" || (row.status === "returned" && holdKind((row as { kind?: string | null }).kind) === "referral")
+  ));
   if (candidates.length === 0) return rows;
   const found = await db
     .select({ id: articles.id, status: articles.status })
@@ -229,13 +233,13 @@ export async function settleDecidedHolds<T extends { id: string; articleId: stri
     await db
       .update(publishBannedWordHolds)
       .set({ status: "published", decidedAt: now, updatedAt: now })
-      .where(and(inArray(publishBannedWordHolds.id, published), eq(publishBannedWordHolds.status, "pending")));
+      .where(and(inArray(publishBannedWordHolds.id, published), inArray(publishBannedWordHolds.status, ["pending", "returned"])));
   }
   if (deleted.length > 0) {
     await db
       .update(publishBannedWordHolds)
       .set({ status: "deleted", decidedAt: now, updatedAt: now })
-      .where(and(inArray(publishBannedWordHolds.id, deleted), eq(publishBannedWordHolds.status, "pending")));
+      .where(and(inArray(publishBannedWordHolds.id, deleted), inArray(publishBannedWordHolds.status, ["pending", "returned"])));
   }
   const settledIds = new Set([...published, ...deleted]);
   return settledIds.size === 0 ? rows : rows.filter((row) => !settledIds.has(row.id));
