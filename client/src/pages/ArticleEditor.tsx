@@ -121,7 +121,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { BannedWordNotice, type BannedWordBlock } from "@/components/editor/BannedWordNotice";
-import { bannedWordHoldMessage, type BannedWordMatch, type PublishHoldSummary } from "@shared/publishBannedWords";
+import {
+  ChiefReferralBanner,
+  ChiefReferralButton,
+  ChiefReferralDialog,
+  type ChiefReferralRequest,
+} from "@/components/editor/ChiefReferral";
+import { BANNED_WORD_HOLD_PERMISSION, REFERRED_TO_CHIEF_CODE, bannedWordHoldMessage, type BannedWordMatch, type PublishHoldSummary } from "@shared/publishBannedWords";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { SeoPreview } from "@/components/SeoPreview";
 import { useToast } from "@/hooks/use-toast";
@@ -2046,8 +2052,19 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     staleTime: 30_000,
   });
   const openPublishHold = id ? publishHoldMap?.[id] : undefined;
+  // «إحالة لرئيس التحرير» (12-10): حجز يدوي بلا كلمات، له شريطه الخاص لا إشعار الكلمة.
+  const referralHold = openPublishHold?.kind === "referral" ? openPublishHold : undefined;
+  const wordHold = openPublishHold && openPublishHold.kind !== "referral" ? openPublishHold : undefined;
+  const canApproveHeld = Boolean(user && hasAnyPermission(user, BANNED_WORD_HOLD_PERMISSION));
+  const referralPending = referralHold?.status === "pending";
+  // الخادم يرفض النشر نفسه؛ هنا يصير زر «نشر» حفظًا للتعديلات حتى لا يصطدم المحرر بالرفض.
+  const referralLocked = referralPending && !canApproveHeld;
+  const [referDialogOpen, setReferDialogOpen] = useState(false);
+  const [referSubmitting, setReferSubmitting] = useState(false);
+  const [referWithdrawing, setReferWithdrawing] = useState(false);
   useEffect(() => {
-    if (!openPublishHold) return;
+    if (!wordHold) return;
+    const openPublishHold = wordHold;
     setBannedWordBlock((current) => current ?? {
       message: bannedWordHoldMessage(openPublishHold.words.map((word) => ({ id: word, word, fields: [] }))),
       bannedWords: openPublishHold.words.map((word) => ({ id: word, word, fields: [] })),
@@ -2055,7 +2072,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       returned: openPublishHold.status === "returned",
       returnNote: openPublishHold.returnNote,
     });
-  }, [openPublishHold]);
+  }, [wordHold]);
   const saveArticleMutation = useMutation({
     mutationFn: async ({
       publishNow,
@@ -2427,6 +2444,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       const banned = error as Error & { code?: string; bannedWords?: BannedWordBlock["bannedWords"] };
       if (banned.code === "BANNED_WORD" && Array.isArray(banned.bannedWords)) {
         setBannedWordBlock({ message: banned.message, bannedWords: banned.bannedWords });
+        return;
+      }
+      if (banned.code === REFERRED_TO_CHIEF_CODE) {
+        toast({ title: "الخبر محال لرئيس التحرير", description: banned.message });
         return;
       }
       toast({
@@ -3565,9 +3586,71 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
   ) : null;
 
+  // الإحالة للأخبار المسودة، لمن يحرر أي خبر ولا يملك قرار النشر.
+  const canReferToChief = Boolean(
+    user &&
+      !isOpinionAuthor &&
+      !canApproveHeld &&
+      hasPermission(user, PERMISSION_CODES.ARTICLES_EDIT_ANY) &&
+      articleType !== "opinion" &&
+      (isNewArticle || status === "draft") &&
+      !referralPending,
+  );
+
+  const handleReferToChief = async (request: ChiefReferralRequest) => {
+    setReferSubmitting(true);
+    try {
+      const saved = await handleSave(false, { skipNavigate: true, skipToast: true });
+      if (!saved.ok) return;
+      await apiRequest("/api/admin/publish-holds/refer", {
+        method: "POST",
+        body: JSON.stringify({ articleId: saved.articleId, ...request }),
+      });
+      setReferDialogOpen(false);
+      await queryClient.invalidateQueries({ queryKey: [`/api/admin/publish-holds/status?ids=${saved.articleId}`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/publish-holds/board"] });
+      toast({ title: "أُحيل الخبر لرئيس التحرير", description: "يبقى مسودة عندك، وسيصلك قراره." });
+      if (isNewArticle) navigate(`/dashboard/articles/${saved.articleId}/edit`, { replace: true });
+    } catch (error) {
+      toast({
+        title: "تعذرت الإحالة",
+        description: error instanceof Error ? error.message : "حاول مجددًا",
+        variant: "destructive",
+      });
+    } finally {
+      setReferSubmitting(false);
+    }
+  };
+
+  const handleWithdrawReferral = async () => {
+    if (!referralHold || !id) return;
+    setReferWithdrawing(true);
+    try {
+      await apiRequest(`/api/admin/publish-holds/${referralHold.id}/withdraw`, { method: "POST" });
+      await queryClient.invalidateQueries({ queryKey: [`/api/admin/publish-holds/status?ids=${id}`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/publish-holds/board"] });
+      toast({ title: "سُحبت الإحالة", description: "الخبر مسودة عادية الآن." });
+    } catch (error) {
+      toast({
+        title: "تعذر سحب الإحالة",
+        description: error instanceof Error ? error.message : "حاول مجددًا",
+        variant: "destructive",
+      });
+    } finally {
+      setReferWithdrawing(false);
+    }
+  };
+
   return (
     <DashboardLayout fullBleed={isOpinionAuthor}>
       <BannedWordNotice block={bannedWordBlock} content={content} onDismiss={() => setBannedWordBlock(null)} />
+      <ChiefReferralDialog
+        open={referDialogOpen}
+        onOpenChange={setReferDialogOpen}
+        defaultScheduledAt={publishType === "scheduled" && scheduledAt ? scheduledAt : null}
+        submitting={referSubmitting || isSaving}
+        onSubmit={(request) => void handleReferToChief(request)}
+      />
       {/* Draft Recovery Dialog */}
       {/* Title Proofread Dialog */}
       <TitleProofreadDialog
@@ -4104,6 +4187,26 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   إرسال بعد التعديل
                 </Button>
               )}
+              {canReferToChief && (
+                <ChiefReferralButton
+                  onClick={() => setReferDialogOpen(true)}
+                  disabled={isSaving || isLockedByOther || referSubmitting}
+                  again={referralHold?.status === "returned"}
+                />
+              )}
+              {referralLocked ? (
+                <Button
+                  size="sm"
+                  onClick={() => void handleSave(false)}
+                  disabled={isSaving || isLockedByOther}
+                  className="no-min-touch-size h-9 gap-1.5 sm:gap-2 w-full sm:w-auto justify-center font-semibold"
+                  data-testid="button-publish"
+                  title="الخبر محال لرئيس التحرير: النشر له أو لمسؤول النظام"
+                >
+                  {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  حفظ التعديلات
+                </Button>
+              ) : (
               <Button
                 size="sm"
                 onClick={() => {
@@ -4134,6 +4237,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   : <span>{isOpinionAuthor ? "إرسال للتحرير" : "إرسال للمراجعة"}</span>
                 }
               </Button>
+              )}
               {editorV2 && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -4181,6 +4285,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             </div>
           </div>
         </div>
+        )}
+
+        {referralHold && !isOpinionAuthor && (
+          <ChiefReferralBanner
+            hold={referralHold}
+            canApprove={canApproveHeld}
+            withdrawing={referWithdrawing}
+            onWithdraw={() => void handleWithdrawReferral()}
+          />
         )}
 
         {hasBlockingActiveOpinionArticle && writerOwnSchedule?.activeArticle && (
@@ -6875,9 +6988,21 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               {status === "scheduled" || status === "published" || status === BOT_DRAFT_READY_STATUS ? "حفظ" : "مسودة"}
             </Button>
+            {canReferToChief && (
+              <ChiefReferralButton
+                compact
+                onClick={() => setReferDialogOpen(true)}
+                disabled={isSaving || isLockedByOther || referSubmitting}
+                testId="button-refer-chief-mobile-bar"
+              />
+            )}
             <Button
               size="sm"
               onClick={() => {
+                if (referralLocked) {
+                  void handleSave(false);
+                  return;
+                }
                 if (!canPublish) {
                   void handleSaveAndSubmitForReview();
                   return;
@@ -6893,7 +7018,9 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               ) : (
                 <Send className="h-4 w-4" />
               )}
-              {canPublish
+              {referralLocked
+                ? "حفظ التعديلات"
+                : canPublish
                 ? (!isNewArticle && status === "published" ? "تحديث" : publishType === "scheduled" ? "جدولة" : "نشر")
                 : isOpinionAuthor ? "إرسال للتحرير" : "إرسال للمراجعة"}
             </Button>

@@ -16335,7 +16335,10 @@ export const publishBannedWordHolds = pgTable("publish_banned_word_holds", {
   actorId: varchar("actor_id"),
   actorLabel: text("actor_label"),
   surface: text("surface").notNull(), // dashboard | desk | bot
-  status: text("status").default("pending").notNull(), // pending | returned | published | cleared
+  // banned_word = حجز آلي لكلمة محظورة | referral = أحاله محرر لرئيس التحرير يدويًا (12-10)
+  kind: text("kind").default("banned_word").notNull(),
+  requestNote: text("request_note"),
+  status: text("status").default("pending").notNull(), // pending | returned | published | cleared | deleted | withdrawn
   decidedBy: varchar("decided_by"),
   decidedAt: timestamp("decided_at"),
   returnNote: text("return_note"),

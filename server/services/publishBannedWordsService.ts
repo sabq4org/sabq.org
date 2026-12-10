@@ -11,6 +11,7 @@ import { articles, publishBannedWordBlocks, publishBannedWordHolds, publishBanne
 import {
   BANNED_WORD_CODE,
   BANNED_WORD_HOLD_PERMISSION,
+  REFERRED_TO_CHIEF_CODE,
   bannedWordHoldMessage,
   bannedWordMessage,
   cleanBannedWordInput,
@@ -26,6 +27,7 @@ import { memoryCache } from "../memoryCache";
 import { getEffectiveUserPermissions } from "../rbac";
 import { isPublishingStatus } from "./publishGateRules";
 import { openPublishHold, resolvePublishHolds, type HoldLanguage } from "./publishHoldService";
+import { denyReferredPublish } from "./publishReferralService";
 
 // لكل نسخة خادم ذاكرتها؛ تعديل القائمة يصل النسخة الأخرى خلال هذه المدة.
 const ACTIVE_WORDS_CACHE_ID = "publish-banned-words:active";
@@ -42,7 +44,7 @@ export class PublishBannedWordsError extends Error {
 export type BannedWordDenial = {
   httpStatus: number;
   message: string;
-  code: typeof BANNED_WORD_CODE;
+  code: typeof BANNED_WORD_CODE | typeof REFERRED_TO_CHIEF_CODE;
   bannedWords: BannedWordMatch[];
   /** يقبل الحجز (ليس تعديلًا لمادة منشورة): يُحفظ مسودة بانتظار رئيس التحرير. */
   holdable: boolean;
@@ -139,6 +141,11 @@ export async function denyBannedWords(input: {
   hold?: { language?: HoldLanguage; scheduledAt?: unknown } | null;
 }): Promise<BannedWordDenial | null> {
   if (!isPublishingStatus(input.nextStatus)) return null;
+  // خبر محال لرئيس التحرير (12-10): لا ينشره غيره ولا مسؤول النظام، من أي مسار.
+  const referred = await denyReferredPublish({ userId: input.userId, articleId: input.articleId, nextStatus: input.nextStatus });
+  if (referred) {
+    return { ...referred, bannedWords: [], holdable: false, held: false, holdMessage: referred.message };
+  }
   try {
     const words = await activeWords();
     if (words.length === 0) return null;

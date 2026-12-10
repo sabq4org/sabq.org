@@ -126,6 +126,10 @@ export interface StaffNewsPreview {
 export interface StaffNewsPublishHold {
   id: string;
   words: string[];
+  /** banned_word | referral («إحالة لرئيس التحرير»، 12-10). */
+  kind: "banned_word" | "referral";
+  /** ملاحظة المحيل لرئيس التحرير. */
+  requestNote: string | null;
   /** الموعد الذي طلبه المحرر، إن طلب جدولة. */
   requestedScheduledAt: string | null;
   actorName: string | null;
