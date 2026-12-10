@@ -48,7 +48,11 @@ interface EditorAlertSettings {
   emailEnabled: boolean;
   whatsappEnabled: boolean;
   aiCriticalAlertsEnabled?: boolean;
+  /** بريد البوتات: تنبيهات مسودات الرأي ومقترحات التغريدات ورسائل الكتّاب. */
+  deskBotAlertEmails?: string[];
 }
+
+const BOT_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function EditorAlertsSettings() {
   useRoleProtection("admin");
@@ -64,6 +68,7 @@ export default function EditorAlertsSettings() {
   });
 
   const [newNumber, setNewNumber] = useState("");
+  const [newBotEmail, setNewBotEmail] = useState("");
   const [hasChanges, setHasChanges] = useState(false);
   const [lastActivityNote, setLastActivityNote] = useState<string | null>(null);
 
@@ -222,6 +227,33 @@ export default function EditorAlertsSettings() {
     handleChange(
       "whatsappNumbers",
       whatsappNumbers.filter((n) => n !== numberToRemove),
+    );
+  };
+
+  const botEmails = useMemo(
+    () => (Array.isArray(settings.deskBotAlertEmails) ? settings.deskBotAlertEmails : []),
+    [settings.deskBotAlertEmails],
+  );
+
+  const addBotEmail = () => {
+    const trimmed = newBotEmail.trim().toLowerCase();
+    if (!trimmed) return;
+    if (!BOT_EMAIL_RE.test(trimmed)) {
+      toast({ title: "تنبيه", description: "البريد غير صالح", variant: "destructive" });
+      return;
+    }
+    if (botEmails.includes(trimmed)) {
+      toast({ title: "تنبيه", description: "هذا البريد مضاف مسبقاً", variant: "destructive" });
+      return;
+    }
+    handleChange("deskBotAlertEmails", [...botEmails, trimmed]);
+    setNewBotEmail("");
+  };
+
+  const removeBotEmail = (emailToRemove: string) => {
+    handleChange(
+      "deskBotAlertEmails",
+      botEmails.filter((e) => e !== emailToRemove),
     );
   };
 
@@ -711,6 +743,90 @@ export default function EditorAlertsSettings() {
             </CardContent>
           </Card>
         </div>
+
+        {/* بريد البوتات */}
+        <Card className="border-border/70 shadow-xs" data-testid="card-bot-emails">
+          <CardHeader className="border-b border-border/50 pb-4">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                <Bot className="h-5 w-5" />
+              </span>
+              <div>
+                <div className="flex items-center gap-2">
+                  <CardTitle className="text-base sm:text-lg">بريد البوتات</CardTitle>
+                  <Badge variant="secondary" className="text-xs tabular-nums">
+                    {botEmails.length} بريد
+                  </Badge>
+                </div>
+                <CardDescription className="mt-0.5">
+                  بريد فوري للبوتات عند وصول مسودة رأي للمراجعة، أو مقترح تغريدة من كاتب، أو رسالة من كاتب
+                </CardDescription>
+              </div>
+            </div>
+          </CardHeader>
+
+          <CardContent className="p-4 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Input
+                id="input-new-bot-email"
+                type="email"
+                placeholder="bot@example.com"
+                value={newBotEmail}
+                onChange={(e) => setNewBotEmail(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && addBotEmail()}
+                dir="ltr"
+                className="flex-1"
+                data-testid="input-new-bot-email"
+              />
+              <Button
+                variant="outline"
+                onClick={addBotEmail}
+                disabled={!newBotEmail.trim()}
+                className="gap-1.5 shrink-0"
+                data-testid="button-add-bot-email"
+              >
+                <Plus className="h-4 w-4" />
+                إضافة البريد
+              </Button>
+            </div>
+
+            {botEmails.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground">
+                لا يوجد بريد بوت مضاف
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {botEmails.map((email, index) => (
+                  <div
+                    key={email}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/20 px-3 py-2"
+                    data-testid={`bot-email-${index}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Mail className="h-4 w-4 text-sky-500 shrink-0" />
+                      <span dir="ltr" className="text-sm truncate">
+                        {email}
+                      </span>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => removeBotEmail(email)}
+                      className="h-7 w-7 shrink-0 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50"
+                      data-testid={`button-remove-bot-email-${index}`}
+                      title="حذف البريد"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">
+              التغيير يسري بعد «حفظ الإعدادات». هذه التنبيهات تصل حتى لو كانت تنبيهات رئيس التحرير متوقفة.
+            </p>
+          </CardContent>
+        </Card>
 
         {/* تنبيهات الذكاء الاصطناعي الحرجة */}
         <Card className="border-border/70 shadow-xs">
