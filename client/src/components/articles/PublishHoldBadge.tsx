@@ -21,6 +21,18 @@ export function usePublishHoldMap(articles: Array<{ id: string; status?: string 
 /** «بانتظار رئيس التحرير» أو «أعاده رئيس التحرير» على سطر المسودة. */
 export function PublishHoldBadge({ hold, testId }: { hold?: PublishHoldSummary; testId?: string }) {
   if (!hold) return null;
+  if (hold.kind === "referral" && hold.status === "pending") {
+    return (
+      <span
+        className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#F1EEFD] px-3 py-1 text-xs font-semibold text-[#6D5BD0]"
+        title={hold.requestNote ?? undefined}
+        data-testid={testId}
+      >
+        <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-current motion-reduce:animate-none" aria-hidden="true" />
+        محال لرئيس التحرير
+      </span>
+    );
+  }
   if (hold.status === "pending") {
     return (
       <span

@@ -16,6 +16,7 @@ import { articles, publishBannedWordHolds, users } from "@shared/schema";
 import {
   BANNED_WORD_HOLD_PERMISSION,
   type BannedWordMatch,
+  type PublishHoldKind,
   type PublishHoldStatus,
   type PublishHoldSummary,
 } from "@shared/publishBannedWords";
@@ -124,14 +125,24 @@ export async function resolvePublishHolds(
   deciderId: string | null | undefined,
 ): Promise<void> {
   try {
+    const scope = [
+      eq(publishBannedWordHolds.articleId, articleId),
+      inArray(publishBannedWordHolds.status, ["pending", "returned"]),
+    ];
+    // زوال الكلمة يُغلق حجز الكلمة فقط: الإحالة اليدوية لا تُغلق إلا بقرار رئيس التحرير أو سحبها.
+    if (outcome === "cleared") scope.push(eq(publishBannedWordHolds.kind, "banned_word"));
     await db
       .update(publishBannedWordHolds)
       .set({ status: outcome, decidedBy: deciderId ?? null, decidedAt: new Date(), updatedAt: new Date() })
       // «أُعيد» يُغلق أيضًا: لا تبقى شارة «أعاده رئيس التحرير» بعد أن نُشر أو حُذفت الكلمة.
-      .where(and(eq(publishBannedWordHolds.articleId, articleId), inArray(publishBannedWordHolds.status, ["pending", "returned"])));
+      .where(and(...scope));
   } catch (error) {
     console.error("[publish-holds] تعذر إغلاق الحجز", error);
   }
+}
+
+export function holdKind(value: unknown): PublishHoldKind {
+  return value === "referral" ? "referral" : "banned_word";
 }
 
 function serializeHold(row: typeof publishBannedWordHolds.$inferSelect) {
@@ -141,6 +152,8 @@ function serializeHold(row: typeof publishBannedWordHolds.$inferSelect) {
     language: row.language,
     articleTitle: row.articleTitle,
     words: Array.isArray(row.words) ? row.words : [],
+    kind: holdKind(row.kind),
+    requestNote: row.requestNote ?? null,
     requestedStatus: row.requestedStatus,
     requestedScheduledAt: row.requestedScheduledAt ? row.requestedScheduledAt.toISOString() : null,
     actorLabel: row.actorLabel,
@@ -152,10 +165,14 @@ function serializeHold(row: typeof publishBannedWordHolds.$inferSelect) {
   };
 }
 
-export type PublishHoldView = ReturnType<typeof serializeHold> & { actorName?: string | null };
+export type PublishHoldView = ReturnType<typeof serializeHold> & {
+  actorName?: string | null;
+  isOpinion?: boolean;
+  imageUrl?: string | null;
+};
 
 /** اسم من طلب النشر، بدل دوره وحده («غير معروف» حين لا دور). */
-async function withActorNames(rows: Array<typeof publishBannedWordHolds.$inferSelect>): Promise<PublishHoldView[]> {
+export async function withActorNames(rows: Array<typeof publishBannedWordHolds.$inferSelect>): Promise<PublishHoldView[]> {
   const ids = Array.from(new Set(rows.map((row) => row.actorId).filter((id): id is string => Boolean(id))));
   const names = new Map<string, string>();
   if (ids.length > 0) {
@@ -167,18 +184,23 @@ async function withActorNames(rows: Array<typeof publishBannedWordHolds.$inferSe
   }
   // مقال الرأي لا يمر بمسار «مكتب سبق»: الواجهة تنشره بالنشر السريع المعتاد.
   const opinionIds = new Set<string>();
+  const images = new Map<string, string>();
   const articleIds = Array.from(new Set(rows.map((row) => row.articleId)));
   if (articleIds.length > 0) {
     const found = await db
-      .select({ id: articles.id })
+      .select({ id: articles.id, articleType: articles.articleType, imageUrl: articles.imageUrl })
       .from(articles)
-      .where(and(inArray(articles.id, articleIds), eq(articles.articleType, "opinion")));
-    for (const article of found) opinionIds.add(article.id);
+      .where(inArray(articles.id, articleIds));
+    for (const article of found) {
+      if (article.articleType === "opinion") opinionIds.add(article.id);
+      if (article.imageUrl) images.set(article.id, article.imageUrl);
+    }
   }
   return rows.map((row) => ({
     ...serializeHold(row),
     actorName: row.actorId ? names.get(row.actorId) ?? null : null,
     isOpinion: opinionIds.has(row.articleId),
+    imageUrl: images.get(row.articleId) ?? null,
   }));
 }
 
@@ -186,7 +208,7 @@ async function withActorNames(rows: Array<typeof publishBannedWordHolds.$inferSe
  * حجز مفتوح لخبر عربي لم يعد مسودة: نشره أو جدوله من يملك الاعتماد. يُغلق هنا
  * بعد أن نجح النشر فعلًا، لا عند الفحص (قد يفشل النشر بعده لقسم أو قفل أو رصيد).
  */
-async function settleDecidedHolds<T extends { id: string; articleId: string; language: string; status: string }>(rows: T[]): Promise<T[]> {
+export async function settleDecidedHolds<T extends { id: string; articleId: string; language: string; status: string }>(rows: T[]): Promise<T[]> {
   const candidates = rows.filter((row) => row.status === "pending" && row.language === "ar");
   if (candidates.length === 0) return rows;
   const found = await db
@@ -238,6 +260,8 @@ export async function publishHoldForArticle(
   return {
     id: view.id,
     words: view.words,
+    kind: view.kind,
+    requestNote: view.requestNote,
     requestedScheduledAt: view.requestedScheduledAt,
     actorName: view.actorName ?? null,
     createdAt: view.createdAt,
@@ -409,6 +433,12 @@ export async function publishHoldStatuses(
       words: Array.isArray(row.words) ? row.words : [],
       returnNote: row.returnNote,
       decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
+      kind: holdKind(row.kind),
+      requestNote: row.requestNote ?? null,
+      requestedStatus: row.requestedStatus === "scheduled" ? "scheduled" : "published",
+      requestedScheduledAt: row.requestedScheduledAt ? row.requestedScheduledAt.toISOString() : null,
+      actorId: row.actorId ?? null,
+      createdAt: row.createdAt.toISOString(),
     };
   }
   return result;
@@ -420,7 +450,7 @@ export async function publishHoldStatuses(
  * المعتمِدون: من مُنح الصلاحية صراحة. إن لم يُمنحها أحد بعد، فحسابات «*» حتى
  * لا يضيع الخبر.
  */
-async function approverIds(excludeUserId: string | null): Promise<string[]> {
+export async function approverIds(excludeUserId: string | null): Promise<string[]> {
   const { listStaffPermissionRecipientUserIds } = await import("./staffAppPushService");
   const holders = await listStaffPermissionRecipientUserIds(BANNED_WORD_HOLD_PERMISSION, excludeUserId);
   const explicit: string[] = [];
@@ -431,11 +461,13 @@ async function approverIds(excludeUserId: string | null): Promise<string[]> {
   return explicit.length > 0 ? explicit : holders;
 }
 
-async function notifyApproversOfHold(input: {
+export async function notifyApproversOfHold(input: {
   articleId: string;
   title: string;
   words: string[];
   actorId: string | null;
+  /** إحالة يدوية (12-10): نص التنبيه يذكر المحيل وملاحظته بدل الكلمات. */
+  referral?: { actorName: string | null; note: string | null } | null;
 }): Promise<void> {
   try {
     const recipients = await approverIds(input.actorId);
@@ -457,8 +489,14 @@ async function notifyApproversOfHold(input: {
       supervisor.usersWhoMutedDrafts(recipients),
     ]);
     const names = input.words.map((word) => `«${word}»`).join(" و");
-    const title = "خبر بانتظار موافقتك";
-    const body = `${input.title.slice(0, 140)}. ورد فيه ${names}.`;
+    const title = input.referral ? "خبر محال إليك" : "خبر بانتظار موافقتك";
+    const body = input.referral
+      ? [
+          `${input.title.slice(0, 140)}.`,
+          input.referral.actorName ? `أحاله ${input.referral.actorName}.` : null,
+          input.referral.note ? `«${input.referral.note.slice(0, 120)}»` : null,
+        ].filter(Boolean).join(" ")
+      : `${input.title.slice(0, 140)}. ورد فيه ${names}.`;
     await Promise.all(recipients.map(async (userId) => {
       try {
         await storage.createNotification({

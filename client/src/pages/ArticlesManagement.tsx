@@ -35,7 +35,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Edit, Trash2, Send, Star, Bell, Plus, Archive, Trash, GripVertical, Sparkles, Newspaper, Clock, FilePenLine, Brain, MessageCircle, Mail, ChevronLeft, ChevronRight, Camera, BarChart3, Images, Building2, Languages, Loader2, Smartphone, Share2, BookOpen, HeartPulse, Zap, UserRound, ImageOff, AlertTriangle, Eye, EyeOff, Bot, Video, Undo2 } from "lucide-react";
+import { Edit, Trash2, Send, Star, Bell, Plus, Archive, Trash, GripVertical, Sparkles, Newspaper, Clock, FilePenLine, Brain, MessageCircle, Mail, ChevronLeft, ChevronRight, Camera, BarChart3, Images, Building2, Languages, Loader2, Smartphone, Share2, BookOpen, HeartPulse, Zap, UserRound, ImageOff, AlertTriangle, Eye, EyeOff, Bot, Video, Undo2, CornerUpLeft } from "lucide-react";
 import { BOT_DRAFT_READY_STATUS } from "@shared/botDrafts";
 import { buildCloudflareUrl, normalizeImageSrc } from "@/lib/cdnImage";
 import { SocialPublishDialog } from "@/components/social/SocialPublishDialog";
@@ -54,6 +54,7 @@ import { fmtSocialDateTime } from "@/components/social/socialFormat";
 import { cn } from "@/lib/utils";
 import { DraftLockBadge, DraftLockButton, DraftLockFilterChip, useDraftLockSummary } from "@/components/articles/DraftLockControls";
 import { HeldFilterChip, PublishHoldBadge, usePendingHoldCount, usePublishHoldMap } from "@/components/articles/PublishHoldBadge";
+import { ChiefReferralBoard, useChiefBoard } from "@/components/articles/ChiefReferralBoard";
 import { ArchiveReasonLine, useArchiverMap } from "@/components/articles/ArchiveReasonLine";
 import { TitleCheckBadge, useTitleCheckFlags } from "@/components/articles/TitleCheckBadge";
 import { draftLockBlocksUser } from "@shared/draftLock";
@@ -1290,6 +1291,10 @@ export default function ArticlesManagement() {
   // «موقوفة عندي» (12-07): المسودات المحجوزة لكلمة محظورة، لصاحب الاعتماد.
   const [heldOnly, setHeldOnly] = useState(false);
   const canApproveHeld = !!user && hasAnyPermission(user, "articles.approve_held");
+  // تبويب «لرئيس التحرير» (12-10): يراه المعتمِد ومن يحرر أي خبر (مدراء المحتوى).
+  const canSeeChiefBoard = !!user && (canApproveHeld || hasAnyPermission(user, "articles.edit_any"));
+  const [chiefView, setChiefView] = useState(false);
+  const chiefBoard = useChiefBoard(canSeeChiefBoard);
   const pendingHoldCount = usePendingHoldCount(!!canViewArticles && canApproveHeld);
   useEffect(() => {
     if (activeStatus !== "draft") {
@@ -2025,7 +2030,7 @@ export default function ArticlesManagement() {
             ))}
           </div>
         ) : metrics ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="تصفية حسب الحالة">
+          <div className={cn("grid grid-cols-2 gap-3 sm:grid-cols-3", canSeeChiefBoard ? "xl:grid-cols-6" : "xl:grid-cols-5")} role="tablist" aria-label="تصفية حسب الحالة">
             {([
               {
                 key: "published" as const,
@@ -2088,14 +2093,14 @@ export default function ArticlesManagement() {
                 testId: "card-stat-archived",
               },
             ]).map((card) => {
-              const isActive = activeStatus === card.key;
+              const isActive = !chiefView && activeStatus === card.key;
               return (
                 <button
                   key={card.key}
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => changeFilters({ status: card.key })}
+                  onClick={() => { setChiefView(false); changeFilters({ status: card.key }); }}
                   className={cn(
                     "rounded-2xl border p-3.5 sm:p-4 text-start transition-all duration-200 cursor-pointer select-none",
                     isActive ? card.active : card.idle,
@@ -2119,6 +2124,36 @@ export default function ArticlesManagement() {
                 </button>
               );
             })}
+            {canSeeChiefBoard && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chiefView}
+                onClick={() => setChiefView(true)}
+                className={cn(
+                  "rounded-2xl border p-3.5 sm:p-4 text-start transition-all duration-200 cursor-pointer select-none",
+                  chiefView
+                    ? "border-[#CFC6F6] bg-[#F1EEFD] text-[#1B2B3A] ring-2 ring-[#6D5BD0]/15 shadow-xs"
+                    : "border-border/80 bg-card/90 hover:border-[#CFC6F6] hover:bg-[#F1EEFD]/60 text-foreground",
+                )}
+                data-testid="card-stat-chief"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs sm:text-sm font-semibold text-muted-foreground">لرئيس التحرير</span>
+                  <span className={cn("rounded-xl p-1.5 transition-colors", chiefView ? "bg-[#6D5BD0] text-white shadow-xs" : "bg-[#F1EEFD] text-[#6D5BD0]")}>
+                    <CornerUpLeft className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                </div>
+                <div
+                  className={cn(
+                    "mt-2 text-2xl sm:text-3xl font-bold tabular-nums tracking-tight leading-none transition-colors",
+                    chiefView || chiefBoard.pendingCount > 0 ? "text-[#6D5BD0]" : "text-foreground",
+                  )}
+                >
+                  {chiefBoard.pendingCount.toLocaleString("en-US")}
+                </div>
+              </button>
+            )}
           </div>
         ) : (
           <div className="rounded-lg bg-destructive/10 p-4 text-destructive">
@@ -2126,8 +2161,12 @@ export default function ArticlesManagement() {
           </div>
         )}
 
+        {chiefView && canSeeChiefBoard ? (
+          <ChiefReferralBoard board={chiefBoard.board} isLoading={chiefBoard.isLoading} error={chiefBoard.error} />
+        ) : null}
+
         {/* Search + filters + Quick Source Filter Pills */}
-        <div className="rounded-xl border border-border/80 bg-card p-3 shadow-xs sm:p-3.5 space-y-3">
+        <div className={cn("rounded-xl border border-border/80 bg-card p-3 shadow-xs sm:p-3.5 space-y-3", chiefView && canSeeChiefBoard && "hidden")}>
           <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
             <Input
               placeholder="البحث عن مقال بالاسم أو المقتطف..."
@@ -2278,7 +2317,7 @@ export default function ArticlesManagement() {
         </div>
 
         {/* Articles List Section */}
-        <div className="space-y-3">
+        <div className={cn("space-y-3", chiefView && canSeeChiefBoard && "hidden")}>
           <div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
             <div>
               <h2 className="text-lg font-bold tracking-tight sm:text-xl">قائمة المقالات</h2>

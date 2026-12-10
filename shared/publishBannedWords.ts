@@ -171,7 +171,13 @@ export function bannedWordHoldMessage(matches: BannedWordMatch[]): string {
   return `${BANNED_WORD_HOLD_TITLE}. ورد فيه ${names}، وما يرد فيه ${subject} لا يُنشر إلا بقرار رئيس التحرير. الخبر محفوظ مسودة كما هو، فلا تحذفه ولا تعِد إرساله؛ وصل لرئيس التحرير وسيصلك تنبيه بقراره. إن أردت نشره الآن فاحذف ${subject} من الخبر واضغط «نشر» مرة أخرى.`;
 }
 
-export type PublishHoldStatus = "pending" | "returned" | "published" | "cleared" | "deleted";
+export type PublishHoldStatus = "pending" | "returned" | "published" | "cleared" | "deleted" | "withdrawn";
+
+/**
+ * banned_word = حجز آلي لكلمة محظورة. referral = «إحالة لرئيس التحرير» (12-10):
+ * محرر جهّز الخبر والقرار لرئيس التحرير، فلا ينشره ولا يجدوله إلا هو أو مسؤول النظام.
+ */
+export type PublishHoldKind = "banned_word" | "referral";
 
 /** حالة الحجز كما تقرؤها شاشة المحرر وقائمة المسودات. */
 export type PublishHoldSummary = {
@@ -180,7 +186,39 @@ export type PublishHoldSummary = {
   words: string[];
   returnNote: string | null;
   decidedAt: string | null;
+  /** غائب في ردود الخادم الأقدم = banned_word. */
+  kind?: PublishHoldKind;
+  requestNote?: string | null;
+  requestedStatus?: "published" | "scheduled";
+  requestedScheduledAt?: string | null;
+  actorId?: string | null;
+  createdAt?: string;
 };
+
+/** رفض نشر خبر محال لرئيس التحرير من غيره (الخادم، كل مسارات النشر). */
+export const REFERRED_TO_CHIEF_CODE = "REFERRED_TO_CHIEF";
+export const REFERRED_TO_CHIEF_MESSAGE = "هذا الخبر محال لرئيس التحرير: ينشره أو يجدوله رئيس التحرير أو مسؤول النظام. تقدر تحفظ تعديلاتك عليه.";
+export const REFERRAL_NOTE_MAX_LENGTH = 500;
+
+/** ملاحظة المحيل: نص مقصوص، وفارغ = null. */
+export function cleanReferralNote(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const note = raw.replace(/\s+/g, " ").trim();
+  return note ? note.slice(0, REFERRAL_NOTE_MAX_LENGTH) : null;
+}
+
+/**
+ * الموعد الذي يطلبه المحيل: «فورًا» أو تاريخ في المستقبل. يعيد null حين يكون
+ * الطلب صالحًا بلا موعد، أو رسالة خطأ.
+ */
+export function referralScheduleError(requestedStatus: unknown, scheduledAt: unknown, now: Date = new Date()): string | null {
+  if (requestedStatus !== "published" && requestedStatus !== "scheduled") return "حدّد: ينشر فورًا أو بموعد";
+  if (requestedStatus === "published") return null;
+  const when = typeof scheduledAt === "string" || scheduledAt instanceof Date ? new Date(scheduledAt) : null;
+  if (!when || Number.isNaN(when.getTime())) return "حدّد موعد النشر المطلوب";
+  if (when.getTime() <= now.getTime()) return "الموعد المطلوب مضى، اختر موعدًا قادمًا";
+  return null;
+}
 
 /** ما يرسله البوت: كلمة واحدة أو قائمة. يعيد الصالح منها بلا تكرار، والمرفوض بسببه. */
 export function cleanBannedWordList(raw: unknown): { words: string[]; rejected: string[] } {

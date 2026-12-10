@@ -24,6 +24,12 @@ import {
   publishHoldStatuses,
   returnPublishHold,
 } from "../services/publishHoldService";
+import {
+  listReferralBoard,
+  referArticleToChief,
+  referralAccess,
+  withdrawReferral,
+} from "../services/publishReferralService";
 import { BANNED_WORD_HOLD_PERMISSION } from "@shared/publishBannedWords";
 
 const router = Router();
@@ -98,6 +104,58 @@ router.get(`${HOLDS}/status`, requireAuth, requireAnyPermission("articles.view",
     const perms = await getEffectiveUserPermissions(userId);
     const seesAll = perms.includes("*") || perms.includes("articles.edit_any") || perms.includes(BANNED_WORD_HOLD_PERMISSION);
     res.json(await publishHoldStatuses(raw.split(",").map((id) => id.trim()).filter(Boolean), { userId, seesAll }));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// «إحالة لرئيس التحرير» (12-10): تبويب «لرئيس التحرير» يراه المعتمِد ومن يحرر أي خبر.
+async function requireReferralViewer(req: Request, res: Response, next: NextFunction) {
+  try {
+    const access = await referralAccess(actorId(req));
+    if (!access.canSee) {
+      return res.status(403).json({ message: "تبويب رئيس التحرير لمدراء المحتوى ورئيس التحرير" });
+    }
+    res.locals.referralAccess = access;
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+function actorName(req: Request): string | null {
+  const user = req.user as { firstName?: string | null; lastName?: string | null } | undefined;
+  return [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim() || null;
+}
+
+router.get(`${HOLDS}/board`, requireAuth, requireReferralViewer, async (_req, res) => {
+  try {
+    res.set("Cache-Control", "private, no-store");
+    res.json(await listReferralBoard(res.locals.referralAccess));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.post(`${HOLDS}/refer`, requireAuth, requireReferralViewer, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const hold = await referArticleToChief({
+      articleId: body.articleId,
+      actor: { id: actorId(req)!, name: actorName(req) },
+      requestedStatus: body.requestedStatus,
+      scheduledAt: body.scheduledAt,
+      note: body.note,
+    });
+    res.status(201).json(hold);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.post(`${HOLDS}/:id/withdraw`, requireAuth, requireReferralViewer, async (req, res) => {
+  try {
+    res.json(await withdrawReferral(req.params.id, actorId(req)!));
   } catch (error) {
     sendError(res, error);
   }

@@ -403,6 +403,8 @@ Content-Type: application/json
 | `POST /holds/:id/decide` | `{ action: "publish" \| "schedule" \| "delete" }`. النشر والجدولة بمسار المكتب نفسه، والجدولة للموعد الذي طلبه المحرر فقط، والحذف أرشفة قابلة للاسترجاع. `404` إن حُسم قبلك، `409` لمقال رأي أو خبر حُذف. |
 | `POST /holds/:id/return` | `{ note? }`: يبقى مسودة ويصل المحرر تنبيه بالسبب. |
 
+منذ 2026-12-10 («إحالة لرئيس التحرير»): كل عنصر في `pending[]` (وفي `publishHold` لشاشة الخبر) يحمل `kind: "banned_word" | "referral"` و`requestNote` (ملاحظة المحيل أو `null`). الإحالة `words: []`، وقرارها بالمسارات نفسها. على التطبيق عرض «إحالة» والملاحظة بدل «ورد فيه» حين `kind = "referral"`.
+
 `GET /news/:id` يعيد أيضًا `publishHold` (`{ id, words, requestedScheduledAt, actorName, createdAt, canApprove }` أو `null`)، فيعرض التطبيق شريط الحجز وأزرار القرار بدل أزرار النشر. الإشعار `desk.publish_hold` (`sabqdesk://news/<articleId>`، مفتاح `newsDrafts`) يتبع اختيار «تصلني على» (`editorial.push_target`) كإشعار الخبر الجديد: مكتب سبق أو تطبيق «سبق» (`sabq://editorial/news/<id>`، نسخ iOS ≥ 10.5.0 وأندرويد ≥ 168) أو الاثنان.
 
 ### 14. العدّادات في طلب واحد `GET /api/v1/staff/counts` (منذ 2026-11-09)
