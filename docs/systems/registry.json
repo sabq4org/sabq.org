@@ -996,6 +996,7 @@
         "docs/MATCH_EVENT_ALERTS.md"
       ],
       "pathGlobs": [
+        "server/utils/providerBackpressureReply.ts",
         "server/services/sportsComponentSnapshot.ts",
         "client/src/hooks/useSportsHomeQuery.ts",
         "client/src/components/kingscup/KingsCupHomeSection.tsx",
@@ -1086,7 +1087,7 @@
       "owners": [
         "sports"
       ],
-      "lastReviewed": "2026-11-17"
+      "lastReviewed": "2026-12-11"
     },
     {
       "id": "push-notifications",

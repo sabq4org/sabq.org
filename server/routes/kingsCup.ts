@@ -40,6 +40,7 @@ import {
 import { SportsComponentSnapshot, ComponentSnapshotUnavailable, sportsComponentDay } from "../services/sportsComponentSnapshot";
 import { getApiFootballRetryAfterMs } from "../services/apiFootballClient";
 import { currentSportsLang } from "../services/sportsLang";
+import { replyProviderBackpressure } from "../utils/providerBackpressureReply";
 
 const homeSnapshot = new SportsComponentSnapshot<{
   ov: Awaited<ReturnType<typeof getKcOverview>>;
@@ -141,6 +142,7 @@ export function registerKingsCupRoutes(app: Express) {
         res.status(503).json({ message: "تعذر تحديث كأس الملك مؤقتًا" });
         return;
       }
+      if (replyProviderBackpressure(res, error, "KingsCup overview", "نظرة كأس الملك تُحمَّل حاليًا")) return;
       console.error("[KingsCup] overview failed:", error);
       res.status(502).json({ message: "تعذر جلب نظرة كأس الملك حاليًا" });
     }
