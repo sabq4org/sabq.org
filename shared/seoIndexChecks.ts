@@ -36,6 +36,15 @@ export function dueSlots(publishedAt: Date, now: Date, done: ReadonlySet<IndexCh
   return out;
 }
 
+/** هل فات موعد الفحص عند اللحظة at؟ يُعاد قبل كل طلب لأن الطلبات متتابعة وقد تطول. */
+export function slotIsLate(slot: IndexCheckSlot, publishedAt: Date, at: Date): boolean {
+  const def = INDEX_CHECK_SLOTS.find((s) => s.slot === slot);
+  return !def || (at.getTime() - publishedAt.getTime()) / MINUTE_MS > def.lateAfterMin;
+}
+
+/** نافذة الاستدراك: بعد توقف طويل تُسجَّل المواعيد الفائتة "missed" بدل أن تختفي من التغطية. */
+export const INDEX_CHECK_CATCHUP_MIN = 26 * 60;
+
 /** "PASS" في indexStatusResult.verdict تعني أن الرابط في فهرس Google. */
 export function isIndexedVerdict(verdict: string | null | undefined): boolean {
   return verdict === "PASS";

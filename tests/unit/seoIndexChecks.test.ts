@@ -7,6 +7,7 @@ import {
   median,
   riyadhDay,
   riyadhRangeStart,
+  slotIsLate,
   summarizeIndexChecks,
   type IndexCheckRowLike,
   type IndexCheckSlot,
@@ -119,5 +120,14 @@ describe("misc", () => {
     expect(classifyInspectionError(403, "PERMISSION_DENIED User does not have sufficient permission for site")).toBe("no_access");
     expect(classifyInspectionError(403, "Search Console API has not been used in project 1 before or it is disabled")).toBe("api_disabled");
     expect(classifyInspectionError(500, "INTERNAL")).toBe("other");
+  });
+});
+
+describe("slotIsLate", () => {
+  it("re-evaluates lateness at request time", () => {
+    expect(slotIsLate("10m", pub, at(25))).toBe(false);
+    expect(slotIsLate("10m", pub, at(25.5))).toBe(true);
+    expect(slotIsLate("60m", pub, at(90))).toBe(false);
+    expect(slotIsLate("60m", pub, at(91))).toBe(true);
   });
 });
