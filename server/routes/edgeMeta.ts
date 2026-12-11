@@ -3639,6 +3639,66 @@ router.get("/api/edge/indexing-status", async (_req, res) => {
   }
 });
 
+// عدد مرات إعادة الحساب حين يتغيّر جيل كاش SEO أثناء الحساب (نشر/تعديل خبر في
+// اللحظة نفسها). فحص 2026-12-11: كل ردود 503 على هذه النقطة (~3/ساعة) جاءت خلال
+// أقل من 100ms بعد "[SeoCacheInvalidation] generation=…": الحساب يبدأ تحت جيل
+// قديم، ينشر محرر خبرًا، فيُرمى الناتج ويرجع 503 إلى عامل Cloudflare الذي لا
+// يعيد المحاولة — فتخرج تلك المشاهدة بقالب عام بلا وسوم المقال. الصحيح أن نعيد
+// الحساب تحت الجيل الجديد بدل التخلي عن الطلب.
+const EDGE_META_GENERATION_ATTEMPTS = 3;
+
+/**
+ * يحسب meta المسار تحت الجيل الحالي، ويعيد الحساب إن تغيّر الجيل قبل اكتماله.
+ * يعيد null فقط إن تغيّر الجيل في كل المحاولات (سيل نشر متواصل).
+ */
+async function resolveEdgeSeoMeta(path: string): Promise<Record<string, unknown> | null> {
+  for (let attempt = 0; attempt < EDGE_META_GENERATION_ATTEMPTS; attempt++) {
+    const generation = getSeoCacheGeneration();
+    const cacheKey = `edge:seo-meta:${generation}:${path}`;
+    const cached = edgeMetaCache.get<Record<string, unknown>>(cacheKey);
+    if (cached !== null) return cached;
+
+    let flight = edgeMetaInflight.get(cacheKey);
+    if (!flight) {
+      const compute = async (): Promise<Record<string, unknown>> => {
+        const staticMeta = staticPageMeta(path);
+        if (staticMeta) {
+          edgeMetaCache.set(cacheKey, staticMeta, EDGE_META_MATCH_TTL);
+          return staticMeta;
+        }
+
+        for (const handler of ROUTE_HANDLERS) {
+          const match = path.match(handler.pattern);
+          if (!match) continue;
+          const meta = await handler.handle(match);
+          if (meta) {
+            const payload = meta as Record<string, unknown>;
+            edgeMetaCache.set(cacheKey, payload, EDGE_META_MATCH_TTL);
+            return payload;
+          }
+          const missing = notFoundMeta(path);
+          edgeMetaCache.set(cacheKey, missing, EDGE_META_MISS_TTL);
+          return missing;
+        }
+
+        const fallback = isKnownSpaTopLevelPath(path) ? defaultMeta(path) : notFoundMeta(path);
+        edgeMetaCache.set(cacheKey, fallback, EDGE_META_MISS_TTL);
+        return fallback;
+      };
+      const started: Promise<Record<string, unknown>> = compute().finally(() => {
+        if (edgeMetaInflight.get(cacheKey) === started) edgeMetaInflight.delete(cacheKey);
+      });
+      edgeMetaInflight.set(cacheKey, started);
+      flight = started;
+    }
+
+    const payload = await flight;
+    // ناتج حُسب تحت جيل قديم قد يحمل نسخة الخبر قبل التعديل: لا نرسله، نعيد الحساب.
+    if (generation === getSeoCacheGeneration()) return payload;
+  }
+  return null;
+}
+
 router.get("/api/edge/seo-meta", async (req, res) => {
   // مثل slug-redirect: CF يمتص التكرار؛ s-maxage=60 كان يعيد ضرب الأصل كل دقيقة.
   res.set("Cache-Control", "public, max-age=0, s-maxage=60");
@@ -3650,52 +3710,16 @@ router.get("/api/edge/seo-meta", async (req, res) => {
     const path = normalizeSeoPath(raw);
     if (path === null) return res.status(400).set("Cache-Control", "no-store").json({ error: "invalid_page" });
 
-    const generation = getSeoCacheGeneration();
-    const cacheKey = `edge:seo-meta:${generation}:${path}`;
-    const cached = edgeMetaCache.get<Record<string, unknown>>(cacheKey);
-    if (cached !== null) return res.json(cached);
-
-    const inflight = edgeMetaInflight.get(cacheKey);
-    if (inflight) {
-      const payload = await inflight;
-      if (generation !== getSeoCacheGeneration()) return res.status(503).set("Cache-Control", "no-store").json({ error: "content_changed_retry" });
-      return res.json(payload);
+    const payload = await resolveEdgeSeoMeta(path);
+    if (payload === null) {
+      // Retry-After يجعلها في Sentry تحذيرًا («أعد المحاولة») لا خطأً عالي الأولوية.
+      return res
+        .status(503)
+        .set("Cache-Control", "no-store")
+        .set("Retry-After", "1")
+        .json({ error: "content_changed_retry" });
     }
-
-    const compute = (async (): Promise<Record<string, unknown>> => {
-      const staticMeta = staticPageMeta(path);
-      if (staticMeta) {
-        edgeMetaCache.set(cacheKey, staticMeta, EDGE_META_MATCH_TTL);
-        return staticMeta;
-      }
-
-      for (const handler of ROUTE_HANDLERS) {
-        const match = path.match(handler.pattern);
-        if (!match) continue;
-        const meta = await handler.handle(match);
-        if (meta) {
-          const payload = meta as Record<string, unknown>;
-          edgeMetaCache.set(cacheKey, payload, EDGE_META_MATCH_TTL);
-          return payload;
-        }
-        const missing = notFoundMeta(path);
-        edgeMetaCache.set(cacheKey, missing, EDGE_META_MISS_TTL);
-        return missing;
-      }
-
-      const fallback = isKnownSpaTopLevelPath(path) ? defaultMeta(path) : notFoundMeta(path);
-      edgeMetaCache.set(cacheKey, fallback, EDGE_META_MISS_TTL);
-      return fallback;
-    })();
-
-    edgeMetaInflight.set(cacheKey, compute);
-    try {
-      const payload = await compute;
-      if (generation !== getSeoCacheGeneration()) return res.status(503).set("Cache-Control", "no-store").json({ error: "content_changed_retry" });
-      return res.json(payload);
-    } finally {
-      edgeMetaInflight.delete(cacheKey);
-    }
+    return res.json(payload);
   } catch (err) {
     console.error("[edge/seo-meta] error:", err);
     return res.status(500).set("Cache-Control", "no-store").json({ error: "internal" });
