@@ -79,19 +79,22 @@ if (process.env.SENTRY_DSN) {
   app.use(createHttpFailureReporter({
     report: (failure) => {
       const isSlow = failure.kind === "slow";
+      const isRetryable = failure.retryable === true;
       const message = isSlow
         ? `HTTP request still pending after ${Math.round(failure.durationMs / 1000)}s: ${failure.method} ${failure.route}`
-        : `HTTP ${failure.status} ${failure.method} ${failure.route}`;
+        : `HTTP ${failure.status}${isRetryable ? " (Retry-After)" : ""} ${failure.method} ${failure.route}`;
       Sentry.captureMessage(message, {
-        level: isSlow ? "warning" : "error",
+        // 503 المقصود مع Retry-After تحذير لا خطأ: لا يطلق تنبيه الأولوية العالية.
+        level: isSlow || isRetryable ? "warning" : "error",
         fingerprint: isSlow
           ? ["http-slow", failure.method, failure.route]
-          : ["http-5xx", failure.method, failure.route, String(failure.status)],
+          : ["http-5xx", failure.method, failure.route, String(failure.status), ...(isRetryable ? ["retry-after"] : [])],
         tags: {
           http_failure: failure.kind,
           http_method: failure.method,
           http_route: failure.route,
           ...(failure.status ? { http_status: String(failure.status) } : {}),
+          ...(isRetryable ? { http_retryable: "true" } : {}),
         },
         extra: {
           duration_ms: failure.durationMs,

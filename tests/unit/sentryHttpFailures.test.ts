@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import {
   createHttpFailureReporter,
+  isRetryableUnavailable,
   markErrorForwardedToSentry,
   normalizeRoutePath,
   routeKeyFor,
@@ -171,5 +172,37 @@ describe("createHttpFailureReporter", () => {
     middleware(fakeReq("/api/x"), res as any, () => {});
     res.statusCode = 500;
     expect(() => res.emit("finish")).not.toThrow();
+  });
+
+  it("يعلّم 503 المقصود مع Retry-After ويفصل بصمته عن 503 العادي", () => {
+    const h = harness();
+    const warming = Object.assign(fakeRes(), {
+      getHeader: (name: string) => (name === "Retry-After" ? "2" : undefined),
+    });
+    h.run(fakeReq("/api/sports/summary"), warming);
+    warming.statusCode = 503;
+    warming.emit("finish");
+
+    const plain = fakeRes();
+    h.run(fakeReq("/api/sports/summary"), plain);
+    plain.statusCode = 503;
+    plain.emit("finish");
+
+    expect(h.reports).toEqual([
+      expect.objectContaining({ kind: "status", status: 503, route: "/api/sports/summary", retryable: true }),
+      expect.objectContaining({ kind: "status", status: 503, route: "/api/sports/summary" }),
+    ]);
+    expect(h.reports[1].retryable).toBeUndefined();
+  });
+});
+
+describe("isRetryableUnavailable", () => {
+  it("503 مع Retry-After فقط", () => {
+    const withHeader = { getHeader: (name: string) => (name === "Retry-After" ? "15" : undefined) };
+    const without = { getHeader: () => undefined };
+    expect(isRetryableUnavailable(503, withHeader)).toBe(true);
+    expect(isRetryableUnavailable(503, without)).toBe(false);
+    expect(isRetryableUnavailable(500, withHeader)).toBe(false);
+    expect(isRetryableUnavailable(503, {})).toBe(false);
   });
 });
