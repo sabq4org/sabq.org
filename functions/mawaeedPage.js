@@ -29,9 +29,8 @@ const KIND_CLASS = {
   pension: "k-pension",
 };
 
-/** نفس رابط الخطوط الذي يحمّله موقع سبق — يعيد استخدام كاش المتصفح بلا طلب جديد. */
-const FONTS_HREF =
-  "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;700&family=Tajawal:wght@700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap";
+/** خطوط سبق المستضافة على الموقع نفسه (نفس ملفات صفحات الأخبار، مخزّنة سنة في المتصفح). */
+const FONTS_HREF = "/fonts/v1/fonts.css";
 
 export function mawaeedSlugFromPath(path) {
   if (path === "/mawaeed") return "";
@@ -521,7 +520,6 @@ export function renderMawaeedHtml(view, options = {}) {
 <meta property="og:image" content="https://sabq.org/branding/sabq-og-image.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta property="article:modified_time" content="${esc(view.dateModified)}">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${FONTS_HREF}">
 ${jsonLd}
 <script>

@@ -53,26 +53,24 @@ export default function RootLayout({
       <head>
         <meta name="color-scheme" content="light dark" />
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+        {/* Fonts are self-hosted on sabq.org (/fonts/v1/, immutable cache), the
+            same files the SPA shell uses. Public traffic reaches web-next through
+            sabq.org, so the root-relative paths resolve to the Pages static files. */}
         <link
           rel="preload"
           as="font"
           type="font/woff2"
-          href="https://fonts.gstatic.com/s/ibmplexsansarabic/v15/Qw3CZRtWPQCuHme67tEYUIx3Kh0PHR9N6Ys43PW5fslBEg0.woff2"
+          href="/fonts/v1/ibm-plex-sans-arabic-400-arabic.woff2"
           crossOrigin=""
         />
         <link
           rel="preload"
           as="font"
           type="font/woff2"
-          href="https://fonts.gstatic.com/s/ibmplexsansarabic/v15/Qw3NZRtWPQCuHme67tEYUIx3Kh0PHR9N6YOG-eCRXMRrKATtYV0.woff2"
+          href="/fonts/v1/ibm-plex-sans-arabic-700-arabic.woff2"
           crossOrigin=""
         />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
-        />
+        <link rel="stylesheet" href="/fonts/v1/fonts.css" />
       </head>
       <body>{children}</body>
     </html>
