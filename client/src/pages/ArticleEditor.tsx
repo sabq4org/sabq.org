@@ -321,11 +321,13 @@ const EDITOR_V2_CSS = `
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card label { color: var(--ev-mut); font-weight: 600; }
   /* العنوان والفرعي: بلا إطار، العنوان كبير وعريض بتباين واضح */
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
-    border: 0 !important;
-    background: transparent !important;
+    border: 1px solid #DCE5EE !important;
+    background: #F7FAFD !important;
+    border-radius: 14px !important;
     box-shadow: none !important;
-    min-height: 48px;
-    padding: 2px 0 !important;
+    min-height: 56px;
+    padding: 10px 16px !important;
+    transition: border-color .15s, box-shadow .15s, background-color .15s;
     font-size: clamp(22px, 2.3vw, 28px) !important;
     font-weight: 800 !important;
     letter-spacing: -0.015em;
@@ -340,12 +342,23 @@ const EDITOR_V2_CSS = `
     font-size: clamp(19px, 2vw, 24px); font-weight: 700; color: #64748B;
   }
   html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-subtitle"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
-    border: 0 !important;
-    background: transparent !important;
+    border: 1px solid #DCE5EE !important;
+    background: #F7FAFD !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
     height: auto !important;
-    min-height: 36px;
-    padding: 2px 0 !important;
+    min-height: 44px;
+    padding: 8px 14px !important;
+    transition: border-color .15s, box-shadow .15s, background-color .15s;
     font-size: 15px !important;
+  }
+  /* عند الكتابة: الإطار أزرق سبق والخلفية بيضاء. */
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0):focus,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-subtitle"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0):focus {
+    border-color: #1E9BE6 !important;
+    background: #fff !important;
+    box-shadow: 0 0 0 3px rgba(30,155,230,.14) !important;
+    outline: none;
   }
   html:not(.dark) .article-editor-stage.editor-v2 [data-testid="title-char-count"] {
     background: none !important; color: var(--ev-mut) !important; font-weight: 600;
