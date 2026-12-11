@@ -183,6 +183,9 @@ const todayHomeSnapshot = new SportsComponentSnapshot<Awaited<ReturnType<typeof 
   freshMs: 30_000,
 });
 
+/** سقف انتظار موجز البطولات: أقل من مهلة العميل (~٣ ثوانٍ) ليصله رد صريح. */
+const SUMMARY_DEADLINE_MS = 2_500;
+
 export function registerSportsRoutes(app: Express) {
   // تسخين كاش معلومات البطولات على كل pod — يمنع دفع أول مستخدم بعد deploy
   // كلفة المسار البارد (~35 نداء AF) في شاشة «الأقسام». no-op بلا مفتاح API.
@@ -246,7 +249,31 @@ export function registerSportsRoutes(app: Express) {
       return;
     }
     try {
-      const competitions = await getSportsSummary();
+      // المسار البارد (إقلاع جديد أو كاش فارغ) قد يتجاوز ٢٠ ثانية، بينما يستسلم
+      // العميل عند ~٣ ثوانٍ (499). نردّ 503 سريعًا مع Retry-After ويكمل الحساب
+      // بالخلفية فيملأ الكاش للمحاولة التالية، بدل احتجاز المقبس حتى 502.
+      let timedOut = false;
+      let failure: unknown = null;
+      const competitions = await bestEffortWithin(getSportsSummary(), {
+        fallback: null,
+        timeoutMs: SUMMARY_DEADLINE_MS,
+        onTimeout: () => {
+          timedOut = true;
+          warnThrottled("deadline:sports-summary", "[Sports] summary deadline exceeded (cold cache)");
+        },
+        onError: (error) => {
+          failure = error;
+        },
+      });
+      if (competitions == null) {
+        if (timedOut && failure == null) {
+          res.set("Cache-Control", "private, no-store");
+          res.set("Retry-After", "2");
+          res.status(503).json({ message: "موجز البطولات يُحمَّل حاليًا" });
+          return;
+        }
+        throw failure ?? new Error("summary unavailable");
+      }
       const hasLive = competitions.some((c) => c.liveCount > 0);
       res.set(
         "Cache-Control",
