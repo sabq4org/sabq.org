@@ -33,6 +33,11 @@ export interface HttpFailureReport {
   status?: number;
   durationMs: number;
   suppressedSinceLast: number;
+  /**
+   * 503 مقصود مع Retry-After («يُحمَّل حاليًا، أعد المحاولة»): كاش بارد بعد
+   * إقلاع أو تبريد مزوّد. يُبلَّغ تحذيرًا لا خطأً حتى لا يطلق تنبيه الأولوية العالية.
+   */
+  retryable?: boolean;
 }
 
 export interface HttpFailureReporterOptions {
@@ -89,6 +94,20 @@ export function routeKeyFor(req: Pick<Request, "path" | "baseUrl"> & { route?: {
 export function shouldReportStatus(status: number, path: string): boolean {
   if (status < 500 || status > 599) return false;
   return !IGNORED_PATHS.has(path);
+}
+
+/**
+ * 503 مع Retry-After هو عقد «أعد المحاولة بعد قليل» الذي ترسله المسارات عمدًا
+ * (ملخص الرياضة وملف اللاعب أثناء كاش بارد أو تبريد API-Football). يبقى مرئيًا
+ * في Sentry لكن بمستوى تحذير، لا خطأ يطلق تنبيه الأولوية العالية.
+ */
+export function isRetryableUnavailable(
+  status: number,
+  res: { getHeader?: (name: string) => unknown },
+): boolean {
+  if (status !== 503) return false;
+  const value = typeof res.getHeader === "function" ? res.getHeader("Retry-After") : undefined;
+  return value !== undefined && value !== null && String(value).trim() !== "";
 }
 
 /** يُركَّب **قبل** `Sentry.setupExpressErrorHandler` حتى لا يُبلَّغ الخطأ نفسه مرتين. */
@@ -159,12 +178,14 @@ export function createHttpFailureReporter(options: HttpFailureReporterOptions): 
       if (!shouldReportStatus(status, req.path)) return;
       if (res.locals?.[FORWARDED_FLAG]) return;
       const route = routeKeyFor(req);
-      emit(`status|${req.method}|${route}|${status}`, {
+      const retryable = isRetryableUnavailable(status, res);
+      emit(`status|${req.method}|${route}|${status}${retryable ? "|retry" : ""}`, {
         kind: "status",
         method: req.method,
         route,
         status,
         durationMs: now() - start,
+        ...(retryable ? { retryable: true } : {}),
       });
     });
     res.on("close", finish);
