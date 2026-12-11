@@ -20,8 +20,15 @@ if (!/\/build-info\.json\s*\n\s*Cache-Control:[^\n]*no-store/i.test(headers)) {
 }
 // /fonts/* bypasses Pages Functions (_routes.json), so a missing woff2 would be
 // answered with the SPA shell instead of a font. Every font the shell
-// references (preloads + inline @font-face) must exist and be a real woff2.
-const fontPaths = [...new Set(html.match(/\/fonts\/v\d+\/[a-z0-9-]+\.woff2/g) || [])];
+// references (preloads + inline @font-face) and every font in the shared
+// stylesheet (/fonts/v1/fonts.css, linked by web-next and the Mawaeed page)
+// must exist and be a real woff2.
+const fontsCss = read('fonts/v1/fonts.css').toString();
+const fontRefs = (text) => text.match(/\/fonts\/v\d+\/[a-z0-9-]+\.woff2/g) || [];
+if (fontRefs(fontsCss).length === 0) {
+  throw new Error('fonts/v1/fonts.css references no font file');
+}
+const fontPaths = [...new Set([...fontRefs(html), ...fontRefs(fontsCss)])];
 if (fontPaths.length === 0) {
   throw new Error('No self-hosted font referenced from index.html');
 }
