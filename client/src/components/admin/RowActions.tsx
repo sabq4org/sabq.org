@@ -530,6 +530,9 @@ export function RowActions({
       .join("")
       .trim();
   };
+  const pillOff = "border border-border bg-card text-foreground/75";
+  const pillBreakingOn = "border border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/45 dark:text-red-300";
+  const pillFeaturedOn = "border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/45 dark:text-amber-300";
   const deskIconBtn = card ? "!h-10 !w-10 !min-h-10 !min-w-10" : undefined;
   const nextStep = isArchived ? null
     : status === "draft" && canPublish && onPublishDraft ? { label: "نشر", onClick: onPublishDraft, testId: `button-action-publish-draft-${articleId}`, primary: true }
@@ -539,10 +542,28 @@ export function RowActions({
   const showNotify = isPublished && canSendNotification;
   const showSocial = isPublished && canSocialPublish && !!onSocialPublish;
   const moreItems = [
-    canFeature && (
-      <DropdownMenuItem key="feature" onSelect={() => void handleFeature()} disabled={isLoading} className="gap-2" data-testid={`button-action-feature-${articleId}`}>
-        <Star className={cn("h-4 w-4", isFeatured ? "fill-amber-400 text-amber-500" : "text-muted-foreground")} aria-hidden="true" />
-        {isFeatured ? "إلغاء التمييز" : "تمييز"}
+    showNotify && (
+      <DropdownMenuItem key="notify" onSelect={() => setNotifyDialogOpen(true)} disabled={isLoading} className="gap-2" data-testid={`button-action-notify-${articleId}`}>
+        <Bell className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        <span className="flex-1">إرسال إشعار</span>
+        {notifiedLabel ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300" title={`أُرسل إشعار · ${notifiedLabel}`}>
+            <Check className="h-3 w-3" aria-hidden="true" />
+            أُرسل <bdi className="tabular-nums">{shortTime(notifiedAt)}</bdi>
+          </span>
+        ) : null}
+      </DropdownMenuItem>
+    ),
+    showSocial && (
+      <DropdownMenuItem key="social" onSelect={() => onSocialPublish?.()} disabled={isLoading} className="gap-2" data-testid={`button-action-social-publish-${articleId}`}>
+        <span className="w-4 text-center text-[13px] font-bold text-muted-foreground" aria-hidden="true">X</span>
+        <span className="flex-1">النشر على X</span>
+        {socialLabel ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300" title={`نُشر على X · ${socialLabel}`}>
+            <Check className="h-3 w-3" aria-hidden="true" />
+            نُشر <bdi className="tabular-nums">{shortTime(socialPublishedAt)}</bdi>
+          </span>
+        ) : null}
       </DropdownMenuItem>
     ),
     isPublished && canTranslate && (
@@ -585,7 +606,7 @@ export function RowActions({
       role="group"
       aria-label="إجراءات المقال"
     >
-      {/* البطاقة: «تعديل» أولًا؛ الصف: الخطوة التالية والشارات أولًا ثم «تعديل» (كما في النموذج المعتمد) */}
+      {/* البطاقة: «تعديل» أولًا؛ الصف: الخطوة التالية ثم «عاجل» و«مميز» ظاهرين (طلبه 12-11)، وإشعار وX داخل «⋯» */}
       {card && editBtn}
       <div className={cn("flex min-w-0 items-center gap-1.5", card && "flex-1")}>
         {nextStep && (
@@ -607,53 +628,40 @@ export function RowActions({
             {nextStep.label}
           </button>
         )}
-        {showNotify && (
+        {!isArchived && (breakingNode ?? (canPublish && (
           <button
             type="button"
-            onClick={() => setNotifyDialogOpen(true)}
-            disabled={isLoading}
-            data-testid={`button-action-notify-${articleId}`}
-            title={notifiedLabel ? `أُرسل إشعار · ${notifiedLabel} — اضغط لإرسال آخر` : "إرسال إشعار"}
-            className={cn(chipBase, notifiedLabel ? chipDone : chipTodo)}
+            onClick={() => void breaking.toggle(!breaking.isBreaking)}
+            disabled={breaking.isPending}
+            data-testid={`switch-breaking-${articleId}`}
+            title={breaking.isBreaking ? "إلغاء العاجل" : "عاجل (يلغي العاجل عن الخبر السابق)"}
+            aria-pressed={breaking.isBreaking}
+            className={cn(chipBase, breaking.isBreaking ? pillBreakingOn : pillOff, "hover:border-red-300 hover:text-red-700")}
           >
-            {notifiedLabel ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Bell className="h-3.5 w-3.5" aria-hidden="true" />}
-            إشعار
-            {notifiedLabel ? <bdi className="tabular-nums">{shortTime(notifiedAt)}</bdi> : null}
+            <Zap className={cn("h-3.5 w-3.5", breaking.isBreaking && "fill-current")} aria-hidden="true" />
+            عاجل
           </button>
-        )}
-        {showSocial && (
+        )))}
+        {canFeature && (
           <button
             type="button"
-            onClick={onSocialPublish}
+            onClick={() => void handleFeature()}
             disabled={isLoading}
-            data-testid={`button-action-social-publish-${articleId}`}
-            title={socialLabel ? `نُشر على X · ${socialLabel}` : "النشر على X"}
-            className={cn(chipBase, socialLabel ? chipDone : chipTodo, !socialLabel && (card ? "w-10 px-0" : "w-8 px-0"))}
+            data-testid={`button-action-feature-${articleId}`}
+            title={isFeatured ? "إلغاء التمييز" : "تمييز"}
+            aria-pressed={isFeatured}
+            className={cn(chipBase, isFeatured ? pillFeaturedOn : pillOff, "hover:border-amber-300 hover:text-amber-800")}
           >
-            {socialLabel ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
-            <span className="font-bold">X</span>
-            {socialLabel ? <bdi className="tabular-nums">{shortTime(socialPublishedAt)}</bdi> : null}
+            <Star className={cn("h-3.5 w-3.5", isFeatured && "fill-current")} aria-hidden="true" />
+            مميز
           </button>
         )}
       </div>
       {!card && editBtn}
-      {!isArchived && (breakingNode ?? (canPublish && (
-        <WireBtn
-          onClick={() => void breaking.toggle(!breaking.isBreaking)}
-          disabled={breaking.isPending}
-          data-testid={`switch-breaking-${articleId}`}
-          title={breaking.isBreaking ? "إلغاء العاجل" : "عاجل (يلغي العاجل عن الخبر السابق)"}
-          aria-label={breaking.isBreaking ? "إلغاء العاجل" : "عاجل"}
-          aria-pressed={breaking.isBreaking}
-          className={cn(deskIconBtn, breaking.isBreaking && "text-red-600 hover:text-red-700 dark:text-red-400")}
-        >
-          <Zap className={cn("h-4 w-4", breaking.isBreaking && "fill-current")} />
-        </WireBtn>
-      )))}
       {(moreItems.length > 0 || showArchive) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <WireBtn title="المزيد" aria-label="المزيد" data-testid={`button-action-more-${articleId}`} className={deskIconBtn}>
+            <WireBtn title="المزيد" aria-label="المزيد" data-testid={`button-action-more-${articleId}`} className={cn(deskIconBtn, card && "mr-auto")}>
               <MoreHorizontal className="h-4 w-4" />
             </WireBtn>
           </DropdownMenuTrigger>
