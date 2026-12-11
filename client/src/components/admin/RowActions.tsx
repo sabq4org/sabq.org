@@ -1,6 +1,6 @@
-import { useState, useEffect, type ComponentProps, type ReactNode } from "react";
+import { forwardRef, useState, useEffect, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { Edit, Star, Trash2, Send, Bell, Loader2, Languages, FilePenLine, HeartPulse, Share2, Zap, Archive, Undo2 } from "lucide-react";
+import { Edit, Star, Trash2, Send, Bell, Loader2, Languages, FilePenLine, HeartPulse, Share2, Zap, Archive, Undo2, MoreHorizontal, Check } from "lucide-react";
 import { BOT_DRAFT_READY_STATUS } from "@shared/botDrafts";
 import { useBreakingToggle } from "@/components/admin/BreakingSwitch";
 import { TranslateArticleDialog } from "@/components/admin/TranslateArticleDialog";
@@ -17,6 +17,13 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { displayTimeZone } from "@/lib/displayTimeZone";
 
 interface RowActionsProps {
@@ -44,8 +51,13 @@ interface RowActionsProps {
   canSendNotification?: boolean;
   canTranslate?: boolean;
   canSocialPublish?: boolean;
-  /** «wire»: شكل قائمة الأخبار الموحّد — أحادي اللون، ثلاث مجموعات، وزر البرق بدل عمود «عاجل». */
-  variant?: "default" | "wire";
+  /** «wire»: شكل قائمة الأخبار الموحّد — أحادي اللون، ثلاث مجموعات، وزر البرق بدل عمود «عاجل».
+   *  «desk»: تصميم 2026-12-11 — زر «الخطوة التالية» + شارتا إشعار/X + تعديل + عاجل + «⋯». */
+  variant?: "default" | "wire" | "desk";
+  /** «desk» فقط: «row» لعمود الإجراءات، «card» لبطاقة الجوال (أزرار أكبر بعرض البطاقة). */
+  deskLayout?: "row" | "card";
+  /** «desk» فقط: زر «عاجل» بديل تملكه الصفحة (بطاقة الجوال تحفظ ترقيم الصفحة وتتراجع عند الفشل). */
+  breakingNode?: ReactNode;
   /** «wire» فقط: محاذاة الشريط. «start» حين ينزل تحت العنوان (الآيباد). */
   wireAlign?: "start" | "end";
   isBreaking?: boolean;
@@ -90,15 +102,15 @@ function ActionsDivider() {
   return <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />;
 }
 
-/** زر صف القائمة الموحّد: رمادي هادئ، ولون الحالة فقط حين تكون فعّالة. */
-function WireBtn({
-  children,
-  className,
-  done,
-  ...props
-}: ComponentProps<typeof Button> & { done?: boolean }) {
+/** زر صف القائمة الموحّد: رمادي هادئ، ولون الحالة فقط حين تكون فعّالة.
+ *  forwardRef لأنه يُستعمل مشغّلًا لقائمة «⋯» (asChild). */
+const WireBtn = forwardRef<HTMLButtonElement, ComponentProps<typeof Button> & { done?: boolean }>(function WireBtn(
+  { children, className, done, ...props },
+  ref,
+) {
   return (
     <Button
+      ref={ref}
       variant="ghost"
       size="icon"
       className={cn("relative h-8 w-8 shrink-0 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground", className)}
@@ -114,7 +126,7 @@ function WireBtn({
       ) : null}
     </Button>
   );
-}
+});
 
 function WireDivider() {
   return <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />;
@@ -138,6 +150,8 @@ export function RowActions({
   canTranslate = true,
   canSocialPublish = false,
   variant = "default",
+  deskLayout = "row",
+  breakingNode,
   wireAlign = "end",
   isBreaking: initialIsBreaking = false,
   notifiedAt = null,
@@ -152,6 +166,7 @@ export function RowActions({
   const [translateDialogOpen, setTranslateDialogOpen] = useState(false);
   const [resurfaceDialogOpen, setResurfaceDialogOpen] = useState(false);
   const [isResurfacing, setIsResurfacing] = useState(false);
+  const [publishNowOpen, setPublishNowOpen] = useState(false);
 
   useEffect(() => {
     setIsFeatured(initialIsFeatured);
@@ -296,7 +311,7 @@ export function RowActions({
   };
 
   // للمقالات المؤرشفة: تعديل - مميز - نشر
-  if (status === "archived") {
+  if (status === "archived" && variant !== "desk") {
     return (
       <ActionsRow>
         {canEdit && (
@@ -488,9 +503,178 @@ export function RowActions({
     </div>
   );
 
+
+  // ── «desk»: الخطوة التالية ظاهرة، وحالة الإشعار وX بنظرة، والبقية في «⋯» بنفس الصلاحيات ──
+  const card = deskLayout === "card";
+  const isScheduled = status === "scheduled";
+  const isArchived = status === "archived";
+  const chipBase = cn(
+    "no-min-touch-size inline-flex shrink-0 items-center justify-center gap-1 rounded-full text-[12px] font-semibold leading-none transition-colors disabled:opacity-60",
+    card ? "h-10 px-3" : "h-8 px-2.5",
+  );
+  const chipDone = "border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300";
+  const chipTodo = "border border-dashed border-slate-300 bg-card text-muted-foreground hover:border-[#1E9BE6] hover:text-[#1577B5] dark:border-slate-600";
+  const shortTime = (iso: string | null) => {
+    if (!iso) return null;
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return null;
+    const tz = displayTimeZone();
+    const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: tz });
+    if (day(date) !== day(new Date())) {
+      return date.toLocaleDateString("ar-SA-u-nu-latn", { timeZone: tz, day: "numeric", month: "numeric" });
+    }
+    return new Intl.DateTimeFormat("ar-SA-u-nu-latn", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true })
+      .formatToParts(date)
+      .filter((part) => part.type === "hour" || part.type === "minute" || part.type === "literal")
+      .map((part) => part.value)
+      .join("")
+      .trim();
+  };
+  const deskIconBtn = card ? "!h-10 !w-10 !min-h-10 !min-w-10" : undefined;
+  const nextStep = isArchived ? null
+    : status === "draft" && canPublish && onPublishDraft ? { label: "نشر", onClick: onPublishDraft, testId: `button-action-publish-draft-${articleId}`, primary: true }
+    : isReadyToPublish && canPublish ? { label: "نشر", onClick: () => void handlePublish(), testId: `button-action-publish-${articleId}`, primary: true }
+    : isScheduled && canPublish ? { label: "انشر الآن", onClick: () => setPublishNowOpen(true), testId: `button-action-publish-now-${articleId}`, primary: false }
+    : null;
+  const showNotify = isPublished && canSendNotification;
+  const showSocial = isPublished && canSocialPublish && !!onSocialPublish;
+  const moreItems = [
+    canFeature && (
+      <DropdownMenuItem key="feature" onSelect={() => void handleFeature()} disabled={isLoading} className="gap-2" data-testid={`button-action-feature-${articleId}`}>
+        <Star className={cn("h-4 w-4", isFeatured ? "fill-amber-400 text-amber-500" : "text-muted-foreground")} aria-hidden="true" />
+        {isFeatured ? "إلغاء التمييز" : "تمييز"}
+      </DropdownMenuItem>
+    ),
+    isPublished && canTranslate && (
+      <DropdownMenuItem key="translate" onSelect={() => setTranslateDialogOpen(true)} className="gap-2" data-testid={`button-action-translate-${articleId}`}>
+        <Languages className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        ترجمة
+      </DropdownMenuItem>
+    ),
+    isPublished && canPublish && (
+      <DropdownMenuItem key="resurface" onSelect={() => setResurfaceDialogOpen(true)} disabled={isResurfacing} className="gap-2" data-testid={`button-action-resurface-${articleId}`}>
+        <HeartPulse className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        إنعاش (عودة لصدارة الموجز)
+      </DropdownMenuItem>
+    ),
+    isReadyToPublish && canEdit && (
+      <DropdownMenuItem key="revert" onSelect={() => void handleRevertToDraft()} disabled={isLoading} className="gap-2" data-testid={`button-action-revert-draft-${articleId}`}>
+        <Undo2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        إرجاع لمسودة
+      </DropdownMenuItem>
+    ),
+    !isArchived && onRequestRevision && (
+      <DropdownMenuItem key="revision" onSelect={onRequestRevision} className="gap-2" data-testid={`button-action-revision-${articleId}`}>
+        <FilePenLine className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        طلب تعديل (مع ملاحظات)
+      </DropdownMenuItem>
+    ),
+  ].filter(Boolean);
+  const showArchive = !isArchived && canDelete;
+  const editBtn = canEdit ? (
+    <WireBtn onClick={onEdit} disabled={isLoading} data-testid={`button-action-edit-${articleId}`} title="تعديل" aria-label="تعديل" className={deskIconBtn}>
+      <Edit className="h-4 w-4" />
+    </WireBtn>
+  ) : null;
+  const deskRow = (
+    <div
+      className={cn(
+        "flex items-center gap-1",
+        card ? "w-full" : wireAlign === "start" ? "flex-wrap justify-start" : "justify-end",
+      )}
+      role="group"
+      aria-label="إجراءات المقال"
+    >
+      {/* البطاقة: «تعديل» أولًا؛ الصف: الخطوة التالية والشارات أولًا ثم «تعديل» (كما في النموذج المعتمد) */}
+      {card && editBtn}
+      <div className={cn("flex min-w-0 items-center gap-1.5", card && "flex-1")}>
+        {nextStep && (
+          <button
+            type="button"
+            onClick={nextStep.onClick}
+            disabled={isLoading}
+            data-testid={nextStep.testId}
+            className={cn(
+              chipBase,
+              "gap-1.5 text-[13px]",
+              card ? "flex-1 px-4" : "px-3.5",
+              nextStep.primary
+                ? "bg-[#1E9BE6] text-white hover:bg-[#178ad0]"
+                : "border border-[#BFE3F8] bg-[#E6F4FD] text-[#1577B5] hover:bg-[#d6edfb] dark:border-sky-800 dark:bg-sky-950/45 dark:text-sky-200",
+            )}
+          >
+            {isLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Send className="h-3.5 w-3.5" aria-hidden="true" />}
+            {nextStep.label}
+          </button>
+        )}
+        {showNotify && (
+          <button
+            type="button"
+            onClick={() => setNotifyDialogOpen(true)}
+            disabled={isLoading}
+            data-testid={`button-action-notify-${articleId}`}
+            title={notifiedLabel ? `أُرسل إشعار · ${notifiedLabel} — اضغط لإرسال آخر` : "إرسال إشعار"}
+            className={cn(chipBase, notifiedLabel ? chipDone : chipTodo)}
+          >
+            {notifiedLabel ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Bell className="h-3.5 w-3.5" aria-hidden="true" />}
+            إشعار
+            {notifiedLabel ? <bdi className="tabular-nums">{shortTime(notifiedAt)}</bdi> : null}
+          </button>
+        )}
+        {showSocial && (
+          <button
+            type="button"
+            onClick={onSocialPublish}
+            disabled={isLoading}
+            data-testid={`button-action-social-publish-${articleId}`}
+            title={socialLabel ? `نُشر على X · ${socialLabel}` : "النشر على X"}
+            className={cn(chipBase, socialLabel ? chipDone : chipTodo, !socialLabel && (card ? "w-10 px-0" : "w-8 px-0"))}
+          >
+            {socialLabel ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+            <span className="font-bold">X</span>
+            {socialLabel ? <bdi className="tabular-nums">{shortTime(socialPublishedAt)}</bdi> : null}
+          </button>
+        )}
+      </div>
+      {!card && editBtn}
+      {!isArchived && (breakingNode ?? (canPublish && (
+        <WireBtn
+          onClick={() => void breaking.toggle(!breaking.isBreaking)}
+          disabled={breaking.isPending}
+          data-testid={`switch-breaking-${articleId}`}
+          title={breaking.isBreaking ? "إلغاء العاجل" : "عاجل (يلغي العاجل عن الخبر السابق)"}
+          aria-label={breaking.isBreaking ? "إلغاء العاجل" : "عاجل"}
+          aria-pressed={breaking.isBreaking}
+          className={cn(deskIconBtn, breaking.isBreaking && "text-red-600 hover:text-red-700 dark:text-red-400")}
+        >
+          <Zap className={cn("h-4 w-4", breaking.isBreaking && "fill-current")} />
+        </WireBtn>
+      )))}
+      {(moreItems.length > 0 || showArchive) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <WireBtn title="المزيد" aria-label="المزيد" data-testid={`button-action-more-${articleId}`} className={deskIconBtn}>
+              <MoreHorizontal className="h-4 w-4" />
+            </WireBtn>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-52">
+            {moreItems}
+            {showArchive && moreItems.length > 0 && <DropdownMenuSeparator />}
+            {showArchive && (
+              <DropdownMenuItem onSelect={onDelete} className="gap-2 text-red-600 focus:text-red-700 dark:text-red-400" data-testid={`button-action-delete-${articleId}`}>
+                <Archive className="h-4 w-4" aria-hidden="true" />
+                أرشفة (مع ذكر السبب)
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+
   return (
     <>
-      {variant === "wire" ? wireRow : (
+      {variant === "desk" ? deskRow : variant === "wire" ? wireRow : (
       <ActionsRow>
         {canEdit && (
           <ActionBtn
@@ -609,6 +793,34 @@ export function RowActions({
         )}
       </ActionsRow>
       )}
+
+      <AlertDialog open={publishNowOpen} onOpenChange={setPublishNowOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>نشر الآن قبل موعده؟</AlertDialogTitle>
+            <AlertDialogDescription className="text-right">
+              سيُنشر الخبر فورًا ويُلغى موعد الجدولة.
+              {articleTitle && (
+                <span className="block mt-2 font-medium text-foreground">
+                  "{articleTitle}"
+                </span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2">
+            <AlertDialogCancel disabled={isLoading}>إلغاء</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => { setPublishNowOpen(false); void handlePublish(); }}
+              disabled={isLoading}
+              className="bg-[#1E9BE6] hover:bg-[#178ad0]"
+              data-testid={`button-confirm-publish-now-${articleId}`}
+            >
+              <Send className="w-4 h-4 ml-2" />
+              انشر الآن
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <TranslateArticleDialog
         articleId={articleId}
