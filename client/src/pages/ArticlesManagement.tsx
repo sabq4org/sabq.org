@@ -33,7 +33,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Edit, Trash2, Send, Star, Bell, Plus, Archive, Trash, GripVertical, Sparkles, Newspaper, Clock, FilePenLine, Brain, MessageCircle, Mail, ChevronLeft, ChevronRight, Camera, BarChart3, Images, Building2, Languages, Loader2, Smartphone, Share2, BookOpen, HeartPulse, Zap, UserRound, ImageOff, AlertTriangle, Eye, EyeOff, Bot, Video, Undo2, CornerUpLeft } from "lucide-react";
 import { BOT_DRAFT_READY_STATUS } from "@shared/botDrafts";
@@ -694,7 +693,11 @@ function ArticleWireRow({
       : article.status === "draft"
         ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/45 dark:text-amber-200"
         : "border-border/80 bg-muted/45 text-foreground/85";
-  const momentClass = cn("inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs leading-5", momentTone);
+  const momentClass = cn(
+    "inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 leading-5",
+    article.status === "scheduled" ? "px-2.5 py-1 text-[13px] font-bold" : "text-xs",
+    momentTone,
+  );
   const momentContent = moment && (
     <>
       <Clock className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
@@ -906,22 +909,29 @@ const DESK_TONE: Record<DeskTone, string> = {
 function DeskTimeCell({ moment }: { moment: DeskMoment | null }) {
   if (!moment) return <span className="text-xs text-muted-foreground">—</span>;
   const tone = DESK_TONE[moment.tone];
+  // موعد النشر/فات الموعد (المجدولة): مربع وقت بارز بخط كبير — الجدولة تُراجَع بالأوقات
+  const isSchedule = moment.kicker === "موعد النشر" || moment.kicker === "فات الموعد";
+  const boxClass = isSchedule
+    ? moment.overdue
+      ? "rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 dark:border-red-800 dark:bg-red-950/40"
+      : "rounded-lg border border-sky-200 bg-sky-50 px-2 py-1.5 dark:border-sky-800 dark:bg-sky-950/45"
+    : "";
   const body = (
     <>
       <span className={cn("flex items-center gap-1 text-[11px] font-medium leading-4", moment.tone === "neutral" ? "text-muted-foreground" : tone)}>
         <Clock className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
         {moment.kicker}
       </span>
-      <span className={cn("block text-[13.5px] font-bold leading-5 tabular-nums", tone)}>{moment.clock}</span>
+      <span className={cn("block font-bold leading-5 tabular-nums", isSchedule ? "text-[17px] font-extrabold leading-6" : "text-[13.5px]", tone)}>{moment.clock}</span>
       {moment.sub ? (
         <span className={cn("block text-[11px] leading-4 tabular-nums", moment.subTone ? DESK_TONE[moment.subTone] : "text-muted-foreground")}>{moment.sub}</span>
       ) : null}
     </>
   );
   return moment.iso ? (
-    <time dateTime={moment.iso} title={moment.full} data-testid={moment.testId} className="block">{body}</time>
+    <time dateTime={moment.iso} title={moment.full} data-testid={moment.testId} className={cn("block", boxClass)}>{body}</time>
   ) : (
-    <span title={moment.full} data-testid={moment.testId} className="block">{body}</span>
+    <span title={moment.full} data-testid={moment.testId} className={cn("block", boxClass)}>{body}</span>
   );
 }
 
@@ -2019,18 +2029,13 @@ export default function ArticlesManagement() {
 
         {/* Status KPIs — compact selectable chips */}
         {metricsLoading ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+          <div className="flex flex-wrap items-center gap-1.5" aria-hidden="true">
             {[1, 2, 3, 4, 5].map((i) => (
-              <Card key={i} className="rounded-2xl border-border/80 bg-card shadow-xs">
-                <CardContent className="p-3.5">
-                  <Skeleton className="mb-2 h-3.5 w-14" />
-                  <Skeleton className="h-7 w-16" />
-                </CardContent>
-              </Card>
+              <Skeleton key={i} className="h-9 w-28 rounded-full" />
             ))}
           </div>
         ) : metrics ? (
-          <div className={cn("grid grid-cols-2 gap-3 sm:grid-cols-3", canSeeChiefBoard ? "xl:grid-cols-6" : "xl:grid-cols-5")} role="tablist" aria-label="تصفية حسب الحالة">
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="تصفية حسب الحالة">
             {([
               {
                 key: "published" as const,
@@ -2102,25 +2107,23 @@ export default function ArticlesManagement() {
                   aria-selected={isActive}
                   onClick={() => { setChiefView(false); changeFilters({ status: card.key }); }}
                   className={cn(
-                    "rounded-2xl border p-3.5 sm:p-4 text-start transition-all duration-200 cursor-pointer select-none",
+                    "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-start transition-all duration-200 cursor-pointer select-none",
                     isActive ? card.active : card.idle,
                   )}
                   data-testid={card.testId}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs sm:text-sm font-semibold text-muted-foreground">{card.label}</span>
-                    <span className={cn("rounded-xl p-1.5 transition-colors", isActive ? card.iconActive : card.iconIdle)}>
-                      <card.Icon className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                  </div>
-                  <div
+                  <span className={cn("rounded-full p-1 transition-colors", isActive ? card.iconActive : card.iconIdle)}>
+                    <card.Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <span className="whitespace-nowrap text-[13px] font-semibold text-muted-foreground">{card.label}</span>
+                  <span
                     className={cn(
-                      "mt-2 text-2xl sm:text-3xl font-bold tabular-nums tracking-tight leading-none transition-colors",
+                      "text-[13px] font-bold tabular-nums leading-none transition-colors",
                       isActive ? card.valueClass : "text-foreground"
                     )}
                   >
                     {card.value.toLocaleString("en-US")}
-                  </div>
+                  </span>
                 </button>
               );
             })}
@@ -2131,27 +2134,25 @@ export default function ArticlesManagement() {
                 aria-selected={chiefView}
                 onClick={() => setChiefView(true)}
                 className={cn(
-                  "rounded-2xl border p-3.5 sm:p-4 text-start transition-all duration-200 cursor-pointer select-none",
+                  "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-start transition-all duration-200 cursor-pointer select-none",
                   chiefView
                     ? "border-[#CFC6F6] bg-[#F1EEFD] text-[#1B2B3A] ring-2 ring-[#6D5BD0]/15 shadow-xs"
                     : "border-border/80 bg-card/90 hover:border-[#CFC6F6] hover:bg-[#F1EEFD]/60 text-foreground",
                 )}
                 data-testid="card-stat-chief"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-xs sm:text-sm font-semibold text-muted-foreground">لرئيس التحرير</span>
-                  <span className={cn("rounded-xl p-1.5 transition-colors", chiefView ? "bg-[#6D5BD0] text-white shadow-xs" : "bg-[#F1EEFD] text-[#6D5BD0]")}>
-                    <CornerUpLeft className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                </div>
-                <div
+                <span className={cn("rounded-full p-1 transition-colors", chiefView ? "bg-[#6D5BD0] text-white shadow-xs" : "bg-[#F1EEFD] text-[#6D5BD0]")}>
+                  <CornerUpLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+                <span className="whitespace-nowrap text-[13px] font-semibold text-muted-foreground">لرئيس التحرير</span>
+                <span
                   className={cn(
-                    "mt-2 text-2xl sm:text-3xl font-bold tabular-nums tracking-tight leading-none transition-colors",
+                    "text-[13px] font-bold tabular-nums leading-none transition-colors",
                     chiefView || chiefBoard.pendingCount > 0 ? "text-[#6D5BD0]" : "text-foreground",
                   )}
                 >
                   {chiefBoard.pendingCount.toLocaleString("en-US")}
-                </div>
+                </span>
               </button>
             )}
           </div>
@@ -2441,7 +2442,7 @@ export default function ArticlesManagement() {
                         if (item.kind === "group") {
                           return (
                             <tr key={`group-${item.key}`} className="border-b border-border/70 bg-muted/30" data-testid={`group-${item.key}`}>
-                              <td colSpan={isTouchTablet ? 5 : 7} className={cn("px-4 py-2 text-xs font-semibold", item.tone ? DESK_TONE[item.tone] : "text-foreground")}>
+                              <td colSpan={isTouchTablet ? 5 : 7} className={cn(activeStatus === "scheduled" ? "px-4 py-2.5 text-sm font-bold" : "px-4 py-2 text-xs font-semibold", item.tone ? DESK_TONE[item.tone] : "text-foreground")}>
                                 {item.label}
                               </td>
                             </tr>
@@ -2566,17 +2567,41 @@ export default function ArticlesManagement() {
                 {articlesError ? "تعذّر تحميل المقالات" : "لا توجد مقالات"}
               </div>
             ) : (
-              articles.map((article) => (
-                <div 
-                  key={article.id} 
-                  className={`space-y-2 rounded-xl border border-r-4 p-3 shadow-sm transition-colors ${
+              deskList.map((item) => {
+                if (item.kind === "group") {
+                  return (
+                    <div
+                      key={`mgroup-${item.key}`}
+                      className={cn(
+                        "col-span-full mt-1 flex items-center gap-2 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-[13px] font-bold first:mt-0",
+                        item.tone ? DESK_TONE[item.tone] : "text-foreground",
+                        activeStatus === "scheduled" && "py-2.5 text-sm",
+                      )}
+                      data-testid={`group-mobile-${item.key}`}
+                    >
+                      <Clock className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
+                      {item.label}
+                    </div>
+                  );
+                }
+                const article = item.article;
+                return (
+                <div
+                  key={article.id}
+                  className={`space-y-2 rounded-xl border border-r-[3px] p-3 shadow-sm transition-colors ${
                     isResubmittedAfterRevision(article)
                       ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30"
                       : isAwaitingContributorRevision(article)
                         ? "border-orange-300 bg-orange-50 dark:border-orange-800 dark:bg-orange-950/30"
-                        : article.articleType === "opinion"
-                          ? "border-border border-r-violet-400 bg-card dark:border-r-violet-700"
-                          : "border-border border-r-sky-300 bg-card dark:border-r-sky-800"
+                        : article.newsType === "breaking"
+                          ? "border-border border-r-red-500 bg-card"
+                          : article.status === "scheduled"
+                            ? "border-border border-r-sky-400 bg-card dark:border-r-sky-600"
+                            : article.status === "draft"
+                              ? "border-border border-r-amber-400 bg-card dark:border-r-amber-600"
+                              : article.status === "archived"
+                                ? "border-border border-r-rose-300 bg-card dark:border-r-rose-700"
+                                : "border-border border-r-emerald-400 bg-card dark:border-r-emerald-600"
                   }`}
                   data-testid={`card-article-${article.id}`}
                 >
@@ -2861,7 +2886,8 @@ export default function ArticlesManagement() {
                   </div>
                   )}
                 </div>
-              ))
+                );
+              })
             )}
           </div>
           )}
