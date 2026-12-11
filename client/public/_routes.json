@@ -9,6 +9,7 @@
     "/manifest.webmanifest",
     "/irab",
     "/irab/*",
-    "/interactive/*"
+    "/interactive/*",
+    "/fonts/*"
   ]
 }
