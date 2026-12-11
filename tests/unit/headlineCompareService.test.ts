@@ -16,18 +16,18 @@ describe("headlineCompareService (extracted from /api/ai/compare-headlines uncha
     expect(prompt).toContain("العنوان الحالي: العنوان الحالي");
     expect(buildCompareHeadlinesPrompt("نص", undefined)).not.toContain("العنوان الحالي:");
   });
-  it("asks three models in parallel and strips surrounding quotes", async () => {
+  it("asks GPT and Claude only (no Gemini) in parallel and strips surrounding quotes", async () => {
     gen.mockResolvedValue([
       { provider: "openai", model: "m1", content: '"عنوان أول"' },
       { provider: "anthropic", model: "m2", content: " عنوان ثان " },
-      { provider: "google", model: "m3", content: "", error: "fail" },
+      { provider: "anthropic", model: "m3", content: "", error: "fail" },
     ]);
     const out = await compareHeadlines("محتوى الخبر", undefined);
-    expect(gen.mock.calls[0][1]).toHaveLength(3);
+    expect(gen.mock.calls[0][1]).toEqual([expect.objectContaining({ name: "gpt5" }), expect.objectContaining({ name: "claude" })]);
     expect(out).toEqual([
       { provider: "openai", model: "m1", title: "عنوان أول", error: undefined },
       { provider: "anthropic", model: "m2", title: "عنوان ثان", error: undefined },
-      { provider: "google", model: "m3", title: "", error: "fail" },
+      { provider: "anthropic", model: "m3", title: "", error: "fail" },
     ]);
   });
 });

@@ -992,7 +992,7 @@ Content-Type: application/json
 | `POST {base}/images/generate-gpt` + `GET .../:jobId` | صورة GPT مدفوعة. `202` ثم استعلام. سقف يومي `BOT_EDITOR_GPT_DAILY_CAP` (الافتراضي 20؛ `0` يوقفها) ويرد `429 daily_cap_reached`. بلا `OPENAI_IMAGES_API_KEY` يرد `503 not_configured`. التكلفة (tokens والثواني) في `bot_editor_operations` بلا نص البرومبت. |
 | `POST {base}/images/edit` | تعديل صورة موجودة على media.sabq.org أو Cloudflare Images فقط (حماية SSRF) وحفظ النتيجة في المكتبة. |
 | `DELETE {base}/media/:mediaId` | حذف من المكتبة لما رفعه/ولّده البوت وغير المستخدم في أي مادة. الصف يُحذف والملف الفعلي في التخزين يبقى، ولقطة الصف في سجل التدقيق. |
-| `POST {base}/ai/titles` · `/ai/proofread` · `/ai/compare-headlines` | عناوين مقترحة، تدقيق لغوي، ومقارنة ثلاثة نماذج. بلا حفظ. المدخل `articleId` أو `content`. |
+| `POST {base}/ai/titles` · `/ai/proofread` · `/ai/compare-headlines` | عناوين مقترحة، تدقيق لغوي، ومقارنة نموذجين (GPT وClaude). بلا حفظ. المدخل `articleId` أو `content`. |
 
 **بوابة رصيد الناشر:** نشر خبر له `publisherId` عبر نشر سبق يخصم رصيداً عبر `chargePublishInTx` (مرة واحدة لكل مادة) ويرد `403 forbidden_action` مع `details.reason = no_credits` عند انعدامه مع تراجع كامل. الجدولة تفحص الرصيد فقط والخصم عند النشر.
 

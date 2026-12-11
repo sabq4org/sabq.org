@@ -66,7 +66,7 @@ export async function proofreadBot(lang: Lang, body: unknown) {
   }
 }
 
-/** مقارنة عناوين من ثلاثة نماذج (نفس /api/ai/compare-headlines). تكلفة أعلى: تُحسب ضمن حد التوليد. */
+/** مقارنة عناوين من نموذجين (GPT وClaude) (نفس /api/ai/compare-headlines). تكلفة أعلى: تُحسب ضمن حد التوليد. */
 export async function compareBotHeadlines(lang: Lang, body: unknown) {
   const input = parse(compareInput, body);
   const { content, title } = await contentOf(lang, input);
