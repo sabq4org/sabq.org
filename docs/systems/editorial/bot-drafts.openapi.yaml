@@ -2729,7 +2729,7 @@ paths:
   /api/internal/bot-drafts/ai/compare-headlines:
     post:
       operationId: aiCompareHeadlinesAr
-      summary: مقارنة عناوين من ثلاثة نماذج (تكلفة أعلى). articleId أو content (واحد فقط) وcurrentTitle اختياري (nashr-sabq فقط)
+      summary: مقارنة عناوين من نموذجين، GPT وClaude (تكلفة أعلى). articleId أو content (واحد فقط) وcurrentTitle اختياري (nashr-sabq فقط)
       responses:
         "200": { description: "{ suggestions: [{provider, model, title, error?}] }" }
   /api/internal/bot-drafts/en/images/generate-gpt:
@@ -2804,7 +2804,7 @@ paths:
   /api/internal/bot-drafts/en/ai/compare-headlines:
     post:
       operationId: aiCompareHeadlinesEn
-      summary: مقارنة عناوين من ثلاثة نماذج (تكلفة أعلى). articleId أو content (واحد فقط) وcurrentTitle اختياري (nashr-sabq فقط)
+      summary: مقارنة عناوين من نموذجين، GPT وClaude (تكلفة أعلى). articleId أو content (واحد فقط) وcurrentTitle اختياري (nashr-sabq فقط)
       responses:
         "200": { description: "{ suggestions: [{provider, model, title, error?}] }" }
   /api/internal/bot-drafts/opinion/drafts:

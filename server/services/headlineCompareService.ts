@@ -1,6 +1,10 @@
 /**
  * مقارنة عناوين متعددة النماذج. المنطق كان داخل POST /api/ai/compare-headlines؛
  * استُخرج هنا ليستعمله مسار المحرر ومسار نشر سبق بنفس البرومبت ونفس النماذج.
+ *
+ * نموذجان فقط: GPT وClaude. أُزيل Gemini (2026-12-11) لأن كل نموذج هنا يُطلب
+ * منفردًا بلا بديل، فكان نفاد رصيد Gemini يطلق تنبيه «فشلت كل النماذج البديلة
+ * لميزة content-tools» في مكتب سبق مع أن العنوانين الآخرين نجحا.
  */
 export interface HeadlineSuggestion {
   provider: string;
@@ -25,7 +29,6 @@ export async function compareHeadlines(content: string, currentTitle?: string): 
   const results = await aiManager.generateMultiple(prompt, [
     { ...AI_MODELS.GPT5, maxTokens: 512, feature: "content-tools" },
     { ...AI_MODELS.CLAUDE_SONNET, maxTokens: 512, temperature: 0.8, feature: "content-tools" },
-    { ...AI_MODELS.GEMINI_FLASH, maxTokens: 512, temperature: 0.8, feature: "content-tools" },
   ]);
   return results.map((result) => ({
     provider: result.provider,
