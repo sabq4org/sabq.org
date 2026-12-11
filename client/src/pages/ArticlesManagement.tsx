@@ -33,8 +33,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Edit, Trash2, Send, Star, Bell, Plus, Archive, Trash, GripVertical, Sparkles, Newspaper, Clock, FilePenLine, Brain, MessageCircle, Mail, ChevronLeft, ChevronRight, Camera, BarChart3, Images, Building2, Languages, Loader2, Smartphone, Share2, BookOpen, HeartPulse, Zap, UserRound, ImageOff, AlertTriangle, Eye, EyeOff, Bot, Video, Undo2, CornerUpLeft } from "lucide-react";
+import { Edit, Trash2, Send, Star, Bell, Plus, Archive, Trash, GripVertical, Sparkles, Newspaper, Clock, FilePenLine, Brain, MessageCircle, Mail, ChevronLeft, ChevronRight, Camera, BarChart3, Images, Building2, Languages, Loader2, Smartphone, Share2, BookOpen, HeartPulse, Zap, UserRound, ImageOff, AlertTriangle, Eye, EyeOff, Bot, Video, Undo2, CornerUpLeft, MoreHorizontal } from "lucide-react";
 import { BOT_DRAFT_READY_STATUS } from "@shared/botDrafts";
 import { buildCloudflareUrl, normalizeImageSrc } from "@/lib/cdnImage";
 import { SocialPublishDialog } from "@/components/social/SocialPublishDialog";
@@ -1026,6 +1032,15 @@ function ArticleDeskMain({
       </div>
     </div>
   );
+}
+
+/** تلميح حالة الإجراء من signals — نفس صيغة RowActions («أُرسل إشعار · الوقت»). */
+function signalDoneLabel(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime())
+    ? null
+    : date.toLocaleString("ar-SA-u-nu-latn", { timeZone: displayTimeZone(), day: "numeric", month: "long", hour: "numeric", minute: "2-digit" });
 }
 
 function DeskViewsCell({ article, now }: { article: Article; now: Date }) {
@@ -2588,20 +2603,20 @@ export default function ArticlesManagement() {
                 return (
                 <div
                   key={article.id}
-                  className={`space-y-2 rounded-xl border border-r-[3px] p-3 shadow-sm transition-colors ${
+                  className={`space-y-1.5 rounded-xl border border-r-[3px] p-2.5 shadow-sm transition-colors ${
                     isResubmittedAfterRevision(article)
                       ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30"
                       : isAwaitingContributorRevision(article)
                         ? "border-orange-300 bg-orange-50 dark:border-orange-800 dark:bg-orange-950/30"
                         : article.newsType === "breaking"
-                          ? "border-border border-r-red-500 bg-card"
+                          ? "border-border border-r-red-300 bg-card dark:border-r-red-800"
                           : article.status === "scheduled"
-                            ? "border-border border-r-sky-400 bg-card dark:border-r-sky-600"
+                            ? "border-border border-r-sky-300 bg-card dark:border-r-sky-700"
                             : article.status === "draft"
-                              ? "border-border border-r-amber-400 bg-card dark:border-r-amber-600"
+                              ? "border-border border-r-amber-300 bg-card dark:border-r-amber-700"
                               : article.status === "archived"
-                                ? "border-border border-r-rose-300 bg-card dark:border-r-rose-700"
-                                : "border-border border-r-emerald-400 bg-card dark:border-r-emerald-600"
+                                ? "border-border border-r-rose-200 bg-card dark:border-r-rose-800"
+                                : "border-border border-r-emerald-300 bg-card dark:border-r-emerald-700"
                   }`}
                   data-testid={`card-article-${article.id}`}
                 >
@@ -2689,11 +2704,23 @@ export default function ArticlesManagement() {
                         </Badge>
                       )}
                     </div>
-                    <ViewsCount 
-                      views={article.views}
-                      iconClassName="h-3.5 w-3.5"
-                      className="text-xs font-medium tabular-nums text-muted-foreground"
-                    />
+                    <div className="flex items-center gap-2">
+                      <ViewsCount
+                        views={article.views}
+                        iconClassName="h-3.5 w-3.5"
+                        className="text-xs font-medium tabular-nums text-muted-foreground"
+                      />
+                      {article.status === "published" && (() => {
+                        // «N بالساعة» للمنشور فقط (1–48 ساعة) — نفس حساب DeskViewsCell
+                        const viewsCount = Number(article.views) || 0;
+                        const publishedDate = parseArticleDate(article.publishedAt);
+                        const hoursSince = publishedDate ? (now.getTime() - publishedDate.getTime()) / HOUR_MS : 0;
+                        const perHour = hoursSince >= 1 && hoursSince <= 48 && viewsCount > 0 ? Math.round(viewsCount / hoursSince) : null;
+                        return perHour !== null ? (
+                          <span className="text-[11px] tabular-nums text-muted-foreground" title="متوسط القراءات في الساعة منذ النشر">{perHour.toLocaleString("en-US")} بالساعة</span>
+                        ) : null;
+                      })()}
+                    </div>
                   </div>
                   
                   {/* «قفل المسودات»: مسودة زميل مقفلة = بلا أزرار، مع فك القفل لمسؤول النظام */}
@@ -2703,18 +2730,19 @@ export default function ArticlesManagement() {
                       <DraftLockButton article={article} userId={user?.id} canLock={false} isSystemAdmin={isSystemAdmin} />
                     </div>
                   ) : (
-                  <div className="space-y-1.5 pt-2 border-t border-border/60">
+                  <div className="space-y-1.5 border-t border-border/60 pt-2">
                     {article.status === "draft" && canEditArticle(article) && (
                       <DraftLockButton article={article} userId={user?.id} canLock isSystemAdmin={isSystemAdmin} />
                     )}
-                    {/* Primary Action Buttons Grid */}
-                    <div className="grid grid-cols-2 gap-1.5">
+                    {/* صف أزرار واحد فقط: «تعديل» + «عاجل» + «المزيد» — بقية الإجراءات داخل قائمة «المزيد»
+                        بنفس شروط ظهورها وصلاحياتها وتلميحات حالتها كما كانت في الشبكة وصف الأيقونات */}
+                    <div className="flex items-center gap-1.5">
                       {canEditArticle(article) && (
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => handleEdit(article)}
-                          className="h-9 font-medium text-xs sm:text-sm"
+                          className="h-9 flex-1 font-medium text-xs sm:text-sm"
                           data-testid={`button-edit-mobile-${article.id}`}
                         >
                           <Edit className="ml-1.5 h-3.5 w-3.5" />
@@ -2722,43 +2750,16 @@ export default function ArticlesManagement() {
                         </Button>
                       )}
 
-                      {canPublishArticle && (article.status === BOT_DRAFT_READY_STATUS || canQuickPublishDraft(article)) && (
-                        <Button
-                          size="sm"
-                          onClick={() => (article.status === "draft" ? setQuickPublishing(article) : publishMutation.mutate(article.id))}
-                          disabled={publishMutation.isPending}
-                          className="h-9 font-medium text-xs sm:text-sm"
-                          data-testid={`button-publish-mobile-${article.id}`}
-                        >
-                          <Send className="ml-1.5 h-3.5 w-3.5" />
-                          نشر
-                        </Button>
-                      )}
-
-                      {canEditArticle(article) && article.status === BOT_DRAFT_READY_STATUS && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => revertReadyMutation.mutate(article.id)}
-                          disabled={revertReadyMutation.isPending}
-                          className="h-9 font-medium text-xs sm:text-sm"
-                          data-testid={`button-revert-draft-mobile-${article.id}`}
-                        >
-                          <Undo2 className="ml-1.5 h-3.5 w-3.5" />
-                          إرجاع لمسودة
-                        </Button>
-                      )}
-                      
                       {canPublishArticle && (
                         <Button
                           size="sm"
                           variant={article.newsType === "breaking" ? "destructive" : "outline"}
-                          onClick={() => toggleBreakingMutation.mutate({ 
-                            id: article.id, 
+                          onClick={() => toggleBreakingMutation.mutate({
+                            id: article.id,
                             currentState: article.newsType === "breaking"
                           })}
                           disabled={toggleBreakingMutation.isPending}
-                          className="h-9 font-medium text-xs sm:text-sm"
+                          className="h-9 flex-1 font-medium text-xs sm:text-sm"
                           data-testid={`button-breaking-mobile-${article.id}`}
                         >
                           <Zap className="ml-1.5 h-3.5 w-3.5" />
@@ -2766,122 +2767,155 @@ export default function ArticlesManagement() {
                         </Button>
                       )}
 
-                      {canSocialPublish && article.status === "published" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setSocialPublishArticle(article)}
-                          className="h-9 font-medium text-xs sm:text-sm text-sky-700 dark:text-sky-400 border-sky-200 dark:border-sky-800 hover:bg-sky-50 dark:hover:bg-sky-950/50"
-                          data-testid={`button-social-publish-mobile-${article.id}`}
-                        >
-                          <Share2 className="ml-1.5 h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                          نشر على X
-                        </Button>
-                      )}
-
-                      {canPublishArticle && article.status === "published" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setNotifyArticle(article)}
-                          className="h-9 font-medium text-xs sm:text-sm text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950/50"
-                          data-testid={`button-notify-mobile-${article.id}`}
-                        >
-                          <Bell className="ml-1.5 h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                          إرسال إشعار
-                        </Button>
-                      )}
-                    </div>
-
-                    {/* Secondary Action Icons Row */}
-                    <div className="flex items-center justify-between gap-1 pt-1 border-t border-border/40">
-                      <div className="flex items-center gap-1">
-                        {canFeatureArticle && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => featureMutation.mutate({ id: article.id, featured: !article.isFeatured })}
-                            disabled={featureMutation.isPending}
-                            data-testid={`button-feature-mobile-${article.id}`}
-                            title={article.isFeatured ? "إلغاء التمييز" : "تمييز"}
-                          >
-                            <Star className={`h-4 w-4 ${article.isFeatured ? 'text-yellow-500 fill-yellow-500' : 'text-muted-foreground'}`} />
-                          </Button>
-                        )}
-                        
-                        {canPublishArticle && article.status === "published" && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => setTranslateTarget({ id: article.id, title: article.title })}
-                            data-testid={`button-translate-mobile-${article.id}`}
-                            title="ترجمة"
-                          >
-                            <Languages className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                          </Button>
-                        )}
-
-                        {canPublishArticle && article.status === "published" && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => resurfaceMutation.mutate(article.id)}
-                            disabled={resurfaceMutation.isPending}
-                            data-testid={`button-resurface-mobile-${article.id}`}
-                            title="إنعاش (عودة لصدارة الموجز)"
-                          >
-                            {resurfaceMutation.isPending ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-rose-500" />
-                            ) : (
-                              <HeartPulse className="h-4 w-4 text-rose-500" />
+                      {(
+                        (canPublishArticle && (article.status === BOT_DRAFT_READY_STATUS || canQuickPublishDraft(article))) ||
+                        (canEditArticle(article) && article.status === BOT_DRAFT_READY_STATUS) ||
+                        (canSocialPublish && article.status === "published") ||
+                        (canPublishArticle && article.status === "published") ||
+                        canFeatureArticle ||
+                        (canEditAny && activeStatus !== "archived" && article.status !== "archived") ||
+                        (canArchiveArticle && article.status !== "archived") ||
+                        canDeleteArticle
+                      ) && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-9 shrink-0 font-medium text-xs sm:text-sm"
+                              data-testid={`button-more-mobile-${article.id}`}
+                            >
+                              <MoreHorizontal className="ml-1.5 h-4 w-4" />
+                              المزيد
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="min-w-52">
+                            {canPublishArticle && (article.status === BOT_DRAFT_READY_STATUS || canQuickPublishDraft(article)) && (
+                              <DropdownMenuItem
+                                onSelect={() => (article.status === "draft" ? setQuickPublishing(article) : publishMutation.mutate(article.id))}
+                                disabled={publishMutation.isPending}
+                                className="gap-2"
+                                data-testid={`button-publish-mobile-${article.id}`}
+                              >
+                                <Send className="h-4 w-4" />
+                                نشر
+                              </DropdownMenuItem>
                             )}
-                          </Button>
-                        )}
 
-                        {canEditAny && activeStatus !== "archived" && article.status !== "archived" && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => setRevisionArticle(article)}
-                            data-testid={`button-revision-mobile-${article.id}`}
-                            title="طلب تعديل"
-                          >
-                            <FilePenLine className="h-4 w-4 text-amber-600" />
-                          </Button>
-                        )}
-                      </div>
+                            {canEditArticle(article) && article.status === BOT_DRAFT_READY_STATUS && (
+                              <DropdownMenuItem
+                                onSelect={() => revertReadyMutation.mutate(article.id)}
+                                disabled={revertReadyMutation.isPending}
+                                className="gap-2"
+                                data-testid={`button-revert-draft-mobile-${article.id}`}
+                              >
+                                <Undo2 className="h-4 w-4" />
+                                إرجاع لمسودة
+                              </DropdownMenuItem>
+                            )}
 
-                      <div className="flex items-center gap-1">
-                        {canArchiveArticle && article.status !== "archived" && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => setDeletingArticle(article)}
-                            data-testid={`button-archive-mobile-${article.id}`}
-                            title="أرشفة"
-                          >
-                            <Archive className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-                          </Button>
-                        )}
-                        
-                        {canDeleteArticle && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => setDeletingArticle(article)}
-                            data-testid={`button-delete-mobile-${article.id}`}
-                            title="حذف"
-                          >
-                            <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-                          </Button>
-                        )}
-                      </div>
+                            {canSocialPublish && article.status === "published" && (
+                              <DropdownMenuItem
+                                onSelect={() => setSocialPublishArticle(article)}
+                                className="gap-2"
+                                data-testid={`button-social-publish-mobile-${article.id}`}
+                              >
+                                <Share2 className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                                <span className="flex-1">نشر على X</span>
+                                {signalDoneLabel(article.signals?.socialPublishedAt) ? (
+                                  <span className="text-[11px] text-muted-foreground">نُشر · {signalDoneLabel(article.signals?.socialPublishedAt)}</span>
+                                ) : null}
+                              </DropdownMenuItem>
+                            )}
+
+                            {canPublishArticle && article.status === "published" && (
+                              <DropdownMenuItem
+                                onSelect={() => setNotifyArticle(article)}
+                                className="gap-2"
+                                data-testid={`button-notify-mobile-${article.id}`}
+                              >
+                                <Bell className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                                <span className="flex-1">إرسال إشعار</span>
+                                {signalDoneLabel(article.signals?.notifiedAt) ? (
+                                  <span className="text-[11px] text-muted-foreground">أُرسل · {signalDoneLabel(article.signals?.notifiedAt)}</span>
+                                ) : null}
+                              </DropdownMenuItem>
+                            )}
+
+                            {canFeatureArticle && (
+                              <DropdownMenuItem
+                                onSelect={() => featureMutation.mutate({ id: article.id, featured: !article.isFeatured })}
+                                disabled={featureMutation.isPending}
+                                className="gap-2"
+                                data-testid={`button-feature-mobile-${article.id}`}
+                              >
+                                <Star className={`h-4 w-4 ${article.isFeatured ? 'text-yellow-500 fill-yellow-500' : 'text-muted-foreground'}`} />
+                                {article.isFeatured ? "إلغاء التمييز" : "تمييز"}
+                              </DropdownMenuItem>
+                            )}
+
+                            {canPublishArticle && article.status === "published" && (
+                              <DropdownMenuItem
+                                onSelect={() => setTranslateTarget({ id: article.id, title: article.title })}
+                                className="gap-2"
+                                data-testid={`button-translate-mobile-${article.id}`}
+                              >
+                                <Languages className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                                ترجمة
+                              </DropdownMenuItem>
+                            )}
+
+                            {canPublishArticle && article.status === "published" && (
+                              <DropdownMenuItem
+                                onSelect={() => resurfaceMutation.mutate(article.id)}
+                                disabled={resurfaceMutation.isPending}
+                                className="gap-2"
+                                data-testid={`button-resurface-mobile-${article.id}`}
+                              >
+                                {resurfaceMutation.isPending ? (
+                                  <Loader2 className="h-4 w-4 animate-spin text-rose-500" />
+                                ) : (
+                                  <HeartPulse className="h-4 w-4 text-rose-500" />
+                                )}
+                                إنعاش
+                              </DropdownMenuItem>
+                            )}
+
+                            {canEditAny && activeStatus !== "archived" && article.status !== "archived" && (
+                              <DropdownMenuItem
+                                onSelect={() => setRevisionArticle(article)}
+                                className="gap-2"
+                                data-testid={`button-revision-mobile-${article.id}`}
+                              >
+                                <FilePenLine className="h-4 w-4 text-amber-600" />
+                                طلب تعديل
+                              </DropdownMenuItem>
+                            )}
+
+                            {canArchiveArticle && article.status !== "archived" && (
+                              <DropdownMenuItem
+                                onSelect={() => setDeletingArticle(article)}
+                                className="gap-2"
+                                data-testid={`button-archive-mobile-${article.id}`}
+                              >
+                                <Archive className="h-4 w-4 text-muted-foreground" />
+                                أرشفة
+                              </DropdownMenuItem>
+                            )}
+
+                            {canDeleteArticle && (
+                              <DropdownMenuItem
+                                onSelect={() => setDeletingArticle(article)}
+                                className="gap-2 text-destructive focus:text-destructive"
+                                data-testid={`button-delete-mobile-${article.id}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                                حذف
+                              </DropdownMenuItem>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
                     </div>
                   </div>
                   )}
