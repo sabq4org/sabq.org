@@ -77,11 +77,16 @@ for (const mobile of [false, true]) {
       expect(publishedTimeBox.x).toBeGreaterThan(publishedAuthorBox.x + publishedAuthorBox.width);
       expect(Math.abs(publishedAuthorBox.y - publishedCategoryBox.y)).toBeLessThan(8);
       expect((await publishedRow.boundingBox())!.height).toBeLessThan(80);
-      // كل أزرار المنشور ظاهرة بلا قائمة مختصرة
-      for (const action of ["edit", "feature", "social-publish", "notify", "translate", "resurface", "revision", "delete"]) {
+      // تصميم 2026-12-11: إشعار وX وتعديل وعاجل ظاهرة، والبقية في «⋯» بنفس الصلاحيات
+      for (const action of ["edit", "social-publish", "notify", "more"]) {
         await expect(publishedRow.getByTestId(`button-action-${action}-page-1-a`)).toBeVisible();
       }
       await expect(publishedRow.getByTestId("switch-breaking-page-1-a")).toBeVisible();
+      await publishedRow.getByTestId("button-action-more-page-1-a").click();
+      for (const action of ["feature", "translate", "resurface", "revision", "delete"]) {
+        await expect(page.getByTestId(`button-action-${action}-page-1-a`)).toBeVisible();
+      }
+      await page.keyboard.press("Escape");
       await expect(page.getByTestId("group-2026-09-05-0")).toContainText("5 سبتمبر");
       await publishedRow.screenshot({ path: info.outputPath("editorial-labels-published-desktop.png") });
     }
@@ -106,7 +111,7 @@ for (const mobile of [false, true]) {
     await expect(row.getByTestId("badge-source-manual")).toContainText(/الكاتب\s*سارة الحربي/);
     await expect(row).toContainText("رياضة");
     await expect(slot).toContainText("موعد الكاتب");
-    await expect(slot).toContainText(mobile ? "23 سبتمبر 2026، 9:00 ص" : "غدًا 9:00 ص");
+    await expect(slot).toContainText("غدًا 9:00 ص");
     await expect(slot).toHaveAttribute("datetime", "2026-09-23T06:00:00.000Z");
     if (!mobile) {
       const titleBox = (await row.getByRole("heading", { name: "اليوم الوطني يرفع سقف الطموح ويمنح قطاع الأعمال فرصًا أوسع لصناعة المستقبل" }).boundingBox())!;
