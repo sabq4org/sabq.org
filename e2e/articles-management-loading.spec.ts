@@ -77,13 +77,13 @@ for (const mobile of [false, true]) {
       expect(publishedTimeBox.x).toBeGreaterThan(publishedAuthorBox.x + publishedAuthorBox.width);
       expect(Math.abs(publishedAuthorBox.y - publishedCategoryBox.y)).toBeLessThan(8);
       expect((await publishedRow.boundingBox())!.height).toBeLessThan(80);
-      // تصميم 2026-12-11: إشعار وX وتعديل وعاجل ظاهرة، والبقية في «⋯» بنفس الصلاحيات
-      for (const action of ["edit", "social-publish", "notify", "more"]) {
+      // تصميم 2026-12-11: تعديل وعاجل ومميز ظاهرة، وإشعار وX والبقية في «⋯» بنفس الصلاحيات
+      for (const action of ["edit", "feature", "more"]) {
         await expect(publishedRow.getByTestId(`button-action-${action}-page-1-a`)).toBeVisible();
       }
       await expect(publishedRow.getByTestId("switch-breaking-page-1-a")).toBeVisible();
       await publishedRow.getByTestId("button-action-more-page-1-a").click();
-      for (const action of ["feature", "translate", "resurface", "revision", "delete"]) {
+      for (const action of ["notify", "social-publish", "translate", "resurface", "revision", "delete"]) {
         await expect(page.getByTestId(`button-action-${action}-page-1-a`)).toBeVisible();
       }
       await page.keyboard.press("Escape");
@@ -311,12 +311,12 @@ test("mobile breaking toggle preserves pagination and rolls back a failed write"
   const toggle = page.getByTestId("button-breaking-mobile-page-1-a");
   await toggle.click();
   await expect(toggle).toBeDisabled();
-  await expect(toggle).toHaveText("إلغاء العاجل");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("مقال اختبار page-1-a", { exact: true })).toBeVisible();
   await expect(page.getByTestId("text-pagination-info")).toContainText("الصفحة 1 من 2");
   await expect.poll(() => completed).toBe(true);
   await expect(toggle).toBeEnabled();
-  await expect(toggle).toHaveText("عاجل");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByText("مقال اختبار page-1-a", { exact: true })).toBeVisible();
 });
 

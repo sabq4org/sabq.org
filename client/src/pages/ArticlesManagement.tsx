@@ -1777,13 +1777,13 @@ export default function ArticlesManagement() {
 
         {/* Status KPIs — compact selectable chips */}
         {metricsLoading ? (
-          <div className="flex flex-wrap items-center gap-1.5" aria-hidden="true">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <Skeleton key={i} className="h-9 w-28 rounded-full" />
+          <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:items-center" aria-hidden="true">
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <Skeleton key={i} className="h-[52px] rounded-2xl sm:h-9 sm:w-28 sm:rounded-full" />
             ))}
           </div>
         ) : metrics ? (
-          <div className="-mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-0.5 no-scrollbar sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0" role="tablist" aria-label="تصفية حسب الحالة">
+          <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:items-center" role="tablist" aria-label="تصفية حسب الحالة">
             {([
               {
                 key: "published" as const,
@@ -1855,18 +1855,18 @@ export default function ArticlesManagement() {
                   aria-selected={isActive}
                   onClick={() => { setChiefView(false); changeFilters({ status: card.key }); }}
                   className={cn(
-                    "inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-start transition-all duration-200 cursor-pointer select-none",
+                    "flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl border px-1.5 py-2 text-center transition-all duration-200 cursor-pointer select-none sm:inline-flex sm:shrink-0 sm:flex-row sm:gap-2 sm:rounded-full sm:px-3 sm:py-1.5 sm:text-start",
                     isActive ? card.active : card.idle,
                   )}
                   data-testid={card.testId}
                 >
-                  <span className={cn("rounded-full p-1 transition-colors", isActive ? card.iconActive : card.iconIdle)}>
+                  <span className={cn("hidden rounded-full p-1 transition-colors sm:inline-flex", isActive ? card.iconActive : card.iconIdle)}>
                     <card.Icon className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
-                  <span className="whitespace-nowrap text-[13px] font-semibold text-muted-foreground">{card.label}</span>
+                  <span className="max-w-full truncate whitespace-nowrap text-[12px] font-semibold text-muted-foreground sm:text-[13px]">{card.label}</span>
                   <span
                     className={cn(
-                      "text-[13px] font-bold tabular-nums leading-none transition-colors",
+                      "text-[15px] font-bold tabular-nums leading-none transition-colors sm:text-[13px]",
                       isActive ? card.valueClass : "text-foreground"
                     )}
                   >
@@ -1882,20 +1882,20 @@ export default function ArticlesManagement() {
                 aria-selected={chiefView}
                 onClick={() => setChiefView(true)}
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-start transition-all duration-200 cursor-pointer select-none",
+                  "flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl border px-1.5 py-2 text-center transition-all duration-200 cursor-pointer select-none sm:inline-flex sm:shrink-0 sm:flex-row sm:gap-2 sm:rounded-full sm:px-3 sm:py-1.5 sm:text-start",
                   chiefView
                     ? "border-[#CFC6F6] bg-[#F1EEFD] text-[#1B2B3A] ring-2 ring-[#6D5BD0]/15 shadow-xs"
                     : "border-border/80 bg-card/90 hover:border-[#CFC6F6] hover:bg-[#F1EEFD]/60 text-foreground",
                 )}
                 data-testid="card-stat-chief"
               >
-                <span className={cn("rounded-full p-1 transition-colors", chiefView ? "bg-[#6D5BD0] text-white shadow-xs" : "bg-[#F1EEFD] text-[#6D5BD0]")}>
+                <span className={cn("hidden rounded-full p-1 transition-colors sm:inline-flex", chiefView ? "bg-[#6D5BD0] text-white shadow-xs" : "bg-[#F1EEFD] text-[#6D5BD0]")}>
                   <CornerUpLeft className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
-                <span className="whitespace-nowrap text-[13px] font-semibold text-muted-foreground">لرئيس التحرير</span>
+                <span className="max-w-full truncate whitespace-nowrap text-[12px] font-semibold text-muted-foreground sm:text-[13px]">لرئيس التحرير</span>
                 <span
                   className={cn(
-                    "text-[13px] font-bold tabular-nums leading-none transition-colors",
+                    "text-[15px] font-bold tabular-nums leading-none transition-colors sm:text-[13px]",
                     chiefView || chiefBoard.pendingCount > 0 ? "text-[#6D5BD0]" : "text-foreground",
                   )}
                 >
@@ -2286,9 +2286,8 @@ export default function ArticlesManagement() {
                 );
                 const mobileTestId = moment?.testId.replace("-desktop-", "-");
                 const breakingNode = canPublishArticle ? (
-                  <Button
-                    size="icon"
-                    variant="ghost"
+                  <button
+                    type="button"
                     onClick={() => toggleBreakingMutation.mutate({
                       id: article.id,
                       currentState: article.newsType === "breaking",
@@ -2297,14 +2296,16 @@ export default function ArticlesManagement() {
                     title={article.newsType === "breaking" ? "إلغاء العاجل" : "عاجل"}
                     aria-pressed={article.newsType === "breaking"}
                     className={cn(
-                      "h-10 w-10 shrink-0 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground",
-                      article.newsType === "breaking" && "text-red-600 hover:text-red-700 dark:text-red-400",
+                      "no-min-touch-size inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-full border px-3 text-[12px] font-semibold leading-none transition-colors disabled:opacity-60 hover:border-red-300 hover:text-red-700",
+                      article.newsType === "breaking"
+                        ? "border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/45 dark:text-red-300"
+                        : "border-border bg-card text-foreground/75",
                     )}
                     data-testid={`button-breaking-mobile-${article.id}`}
                   >
-                    <Zap className={cn("h-4 w-4", article.newsType === "breaking" && "fill-current")} aria-hidden="true" />
-                    <span className="sr-only">{article.newsType === "breaking" ? "إلغاء العاجل" : "عاجل"}</span>
-                  </Button>
+                    <Zap className={cn("h-3.5 w-3.5", article.newsType === "breaking" && "fill-current")} aria-hidden="true" />
+                    عاجل
+                  </button>
                 ) : null;
                 return (
                 <div
