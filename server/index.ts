@@ -1797,6 +1797,8 @@ if (!(globalThis as any).__sabqServer) {
             startWriterVoicePurgeJob();
             const { startSeoWeeklyJob } = await import("./jobs/seoWeeklyJob");
             startSeoWeeklyJob();
+            const { startSeoIndexCheckJob } = await import("./jobs/seoIndexCheckJob");
+            startSeoIndexCheckJob();
             const { startDatabaseCleanupJob } = await import("./jobs/databaseCleanupJob");
             startDatabaseCleanupJob();
             const { startBreakingNewsExpiryJob } = await import("./jobs/breakingNewsExpiryJob");

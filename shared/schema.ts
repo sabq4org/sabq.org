@@ -16674,6 +16674,34 @@ export const seoWeeklyReports = pgTable("seo_weekly_reports", {
 
 export type SeoWeeklyReportRow = typeof seoWeeklyReports.$inferSelect;
 
+// سرعة الأرشفة (shared/seoIndexChecks.ts): صف لكل خبر وموعد فحص (10m / 60m) من URL Inspection API.
+// إضافي فقط؛ لا يُحدَّث الصف بعد كتابته. migrations/20261211_seo_index_checks.sql
+export const seoIndexChecks = pgTable("seo_index_checks", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  language: text("language").notNull(), // ar | en | ur
+  articleId: varchar("article_id").notNull(),
+  url: text("url").notNull(),
+  publishedAt: timestamp("published_at").notNull(),
+  slot: text("slot").notNull(), // 10m | 60m
+  status: text("status").notNull(), // ok | error | missed
+  verdict: text("verdict"), // PASS | PARTIAL | FAIL | NEUTRAL
+  coverageState: text("coverage_state"),
+  indexingState: text("indexing_state"),
+  pageFetchState: text("page_fetch_state"),
+  robotsTxtState: text("robots_txt_state"),
+  lastCrawlTime: timestamp("last_crawl_time"),
+  googleCanonical: text("google_canonical"),
+  errorCode: text("error_code"),
+  errorMessage: text("error_message"),
+  checkedAt: timestamp("checked_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("uq_seo_index_checks_article_slot").on(table.language, table.articleId, table.slot),
+  index("idx_seo_index_checks_published").on(table.publishedAt),
+  index("idx_seo_index_checks_checked").on(table.checkedAt),
+]);
+
+export type SeoIndexCheckRow = typeof seoIndexChecks.$inferSelect;
+
 // ── استوديو بوتات سبق (agent-studio) — shared/agentStudio.ts ──
 // إضافي ومعزول: بوتات بشخصيات، ومهامها المجدولة، وتشغيلاتها، ومحادثتها.
 // لا حذف فعلي للبوتات: deleted_at يخفيه ويوقف مهامه ويبقي سجله.

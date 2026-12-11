@@ -1,6 +1,6 @@
 # SEO و SSR (`seo-ssr`)
 
-> آخر مراجعة: 2026-10-23 (كاش بروكسي Pages لطلبات GET المجهولة واحترام s-maxage للأصل) | المالك: platform
+> آخر مراجعة: 2026-12-11 (قياس سرعة الأرشفة عبر URL Inspection API) | المالك: platform
 
 
 ## الغرض
@@ -199,6 +199,30 @@
 - جدول `seo_weekly_reports` (صف لكل أسبوع، `period_end` فريد، القرارات داخل `payload`)، SQL: `migrations/20261124_seo_weekly_reports.sql`.
 - المهمة `server/jobs/seoWeeklyJob.ts`: كل أحد 9:00 بتوقيت الرياض على القائد، لا تكرر التقرير ولا البريد. البريد يذهب إلى `SEO_WEEKLY_REPORT_EMAILS` (قائمة مفصولة بفواصل)؛ بدونه لا بريد.
 - لا تنفيذ آلي ولا طلبات فهرسة: «اعتمد التجربة» يسجل القرار فقط، والتنفيذ بيد الفريق، والقياس في تقرير الأسبوع التالي مع اقتراح (نكمل/نمدّد/نوقف) والحكم للمسؤول.
+
+## سرعة الأرشفة في Google — 2026-12-11
+- **الهدف:** مؤشر «نسبة الأخبار المؤرشفة خلال 10 دقائق من نشرها». المهمة `server/jobs/seoIndexCheckJob.ts` كل دقيقة على القائد، والخدمة `server/services/seoIndexCheckService.ts`، والمنطق النقي في `shared/seoIndexChecks.ts`.
+- **الفحص:** URL Inspection API (`urlInspection.index.inspect`) بحساب الخدمة والخاصية نفسيهما في تقرير البحث الأسبوعي (`accessToken` و`GSC_SITE` من `seoWeeklyService.ts`، نطاق `webmasters.readonly`). لا يطلب فهرسة ولا يغيّر شيئًا في Search Console. الأخبار المرشحة هي شروط `sitemap-news.xml` نفسها (منشور، بعنوان، تاريخ نشره مضى) للعربي والإنجليزي والأردي، والرابط `englishSlug || slug` بمسار الخريطة.
+- **المواعيد:** `10m` مستحق من 10 إلى 25 دقيقة بعد النشر، و`60m` من 60 إلى 90 دقيقة. ما يفوت نافذته (إعادة تشغيل، نفاد الحصة) يُسجل `missed` دون استدعاء، فلا تدخل نتيجة متأخرة في نسبة الـ10 دقائق. «مؤرشف» = `verdict = PASS` فقط.
+- **الحصة:** حد Google للخاصية 2000/يوم و600/دقيقة. السقف عندنا 1200 في 24 ساعة متحركة (`SEO_INDEX_CHECKS_DAILY_CAP`) و20 في الدورة. 429 يوقف الدورات 15 دقيقة. 403 أو واجهة معطلة يوقفها 6 ساعات ويرسل تحذيرًا واحدًا إلى Sentry (`subsystem: seo-index-checks`). `SEO_INDEX_CHECKS=off` يوقف المهمة كليًا. الاستهلاك المتوقع نحو 350 فحصًا يوميًا (قرابة 175 خبرًا).
+- **الصلاحية:** صفحة مساعدة Search Console تعطي المستخدم المقيّد في URL Inspection «Fetch only» (عرض النتيجة دون طلب فهرسة). إن رد Google بـ403 يظهر السبب في `accessProblem` بالملخص، والحل ترقية حساب الخدمة إلى «Full user»؛ القرار للمسؤول.
+- **الجدول:** `seo_index_checks` (صف لكل خبر وموعد، فريد على `language, article_id, slot`، إضافة فقط)، SQL: `migrations/20261211_seo_index_checks.sql`. الكود يتحقق من وجود الجدول قبل أي كتابة (`to_regclass`) ويعيد الفحص كل ساعة، فلا أخطاء إن سبق الدمج تنفيذ الملف.
+- **القراءة:** `GET /api/admin/seo-weekly/indexing-speed?days=7` (المسؤول ومدير النظام) يعيد لكل يوم نشر بتوقيت الرياض: عدد الأخبار، ونسبة المؤرشف عند 10 دقائق وعند ساعة (المقام الفحوص المكتملة، مع عدد `missed` والأخطاء)، ووسيط الدقائق من النشر إلى أول زحف (`lastCrawlTime`). `GET /api/admin/seo-weekly/indexing-speed/access` يفحص الصلاحية برابط الرئيسية (يستهلك فحصًا واحدًا). لا واجهة في اللوحة بعد (تحتاج نموذجًا معتمدًا).
+- **استعلام قراءة مباشر** (للمتابعة اليومية عبر Neon):
+  ```sql
+  SELECT (published_at + interval '3 hours')::date AS day,
+         count(DISTINCT language || article_id) AS articles,
+         round(100.0 * count(*) FILTER (WHERE slot = '10m' AND status = 'ok' AND verdict = 'PASS')
+               / nullif(count(*) FILTER (WHERE slot = '10m' AND status = 'ok'), 0), 1) AS pct_10m,
+         round(100.0 * count(*) FILTER (WHERE slot = '60m' AND status = 'ok' AND verdict = 'PASS')
+               / nullif(count(*) FILTER (WHERE slot = '60m' AND status = 'ok'), 0), 1) AS pct_60m,
+         count(*) FILTER (WHERE status = 'missed') AS missed,
+         count(*) FILTER (WHERE status = 'error') AS errors
+  FROM seo_index_checks
+  WHERE published_at >= now() - interval '7 days'
+  GROUP BY 1 ORDER BY 1 DESC;
+  ```
+- **حدود القياس:** يقيس فهرس Google البحثي كما تعلنه الأداة، لا ظهور الخبر في Google News تحديدًا، وقد تتأخر بيانات الأداة دقائق عن الفهرس الفعلي. الحارس: `tests/unit/seoIndexChecks.test.ts`.
 
 ## صمود SSR للزواحف وتوسيع التغطية العربية — 2026-11-30
 - **تقليص أخطاء 500/503 في `web-next/lib/seoBundle.ts`:** إعادة محاولة سريعة واحدة (150ms، بمهلة 2.2s لكل محاولة ضمن مهلة 5s في Pages) على ردود 502/503/504 العابرة الناتجة عن تغيّر `seoCacheGeneration` أثناء النشر، مع كاش `last-good` محدود في الذاكرة (300 إدخال، 10 دقائق) يُستخدم فقط عند فشل الأصل بـ 5xx/مهلة، ويُحذف فوراً عند أي 404 حقيقي حتى لا يعود مقال مؤرشف/مسحوب.

@@ -1278,6 +1278,11 @@
         "client/src/pages/dashboard/SeoWeeklyReport.tsx",
         "tests/unit/seoWeekly.test.ts",
         "migrations/20261124_seo_weekly_reports.sql",
+        "shared/seoIndexChecks.ts",
+        "server/services/seoIndexCheckService.ts",
+        "server/jobs/seoIndexCheckJob.ts",
+        "tests/unit/seoIndexChecks.test.ts",
+        "migrations/20261211_seo_index_checks.sql",
         "server/seoInjector.ts",
         "server/middleware/slugRedirect.ts",
         "server/routes/edgeMeta.ts",
@@ -1327,7 +1332,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-11-24"
+      "lastReviewed": "2026-12-11"
     },
     {
       "id": "comments",
