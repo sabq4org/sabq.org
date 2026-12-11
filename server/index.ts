@@ -5,6 +5,7 @@ dotenv.config({ path: ".env.local", override: true });
 dotenv.config();
 import * as Sentry from "@sentry/node";
 import { sanitizeServerEvent, shouldSendServerEvent } from "./utils/sentryServerNoise";
+import { createHttpFailureReporter, markErrorForwardedToSentry } from "./utils/sentryHttpFailures";
 // Sentry error monitoring — enabled only when SENTRY_DSN is set. Errors-only:
 // tracing/profiling/logs deliberately off (quota + overhead on a site this
 // size). exitEvenIfOtherHandlersAreRegistered=false preserves the
@@ -70,6 +71,36 @@ process.on('unhandledRejection', (reason, promise) => {
 
 const app = express();
 app.set("trust proxy", 1);
+
+// ردود 5xx «المُعالَجة» (res.status(5xx) داخل catch) والطلبات العالقة لا تمرّ
+// بمعالج أخطاء Sentry، فكان Sentry صامتًا بينما Render يسجّل مئات 5xx يوميًا.
+// إبلاغ مجمّع بحسب نمط المسار ومحدود الحصة — التفصيل في utils/sentryHttpFailures.ts.
+if (process.env.SENTRY_DSN) {
+  app.use(createHttpFailureReporter({
+    report: (failure) => {
+      const isSlow = failure.kind === "slow";
+      const message = isSlow
+        ? `HTTP request still pending after ${Math.round(failure.durationMs / 1000)}s: ${failure.method} ${failure.route}`
+        : `HTTP ${failure.status} ${failure.method} ${failure.route}`;
+      Sentry.captureMessage(message, {
+        level: isSlow ? "warning" : "error",
+        fingerprint: isSlow
+          ? ["http-slow", failure.method, failure.route]
+          : ["http-5xx", failure.method, failure.route, String(failure.status)],
+        tags: {
+          http_failure: failure.kind,
+          http_method: failure.method,
+          http_route: failure.route,
+          ...(failure.status ? { http_status: String(failure.status) } : {}),
+        },
+        extra: {
+          duration_ms: failure.durationMs,
+          suppressed_since_last: failure.suppressedSinceLast,
+        },
+      });
+    },
+  }));
+}
 
 if ((globalThis as any).__sabqAttachExpress) {
   (globalThis as any).__sabqAttachExpress(app);
@@ -1316,6 +1347,8 @@ if (!(globalThis as any).__sabqServer) {
     // Sentry must see errors before the final handler consumes them — the SDK
     // middleware captures 5xx (its default filter) then forwards via next(err).
     if (process.env.SENTRY_DSN) {
+      // يعلّم الرد حتى لا يُبلَّغ الخطأ نفسه مرة ثانية من مُبلّغ 5xx أعلاه.
+      app.use(markErrorForwardedToSentry);
       Sentry.setupExpressErrorHandler(app);
     }
 
