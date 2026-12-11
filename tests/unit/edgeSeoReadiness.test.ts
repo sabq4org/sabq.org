@@ -217,4 +217,35 @@ describe('public SEO projections', () => {
     expect(roshn.body.semanticHtml).toContain('href="/sports"');
     expect(roshn.body.semanticHtml).toContain('href="/sports/matches"');
   });
+  it('recomputes seo-meta under the new generation when content is published mid-request', async () => {
+    const before = {name:'قبل التعديل',bio:'نبذة قديمة'};
+    const after = {name:'بعد التعديل',bio:'نبذة جديدة'};
+    let calls = 0;
+    f.author.mockImplementation(async () => {
+      calls += 1;
+      // An editor publishes while the first computation is still in flight.
+      if (calls === 1) bumpSeoCacheGeneration('test-mid-request');
+      const author = calls === 1 ? before : after;
+      return { author, stats:{articleCount:5}, recentArticles:[{title:'خبر',slug:'a'}], pagination:{hasMore:false} };
+    });
+    const r = await request('/api/edge/seo-meta', {}, {path:'/author/race-one'});
+    expect(r.status).toBe(200);
+    expect(calls).toBe(2);
+    expect(r.body.semanticHtml).toContain('نبذة جديدة');
+    expect(JSON.stringify(r.body)).not.toContain('نبذة قديمة');
+  });
+  it('answers 503 with Retry-After only when every recompute is invalidated', async () => {
+    let calls = 0;
+    f.author.mockImplementation(async () => {
+      calls += 1;
+      bumpSeoCacheGeneration('test-publish-storm');
+      return { author:{name:'كاتب',bio:'نبذة'}, stats:{articleCount:5}, recentArticles:[{title:'خبر',slug:'a'}], pagination:{hasMore:false} };
+    });
+    const r = await request('/api/edge/seo-meta', {}, {path:'/author/race-storm'});
+    expect(r.status).toBe(503);
+    expect(r.body).toEqual({ error: 'content_changed_retry' });
+    expect(r.headers['Retry-After']).toBe('1');
+    expect(r.headers['Cache-Control']).toBe('no-store');
+    expect(calls).toBe(3);
+  });
 });
