@@ -51,3 +51,37 @@ export function shouldRunStartupMaintenance(
   if (env.SKIP_DB_MAINTENANCE === "true") return false;
   return env.RUN_DB_STARTUP_MAINTENANCE === "true";
 }
+
+/**
+ * نقطة Neon `-pooler` هي PgBouncer بوضع transaction: أقفال الجلسة (advisory)
+ * تعلق على اتصال خلفي مشترك لا يخص أي pod. لذلك قفل القيادة يحتاج اتصالًا
+ * مباشرًا بنفس القاعدة — نفس الرابط مع حذف `-pooler` من اسم المضيف.
+ * LEADER_LOCK_DATABASE_URL يتجاوز الاشتقاق إن لزم.
+ */
+export function toDirectNeonUrl(databaseUrl: string): string {
+  try {
+    const url = new URL(databaseUrl);
+    if (!url.hostname.includes("-pooler.")) return databaseUrl;
+    url.hostname = url.hostname.replace("-pooler.", ".");
+    return url.toString();
+  } catch {
+    return databaseUrl;
+  }
+}
+
+export function getLeaderLockPoolConfig(
+  databaseUrl: string,
+  env: Environment = process.env,
+) {
+  return {
+    connectionString: env.LEADER_LOCK_DATABASE_URL || toDirectNeonUrl(databaseUrl),
+    application_name: "sabq-leader-lock",
+    // اتصال واحد يمسكه القائد + هامش لمحاولة لاحقة أثناء إغلاق الأول.
+    max: 2,
+    min: 0,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 10_000,
+    query_timeout: 10_000,
+    allowExitOnIdle: true,
+  };
+}

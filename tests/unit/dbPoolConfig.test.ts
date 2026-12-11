@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  getLeaderLockPoolConfig,
   getSessionFallbackPoolConfig,
   SESSION_FALLBACK_POOL_DEFAULT_MAX,
   shouldRunStartupMaintenance,
+  toDirectNeonUrl,
 } from "../../server/dbPoolConfig";
 
 describe("session fallback pool config", () => {
@@ -40,5 +42,22 @@ describe("startup database maintenance gate", () => {
       RUN_DB_STARTUP_MAINTENANCE: "true",
       SKIP_DB_MAINTENANCE: "true",
     })).toBe(false);
+  });
+});
+
+describe("leader lock pool uses a direct (non-pooler) Neon connection", () => {
+  it("strips -pooler from the Neon host and keeps everything else", () => {
+    expect(toDirectNeonUrl("postgresql://u:p@ep-shy-block-abc-pooler.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require"))
+      .toBe("postgresql://u:p@ep-shy-block-abc.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require");
+  });
+  it("leaves direct and non-Neon URLs unchanged", () => {
+    const direct = "postgresql://u:p@ep-x.us-east-1.aws.neon.tech/db";
+    expect(toDirectNeonUrl(direct)).toBe(direct);
+    expect(toDirectNeonUrl("postgres://u:p@localhost:5432/db")).toBe("postgres://u:p@localhost:5432/db");
+  });
+  it("lets LEADER_LOCK_DATABASE_URL override the derived URL", () => {
+    const cfg = getLeaderLockPoolConfig("postgresql://u:p@ep-a-pooler.x.neon.tech/db", { LEADER_LOCK_DATABASE_URL: "postgres://o" });
+    expect(cfg.connectionString).toBe("postgres://o");
+    expect(cfg.max).toBe(2);
   });
 });
