@@ -739,7 +739,7 @@ function ArticleWireRow({
           onClick={onTitleClick}
           className={cn(
             "min-w-0 flex-1 text-[14px] sm:text-[15px] font-bold leading-snug text-foreground",
-            desktop ? "truncate" : "line-clamp-2",
+            desktop ? "truncate" : "line-clamp-3",
             onTitleClick && "cursor-pointer hover:text-primary transition-colors",
           )}
         >
@@ -981,7 +981,7 @@ function ArticleDeskMain({
 
   return (
     <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 items-start gap-1.5 [&>span]:mt-0.5">
         {isBreaking ? (
           <span className="shrink-0 rounded-[5px] bg-red-50 px-1.5 text-[11px] font-bold leading-5 text-red-700 dark:bg-red-950/50 dark:text-red-300">عاجل</span>
         ) : null}
@@ -1000,7 +1000,7 @@ function ArticleDeskMain({
           title={article.title}
           onClick={onTitleClick}
           className={cn(
-            "min-w-0 flex-1 truncate text-[14.5px] font-semibold leading-6 text-foreground",
+            "min-w-0 flex-1 line-clamp-2 text-[14.5px] font-semibold leading-6 text-foreground",
             onTitleClick && "cursor-pointer hover:text-primary transition-colors",
           )}
         >
@@ -1008,7 +1008,7 @@ function ArticleDeskMain({
         </h3>
         <EditorialDraftReviewCue article={article} layout="inline" testId={`badge-review-desktop-${article.id}`} />
       </div>
-      <div className="mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
+      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
         {categoryName ? (
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded-[5px] border border-border/80 bg-muted/45 px-1.5 text-[11px] font-medium leading-5 text-foreground/85">
             <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: categoryColor ?? "currentColor" }} aria-hidden="true" />
@@ -1050,7 +1050,7 @@ function DeskViewsCell({ article, now }: { article: Article; now: Date }) {
   const hours = published ? (now.getTime() - published.getTime()) / HOUR_MS : 0;
   const perHour = hours >= 1 && hours <= 48 && views > 0 ? Math.round(views / hours) : null;
   return (
-    <div className="text-left tabular-nums" data-testid={`views-article-${article.id}`}>
+    <div className="text-center tabular-nums" data-testid={`views-article-${article.id}`}>
       <span className="block text-sm font-semibold">{views.toLocaleString("en-US")}</span>
       {perHour !== null ? (
         <span className="block text-[11px] text-muted-foreground" title="متوسط القراءات في الساعة منذ النشر">{perHour.toLocaleString("en-US")} بالساعة</span>
@@ -2050,7 +2050,7 @@ export default function ArticlesManagement() {
             ))}
           </div>
         ) : metrics ? (
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="تصفية حسب الحالة">
+          <div className="-mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-0.5 no-scrollbar sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0" role="tablist" aria-label="تصفية حسب الحالة">
             {([
               {
                 key: "published" as const,
@@ -2122,7 +2122,7 @@ export default function ArticlesManagement() {
                   aria-selected={isActive}
                   onClick={() => { setChiefView(false); changeFilters({ status: card.key }); }}
                   className={cn(
-                    "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-start transition-all duration-200 cursor-pointer select-none",
+                    "inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-start transition-all duration-200 cursor-pointer select-none",
                     isActive ? card.active : card.idle,
                   )}
                   data-testid={card.testId}
@@ -2149,7 +2149,7 @@ export default function ArticlesManagement() {
                 aria-selected={chiefView}
                 onClick={() => setChiefView(true)}
                 className={cn(
-                  "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-start transition-all duration-200 cursor-pointer select-none",
+                  "inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-start transition-all duration-200 cursor-pointer select-none",
                   chiefView
                     ? "border-[#CFC6F6] bg-[#F1EEFD] text-[#1B2B3A] ring-2 ring-[#6D5BD0]/15 shadow-xs"
                     : "border-border/80 bg-card/90 hover:border-[#CFC6F6] hover:bg-[#F1EEFD]/60 text-foreground",
@@ -2441,7 +2441,7 @@ export default function ArticlesManagement() {
                       <th className={cn("px-1 py-2.5", isTouchTablet ? "w-[72px]" : "w-[84px]")}><span className="sr-only">الصورة</span></th>
                       <th className="px-3 py-2.5 text-right text-xs font-semibold">المادة</th>
                       {!isTouchTablet && (
-                        <th className="w-24 px-2 py-2.5 text-left text-xs font-semibold">{activeStatus === "published" ? "القراءات" : ""}</th>
+                        <th className="w-[84px] px-2 py-2.5 text-center text-xs font-semibold">{activeStatus === "published" ? "القراءات" : ""}</th>
                       )}
                       {!isTouchTablet && (
                         <th className={cn("px-3 py-2.5 text-left text-xs font-semibold", activeStatus === "published" ? "w-[372px]" : "w-[212px]")}>الإجراءات</th>
