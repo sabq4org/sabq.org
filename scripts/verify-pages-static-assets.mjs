@@ -18,4 +18,20 @@ const headers = read('_headers').toString();
 if (!/\/build-info\.json\s*\n\s*Cache-Control:[^\n]*no-store/i.test(headers)) {
   throw new Error('Build ID probe must retain its no-store header');
 }
-console.log('Pages static assets and build ID verified');
+// /fonts/* bypasses Pages Functions (_routes.json), so a missing woff2 would be
+// answered with the SPA shell instead of a font. Every font the shell
+// references (preloads + inline @font-face) must exist and be a real woff2.
+const fontPaths = [...new Set(html.match(/\/fonts\/v\d+\/[a-z0-9-]+\.woff2/g) || [])];
+if (fontPaths.length === 0) {
+  throw new Error('No self-hosted font referenced from index.html');
+}
+for (const p of fontPaths) {
+  const font = read(p.slice(1));
+  if (font.length < 100 || font.toString('latin1', 0, 4) !== 'wOF2') {
+    throw new Error(`Font ${p} is missing or not a woff2 file`);
+  }
+}
+if (/https:\/\/fonts\.(googleapis|gstatic)\.com/.test(html)) {
+  throw new Error('index.html must not load fonts from Google; use /fonts/');
+}
+console.log(`Pages static assets, build ID and ${fontPaths.length} font files verified`);
