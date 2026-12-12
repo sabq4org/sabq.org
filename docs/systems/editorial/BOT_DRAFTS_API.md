@@ -1,6 +1,6 @@
 # Bot Drafts API — مسودات ونشر وجدولة وإدارة بعد النشر لبوت «نشر سبق»
 
-> آخر مراجعة: 2026-11-18 | المالك: editorial | الحالة: مسودة، جاهز للمناوب، نشر موثوق قابل للاستعادة، جدولة، تعديل المحتوى بعد النشر، ثم أرشفة وتعديل الموعد والظهور.
+> آخر مراجعة: 2026-12-12 | المالك: editorial | الحالة: مسودة، جاهز للمناوب، نشر موثوق قابل للاستعادة، جدولة، تعديل المحتوى بعد النشر، تقارير تشغيلية وفحص تكرار آمن، ثم أرشفة وتعديل الموعد والظهور.
 
 > **ابدأ من «محرر الأخبار الموسّع» أسفل هذا الدليل عند استخدام اعتماد `nashr-sabq`.** الأوصاف التاريخية التالية تخص بقية الاعتمادات عند الاختلاف؛ لا تمس صلاحيات التوكن الشخصي.
 
@@ -46,6 +46,8 @@
 | `POST` | `/api/internal/bot-drafts/images` | رفع صورة غلاف واحدة إلى R2 (`sabq-news-images` / `media.sabq.org`) عبر `newsImageStorageService` |
 | `GET` | `/api/internal/bot-drafts/:id` | قراءة حالة المسودة ومعرّفها ورابط التحرير. إن لم يكن الصف للبوت يُقرأ أي خبر `published` (قراءة فقط) |
 | `GET` | `/api/internal/bot-drafts/by-public-id/:publicId` | إيجاد خبر `published` من رابطه العام `/article/<publicId>` (`englishSlug` أو `slug`) |
+| `GET` | `/api/internal/bot-drafts/admin/report` | تقرير قراءة لمسؤول النظام عبر توكن شخصي: عدادات اليوم بالوكالة، سجل المواد، تقويم الجدولة، سجل الرصيد والتنبيهات |
+| `POST` | `/api/internal/bot-drafts/duplicates` | فحص عناوين مشابهة؛ جسم JSON لتجنب تسريب العنوان في URL. التوكن الشخصي غير الإداري يرى المنشور العام والمجدول المملوك له فقط؛ مسؤول النظام يرى كل النتائج المسموح بها |
 | `GET` | `/api/internal/bot-drafts/history?ids=<id,id,…>` | إسقاط تاريخ محدود لتواريخ النشر؛ للتوكن الشخصي المالك فقط |
 | `PATCH` | `/api/internal/bot-drafts/:id` | تحديث محتوى مسودة بوت `draft` أو أي خبر `published` أياً كان مصدره. نفس شكل الجسم |
 | `PATCH` | `/api/internal/bot-drafts/:id/ready` | انتقال واحد: `draft` → `ready_to_publish`. جسم فارغ. لا نشر |
@@ -71,6 +73,12 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 ```
 
 كل الردود `Cache-Control: private, no-store`.
+
+### تقارير «نشر سبق» وفحص التكرار
+
+التقرير الإداري قراءة فقط ولا يغيّر قاعدة البيانات. يتطلب `Bearer botpub_*` مرتبطاً بحساب شخصي، وإعادة تحقق لحظية من دور `system_admin` أو `system.admin` أو `superadmin` ومن صلاحية `system.view_audit`. توكنات البوت المشتركة مرفوضة. معاملات التقرير الاختيارية: `from`, `to` (ISO-8601 مع المنطقة)، `agencyId`, `editorId`, `status`, `limit`, `offset`. يعيد `today` (منشور/مجدول اليوم بتوقيت الرياض وبحسب الوكالة)، `history` (المحرر الفعلي من آخر حدث مع fallback إلى submitter، التاريخ، الحالة والوكالة والرابط العام للمنشور فقط)، `calendar` (الجدولة القادمة حتى 30 يوماً عند غياب نطاق مستقبلي)، `credits` (السجل الفعلي مع الفاعل والمادة والتحويلات)، و`alerts` (باقات منخفضة/قريبة الانتهاء وحجم نشر غير معتاد). كل الأرقام مأخوذة من الصفوف القائمة وليست تقديراً من الرصيد.
+
+فحص التكرار `POST /api/internal/bot-drafts/duplicates` يقبل `{ title, from?, to?, agencyId?, excludeId?, limit? }`. افتراضياً يفحص آخر 30 يوماً من الأخبار المنشورة و30 يوماً قادمة للجدولة. مسؤول النظام يرى كل المواد المنشورة/المجدولة في النطاق؛ التوكن الشخصي العادي يرى الأخبار المنشورة العامة (بدون كشف الوكالة) والمجدولة التي يملكها فقط. لا يعرض رابطاً عاماً للمادة المجدولة، ولا يعيد محتوى الخبر أو بيانات الحسابات.
 
 طلبات الخوادم الصادرة إلى `api.sabq.org` يجب أن ترسل `User-Agent` متصفّح عادي؛ بدونها قد يرد Cloudflare الخطأ 1010. مثال: `User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)`. عميل `scripts/bot-drafts-client.ts` يضبط هذا الافتراضي تلقائياً.
 
@@ -561,7 +569,7 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 
 من يختار: البوتان المشتركان `grok-bot` و`nashr-sabq` من كل الناشرين افتراضيًا؛ التوكن الشخصي لمحرر سبق من قائمته في `user_publisher_access` (مسؤول النظام: الكل)؛ حساب الوكالة لا يختار (أخباره لوكالته). يضيف `BOT_DRAFTS_PUBLISHER_CHOICE_BOTS` أسماء بوتات مشتركة مفصولة بفواصل إلى الافتراضيات ولا يستبدلها؛ غير المسموح له يعود `403`.
 
-- `GET /api/internal/bot-drafts/publishers` → `{ mode, publishers: [{ id, name, canPublish, blockedReason, isUnlimited, remainingCredits, expiresAt }], defaultPublisherId, canChangeAfterPublish }`.
+- `GET /api/internal/bot-drafts/publishers` → `{ mode, publishers: [{ id, name, canPublish, blockedReason, isUnlimited, remainingCredits, expiresAt }], defaultPublisherId, canChangeAfterPublish, canViewReport }`.
 - `POST` و`PATCH /api/internal/bot-drafts[/:id]`: حقل `onBehalfPublisherId` (معرّف، أو `null` = خبر سبق، أو بلا إرسال = بلا تغيير).
 - `PATCH /api/internal/bot-drafts/:id/publisher` بجسم `{ "onBehalfPublisherId": "<id>" | null }` لأي حالة: مسودة البوت، المجدولة (يبقى الموعد ويُخصم عند النشر)، أو أي خبر منشور. الأخبار والإنفوجرافيك فقط (`422` للرأي).
 - خبر منشور: يُعاد لرصيد الناشر القديم (`credit_refunded`) ويُخصم من الجديد في معاملة واحدة. بلا رصيد للجديد: `403 forbidden_action` و`details.reason="NO_CREDITS"` ولا يتغير شيء. التوكن الشخصي لغير مسؤول النظام: `409` و`details.reason="PUBLISHER_LOCKED"`.
