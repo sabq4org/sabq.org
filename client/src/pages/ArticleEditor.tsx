@@ -1,6 +1,7 @@
 import { draftDiffersFromArticle } from "@/lib/articleDraft";
 import { featuredFieldForSave } from "@/lib/articleFeaturedField";
 import {
+  canServerAutosaveExistingDraft,
   draftCompareIgnoredKeys,
   draftIsStillRestorable,
   readMigratedLocalDraft,
@@ -233,6 +234,16 @@ import { useEditorUiFlags } from "@/hooks/useEditorUiFlags";
 import { HibrBot, HIBR_CSS, useHibrHidden, type HibrScene } from "@/components/editor/HibrBot";
 import { EDITOR_BOT } from "@shared/editorUiFlags";
 import { EditorFoldPanel } from "@/components/editor/EditorFoldPanel";
+import { AiGateHintLine, EditorSavePill } from "@/components/editor/EditorSaveState";
+import {
+  GENERATE_MIN_CHARS,
+  PROOFREAD_MIN_CHARS,
+  editorSaveView,
+  fieldsSignature,
+  formatSaveTime,
+  isGuardedInternalHref,
+  visibleTextLength,
+} from "@/lib/editorSaveState";
 import { ON_BEHALF_PUBLISHER_FIELD, type PublisherChoicesResponse } from "@shared/publisherOnBehalf";
 
 // تعطيل مؤقت لحاجز توثيق حقوق الصورة عند النشر.
@@ -761,6 +772,11 @@ export default function ArticleEditor() {
   // Auto-save states
   const [autoSaveStatus, setAutoSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [lastAutoSaveTime, setLastAutoSaveTime] = useState<Date | null>(null);
+  // حالة الحفظ الصادقة (الخادم فقط؛ نسخة المتصفح المحلية لا تُعدّ «حفظًا»)
+  const [serverSaving, setServerSaving] = useState(false);
+  const [serverSaveFailed, setServerSaveFailed] = useState(false);
+  const [lastServerSavedAt, setLastServerSavedAt] = useState<Date | null>(null);
+  const [leaveHref, setLeaveHref] = useState<string | null>(null);
   const [showDraftRecoveryDialog, setShowDraftRecoveryDialog] = useState(false);
   const [showProofreadDialog, setShowProofreadDialog] = useState(false);
   const [showSabqAssistant, setShowSabqAssistant] = useState(false);
@@ -1626,6 +1642,40 @@ export default function ArticleEditor() {
     saveDraftToLocalStorage
   ]);
 
+  // «تغييرات غير محفوظة»: نقارن ما في الشاشة بآخر ما حُفظ على الخادم. الحقول التي يحفظها
+  // الحفظ التلقائي منفصلة عن البقية، لأن الحفظ التلقائي لا يحفظ خيارات النشر.
+  const autosavedSignature = fieldsSignature({
+    title, subtitle, content, excerpt, slug, categoryId, articleType, imageUrl,
+    metaTitle, metaDescription, keywords,
+  });
+  const otherFieldsSignature = fieldsSignature({
+    isFeatured, newsType, hideFromHomepage, isReading, publishType, scheduledAt,
+    thumbnailUrl, isVideoTemplate, videoUrl, reporterId, opinionAuthorId, albumImages, imageFocalPoint,
+  });
+  const savedAutosavedSigRef = useRef<string | null>(null);
+  const savedOtherSigRef = useRef<string | null>(null);
+  const pendingAutosavedSigRef = useRef<string | null>(null);
+  const baselineSettleUntilRef = useRef(0);
+  const editorHydrated = isNewArticle || Boolean(article?.id);
+  useEffect(() => {
+    if (!editorHydrated) return;
+    // نافذة استقرار قصيرة بعد الفتح: تعبئة الحقول وتطبيع المحرر لا تُعدّ تعديلًا.
+    if (savedAutosavedSigRef.current === null) baselineSettleUntilRef.current = Date.now() + 2000;
+    if (Date.now() <= baselineSettleUntilRef.current) {
+      savedAutosavedSigRef.current = autosavedSignature;
+      savedOtherSigRef.current = otherFieldsSignature;
+    }
+  }, [editorHydrated, autosavedSignature, otherFieldsSignature]);
+  const markAllFieldsSaved = () => {
+    savedAutosavedSigRef.current = autosavedSignature;
+    savedOtherSigRef.current = otherFieldsSignature;
+    setServerSaveFailed(false);
+    setLastServerSavedAt(new Date());
+  };
+  const hasUnsavedChanges =
+    savedAutosavedSigRef.current !== null &&
+    (autosavedSignature !== savedAutosavedSigRef.current || otherFieldsSignature !== savedOtherSigRef.current);
+
   const serverAutosave = useArticleServerAutosave({
     enabled: Boolean(user?.id) && (isNewArticle || Boolean(article?.id)) && !draftLockedByOther,
     isNewArticle,
@@ -1658,11 +1708,52 @@ export default function ArticleEditor() {
     onServerSaved: (updatedAt) => {
       if (updatedAt) setArticleUpdatedAt(updatedAt);
       setLastAutoSaveTime(new Date());
+      if (pendingAutosavedSigRef.current !== null) savedAutosavedSigRef.current = pendingAutosavedSigRef.current;
+      setServerSaveFailed(false);
+      setLastServerSavedAt(new Date());
     },
     onActivity: (phase) => {
+      if (phase === "saving") pendingAutosavedSigRef.current = autosavedSignature;
+      setServerSaving(phase === "saving");
+      if (phase === "failed") {
+        setServerSaveFailed(true);
+        setAutoSaveStatus("idle");
+        return;
+      }
       if (phase === "saving" || phase === "saved") setAutoSaveStatus(phase);
     },
   });
+
+  // تنبيه المغادرة مع تغييرات غير محفوظة: إغلاق التبويب/التحديث (تنبيه المتصفح)،
+  // وروابط اللوحة الداخلية (نافذة «لديك تغييرات لم تُحفظ»).
+  const leaveGuardRef = useRef(false);
+  // يبقى فعالًا حتى يتأكد الحفظ (لا يُرفع لمجرد أن طلب حفظ جارٍ).
+  leaveGuardRef.current = hasUnsavedChanges;
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!leaveGuardRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const onLinkClick = (event: MouseEvent) => {
+      if (!leaveGuardRef.current) return;
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || (anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download")) return;
+      const href = anchor.getAttribute("href");
+      if (!isGuardedInternalHref(href, window.location.pathname)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setLeaveHref(href);
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onLinkClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onLinkClick, true);
+    };
+  }, []);
 
   // حاجز الحقوق: معرّف الصورة التي أوقفت النشر، وتجاوزٌ لمرة واحدة بعد
   // قرار المحرر (توثيق أو نشر واعٍ بدون توثيق)
@@ -2335,6 +2426,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       }
     },
     onSuccess: async (data, variables) => {
+      // الحفظ اليدوي نجح: لا «تغييرات غير محفوظة» ولا سؤال عند الخروج.
+      markAllFieldsSaved();
       // حُفظ مسودة بانتظار رئيس التحرير بدل النشر (كلمة محظورة).
       const publishHold = data?.publishHold as { message?: string; bannedWords?: BannedWordMatch[] } | undefined;
       setBannedWordBlock(publishHold && Array.isArray(publishHold.bannedWords)
@@ -2612,7 +2705,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       return;
     }
     
-    if (content.length < 100) {
+    if (visibleTextLength(content) < GENERATE_MIN_CHARS) {
       toast({
         title: "تنبيه",
         description: "المحتوى يجب أن يكون 100 حرف على الأقل",
@@ -3205,6 +3298,14 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   const plainContentLength = plainContentText.length;
   const plainContentWords = plainContentText ? plainContentText.split(" ").filter(Boolean).length : 0;
   const estimatedReadingMinutes = plainContentWords > 0 ? Math.max(1, Math.ceil(plainContentWords / 200)) : 0;
+  // «ابقَ واحفظ» ممكن حيث يعمل الحفظ التلقائي (مسودة)؛ الخبر المنشور يحفظه زر «حفظ».
+  const canAutosaveCurrentDraft = isNewArticle || canServerAutosaveExistingDraft({ status, reviewStatus });
+  const saveView = editorSaveView({
+    saving: serverSaving || isSaving,
+    failed: serverSaveFailed,
+    dirty: hasUnsavedChanges,
+    isNewArticle,
+  });
 
   const publishReadiness = [
     { id: "title", label: "العنوان", targetId: "editor-section-title", ok: Boolean(title?.trim()) },
@@ -3705,6 +3806,43 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
         }}
       />
 
+      {/* المغادرة عبر روابط اللوحة مع تغييرات غير محفوظة */}
+      <AlertDialog open={leaveHref !== null} onOpenChange={(open) => { if (!open) setLeaveHref(null); }}>
+        <AlertDialogContent dir="rtl" data-testid="dialog-unsaved-leave">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-right">لديك تغييرات لم تُحفظ</AlertDialogTitle>
+            <AlertDialogDescription className="text-right">
+              {lastServerSavedAt
+                ? `آخر حفظ ناجح الساعة ${formatSaveTime(lastServerSavedAt)}. إذا خرجت الآن تضيع التعديلات التي بعده.`
+                : "إذا خرجت الآن تضيع التعديلات التي لم تُحفظ."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 sm:gap-2">
+            <AlertDialogAction
+              onClick={() => {
+                setLeaveHref(null);
+                if (canAutosaveCurrentDraft) serverAutosave.saveNow();
+              }}
+              data-testid="button-unsaved-stay"
+            >
+              {canAutosaveCurrentDraft ? "ابقَ واحفظ" : "ابقَ في المحرر"}
+            </AlertDialogAction>
+            <AlertDialogCancel
+              onClick={() => {
+                const target = leaveHref;
+                leaveGuardRef.current = false;
+                setLeaveHref(null);
+                if (target) navigate(target);
+              }}
+              className="text-destructive"
+              data-testid="button-unsaved-leave"
+            >
+              اخرج دون حفظ
+            </AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={showDraftRecoveryDialog} onOpenChange={setShowDraftRecoveryDialog}>
         <AlertDialogContent className="max-w-md" data-testid="dialog-draft-recovery">
           <AlertDialogHeader>
@@ -4038,35 +4176,14 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </p>
               )}
             </div>
-            {/* Auto-save indicator - visible on desktop */}
-            {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
-              <div
-                className={cn(
-                  "hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] shrink-0",
-                  autoSaveStatus === "saving"
-                    ? "border-border bg-muted/50 text-muted-foreground"
-                    : "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-                )}
-                data-testid="autosave-indicator"
-              >
-                {autoSaveStatus === "saving" ? (
-                  <>
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    <span>جاري الحفظ التلقائي...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                    <span>تم الحفظ التلقائي</span>
-                    {lastAutoSaveTime && (
-                      <span className="opacity-75 tabular-nums">
-                        ({lastAutoSaveTime.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })})
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
+            {/* حالة الحفظ (الكمبيوتر): غير محفوظة / جارٍ الحفظ / حُفظت HH:MM / تعذّر · أعد المحاولة */}
+            <EditorSavePill
+              view={saveView}
+              lastSavedAt={lastServerSavedAt}
+              onRetry={serverAutosave.saveNow}
+              className="hidden sm:inline-flex shrink-0"
+              testId="editor-save-state"
+            />
           </div>
 
           {canSwitchEditor && !editorV2 && (
@@ -4117,27 +4234,14 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 <span className="tabular-nums">{readinessReady} من {readinessTotal} جاهز</span>
               </button>
             )}
-            {/* Auto-save indicator - visible on mobile only */}
-            {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
-              <div className="flex sm:hidden items-center gap-1.5 text-[11px] text-muted-foreground" data-testid="autosave-indicator-mobile">
-                {autoSaveStatus === "saving" ? (
-                  <>
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    <span>جاري الحفظ...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="h-3 w-3 text-green-500" />
-                    <span>تم الحفظ</span>
-                    {lastAutoSaveTime && (
-                      <span className="text-muted-foreground/60 tabular-nums">
-                        ({lastAutoSaveTime.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })})
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
+            {/* حالة الحفظ (الجوال، في رأس الصفحة) */}
+            <EditorSavePill
+              view={saveView}
+              lastSavedAt={lastServerSavedAt}
+              onRetry={serverAutosave.saveNow}
+              className="sm:hidden self-start"
+              testId="editor-save-state-mobile"
+            />
             <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
               {!isNewArticle && id && (
                 <Button
@@ -5233,29 +5337,19 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/85">
                         <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
                         <span>مساعد التحرير الذكي</span>
-                        {(!content || content.length < 100) && (
-                          <span className="mr-auto sm:mr-1 rounded-full bg-background/80 border border-border/70 px-2 py-0.5 text-[11px] font-normal text-muted-foreground tabular-nums">
-                            {!content ? "اكتب 100+ حرف للتوليد الشامل" : `${content.length}/100 حرف`}
-                          </span>
-                        )}
                       </div>
                       <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end gap-1.5">
                         {/* Edit + Generate Button - Rewrites content then generates metadata - requires comprehensive_edit permission */}
                         {canUseComprehensiveEdit && (
+                        <div className="col-span-2 flex flex-col gap-1 sm:col-span-1 sm:w-auto">
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => editAndGenerateMutation.mutate()}
-                          disabled={isGeneratingAI || editAndGenerateMutation.isPending || !content || content.length < 100}
+                          disabled={isGeneratingAI || editAndGenerateMutation.isPending || plainContentLength < GENERATE_MIN_CHARS}
                           className="no-min-touch-size h-8 gap-1.5 w-full sm:w-auto justify-center bg-background/90 text-xs"
                           data-testid="button-edit-and-generate"
-                          title={
-                            !content 
-                              ? "يجب كتابة المحتوى أولاً (100+ حرف)"
-                              : content.length < 100
-                              ? `المحتوى قصير جداً (${content.length}/100 حرف)`
-                              : "إعادة تحرير المحتوى بأسلوب صحفي احترافي ثم توليد العنوان والكلمات المفتاحية والموجز وبيانات SEO"
-                          }
+                          title="إعادة تحرير المحتوى بأسلوب صحفي احترافي ثم توليد العنوان والكلمات المفتاحية والموجز وبيانات SEO"
                         >
                           {editAndGenerateMutation.isPending ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -5264,6 +5358,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           )}
                           تحرير وتوليد شامل
                         </Button>
+                        <AiGateHintLine length={plainContentLength} min={GENERATE_MIN_CHARS} testId="ai-gate-edit-generate" />
+                        </div>
                         )}
                         
                         {/* محرر سبق — نظام التحرير الموحد (حرر/طور/ادمج/راجع/فحص...)؛ أُزيل من المحرر الجديد بطلب المالك */}
@@ -5282,20 +5378,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         )}
 
                         {/* Proofread Button - Spell check only, no auto-modification */}
+                        <div className="flex flex-col gap-1">
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => proofreadMutation.mutate()}
-                          disabled={isGeneratingAI || proofreadMutation.isPending || !content || content.length < 20}
+                          disabled={isGeneratingAI || proofreadMutation.isPending || plainContentLength < PROOFREAD_MIN_CHARS}
                           className="no-min-touch-size h-8 gap-1.5 w-full sm:w-auto justify-center bg-background/90 text-xs"
                           data-testid="button-proofread"
-                          title={
-                            !content
-                              ? "يجب كتابة المحتوى أولاً"
-                              : content.length < 20
-                              ? "النص قصير جداً للتدقيق"
-                              : "تدقيق إملائي للنص — يعرض الأخطاء فقط دون تعديل المعنى"
-                          }
+                          title="تدقيق إملائي للنص — يعرض الأخطاء فقط دون تعديل المعنى"
                         >
                           {proofreadMutation.isPending ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -5304,22 +5395,19 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           )}
                           تدقيق لغوي
                         </Button>
+                        <AiGateHintLine length={plainContentLength} min={PROOFREAD_MIN_CHARS} testId="ai-gate-proofread" />
+                        </div>
 
                         {/* All-in-One AI Button - Only generates metadata */}
+                        <div className="flex flex-col gap-1">
                         <Button
                           variant="default"
                           size="sm"
                           onClick={handleGenerateAllInOne}
-                          disabled={isGeneratingAI || !content || content.length < 100}
+                          disabled={isGeneratingAI || plainContentLength < GENERATE_MIN_CHARS}
                           className="no-min-touch-size h-8 gap-1.5 w-full sm:w-auto justify-center text-xs font-semibold"
                           data-testid="button-generate-all-in-one"
-                          title={
-                            !content 
-                              ? "يجب كتابة المحتوى أولاً (100+ حرف)"
-                              : content.length < 100
-                              ? `المحتوى قصير جداً (${content.length}/100 حرف)`
-                              : "توليد جميع التوليدات الذكية دفعة واحدة: العناوين، التصنيف، SEO، والموجز"
-                          }
+                          title="توليد جميع التوليدات الذكية دفعة واحدة: العناوين، التصنيف، SEO، والموجز"
                         >
                           {generateAllInOneMutation.isPending ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -5328,6 +5416,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           )}
                           توليد ذكي شامل
                         </Button>
+                        <AiGateHintLine length={plainContentLength} min={GENERATE_MIN_CHARS} testId="ai-gate-generate-all" />
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -6983,11 +7073,13 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   جاهز {readinessReady}/{readinessTotal}
                 </span>
                 <span className="tabular-nums">{plainContentWords} كلمة</span>
-                {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
-                  <span className="truncate">
-                    · {autoSaveStatus === "saving" ? "جاري الحفظ..." : "محفوظ"}
-                  </span>
-                )}
+                <EditorSavePill
+                  view={saveView}
+                  lastSavedAt={lastServerSavedAt}
+                  onRetry={serverAutosave.saveNow}
+                  className="px-2 py-0.5 text-[11px]"
+                  testId="editor-save-state-bar"
+                />
               </div>
             </div>
             <Button
