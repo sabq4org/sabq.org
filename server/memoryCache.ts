@@ -544,6 +544,51 @@ function cacheEnvMs(name: string, fallback: number): number {
 const FETCH_WAIT_DEADLINE_MS = cacheEnvMs("SWR_FETCH_DEADLINE_MS", 20_000);
 const INFLIGHT_MAX_AGE_MS = cacheEnvMs("SWR_INFLIGHT_MAX_AGE_MS", 45_000);
 
+// ============================================================================
+// «آخر نسخة سليمة» عند رفض المزوّد (2026-12-12)
+// ============================================================================
+// يوم مباراة النصر والشباب وزحف ميتا على صفحات اللاعبين امتلأ حدّ الدقيقة في
+// API-Football، فصار كل مفتاح انتهت نافذته البائتة يُحذف عند القراءة ثم يفشل
+// جلبه فورًا (ApiFootballBackpressureError) فيرد المسار 502/503 خلال 2-4ms،
+// مع أن النسخة السابقة كانت في الذاكرة قبل ثوانٍ. الآن يبقى المدخل المنتهي
+// LAST_GOOD_GRACE_MS، ويُقدَّم فقط حين يرفض المزوّد الجلب لتجاوز الحدّ.
+// أي خطأ آخر (بيانات غير موجودة، عطل منطقي) يبقى كما كان.
+const LAST_GOOD_GRACE_MS = cacheEnvMs("SWR_LAST_GOOD_GRACE_MS", 6 * 60 * 60_000);
+
+/**
+ * رفض مؤقت من المزوّد لتجاوز الحدّ: تهدئة API-Football/تشبّع طابورها
+ * (ApiFootballBackpressureError — يُطابَق بالاسم لتجنّب الاستيراد الدائري)
+ * أو HTTP 429 صريح من أي مزوّد (SportMonks مثلًا).
+ */
+export function isProviderThrottleError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === "ApiFootballBackpressureError") return true;
+  return /\bHTTP 429\b/.test(err.message);
+}
+
+let lastGoodServedLogAt = 0;
+
+/** يحوّل رفض المزوّد إلى آخر نسخة سليمة إن وُجدت؛ غير ذلك يُعاد الخطأ كما هو. */
+function withLastGoodOnThrottle<T>(
+  promise: Promise<T>,
+  cache: StaleWhileRevalidateCache,
+  cacheKey: string,
+): Promise<T> {
+  return promise.catch((err) => {
+    if (!isProviderThrottleError(err)) throw err;
+    const lastGood = cache.getLastGood<T>(cacheKey);
+    if (!lastGood) throw err;
+    const now = Date.now();
+    if (now - lastGoodServedLogAt > 10_000) {
+      lastGoodServedLogAt = now;
+      console.warn(
+        `[SWR] provider throttled — served last good copy of ${cacheKey} (${Math.round(lastGood.ageMs / 1000)}s old)`,
+      );
+    }
+    return lastGood.data;
+  });
+}
+
 /** ينتظر الوعد حتى السقف ثم يرفض — دون إلغاء الجلب الأصلي (يظل يملأ الكاش). */
 function awaitWithDeadline<T>(promise: Promise<T>, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -706,8 +751,13 @@ export class StaleWhileRevalidateCache {
     const shouldRefresh = !isFresh && !this.isRefreshing(key);
 
     if (!isStale) {
-      // Data is completely expired (beyond stale-while-revalidate window)
-      this.cache.delete(key);
+      // Data is completely expired (beyond stale-while-revalidate window).
+      // The entry is kept for LAST_GOOD_GRACE_MS as a «last good» copy that
+      // withSWR serves only when the provider refuses the refetch (rate
+      // limit). Normal reads still see it as a miss.
+      if (age > entry.ttl + entry.staleWhileRevalidate + LAST_GOOD_GRACE_MS) {
+        this.cache.delete(key);
+      }
       return { data: null, isStale: false, shouldRefresh: true };
     }
 
@@ -720,6 +770,18 @@ export class StaleWhileRevalidateCache {
       isStale: !isFresh,
       shouldRefresh 
     };
+  }
+
+  /**
+   * آخر نسخة سليمة للمفتاح — طازجة أو بائتة أو منتهية منذ أقل من
+   * LAST_GOOD_GRACE_MS — مع عمرها. لا يستعملها إلا withSWR عند رفض المزوّد.
+   */
+  getLastGood<T>(key: string): { data: T; ageMs: number } | null {
+    const entry = this.cache.get(key);
+    if (!entry) return null;
+    const ageMs = Date.now() - entry.timestamp;
+    if (ageMs > entry.ttl + entry.staleWhileRevalidate + LAST_GOOD_GRACE_MS) return null;
+    return { data: entry.data as T, ageMs };
   }
 
   set<T>(key: string, data: T, ttlMs: number, staleWhileRevalidateMs: number = ttlMs): void {
@@ -746,9 +808,10 @@ export class StaleWhileRevalidateCache {
     const now = Date.now();
     for (const [key, entry] of this.cache) {
       if (now - entry.timestamp > entry.ttl + entry.staleWhileRevalidate) {
+        // Only the expired data (a «last good» copy) goes. A refetch already
+        // running for this key keeps its single-flight bookkeeping, or the
+        // next request would start a duplicate provider call mid-throttle.
         this.cache.delete(key);
-        this.refreshing.delete(key);
-        this.inflight.delete(key);
       }
     }
     if (this.cache.size < this.maxEntries) return;
@@ -955,8 +1018,10 @@ export async function withSWR<T>(
   // promise so a burst of pulls never stampedes the DB.
   if (forceFresh) {
     const inflight = cache.getInflight<T>(cacheKey);
-    if (inflight) return awaitWithDeadline(inflight, cacheKey);
-    return awaitWithDeadline(startFetch('Force-fresh'), cacheKey);
+    const fetched = inflight
+      ? awaitWithDeadline(inflight, cacheKey)
+      : awaitWithDeadline(startFetch('Force-fresh'), cacheKey);
+    return withLastGoodOnThrottle(fetched, cache, cacheKey);
   }
 
   const cached = cache.get<T>(cacheKey);
@@ -985,7 +1050,10 @@ export async function withSWR<T>(
   // No cache - must fetch. نتشارك الوعد الجاري إن وُجد، وإلا نبدأ الجلب الوحيد.
   // المستدعي مقيّد بسقف انتظار: يرفض بعده (502 سريع بدل احتجاز المقبس) بينما
   // الجلب نفسه يستمر بالخلفية ويملأ الكاش إن نجح متأخرًا.
+  // رفض المزوّد (حدّ الطلبات) يُقدَّم فيه آخر نسخة سليمة إن بقيت في الذاكرة.
   const inflight = cache.getInflight<T>(cacheKey);
-  if (inflight) return awaitWithDeadline(inflight, cacheKey);
-  return awaitWithDeadline(startFetch('Initial'), cacheKey);
+  const fetched = inflight
+    ? awaitWithDeadline(inflight, cacheKey)
+    : awaitWithDeadline(startFetch('Initial'), cacheKey);
+  return withLastGoodOnThrottle(fetched, cache, cacheKey);
 }
