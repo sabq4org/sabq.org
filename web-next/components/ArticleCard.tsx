@@ -1,5 +1,5 @@
-import type { ArticleListItem } from "@/lib/seoBundle";
-import { timeAgoAr, isNewArticle } from "@/lib/timeAgo";
+import type { ArticleListItem, Lang } from "@/lib/seoBundle";
+import { timeAgo, isNewArticle } from "@/lib/timeAgo";
 
 /**
  * Server-rendered article card for list surfaces (home, category). Visually
@@ -18,28 +18,28 @@ function ClockIcon({ className }: { className?: string }) {
   );
 }
 
-function CategoryBadge({ item }: { item: ArticleListItem }) {
+function CategoryBadge({ item, lang }: { item: ArticleListItem; lang: Lang }) {
   const isBreaking = item.newsType === "breaking";
   const isNew = isNewArticle(item.publishedAt);
 
   if (isBreaking) {
     return (
-      <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-destructive px-2 text-xs font-medium text-destructive-foreground">
-        عاجل
+      <span className="inline-flex h-5 w-fit shrink-0 items-center rounded-md bg-destructive px-2 text-xs font-medium text-destructive-foreground">
+        {lang === "en" ? "Breaking" : lang === "ur" ? "بریکنگ" : "عاجل"}
       </span>
     );
   }
   if (isNew) {
     return (
-      <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-emerald-500 px-2 text-xs font-medium text-white">
-        جديد
+      <span className="inline-flex h-5 w-fit shrink-0 items-center rounded-md bg-emerald-500 px-2 text-xs font-medium text-white">
+        {lang === "en" ? "New" : lang === "ur" ? "نیا" : "جديد"}
       </span>
     );
   }
   if (item.category) {
     return (
       <span
-        className="inline-flex h-5 shrink-0 items-center rounded-md px-2 text-xs font-medium text-black"
+        className="inline-flex h-5 w-fit shrink-0 items-center rounded-md px-2 text-xs font-medium text-black"
         style={{
           backgroundColor: "#e5e5e6",
           borderRight: `3px solid ${item.categoryColor || "hsl(var(--primary))"}`,
@@ -56,12 +56,15 @@ export function ArticleCard({
   item,
   priority = false,
   unframedMobile = false,
+  lang,
 }: {
   item: ArticleListItem;
   priority?: boolean;
   unframedMobile?: boolean;
+  lang?: Lang;
 }) {
-  const time = timeAgoAr(item.publishedAt);
+  const locale = lang || "ar";
+  const time = timeAgo(item.publishedAt, locale);
   const isBreaking = item.newsType === "breaking";
 
   return (
@@ -89,7 +92,7 @@ export function ArticleCard({
           />
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <CategoryBadge item={item} />
+          <CategoryBadge item={item} lang={locale} />
           <h3
             className={`line-clamp-2 text-sm font-bold leading-relaxed ${
               isBreaking ? "text-destructive" : "text-card-foreground group-hover:text-primary"
@@ -123,7 +126,7 @@ export function ArticleCard({
         )}
         <div className="flex flex-col gap-3 p-5">
           <div>
-            <CategoryBadge item={item} />
+            <CategoryBadge item={item} lang={locale} />
           </div>
           <h3
             className={`line-clamp-2 text-lg font-bold leading-snug transition-colors ${

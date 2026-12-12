@@ -14,6 +14,7 @@ import {
   buildUrTranslationPrompt,
   parseUrTranslation,
   UR_TRANSLATION_SYSTEM,
+  urCategorySlugCandidates,
   urduTitleSlug,
   type UrTranslatedFields,
 } from "@shared/urTranslation";
@@ -67,21 +68,31 @@ async function resolveUrCategoryId(
     .limit(1);
   if (!cat) return { urCategoryId: null, categoryNameAr: "" };
 
-  const slugCandidates = [cat.englishSlug, cat.slug]
-    .filter((s): s is string => Boolean(s && s.trim()))
-    .map((s) => s.trim().toLowerCase());
+  const slugCandidates = urCategorySlugCandidates(cat);
   if (slugCandidates.length > 0) {
-    const [bySlug] = await db
-      .select({ id: urCategories.id })
+    const matchingCategories = await db
+      .select({ id: urCategories.id, slug: urCategories.slug })
       .from(urCategories)
       .where(
         and(
           eq(urCategories.status, "active"),
-          or(...slugCandidates.map((s) => sql`LOWER(${urCategories.slug}) = ${s}`)),
+          or(...slugCandidates.map((s) => sql`LOWER(TRIM(${urCategories.slug})) = ${s}`)),
         ),
-      )
-      .limit(1);
-    if (bySlug) return { urCategoryId: bySlug.id, categoryNameAr: cat.nameAr || "" };
+      );
+    // Keep every match so the ambiguity guard sees duplicate normalized slugs.
+    const matchingBySlug = new Map<string, { id: string } | null>();
+    // The query is intentionally unordered; apply the helper's exact-first
+    // order in memory so an alias can never displace a direct assignment. If
+    // the database contains case-folded duplicate slugs, treat that slug as
+    // ambiguous instead of choosing a row arbitrarily.
+    for (const row of matchingCategories) {
+      const key = row.slug.trim().toLowerCase();
+      matchingBySlug.set(key, matchingBySlug.has(key) ? null : { id: row.id });
+    }
+    for (const candidate of slugCandidates) {
+      const exact = matchingBySlug.get(candidate);
+      if (exact) return { urCategoryId: exact.id, categoryNameAr: cat.nameAr || "" };
+    }
   }
   return { urCategoryId: null, categoryNameAr: cat.nameAr || "" };
 }

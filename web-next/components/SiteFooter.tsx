@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Lang } from "@/lib/seoBundle";
 
 /**
  * Server-rendered footer matching the SPA footer (client/src/components/
@@ -24,6 +25,27 @@ const INFO_LINKS = [
   { label: "اردو", href: "/ur" },
 ];
 
+const LOCALIZED_INFO_LINKS: Record<Exclude<Lang, "ar">, { label: string; href: string }[]> = {
+  en: [
+    { label: "Newsletter", href: "/newsletter" },
+    { label: "About us", href: "/about" },
+    { label: "Privacy policy", href: "/privacy" },
+    { label: "Terms of use", href: "/terms" },
+    { label: "Contact us", href: "/contact" },
+    { label: "العربية", href: "/" },
+    { label: "اردو", href: "/ur" },
+  ],
+  ur: [
+    { label: "ای میل نیوز لیٹر", href: "/newsletter" },
+    { label: "ہمارے بارے میں", href: "/ur/about" },
+    { label: "رازداری کی پالیسی", href: "/ur/privacy" },
+    { label: "استعمال کی شرائط", href: "/ur/terms" },
+    { label: "رابطہ کریں", href: "/contact" },
+    { label: "العربية", href: "/" },
+    { label: "English", href: "/en" },
+  ],
+};
+
 // تطابق SERVICE_PAGES في shared/servicePages/catalog.ts (يُبنى web-next مستقلاً في Docker).
 export const SERVICE_FOOTER_LINKS = [
   { label: "التقويم الدراسي 1448", href: "/services/school-calendar-date" },
@@ -32,6 +54,17 @@ export const SERVICE_FOOTER_LINKS = [
   { label: "موعد صرف الضمان الاجتماعي المطوّر", href: "/services/social-security-date" },
   { label: "موعد صرف معاشات التقاعد", href: "/services/pensions-date" },
 ];
+
+const LOCALIZED_SERVICE_LINKS: Record<Exclude<Lang, "ar">, { label: string; href: string }[]> = {
+  en: SERVICE_FOOTER_LINKS.map((s, i) => ({
+    ...s,
+    label: ["School calendar 1448", "Citizen account payment date", "Government salaries payment date", "Developed social security payment date", "Retirement pension payment date"][i],
+  })),
+  ur: SERVICE_FOOTER_LINKS.map((s, i) => ({
+    ...s,
+    label: ["تعلیمی کیلنڈر 1448", "شہری اکاؤنٹ ادائیگی کی تاریخ", "سرکاری ملازمین کی تنخواہوں کی تاریخ", "ترقی یافتہ سماجی تحفظ کی تاریخ", "پنشن کی تاریخ"][i],
+  })),
+};
 
 const SOCIAL: { label: string; href: string; path: string }[] = [
   { label: "إكس", href: "https://x.com/sabqorg", path: "M18.244 2.25h3.308l-7.227 8.26 8.502 11.24h-6.66l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" },
@@ -58,18 +91,26 @@ function AppButton({ href, label, bg, children }: { href: string; label: string;
 
 export function SiteFooter({
   sections,
+  locale = "ar",
 }: {
   sections?: { href: string; title: string }[];
+  locale?: Lang;
 }) {
   const year = new Date().getFullYear();
+  const isArabic = locale === "ar";
+  const labels = locale === "en"
+    ? { home: "Home", brand: "Smart Saudi news platform", categories: "Categories", services: "Mawaeed", info: "Information", made: "Made with ♥ in Saudi Arabia" }
+    : locale === "ur"
+      ? { home: "ہوم پیج", brand: "سعودی اسمارٹ نیوز پلیٹ فارم", categories: "زمرے", services: "مواعید", info: "معلومات", made: "سعودی عرب میں ♥ کے ساتھ بنایا گیا" }
+      : { home: "الصفحة الرئيسية", brand: "منصة إخبارية سعودية ذكية", categories: "التصنيفات", services: "مواعيدك", info: "معلومات", made: "صُنعت بكل ♥ في السعودية" };
 
   return (
-    <footer id="footer" dir="rtl" className="mt-12 border-t bg-muted/30">
+    <footer id="footer" dir={isArabic || locale === "ur" ? "rtl" : "ltr"} className="mt-12 border-t bg-muted/30">
       <div className="container mx-auto flex flex-col gap-8 px-4 py-8">
         <div className="flex flex-col gap-8 md:flex-row md:justify-between">
           {/* Brand + app buttons */}
           <div className="flex flex-col items-center gap-3 text-center md:items-start md:text-right">
-            <Link href="/" aria-label="الصفحة الرئيسية">
+            <Link href={locale === "ar" ? "/" : `/${locale}`} aria-label={labels.home}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/branding/sabq-logo.png"
@@ -82,7 +123,7 @@ export function SiteFooter({
               />
             </Link>
             <p className="max-w-xs text-sm text-muted-foreground">
-              منصة إخبارية سعودية ذكية
+              {labels.brand}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <AppButton href={APP_STORE_URL} label="App Store" bg="#000000">App Store</AppButton>
@@ -94,7 +135,7 @@ export function SiteFooter({
           {/* Categories (when available) */}
           {sections && sections.length > 0 && (
             <div>
-              <h4 className="mb-3 text-sm font-medium">التصنيفات</h4>
+              <h4 className="mb-3 text-sm font-medium">{labels.categories}</h4>
               <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
                 {sections.slice(0, 16).map((c) => (
                   <li key={c.href}>
@@ -112,9 +153,9 @@ export function SiteFooter({
 
           {/* Service date pages (Mawaeed) */}
           <div>
-            <h4 className="mb-3 text-sm font-medium">مواعيدك</h4>
+            <h4 className="mb-3 text-sm font-medium">{labels.services}</h4>
             <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
-              {SERVICE_FOOTER_LINKS.map((s) => (
+              {(locale === "ar" ? SERVICE_FOOTER_LINKS : LOCALIZED_SERVICE_LINKS[locale]).map((s) => (
                 <li key={s.href}>
                   <a
                     href={s.href}
@@ -129,9 +170,9 @@ export function SiteFooter({
 
           {/* Info links */}
           <div>
-            <h4 className="mb-3 text-sm font-medium">معلومات</h4>
+            <h4 className="mb-3 text-sm font-medium">{labels.info}</h4>
             <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
-              {INFO_LINKS.map((l) => (
+              {(locale === "ar" ? INFO_LINKS : LOCALIZED_INFO_LINKS[locale]).map((l) => (
                 <li key={l.href}>
                   <a
                     href={l.href}
@@ -148,7 +189,7 @@ export function SiteFooter({
         {/* Bottom bar */}
         <div className="flex flex-col items-center justify-between gap-4 border-t border-border/50 pt-6 md:flex-row">
           <p className="flex items-center gap-1 text-xs text-muted-foreground">
-            © {year} سبق الذكية — صُنعت بكل <span className="text-green-600">♥</span> في السعودية
+            © {year} {locale === "en" ? "Sabq" : locale === "ur" ? "سبق نیوز" : "سبق الذكية"} — {labels.made}
           </p>
           <div className="flex items-center gap-3">
             {SOCIAL.map((s) => (

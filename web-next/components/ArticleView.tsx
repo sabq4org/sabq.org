@@ -87,7 +87,7 @@ export function ArticleView({
 
   return (
     <>
-      <SiteHeader />
+      <SiteHeader locale={lang} />
       <main
         id="main-content"
         role="main"
@@ -200,6 +200,7 @@ export function ArticleView({
               >
                 {lang === "en"
                   ? bundle.category ? `Latest in ${bundle.category}` : "Latest news"
+                  : lang === "ur" ? "تازہ ترین خبریں"
                   : bundle.category
                     ? `آخر أخبار ${bundle.category}`
                     : "آخر الأخبار ذات الصلة"}
@@ -227,7 +228,7 @@ export function ArticleView({
           )}
         </article>
       </main>
-      <SiteFooter />
+      <SiteFooter locale={lang} />
 
       <script
         type="application/ld+json"

@@ -206,3 +206,33 @@ describe("AI readiness at the Pages edge", () => {
     expect(response.headers.get("CDN-Cache-Control")).toContain("no-store");
   });
 });
+
+describe("localized edition SSR", () => {
+  const env = { SSR_ROUTES: "on", EDGE_SEO: "on", NEXT_ORIGIN: "https://next.sabq.org", CF_PAGES_COMMIT_SHA: "test" };
+  const run = (path: string) => onRequest({
+    request: new Request("https://sabq.org"+path,{ headers: { "User-Agent": "Googlebot" } }),
+    waitUntil: vi.fn(), env, next: vi.fn(),
+  });
+  it.each(["/en","/ur","/ur/category/world?page=2","/en/category/world?page=3"])("forwards %s to Next", async path => {
+    const html = '<html><body><h1>Latest</h1><script type="application/ld+json">{"@type":"ItemList"}</script></body></html>';
+    fetcher.mockImplementation(target => String(target).includes("slug-redirect") ? Response.json({}) :
+      new Response(html,{ headers: { "Content-Type":"text/html" } }));
+    const response = await run(path);
+    expect(await response.text()).toBe(html);
+    expect(fetcher).toHaveBeenCalledWith(env.NEXT_ORIGIN+path,expect.objectContaining({method:"GET"}));
+  });
+  it("keeps a noindex empty section out of the shared HTML cache", async () => {
+    const html = '<html><head><meta name="robots" content="noindex, follow"/></head><body><h1>Empty</h1><script type="application/ld+json">{"@type":"CollectionPage"}</script></body></html>';
+    fetcher.mockImplementation(target => String(target).includes("slug-redirect") ? Response.json({}) :
+      new Response(html,{ headers: { "Content-Type":"text/html" } }));
+    const response = await run("/ur/category/sports");
+    expect(response.headers.get("X-Robots-Tag")).toContain("noindex");
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+  });
+  it.each(["page=2&page=1","page=01","page=","page=10001"])("rejects %s before cache lookup", async query => {
+    const r = await run("/en/category/world?"+query);
+    expect(r.status).toBe(400);
+    expect(match).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
