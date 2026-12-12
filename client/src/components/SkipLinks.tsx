@@ -45,7 +45,11 @@ export function SkipLinks() {
     // Track skip link click
     trackEvent('skipLink', 'clicked', targetId);
     
-    const target = document.getElementById(targetId);
+    let target: HTMLElement | null = document.getElementById(targetId);
+    // القائمة الرئيسية مخفية تحت عرض lg؛ على الجوال ننقل التركيز إلى زر فتح القائمة.
+    if (target && targetId === 'main-nav' && target.getClientRects().length === 0) {
+      target = document.querySelector<HTMLElement>('[data-testid="button-menu"]');
+    }
     if (target) {
       target.focus();
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
