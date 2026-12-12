@@ -119,23 +119,25 @@ function SearchPanel({ onSearch }: { onSearch: (query: string) => void }) {
           <div className="grid md:grid-cols-2 gap-6">
             <div className="space-y-3">
               <h3 className="font-semibold text-foreground">ابحث في الموقع</h3>
-              <form onSubmit={handleSubmit} className="relative">
+              <form onSubmit={handleSubmit} className="flex items-center gap-2">
                 <Input
-                  type="text"
+                  type="search"
                   placeholder="اكتب كلمة البحث..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pr-12 h-12 border-2 border-border hover:border-primary/40 focus:border-primary"
+                  className="h-12 flex-1 border-2 border-border hover:border-primary/40 focus:border-primary"
+                  aria-label="كلمة البحث"
                   data-testid="input-search-404"
                 />
                 <Button
                   type="submit"
                   size="icon"
-                  variant="ghost"
-                  className="absolute right-1 top-1/2 -translate-y-1/2"
+                  variant="outline"
+                  className="h-12 w-12 shrink-0"
+                  aria-label="ابحث"
                   data-testid="button-search-submit-404"
                 >
-                  <Search className="w-5 h-5 text-muted-foreground" />
+                  <Search className="w-5 h-5" aria-hidden="true" />
                 </Button>
               </form>
             </div>
