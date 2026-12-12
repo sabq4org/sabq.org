@@ -28,7 +28,7 @@ type ServerAutosaveArgs = {
   localDraftKey: string | null;
   onDraftCreated: (articleId: string) => void;
   onServerSaved: (updatedAt?: string) => void;
-  onActivity: (phase: "saving" | "saved" | "idle") => void;
+  onActivity: (phase: "saving" | "saved" | "idle" | "failed") => void;
 };
 
 export function useArticleServerAutosave(args: ServerAutosaveArgs) {
@@ -87,7 +87,8 @@ export function useArticleServerAutosave(args: ServerAutosaveArgs) {
       } catch (err) {
         console.warn("[Auto-save] server draft create failed", err);
         blockedUntilRef.current = Date.now() + AUTOSAVE_INTERVAL_MS;
-        current.onActivity("saved");
+        // لا نقول «تم الحفظ» بعد فشل: المحرر يعرض «تعذّر الحفظ · أعد المحاولة».
+        current.onActivity("failed");
       } finally {
         lockRef.current = false;
       }
@@ -119,7 +120,8 @@ export function useArticleServerAutosave(args: ServerAutosaveArgs) {
     } catch (err) {
       console.warn("[Auto-save] server draft update failed", err);
       blockedUntilRef.current = Date.now() + AUTOSAVE_INTERVAL_MS;
-      current.onActivity("saved");
+      // لا نقول «تم الحفظ» بعد فشل: المحرر يعرض «تعذّر الحفظ · أعد المحاولة».
+      current.onActivity("failed");
     } finally {
       lockRef.current = false;
     }
@@ -143,6 +145,12 @@ export function useArticleServerAutosave(args: ServerAutosaveArgs) {
   /** Resume after a manual save failed; a successful one leaves the editor. */
   const resumeAfterManualSave = () => gate.resume();
 
+  /** «أعد المحاولة» / «ابقَ واحفظ»: حفظ تلقائي فوري يتجاوز مهلة الانتظار بعد الفشل. */
+  const saveNow = () => {
+    blockedUntilRef.current = 0;
+    runFlush();
+  };
+
   useEffect(() => {
     if (args.isNewArticle) gate.resetForNewArticle();
   }, [args.isNewArticle, gate]);
@@ -164,5 +172,5 @@ export function useArticleServerAutosave(args: ServerAutosaveArgs) {
     return () => window.clearTimeout(timer);
   }, [args.enabled, args.userId, args.isNewArticle, args.fields.title, args.fields.content]);
 
-  return { pauseForManualSave, resumeAfterManualSave };
+  return { pauseForManualSave, resumeAfterManualSave, saveNow };
 }
