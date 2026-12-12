@@ -10,13 +10,24 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
+import { Header } from "@/components/Header";
+import { openSiteSearch } from "@/lib/searchEvents";
 
 interface TrendingArticle {
-  id: number;
+  id: string;
   title: string;
   slug: string | null;
-  canonicalPath: string;
+  englishSlug?: string | null;
+  articleType?: string | null;
   views: number;
+}
+
+/** رابط الخبر من حقول /api/recommendations/trending (لا يعيد canonicalPath). */
+function trendingArticleHref(article: TrendingArticle): string | null {
+  const key = article.englishSlug || article.slug;
+  if (!key) return null;
+  const base = article.articleType === "opinion" ? "/opinion" : "/article";
+  return `${base}/${key}`;
 }
 
 interface TrendingResponse {
@@ -157,7 +168,9 @@ function SearchPanel({ onSearch }: { onSearch: (query: string) => void }) {
 }
 
 function TrendingPanel({ articles, isLoading }: { articles: TrendingArticle[]; isLoading: boolean }) {
-  const validArticles = articles.filter(article => article.canonicalPath || article.id);
+  const validArticles = articles
+    .map((article) => ({ article, href: trendingArticleHref(article) }))
+    .filter((item): item is { article: TrendingArticle; href: string } => item.href !== null);
   
   if (!isLoading && validArticles.length === 0) {
     return null;
@@ -188,14 +201,14 @@ function TrendingPanel({ articles, isLoading }: { articles: TrendingArticle[]; i
             </div>
           ) : (
             <div className="grid sm:grid-cols-2 gap-3">
-              {validArticles.slice(0, 4).map((article, index) => (
+              {validArticles.slice(0, 4).map(({ article, href }, index) => (
                 <motion.div
                   key={article.id}
                   initial={{ opacity: 0, x: -10 }}
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ duration: 0.3, delay: 0.3 + index * 0.05 }}
                 >
-                  <Link href={`/${article.canonicalPath}`}>
+                  <Link href={href}>
                     <div 
                       className="flex items-center gap-3 p-3 rounded-lg border border-border/50 hover:bg-muted/50 hover:border-primary/30 transition-colors cursor-pointer group"
                       data-testid={`link-trending-${article.id}`}
@@ -221,7 +234,12 @@ function TrendingPanel({ articles, isLoading }: { articles: TrendingArticle[]; i
 
 export default function NotFound() {
   useAnalyticsPageMetadata("404 - Page Not Found | سبق");
-  const [location, setLocation] = useLocation();
+  const [location] = useLocation();
+
+  const { data: user } = useQuery<{ id: string; name?: string; email?: string; role?: string }>({
+    queryKey: ["/api/auth/user"],
+    retry: false,
+  });
 
   useEffect(() => {
     if (typeof window !== 'undefined' && (window as any).gtag) {
@@ -251,7 +269,8 @@ export default function NotFound() {
         search_term: query
       });
     }
-    setLocation(`/search?q=${encodeURIComponent(query)}`);
+    // لا توجد صفحة /search عربية بعد؛ نافذة البحث في الترويسة هي البحث الفعلي.
+    openSiteSearch(query);
   };
 
   return (
@@ -259,6 +278,7 @@ export default function NotFound() {
       dir="rtl"
       className="min-h-screen bg-background flex flex-col"
     >
+      <Header user={user} />
       <div className="flex-1 flex items-center justify-center px-4 py-12">
         <div className="w-full max-w-2xl space-y-8">
           <Hero404 />
