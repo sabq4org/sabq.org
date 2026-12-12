@@ -132,7 +132,7 @@ function MobileHeroCard({
               </Badge>
             )}
             {article.isReading && (
-              <Badge className="rounded-full text-[10px] px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 gap-1 font-medium">
+              <Badge className="rounded-full text-caption px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 gap-1 font-medium">
                 <BookOpen className="h-2.5 w-2.5" />
                 قراءة
               </Badge>
@@ -224,19 +224,19 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                         {/* Badges */}
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {art.newsType === "breaking" ? (
-                            <Badge variant="destructive" className="text-[10px] h-4 gap-0.5">
+                            <Badge variant="destructive" className="text-caption h-5 gap-0.5">
                               <Zap className="h-2 w-2" />
                               عاجل
                             </Badge>
                           ) : art.isNew ? (
-                            <Badge className="text-[10px] h-4 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
+                            <Badge className="text-caption h-5 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
                               <Flame className="h-2 w-2" />
                               جديد
                             </Badge>
                           ) : art.category ? (
                             <Badge 
                               variant="secondary"
-                              className="text-[10px] h-4 text-black"
+                              className="text-caption h-5 text-black"
                               style={{ borderRight: `3px solid ${art.category.color || 'hsl(var(--primary))'}`, backgroundColor: '#e5e5e6' }}
                             >
                               {art.category.nameAr}
@@ -245,7 +245,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
 
                           {art.isReading && (
                             <Badge 
-                              className="text-[10px] h-4 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
+                              className="text-caption h-5 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
                             >
                               <BookOpen className="h-2 w-2" />
                               قراءة
@@ -393,19 +393,19 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                         {/* Badges */}
                         <div className="flex items-center gap-1 flex-wrap">
                           {article.newsType === "breaking" ? (
-                            <Badge variant="destructive" className="text-[10px] h-4 gap-0.5">
+                            <Badge variant="destructive" className="text-caption h-5 gap-0.5">
                               <Zap className="h-2.5 w-2.5" />
                               عاجل
                             </Badge>
                           ) : article.isNew ? (
-                            <Badge className="text-[10px] h-4 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
+                            <Badge className="text-caption h-5 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
                               <Flame className="h-2.5 w-2.5" />
                               جديد
                             </Badge>
                           ) : article.category ? (
                             <Badge 
                               variant="secondary"
-                              className="text-[10px] h-4 text-black"
+                              className="text-caption h-5 text-black"
                               style={{ borderRight: `2px solid ${article.category.color || 'hsl(var(--primary))'}`, backgroundColor: '#e5e5e6' }}
                             >
                               {article.category.nameAr}
@@ -414,7 +414,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
 
                           {article.isReading && (
                             <Badge 
-                              className="text-[10px] h-4 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
+                              className="text-caption h-5 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
                             >
                               <BookOpen className="h-2 w-2" />
                               قراءة
@@ -433,7 +433,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
 
                         {/* Date */}
                         {article.formattedDate && (
-                          <span className="flex items-center gap-1 text-[10px] font-medium text-foreground/65">
+                          <span className="flex items-center gap-1 text-caption font-medium text-foreground/65">
                             <Clock className="h-3 w-3" />
                             {article.formattedDate}
                           </span>
@@ -534,19 +534,19 @@ function StandardHeroLayout({ articles }: HeroCarouselProps) {
                         {/* Badges */}
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {article.newsType === "breaking" ? (
-                            <Badge variant="destructive" className="text-[10px] h-4 gap-0.5">
+                            <Badge variant="destructive" className="text-caption h-5 gap-0.5">
                               <Zap className="h-2 w-2" />
                               عاجل
                             </Badge>
                           ) : article.isNew ? (
-                            <Badge className="text-[10px] h-4 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
+                            <Badge className="text-caption h-5 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
                               <Flame className="h-2 w-2" />
                               جديد
                             </Badge>
                           ) : article.category ? (
                             <Badge 
                               variant="secondary"
-                              className="text-[10px] h-4 text-black"
+                              className="text-caption h-5 text-black"
                               style={{ borderRight: `3px solid ${article.category.color || 'hsl(var(--primary))'}`, backgroundColor: '#e5e5e6' }}
                             >
                               {article.category.nameAr}
@@ -555,7 +555,7 @@ function StandardHeroLayout({ articles }: HeroCarouselProps) {
 
                           {article.isReading && (
                             <Badge 
-                              className="text-[10px] h-4 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
+                              className="text-caption h-5 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
                             >
                               <BookOpen className="h-2 w-2" />
                               قراءة
@@ -724,19 +724,19 @@ function StandardHeroLayout({ articles }: HeroCarouselProps) {
                         {/* Badges */}
                         <div className="flex items-center gap-1 flex-wrap">
                           {article.newsType === "breaking" ? (
-                            <Badge variant="destructive" className="text-[10px] h-4 gap-0.5">
+                            <Badge variant="destructive" className="text-caption h-5 gap-0.5">
                               <Zap className="h-2.5 w-2.5" />
                               عاجل
                             </Badge>
                           ) : article.isNew ? (
-                            <Badge className="text-[10px] h-4 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
+                            <Badge className="text-caption h-5 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
                               <Flame className="h-2.5 w-2.5" />
                               جديد
                             </Badge>
                           ) : article.category ? (
                             <Badge 
                               variant="secondary"
-                              className="text-[10px] h-4 text-black"
+                              className="text-caption h-5 text-black"
                               style={{ borderRight: `2px solid ${article.category.color || 'hsl(var(--primary))'}`, backgroundColor: '#e5e5e6' }}
                             >
                               {article.category.nameAr}
@@ -745,7 +745,7 @@ function StandardHeroLayout({ articles }: HeroCarouselProps) {
 
                           {article.isReading && (
                             <Badge 
-                              className="text-[10px] h-4 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
+                              className="text-caption h-5 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
                             >
                               <BookOpen className="h-2 w-2" />
                               قراءة
@@ -764,7 +764,7 @@ function StandardHeroLayout({ articles }: HeroCarouselProps) {
 
                         {/* Date */}
                         {article.formattedDate && (
-                          <span className="flex items-center gap-1 text-[10px] font-medium text-foreground/65">
+                          <span className="flex items-center gap-1 text-caption font-medium text-foreground/65">
                             <Clock className="h-3 w-3" />
                             {article.formattedDate}
                           </span>
