@@ -12,8 +12,9 @@ import { useInViewport } from "@/hooks/useInViewport";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useCanonical } from "@/hooks/useCanonical";
 import { prefetchArticleDetail, prefetchCategoryPage, prefetchHomeSections, prefetchWhenIdle } from "@/lib/prefetchRoute";
-import { readHomepageCache, writeHomepageCache } from "@/lib/homepageCache";
-import type { ArticleWithDetails, CategoryWithStats } from "@shared/schema";
+import { writeHomepageCache } from "@/lib/homepageCache";
+import type { useHomepageFeed } from "@/hooks/useHomepageFeed";
+import type { CategoryWithStats } from "@shared/schema";
 import type { User } from "@/hooks/useAuth";
 
 // === CRITICAL PATH (Eager) - Above the fold content ===
@@ -138,15 +139,6 @@ function LazySection({ children, minHeight = 200 }: { children: ReactNode; minHe
   );
 }
 
-interface HomepageData {
-  hero: ArticleWithDetails[];
-  forYou: ArticleWithDetails[];
-  breaking: ArticleWithDetails[];
-  editorPicks: ArticleWithDetails[];
-  deepDive: ArticleWithDetails[];
-  trending: Array<{ topic: string; count: number; views: number; articles: number; comments: number }>;
-}
-
 /**
  * Lightweight telemetry for the idle-tab-resume recovery path, via the existing
  * GA4 gtag (no new endpoint). Fire-and-forget — never throws into render.
@@ -172,7 +164,10 @@ function reportHomepageEvent(event: "homepage_feed_degraded" | "homepage_feed_re
 }
 
 /** showInfathCard: نسخة /v2 التجريبية من الواجهة مع بطاقة مزادات إنفاذ تحت الهيرو. */
-export default function Home({ showInfathCard = false }: { showInfathCard?: boolean } = {}) {
+export default function Home({ feed, showInfathCard = false }: {
+  feed: ReturnType<typeof useHomepageFeed>;
+  showInfathCard?: boolean;
+}) {
   // Track when initial load is complete to defer non-critical queries
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
 
@@ -216,22 +211,7 @@ export default function Home({ showInfathCard = false }: { showInfathCard?: bool
       .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
   }, [categoriesWithStats]);
 
-  const { data: homepage, isLoading, isPlaceholderData, isFetching, error, refetch: refetchHomepage } = useQuery<HomepageData>({
-    queryKey: ["/api/homepage-lite"],
-    staleTime: 60 * 1000, // Data becomes stale after 1 minute (so focus refetch works)
-    gcTime: 10 * 60 * 1000, // Keep in cache for 10 minutes
-    refetchInterval: 60 * 1000, // Poll every 60 seconds for new articles (SSE was removed)
-    refetchIntervalInBackground: false, // Don't waste resources when tab hidden
-    refetchOnWindowFocus: true, // Refetch when user returns to tab
-    // Inherits the global retry policy (isRetriableError + backoff/jitter in
-    // queryClient.ts): a transient "Load failed" when the focus refetch fires
-    // on an idle-tab resume is retried up to 3× and self-heals before any error
-    // ever reaches the UI.
-    // Paint the last-known feed instantly on reload (HTML is no-store, so the
-    // in-memory cache is empty after a refresh) while we revalidate in the
-    // background. Eliminates the full-screen skeleton flash on every refresh.
-    placeholderData: () => readHomepageCache<HomepageData>(),
-  });
+  const { data: homepage, isLoading, isPlaceholderData, isFetching, error, refetch: refetchHomepage } = feed;
 
   // Telemetry: track when a background refetch failed but we kept rendering
   // cached content (degraded) and when it later recovered. Measures how often

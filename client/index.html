@@ -31,6 +31,9 @@
       (function() {
         var origin = location.origin;
         window.addEventListener('error', function(e) {
+          // Image load errors have no filename. Let OptimizedImage receive
+          // them so a missing responsive variant can retry the original.
+          if (e.target && e.target.tagName === 'IMG' && e.target.hasAttribute('data-sabq-optimized')) return;
           var src = e.filename || '';
           var msg = e.message || '';
           // DMS/GTM injector assumes ≥4 card-article-grid nodes; Safari reports
