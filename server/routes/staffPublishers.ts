@@ -31,6 +31,7 @@ import {
   returnStaffPublisherArticle,
 } from "../services/staffPublishersService";
 import { getPublishersPushPrefs, savePublishersPushPrefs } from "../services/publishersAppPushService";
+import { loadAgencyPulses, loadDailyThisMonth } from "../services/staffPublisherPulse";
 import { notifyPublisherMembers, resolvePublisherRequest } from "../services/publisherPortalService";
 import { activateRenewal, sendRenewalOffer } from "../services/publisherRenewalService";
 import {
@@ -203,7 +204,10 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
 
   router.get("/publishers/agencies", requireStaffAuth, requireView, async (_req: StaffRequest, res: Response) => {
     try {
-      res.json({ agencies: await listStaffPublisherAgencies() });
+      const agencies = await listStaffPublisherAgencies();
+      // النبض إضافي: لو تعذر كله تعود القائمة كما كانت.
+      const pulses = await loadAgencyPulses(agencies.map((a) => a.id)).catch(() => new Map());
+      res.json({ agencies: agencies.map((a) => (pulses.has(a.id) ? { ...a, pulse: pulses.get(a.id) } : a)) });
     } catch (error) {
       handle(res, error, "تعذر تحميل الوكالات");
     }
@@ -211,7 +215,11 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
 
   router.get("/publishers/agencies/:id", requireStaffAuth, requireView, requireId, async (req: StaffRequest, res: Response) => {
     try {
-      res.json(await getStaffPublisherDetail(req.params.id));
+      const [detail, daily] = await Promise.all([
+        getStaffPublisherDetail(req.params.id),
+        loadDailyThisMonth(req.params.id).catch(() => undefined),
+      ]);
+      res.json(daily ? { ...detail, stats: { ...detail.stats, dailyThisMonth: daily } } : detail);
     } catch (error) {
       handle(res, error, "تعذر تحميل ملف الوكالة");
     }

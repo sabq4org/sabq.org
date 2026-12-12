@@ -58,6 +58,17 @@ export interface StaffPublisherAgency {
   publishedArticles: number;
   openRequests: number;
   lastActivityAt: string | null;
+  /** «نبض» الوكالة (بتوقيت الرياض). يغيب إن تعذر حسابه؛ التطبيق يعمل بدونه. */
+  pulse?: StaffPublisherPulse;
+}
+
+export interface StaffPublisherPulse {
+  /** أخبارها المنشورة منذ أول الشهر. */
+  publishedThisMonth: number;
+  /** المنشور في الفترة نفسها (نفس عدد الأيام) من الشهر الماضي. */
+  publishedPreviousPeriod: number;
+  /** المنشور يوميًا في آخر 14 يومًا، الأقدم أولًا واليوم آخرها. */
+  last14Days: number[];
 }
 
 export interface StaffPublishersHome {
@@ -269,6 +280,8 @@ export interface StaffPublisherArticleSummary {
   publisherStatus: string | null;
   publishedAt: string | null;
   views: number;
+  /** موظف الوكالة الذي أدخل الخبر (اسم الكاتب). يغيب على خادم أقدم. */
+  enteredBy?: string | null;
 }
 
 /**
@@ -313,6 +326,8 @@ export interface StaffPublisherDetail {
     averageViews30d: number | null;
     /** كل أخبار الوكالة في الأرشيف (المرسلة لسبق بأي حالة). */
     totalArticles: number;
+    /** المنشور يوميًا من أول الشهر حتى اليوم (بتوقيت الرياض). يغيب على خادم أقدم. */
+    dailyThisMonth?: number[];
   };
   campaigns: Array<{ id: string; name: string; articleCount: number }>;
   editors: Array<{ id: string; name: string }>;

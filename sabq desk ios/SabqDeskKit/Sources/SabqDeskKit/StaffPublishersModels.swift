@@ -215,11 +215,13 @@ public struct StaffPublisherAgency: Codable, Sendable, Equatable, Identifiable {
     public var publishedArticles: Int
     public var openRequests: Int
     public var lastActivityAt: Date?
+    /// «نبض» الوكالة (2026-12-12). Optional so older servers still decode.
+    public var pulse: StaffPublisherPulse?
 
     public init(id: String, agencyName: String, logoUrl: String? = nil, isActive: Bool = true, autoPublish: Bool = false,
                 health: StaffPublisherHealth = .healthy, activeCredit: StaffPublisherCredit? = nil,
                 lastPackageExpiry: Date? = nil, publishingEndsAt: Date? = nil, publishedArticles: Int = 0,
-                openRequests: Int = 0, lastActivityAt: Date? = nil) {
+                openRequests: Int = 0, lastActivityAt: Date? = nil, pulse: StaffPublisherPulse? = nil) {
         self.id = id
         self.agencyName = agencyName
         self.logoUrl = logoUrl
@@ -232,6 +234,20 @@ public struct StaffPublisherAgency: Codable, Sendable, Equatable, Identifiable {
         self.publishedArticles = publishedArticles
         self.openRequests = openRequests
         self.lastActivityAt = lastActivityAt
+        self.pulse = pulse
+    }
+}
+
+/// نشر الوكالة بتوقيت الرياض: الشهر الجاري، والفترة نفسها من الشهر الماضي، وآخر 14 يومًا (الأقدم أولًا).
+public struct StaffPublisherPulse: Codable, Sendable, Equatable {
+    public var publishedThisMonth: Int
+    public var publishedPreviousPeriod: Int
+    public var last14Days: [Int]
+
+    public init(publishedThisMonth: Int = 0, publishedPreviousPeriod: Int = 0, last14Days: [Int] = []) {
+        self.publishedThisMonth = publishedThisMonth
+        self.publishedPreviousPeriod = publishedPreviousPeriod
+        self.last14Days = last14Days
     }
 }
 
@@ -262,6 +278,8 @@ public struct StaffPublisherDetail: Codable, Sendable, Equatable {
         public var averageViews30d: Int?
         /// «كل أخبار الوكالة (N)». Optional so older payloads decode.
         public var totalArticles: Int?
+        /// Published per Riyadh day from the 1st to today. Absent on older servers.
+        public var dailyThisMonth: [Int]?
     }
 
     public struct Campaign: Codable, Sendable, Equatable, Identifiable {
@@ -282,6 +300,8 @@ public struct StaffPublisherDetail: Codable, Sendable, Equatable {
         public var publisherStatus: String?
         public var publishedAt: Date?
         public var views: Int
+        /// The agency employee who entered it. Absent on older servers.
+        public var enteredBy: String?
     }
 
     public var agency: Agency

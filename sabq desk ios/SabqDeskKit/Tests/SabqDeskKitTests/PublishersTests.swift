@@ -28,7 +28,9 @@ final class PublishersTests: XCTestCase {
         "activeCredit": { "packageName": "50", "isUnlimited": false, "totalCredits": 50, "remainingCredits": 31,
                           "expiryDate": "2027-03-30T00:00:00.000Z" },
         "lastPackageExpiry": null, "publishingEndsAt": null, "publishedArticles": 19, "openRequests": 0,
-        "lastActivityAt": "2026-12-05T10:00:00.000Z" },
+        "lastActivityAt": "2026-12-05T10:00:00.000Z",
+        "pulse": { "publishedThisMonth": 14, "publishedPreviousPeriod": 10,
+                   "last14Days": [0,1,2,1,0,2,1,1,0,3,2,1,0,1] } },
       { "id": "p2", "agencyName": "صدى", "isActive": false, "autoPublish": false, "health": "brand_new_state",
         "activeCredit": null, "publishedArticles": 0, "openRequests": 0 }
     ] }
@@ -89,6 +91,10 @@ final class PublishersTests: XCTestCase {
         XCTAssertEqual(agencies[0].activeCredit?.remainingShare ?? 0, 0.62, accuracy: 0.001)
         XCTAssertEqual(agencies[1].health, .unknown)
         XCTAssertNil(agencies[1].health.badge)
+        // «نبض» (2026-12-12) is optional: an older server simply omits it.
+        XCTAssertEqual(agencies[0].pulse?.publishedThisMonth, 14)
+        XCTAssertEqual(agencies[0].pulse?.last14Days.count, 14)
+        XCTAssertNil(agencies[1].pulse)
     }
 
     func testApproveAndReturnHitTheRightPaths() async throws {
