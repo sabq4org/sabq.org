@@ -91,6 +91,7 @@ public struct StaffPublishersHome: Codable, Sendable, Equatable {
 
     public var summary: Summary
     public var queue: [StaffPublisherQueueItem]
+    public var nextCursor: String?
     /// «حُسم اليوم», newest first. Missing on servers before 2026-12-06.
     public var decided: [StaffPublisherDecidedItem]?
     public var attention: Attention
@@ -411,6 +412,7 @@ public struct StaffPublisherHistoryItem: Codable, Sendable, Equatable, Identifia
     public var createdAt: Date
     public var decidedAt: Date?
     public var decidedBy: String?
+    public var mailSent: Bool?
 }
 
 public struct StaffPublisherHistoryPage: Codable, Sendable, Equatable {
@@ -418,6 +420,7 @@ public struct StaffPublisherHistoryPage: Codable, Sendable, Equatable {
 }
 
 public struct StaffPublisherActionResult: Codable, Sendable, Equatable {
+    public var mailSent: Bool?
     public var message: String?
 }
 
@@ -480,7 +483,23 @@ public struct StaffPublishersPushPrefs: Codable, Sendable, Equatable {
     /// Agency requests, accepted renewals and join applications.
     public var requests: Bool
 
-    public init(published: Bool = true, pending: Bool = true, tweets: Bool = true, requests: Bool = true) {
+    public var mutedAgencyIds: [String]
+    public var dailyDigest: Bool
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(published: try values.decode(Bool.self, forKey: .published),
+                  pending: try values.decode(Bool.self, forKey: .pending),
+                  tweets: try values.decode(Bool.self, forKey: .tweets),
+                  requests: try values.decode(Bool.self, forKey: .requests),
+                  mutedAgencyIds: try values.decodeIfPresent([String].self, forKey: .mutedAgencyIds) ?? [],
+                  dailyDigest: try values.decodeIfPresent(Bool.self, forKey: .dailyDigest) ?? false)
+    }
+
+    public init(published: Bool = true, pending: Bool = true, tweets: Bool = true, requests: Bool = true,
+                mutedAgencyIds: [String] = [], dailyDigest: Bool = false) {
+        self.mutedAgencyIds = mutedAgencyIds
+        self.dailyDigest = dailyDigest
         self.published = published
         self.pending = pending
         self.tweets = tweets

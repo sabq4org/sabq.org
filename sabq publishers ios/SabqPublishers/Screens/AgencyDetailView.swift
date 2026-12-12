@@ -10,6 +10,11 @@ struct AgencyDetailView: View {
 
     @State private var detail: StaffPublisherDetail?
     @State private var error: String?
+    /// Optional intelligence; a 404 on an older server never blocks the file.
+    @State private var insights: StaffPublisherInsights?
+    @State private var insightsError: String?
+    @State private var insightsLoading = false
+    @State private var insightsUnsupported = false
     /// Admins only: what «إدارة الوكالة» and «تعديل» need.
     @State private var manage: StaffPublisherManage?
     @State private var editing = false
@@ -66,6 +71,11 @@ struct AgencyDetailView: View {
             .padding(.bottom, 4)
 
             packageTile(agency)
+
+            if !insightsUnsupported {
+                AgencyInsightsSection(insights: insights, isLoading: insightsLoading,
+                                      error: insightsError) { Task { await loadInsights() } }
+            }
 
             HStack(spacing: DeskLayout.space12) {
                 statTile(value: "\(detail.stats.publishedThisMonth)", title: "خبر هذا الشهر", symbol: "calendar")
@@ -327,8 +337,31 @@ struct AgencyDetailView: View {
         } catch {
             if !model.handle(error) { self.error = PublishersModel.message(for: error) }
         }
+        await loadInsights()
         guard model.canDecide else { return }
         // The file still opens if this fails; the section simply stays hidden.
         if let fresh = try? await model.client.publisherManage(id: agencyID) { manage = fresh }
+    }
+
+    private func loadInsights() async {
+        insightsLoading = true
+        defer { insightsLoading = false }
+        do {
+            insights = try await model.client.publisherAgencyInsights(id: agencyID)
+            insightsError = nil
+            insightsUnsupported = false
+        } catch let apiError as StaffAPIError {
+            // This route is additive. A pre-insights server is still a valid
+            // publisher server, so omit only this optional section on 404.
+            if case .notFound = apiError {
+                insights = nil
+                insightsError = nil
+                insightsUnsupported = true
+            } else if !model.handle(apiError) {
+                insightsError = PublishersModel.message(for: apiError)
+            }
+        } catch {
+            insightsError = PublishersModel.message(for: error)
+        }
     }
 }

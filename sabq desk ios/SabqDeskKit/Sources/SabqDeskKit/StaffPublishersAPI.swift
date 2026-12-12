@@ -21,13 +21,22 @@ extension StaffAPIClient {
         try await send("GET", "/api/v1/staff/publishers/articles/\(try pathID(id))")
     }
 
-    public func publisherRequests() async throws -> StaffPublisherRequestsPage {
-        try await send("GET", "/api/v1/staff/publishers/requests")
+    public func publisherRequests(targetID: String? = nil) async throws -> StaffPublisherRequestsPage {
+        var query: [URLQueryItem] = []
+        if let targetID {
+            query.append(URLQueryItem(name: "targetId", value: try pathID(targetID)))
+        }
+        return try await send("GET", "/api/v1/staff/publishers/requests", query: query)
     }
 
     /// «السجل»: decided requests and join applications, newest decision first.
-    public func publisherRequestsHistory() async throws -> [StaffPublisherHistoryItem] {
-        let page: StaffPublisherHistoryPage = try await send("GET", "/api/v1/staff/publishers/requests/history")
+    public func publisherRequestsHistory(targetID: String? = nil) async throws -> [StaffPublisherHistoryItem] {
+        var query: [URLQueryItem] = []
+        if let targetID {
+            query.append(URLQueryItem(name: "targetId", value: try pathID(targetID)))
+        }
+        let page: StaffPublisherHistoryPage = try await send(
+            "GET", "/api/v1/staff/publishers/requests/history", query: query)
         return page.items
     }
 
@@ -81,6 +90,14 @@ extension StaffAPIClient {
         guard text.count >= 3 else { throw StaffAPIError.validation(message: "اكتب سبب الاعتذار") }
         return try await send("POST", "/api/v1/staff/publishers/applications/\(try pathID(id))/reject",
                               body: PublisherReasonBody(reason: text))
+    }
+
+    /// إعادة إرسال تعليمات الترحيب لوكالة قُبلت. لا يعيد إنشاء كلمة مرور ولا
+    /// يقبل أي بيانات اعتماد من التطبيق؛ الخادم يعيد نتيجة الإجراء نفسها.
+    @discardableResult
+    public func retryPublisherApplicationInvite(id: String) async throws -> StaffPublisherActionResult {
+        try await send("POST", "/api/v1/staff/publishers/applications/\(try pathID(id))/retry-invite",
+                       body: EmptyBody())
     }
 
     /// مفاتيح إشعارات «ناشرو سبق» للعضو نفسه.

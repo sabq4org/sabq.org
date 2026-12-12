@@ -5,6 +5,7 @@ import SwiftUI
 /// «الطلبات»: join applications, agency requests (renewal, window extension)
 /// and agency tweets waiting for approval.
 struct RequestsView: View {
+    @Binding var path: NavigationPath
     @Environment(PublishersModel.self) private var model
     let onCount: (Int) -> Void
 
@@ -12,6 +13,10 @@ struct RequestsView: View {
 
     @State private var segment: Segment = .requests
     @State private var page: StaffPublisherRequestsPage?
+    @State private var tweetTotal = 0
+    @State private var tweetCursor: String?
+    @State private var tweetFailure: String?
+    @State private var loadingTweets = false
     @State private var tweets: [StaffPublisherQueueItem] = []
     @State private var history: [StaffPublisherHistoryItem]?
     @State private var historyError: String?
@@ -20,24 +25,39 @@ struct RequestsView: View {
     @State private var offerFor: StaffPublisherRequest?
     @State private var rejectRequest: StaffPublisherRequest?
     @State private var confirm: PendingConfirm?
+    @State private var requestLoadToken = UUID()
+    @State private var historyLoadToken = UUID()
+    @State private var actionToken = UUID()
+    @State private var initialSegmentSelected = false
+    @State private var targetScrollID: String?
+    @State private var targetError: String?
 
     private enum PendingConfirm: Identifiable {
         case activate(StaffPublisherRequest)
         case close(StaffPublisherRequest)
+        case retryInvite(StaffPublisherHistoryItem)
 
         var id: String {
             switch self {
             case .activate(let r): return "a" + r.id
             case .close(let r): return "c" + r.id
+            case .retryInvite(let item): return "i" + item.id
             }
         }
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: DeskLayout.space16) {
                     PubHeader(title: "الطلبات", subtitle: "انضمام وتجديد وتغريدات الوكالات")
+                    if let warning = model.deliveryWarning {
+                        deliveryWarning(warning)
+                    }
+                    if let targetError {
+                        PubErrorLine(message: targetError)
+                    }
                     segments
                     if let page {
                         switch segment {
@@ -47,19 +67,27 @@ struct RequestsView: View {
                         case .history: historyList
                         }
                     } else if let error {
-                        PubEmptyState(title: "تعذر التحميل", message: error) { Task { await load() } }
+                        PubEmptyState(title: "تعذر التحميل", message: error) { Task { await reloadForTarget() } }
                     } else {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
                     }
                 }
                 .padding(.horizontal, DeskLayout.pageMargin)
                 .padding(.top, DeskLayout.space8)
-                .padding(.bottom, DeskLayout.tabBarClearance + 12)
+                .padding(.bottom, 16)
             }
             .background(DeskTheme.background)
             .refreshable {
-                await load()
-                await loadHistory()
+                await reloadForTarget()
+            }
+            .onChange(of: targetScrollID) { _, id in
+                guard let id else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled else { return }
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                }
+            }
             }
             .navigationDestination(for: QueueRoute.self) { route in
                 switch route {
@@ -72,9 +100,8 @@ struct RequestsView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
         }
-        .task(id: model.dataVersion) {
-            await load()
-            await loadHistory()
+        .task(id: [model.dataVersion, model.requestRevision]) {
+            await reloadForTarget()
         }
         .sheet(item: $offerFor) { request in
             OfferSheet(request: request) { offer in
@@ -107,14 +134,17 @@ struct RequestsView: View {
                 Button("تأكيد الدفع وتفعيل الباقة") { run(request.id, "فُعّلت الباقة") { try await model.client.activatePublisherRenewal(requestID: request.id) } }
             case .close(let request):
                 Button("أغلق الطلب") { run(request.id, "أُغلق الطلب") { try await model.client.closePublisherRequest(id: request.id) } }
+            case .retryInvite(let item):
+                Button("أعد إرسال تعليمات الترحيب") { retryInvite(item) }
             }
             Button("إلغاء", role: .cancel) {}
         } message: { item in
             switch item {
             case .activate(let request):
-                Text(([request.offer.map(OfferTerms.summary)].compactMap { $0 } + ["تأكد أن الوكالة دفعت قبل التفعيل."])
+                Text(([request.offer.map { OfferTerms.summary($0) }].compactMap { $0 } + ["تأكد أن الوكالة دفعت قبل التفعيل."])
                     .joined(separator: "\n"))
             case .close: Text("يُغلق الطلب دون إجراء.")
+            case .retryInvite: Text("سيُعاد إرسال تعليمات الترحيب فقط، ولن تُنشأ كلمة مرور أو تُرسل بيانات اعتماد جديدة.")
             }
         }
     }
@@ -125,7 +155,7 @@ struct RequestsView: View {
         ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) {
             FilterChip(title: "طلبات الوكالات", count: page?.requests.count, selected: segment == .requests) { segment = .requests }
             FilterChip(title: "انضمام", count: page?.applications.count, selected: segment == .joins) { segment = .joins }
-            FilterChip(title: "تغريدات", count: tweets.count, selected: segment == .tweets) { segment = .tweets }
+            FilterChip(title: "تغريدات", count: tweetTotal, selected: segment == .tweets) { segment = .tweets }
             FilterChip(title: "السجل", count: nil, selected: segment == .history) { segment = .history }
         } }
     }
@@ -136,7 +166,9 @@ struct RequestsView: View {
             PubEmptyState(title: "لا طلبات مفتوحة", message: "طلبات التجديد والتمديد تظهر هنا.")
         } else {
             LazyVStack(spacing: DeskLayout.cardGap) {
-                ForEach(list) { request in requestCard(request) }
+                ForEach(list) { request in
+                    requestCard(request).id("request:\(request.id)")
+                }
             }
         }
     }
@@ -202,7 +234,9 @@ struct RequestsView: View {
             PubEmptyState(title: "لا طلبات انضمام", message: "طلبات التسجيل من رابط «انضم ناشرًا» تظهر هنا.")
         } else {
             LazyVStack(spacing: DeskLayout.cardGap) {
-                ForEach(list) { application in applicationCard(application) }
+                ForEach(list) { application in
+                    applicationCard(application).id("application:\(application.id)")
+                }
             }
         }
     }
@@ -259,7 +293,9 @@ struct RequestsView: View {
 
     @ViewBuilder
     private var tweetList: some View {
-        if tweets.isEmpty {
+        if let tweetFailure {
+            PubEmptyState(title: "تعذر تحميل التغريدات", message: tweetFailure) { Task { await load() } }
+        } else if tweets.isEmpty && tweetTotal == 0 {
             PubEmptyState(title: "لا تغريدات تنتظر", message: "تغريدات الوكالات التي تحتاج موافقة سبق تظهر هنا.")
         } else {
             LazyVStack(spacing: DeskLayout.cardGap) {
@@ -283,6 +319,31 @@ struct RequestsView: View {
                     .buttonStyle(.plain)
                 }
             }
+            if tweets.count < tweetTotal {
+                Button(loadingTweets ? "جارٍ التحميل…" : "عرض المزيد") { Task { await moreTweets() } }
+                    .buttonStyle(PillButtonStyle(kind: .soft))
+                    .disabled(loadingTweets)
+                    .task { if tweets.isEmpty { await moreTweets() } }
+            }
+        }
+    }
+
+    private func moreTweets() async {
+        guard !loadingTweets, tweetTotal > tweets.count else { return }
+        let token = requestLoadToken
+        let cursor = tweetCursor
+        loadingTweets = true
+        defer { loadingTweets = false }
+        do {
+            let next = try await model.client.publisherQueue(cursor: cursor, tweetsOnly: true)
+            guard token == requestLoadToken, !Task.isCancelled else { return }
+            let known = Set(tweets.map(\.id))
+            tweets += next.items.filter { $0.kind == .tweet && !known.contains($0.id) }
+            tweetCursor = next.nextCursor
+            tweetTotal = next.nextCursor == nil ? tweets.count : next.total
+        } catch {
+            guard token == requestLoadToken, !Task.isCancelled else { return }
+            if !model.handle(error) { tweetFailure = PublishersModel.message(for: error) }
         }
     }
 
@@ -295,7 +356,9 @@ struct RequestsView: View {
                 PubEmptyState(title: "لا شيء في السجل", message: "الطلبات بعد قبولها أو رفضها تبقى هنا مع حالتها وسببها.")
             } else {
                 LazyVStack(spacing: DeskLayout.cardGap) {
-                    ForEach(history) { item in historyCard(item) }
+                    ForEach(history) { item in
+                        historyCard(item).id("history:\(item.kind):\(item.id)")
+                    }
                 }
             }
         } else if let historyError {
@@ -337,6 +400,18 @@ struct RequestsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(DeskTheme.background, in: RoundedRectangle(cornerRadius: DeskRadius.medium, style: .continuous))
             }
+            if item.kind == "application", item.mailSent == false {
+                VStack(alignment: .leading, spacing: 8) {
+                    PubErrorLine(message: "تعذّر إرسال تعليمات الترحيب إلى بريد الوكالة.")
+                    if model.canDecide {
+                        Button("أعد إرسال تعليمات الترحيب") { confirm = .retryInvite(item) }
+                            .buttonStyle(PillButtonStyle(kind: .soft))
+                            .disabled(busyID != nil)
+                    }
+                }
+                .padding(10)
+                .background(DeskTheme.danger.opacity(0.06), in: RoundedRectangle(cornerRadius: DeskRadius.medium, style: .continuous))
+            }
             Text(historyDates(item))
                 .deskText(DeskType.timestamp)
                 .foregroundStyle(DeskTheme.textTertiary)
@@ -360,12 +435,26 @@ struct RequestsView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func loadHistory() async {
+    @discardableResult
+    private func loadHistory() async -> Bool {
+        await loadHistory(targetID: nil)
+    }
+
+    @discardableResult
+    private func loadHistory(targetID: String?) async -> Bool {
+        let token = UUID()
+        historyLoadToken = token
         do {
-            history = try await model.client.publisherRequestsHistory()
+            let loaded = try await model.client.publisherRequestsHistory(targetID: targetID)
+            guard !Task.isCancelled, token == historyLoadToken else { return false }
+            history = loaded
             historyError = nil
+            return true
         } catch {
+            guard !Task.isCancelled, token == historyLoadToken else { return false }
+            history = nil
             if !model.handle(error) { historyError = PublishersModel.message(for: error) }
+            return false
         }
     }
 
@@ -375,6 +464,7 @@ struct RequestsView: View {
         switch confirm {
         case .activate: return "تفعيل الباقة"
         case .close: return "إغلاق الطلب"
+        case .retryInvite: return "إعادة إرسال تعليمات الترحيب"
         case nil: return ""
         }
     }
@@ -384,32 +474,195 @@ struct RequestsView: View {
     }
 
     private func run(_ id: String, _ success: String, _ action: @escaping () async throws -> StaffPublisherActionResult) {
+        guard busyID == nil else { return }
+        let token = UUID()
+        actionToken = token
         busyID = id
         Task {
-            defer { busyID = nil }
+            defer {
+                if actionToken == token { busyID = nil }
+            }
             do {
                 let result = try await action()
+                guard actionToken == token, !Task.isCancelled else { return }
                 // The server's own message wins (e.g. «تعذر إرسال البريد…»).
                 let message = result.message?.trimmingCharacters(in: .whitespacesAndNewlines)
                 model.didChange((message?.isEmpty ?? true) ? success : message)
             } catch {
+                guard actionToken == token, !Task.isCancelled else { return }
+                model.fail(error)
+            }
+        }
+    }
+
+    private func retryInvite(_ item: StaffPublisherHistoryItem) {
+        guard model.canDecide, busyID == nil, item.kind == "application" else { return }
+        let token = UUID()
+        actionToken = token
+        busyID = item.id
+        Task {
+            defer {
+                if actionToken == token { busyID = nil }
+            }
+            do {
+                let result = try await model.client.retryPublisherApplicationInvite(id: item.id)
+                guard actionToken == token, !Task.isCancelled else { return }
+                if result.mailSent == true {
+                    model.deliveryWarning = nil
+                    model.didChange("أُعيد إرسال تعليمات الترحيب")
+                } else {
+                    model.deliveryWarning = "قُبلت الوكالة، لكن تعذر إرسال تعليمات الترحيب. أعد المحاولة لاحقًا أو استخدم لوحة الويب."
+                    let message = result.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    model.didChange((message?.isEmpty ?? true) ? "تعذر إرسال تعليمات الترحيب" : message)
+                }
+            } catch {
+                guard actionToken == token, !Task.isCancelled else { return }
                 model.fail(error)
             }
         }
     }
 
     private func load() async {
-        do {
-            async let requests = model.client.publisherRequests()
-            async let home = model.client.publishersHome()
-            let (loaded, homeData) = try await (requests, home)
-            page = loaded
-            tweets = homeData.queue.filter { $0.kind == .tweet }
-            error = nil
-            onCount(loaded.requests.count + loaded.applications.count + tweets.count)
-        } catch {
-            if !model.handle(error) { self.error = PublishersModel.message(for: error) }
+        _ = await load(target: model.requestTarget)
+    }
+
+    @discardableResult
+    private func load(target: PublisherDestination?) async -> Bool {
+        let token = UUID()
+        requestLoadToken = token
+        targetError = nil
+        let targetID = targetID(for: target)
+        async let requestsResultTask = fetchRequests(targetID: targetID)
+        async let homeResultTask = fetchHome()
+        let (requestsResult, homeResult) = await (requestsResultTask, homeResultTask)
+        guard !Task.isCancelled, token == requestLoadToken else { return false }
+        guard case .success(let loaded) = requestsResult else {
+            page = nil
+            if case .failure(let requestError) = requestsResult, !model.handle(requestError) {
+                error = PublishersModel.message(for: requestError)
+            }
+            return false
         }
+        page = loaded
+        error = nil
+        switch homeResult {
+        case .success(let homeData):
+            tweets = homeData.queue.filter { $0.kind == .tweet }
+            tweetTotal = homeData.summary.tweets
+            tweetCursor = homeData.nextCursor
+            tweetFailure = nil
+        case .failure(let failure):
+            if model.handle(failure) { return false }
+            tweetFailure = PublishersModel.message(for: failure)
+            tweetTotal = 0
+            // The requests screen remains usable when the optional home/queue
+            // endpoint is unavailable; do not discard its successful result.
+            tweets = []
+        }
+        if !initialSegmentSelected {
+            initialSegmentSelected = true
+            if case .application = target {
+                segment = .joins
+            } else if case .request = target {
+                segment = .requests
+            } else if loaded.requests.isEmpty, !loaded.applications.isEmpty {
+                // Do not show an empty requests segment when the only work
+                // waiting is a join application.
+                segment = .joins
+            }
+        }
+        onCount(loaded.requests.count + loaded.applications.count + tweetTotal)
+        return true
+    }
+
+    private func fetchRequests(targetID: String?) async -> Result<StaffPublisherRequestsPage, Error> {
+        do { return .success(try await model.client.publisherRequests(targetID: targetID)) }
+        catch { return .failure(error) }
+    }
+
+    private func fetchHome() async -> Result<StaffPublishersHome, Error> {
+        do { return .success(try await model.client.publishersHome()) }
+        catch { return .failure(error) }
+    }
+
+    private func reloadForTarget() async {
+        let target = model.requestTarget
+        targetScrollID = nil
+        let targetID = targetID(for: target)
+        guard await load(target: target), !Task.isCancelled else { return }
+        guard target == model.requestTarget else { return }
+        if let targetID, page?.applications.contains(where: { $0.id == targetID }) == true ||
+            page?.requests.contains(where: { $0.id == targetID }) == true {
+            resolveTarget(target)
+            _ = await loadHistory()
+            return
+        }
+        guard await loadHistory(), !Task.isCancelled, target == model.requestTarget else {
+            if target != nil && target == model.requestTarget { targetError = historyError }
+            return
+        }
+        if let targetID, history?.contains(where: { $0.id == targetID }) != true {
+            let recent = history ?? []
+            guard await loadHistory(targetID: targetID), !Task.isCancelled, target == model.requestTarget else {
+                if target == model.requestTarget { targetError = historyError }
+                return
+            }
+            history = (history ?? []) + recent
+        }
+        resolveTarget(target)
+    }
+
+    private func targetID(for destination: PublisherDestination?) -> String? {
+        switch destination {
+        case .application(let id), .request(let id): return id
+        default: return nil
+        }
+    }
+
+    private func resolveTarget(_ destination: PublisherDestination?) {
+        guard let destination else { return }
+        switch destination {
+        case .application(let id):
+            guard let id else { segment = .joins; model.requestTarget = nil; return }
+            if let application = page?.applications.first(where: { $0.id == id }) {
+                segment = .joins
+                targetScrollID = "application:\(id)"
+                if path.isEmpty { path.append(application) }
+            } else if history?.contains(where: { $0.kind == "application" && $0.id == id }) == true {
+                segment = .history
+                targetScrollID = "history:application:\(id)"
+            } else {
+                targetError = "لم نعثر على طلب الانضمام في الطلبات أو السجل."
+            }
+        case .request(let id):
+            guard let id else { segment = .requests; model.requestTarget = nil; return }
+            if page?.requests.contains(where: { $0.id == id }) == true {
+                segment = .requests
+                targetScrollID = "request:\(id)"
+            } else if history?.contains(where: { $0.kind == "request" && $0.id == id }) == true {
+                segment = .history
+                targetScrollID = "history:request:\(id)"
+            } else {
+                targetError = "لم نعثر على طلب الوكالة في الطلبات أو السجل."
+            }
+        default:
+            break
+        }
+        model.requestTarget = nil
+    }
+
+    private func deliveryWarning(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(DeskTheme.danger)
+            Text(message)
+                .deskText(DeskType.meta)
+                .foregroundStyle(DeskTheme.textPrimary)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(DeskTheme.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: DeskRadius.medium, style: .continuous))
     }
 }
 

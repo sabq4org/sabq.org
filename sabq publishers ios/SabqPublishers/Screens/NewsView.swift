@@ -9,8 +9,9 @@ import SwiftUI
 
 /// The tab: its own navigation stack around the list.
 struct NewsView: View {
+    @Binding var path: NavigationPath
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             NewsList(fixedAgency: nil)
                 .navigationDestination(for: QueueRoute.self) { route in
                     switch route {
@@ -37,6 +38,8 @@ struct NewsList: View {
     @State private var total: Int?
     @State private var nextCursor: String?
     @State private var loaded = false
+    @State private var displayedKey: Key?
+    @State private var requestID = UUID()
     @State private var loadingMore = false
     @State private var error: String?
 
@@ -75,7 +78,7 @@ struct NewsList: View {
             }
             .padding(.horizontal, DeskLayout.pageMargin)
             .padding(.top, DeskLayout.space8)
-            .padding(.bottom, DeskLayout.tabBarClearance + 12)
+            .padding(.bottom, 16)
         }
         .background(DeskTheme.background)
         .refreshable { await reload() }
@@ -143,7 +146,7 @@ struct NewsList: View {
                 SoftMenuChip(title: Self.title(period), active: period != .all)
             }
             Spacer(minLength: 4)
-            if let total {
+            if displayedKey == key, let total {
                 (Text(verbatim: total.formatted(.number.locale(Locale(identifier: "en_US"))))
                     .monospacedDigit()
                  + Text(" خبر"))
@@ -158,8 +161,8 @@ struct NewsList: View {
 
     @ViewBuilder
     private var list: some View {
-        if !loaded {
-            if let error {
+        if !loaded || displayedKey != key {
+            if displayedKey == key, let error {
                 PubEmptyState(title: "تعذر التحميل", message: error) { Task { await reload() } }
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
@@ -252,10 +255,18 @@ struct NewsList: View {
 
     private func reload() async {
         let current = key
+        let attempt = UUID()
+        requestID = attempt
+        loadingMore = false
+        loaded = false
+        error = nil
+        nextCursor = nil
+        total = nil
+        displayedKey = current
         do {
             let page = try await model.client.publisherNews(filter: current.filter, period: current.period,
                                                             publisherID: current.agencyID, search: current.query)
-            guard current == key else { return }
+            guard current == key, requestID == attempt, !Task.isCancelled else { return }
             items = page.items
             total = page.total
             nextCursor = page.nextCursor
@@ -264,28 +275,29 @@ struct NewsList: View {
         } catch is CancellationError {
             return
         } catch {
-            if !model.handle(error) {
-                self.error = PublishersModel.message(for: error)
-                if items.isEmpty { loaded = false }
-            }
+            guard current == key, requestID == attempt, !Task.isCancelled else { return }
+            items = []
+            if !model.handle(error) { self.error = PublishersModel.message(for: error) }
         }
     }
 
     private func loadMore() async {
-        guard let cursor = nextCursor, !loadingMore else { return }
+        guard displayedKey == key, loaded, let cursor = nextCursor, !loadingMore else { return }
         let current = key
+        let attempt = requestID
         loadingMore = true
-        defer { loadingMore = false }
+        defer { if requestID == attempt { loadingMore = false } }
         do {
             let page = try await model.client.publisherNews(filter: current.filter, period: current.period,
                                                             publisherID: current.agencyID, search: current.query,
                                                             cursor: cursor)
-            guard current == key else { return }
+            guard current == key, requestID == attempt, !Task.isCancelled else { return }
             let known = Set(items.map(\.id))
             items += page.items.filter { !known.contains($0.id) }
             nextCursor = page.nextCursor
             error = nil
         } catch {
+            guard current == key, requestID == attempt, !Task.isCancelled else { return }
             if !model.handle(error) { self.error = PublishersModel.message(for: error) }
         }
     }

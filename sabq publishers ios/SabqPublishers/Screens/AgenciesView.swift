@@ -4,6 +4,7 @@ import SwiftUI
 
 /// «الوكالات»: every agency with its credit ring, health and open requests.
 struct AgenciesView: View {
+    @Binding var path: NavigationPath
     @Environment(PublishersModel.self) private var model
 
     private enum Filter: Hashable { case all, attention, stopped }
@@ -14,7 +15,7 @@ struct AgenciesView: View {
     @State private var filter: Filter = .all
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: DeskLayout.space16) {
                     PubHeader(title: "الوكالات", subtitle: subtitle)
@@ -47,7 +48,7 @@ struct AgenciesView: View {
                 }
                 .padding(.horizontal, DeskLayout.pageMargin)
                 .padding(.top, DeskLayout.space8)
-                .padding(.bottom, DeskLayout.tabBarClearance + 12)
+                .padding(.bottom, 16)
             }
             .background(DeskTheme.background)
             .refreshable { await load() }
@@ -67,6 +68,12 @@ struct AgenciesView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+        }
+        .onChange(of: model.showAttention, initial: true) { _, focus in
+            guard focus else { return }
+            query = ""
+            filter = .attention
+            model.showAttention = false
         }
         .task(id: model.dataVersion) { await load() }
     }
@@ -99,7 +106,7 @@ struct AgenciesView: View {
         let list = agencies ?? []
         return ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) {
             FilterChip(title: "الكل", count: list.count, selected: filter == .all) { filter = .all }
-            FilterChip(title: "تحتاج انتباهًا", count: list.filter { $0.health.needsAttention }.count,
+            FilterChip(title: "تحتاج انتباهًا", count: list.filter { $0.isActive && $0.health.needsAttention }.count,
                        selected: filter == .attention) { filter = .attention }
             FilterChip(title: "متوقفة", count: list.filter { !$0.isActive }.count,
                        selected: filter == .stopped) { filter = .stopped }
@@ -111,7 +118,7 @@ struct AgenciesView: View {
         return list.filter { agency in
             switch filter {
             case .all: break
-            case .attention: if !agency.health.needsAttention { return false }
+            case .attention: if !agency.isActive || !agency.health.needsAttention { return false }
             case .stopped: if agency.isActive { return false }
             }
             return needle.isEmpty || agency.agencyName.localizedCaseInsensitiveContains(needle)

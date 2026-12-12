@@ -10,11 +10,14 @@ import UserNotifications
 struct SabqPublishersApp: App {
     @UIApplicationDelegateAdaptor(PublishersAppDelegate.self) private var appDelegate
     @State private var model = PublishersModel.shared
+    @State private var appLock = PublishersAppLockController(
+        hasSession: { PublishersModel.shared.client.hasSession })
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            PublishersProtectedRootView()
                 .environment(model)
+                .environment(appLock)
                 .environment(\.layoutDirection, .rightToLeft)
                 .environment(\.locale, RiyadhTime.locale)
                 .tint(DeskTheme.link)

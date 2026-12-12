@@ -29,10 +29,12 @@ final class PublishersModel {
     /// The toast reports a failure (red icon) rather than a confirmation.
     private(set) var toastIsError = false
 
-    /// A story a notification asked to open (shown as a sheet over the tabs).
-    var pendingArticleID: String?
-    /// A tab a notification asked to show (tweets → today, requests → requests).
-    var pendingTab: PubTab?
+    var destination: PublisherDestination?
+    var requestTarget: PublisherDestination?
+    var requestRevision = 0
+    var showAttention = false
+    var pushPrefsError: String?
+    var deliveryWarning: String?
     /// After a notification's story closes, «اليوم» scrolls to it in «حُسم اليوم»
     /// and outlines it for a moment (decided item id, e.g. "article:<id>").
     var focusDecidedID: String?
@@ -94,8 +96,11 @@ final class PublishersModel {
         await client.logout()
         toast = nil
         pushPrefs = nil
-        pendingArticleID = nil
-        pendingTab = nil
+        destination = nil
+        requestTarget = nil
+        showAttention = false
+        pushPrefsError = nil
+        deliveryWarning = nil
         focusDecidedID = nil
         phase = .signedOut
     }
@@ -107,6 +112,13 @@ final class PublishersModel {
         switch error {
         case .unauthorized:
             push.resetBinding()
+            pushPrefs = nil
+            pushPrefsError = nil
+            destination = nil
+            requestTarget = nil
+            deliveryWarning = nil
+            focusDecidedID = nil
+            toast = nil
             phase = .signedOut
             return true
         case .twoFactorRequired:
@@ -166,47 +178,40 @@ final class PublishersModel {
         }
     }
 
-    /// A tapped notification: open the story, or the tab that holds the item.
     func open(pushPayload userInfo: [AnyHashable: Any]) {
-        if let id = userInfo["articleId"] as? String, !id.isEmpty {
-            pendingArticleID = id
-            return
-        }
-        switch userInfo["kind"] as? String {
-        case "request", "renewal_accepted", "application": pendingTab = .requests
-        default: pendingTab = .today
-        }
-        dataVersion += 1
-    }
-
-    /// Closes a notification's story and shows where it lives: «اليوم» › «حُسم اليوم».
-    func closePushArticle() {
-        guard let id = pendingArticleID else { return }
-        pendingArticleID = nil
-        focusDecidedID = "article:\(id)"
-        pendingTab = .today
+        destination = PublisherDestination(kind: userInfo["kind"] as? String,
+                                           entityID: userInfo["entityId"] as? String,
+                                           articleID: userInfo["articleId"] as? String)
         dataVersion += 1
     }
 
     func loadPushPrefs() async {
+        let account = me?.id
+        pushPrefsError = nil
         do {
-            pushPrefs = try await client.publishersPushPrefs()
+            let loaded = try await client.publishersPushPrefs()
+            guard account == me?.id, !Task.isCancelled else { return }
+            pushPrefs = loaded
         } catch {
-            if !handle(error), pushPrefs == nil { pushPrefs = StaffPublishersPushPrefs() }
+            guard account == me?.id, !Task.isCancelled else { return }
+            if !handle(error) { pushPrefsError = Self.message(for: error) }
         }
     }
 
     /// Saves one switch; on failure the switch goes back and a red toast explains.
     /// One save at a time: the switches are disabled until it returns.
     func savePushPrefs(_ prefs: StaffPublishersPushPrefs) async {
-        guard !isSavingPushPrefs else { return }
+        guard !isSavingPushPrefs, let account = me?.id, pushPrefs != nil else { return }
         isSavingPushPrefs = true
         defer { isSavingPushPrefs = false }
         let previous = pushPrefs
         pushPrefs = prefs
         do {
-            pushPrefs = try await client.savePublishersPushPrefs(prefs)
+            let saved = try await client.savePublishersPushPrefs(prefs)
+            guard account == me?.id else { return }
+            pushPrefs = saved
         } catch {
+            guard account == me?.id else { return }
             pushPrefs = previous
             fail(error)
         }

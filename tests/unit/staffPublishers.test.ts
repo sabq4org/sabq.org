@@ -9,6 +9,11 @@ const h = vi.hoisted(() => ({
   audit: vi.fn(async () => undefined),
   getPrefs: vi.fn(),
   savePrefs: vi.fn(),
+  listRequests: vi.fn(async () => ({ requests: [], applications: [] })),
+  listHistory: vi.fn(async () => ({ items: [{ id: "r1", kind: "request", status: "rejected" }] })),
+  queuePage: vi.fn(async () => ({ items: [], total: 0, nextCursor: null, oldestWaitingSince: null })),
+  approveApplication: vi.fn(),
+  sendApproved: vi.fn(),
 }));
 
 vi.mock("../../server/services/publishersAppPushService", () => ({
@@ -30,8 +35,9 @@ vi.mock("../../server/services/staffPublishersService", () => {
     getStaffPublisherDetail: vi.fn(),
     getStaffPublishersHome: vi.fn(async () => ({ summary: { waiting: 0 }, queue: [], attention: {} })),
     listStaffPublisherAgencies: vi.fn(async () => []),
-    listStaffPublisherRequests: vi.fn(async () => ({ requests: [], applications: [] })),
-    listStaffPublisherHistory: vi.fn(async () => ({ items: [{ id: "r1", kind: "request", status: "rejected" }] })),
+    getStaffPublishersQueuePage: h.queuePage,
+    listStaffPublisherRequests: h.listRequests,
+    listStaffPublisherHistory: h.listHistory,
   };
 });
 vi.mock("../../server/services/publisherPortalService", () => ({
@@ -41,11 +47,11 @@ vi.mock("../../server/services/publisherPortalService", () => ({
 vi.mock("../../server/services/publisherRenewalService", () => ({ activateRenewal: vi.fn(), sendRenewalOffer: vi.fn() }));
 vi.mock("../../server/services/publisherApplicationService", () => ({
   PublisherApplicationError: class extends Error {},
-  approvePublisherApplication: vi.fn(),
+  approvePublisherApplication: h.approveApplication,
   rejectPublisherApplication: vi.fn(),
 }));
 vi.mock("../../server/services/publisherApplicationEmails", () => ({
-  sendPublisherApplicationApproved: vi.fn(),
+  sendPublisherApplicationApproved: h.sendApproved,
   sendPublisherApplicationRejected: vi.fn(),
 }));
 
@@ -189,8 +195,8 @@ describe("publishers push events", () => {
   it("forgets old keys and defaults every switch to on", () => {
     const old = { seen: { "published:z": "2026-11-20T00:00:00.000Z" } };
     expect(diffPublishersPushEvents([], old, now).next.seen).toEqual({});
-    expect(normalizePublishersPushPrefs(null)).toEqual({ published: true, pending: true, tweets: true, requests: true });
-    expect(normalizePublishersPushPrefs({ tweets: false, pending: "no" })).toEqual({ published: true, pending: true, tweets: false, requests: true });
+    expect(normalizePublishersPushPrefs(null)).toEqual({ published: true, pending: true, tweets: true, requests: true, mutedAgencyIds: [], dailyDigest: false });
+    expect(normalizePublishersPushPrefs({ tweets: false, pending: "no" })).toEqual({ published: true, pending: true, tweets: false, requests: true, mutedAgencyIds: [], dailyDigest: false });
   });
 });
 
@@ -249,8 +255,44 @@ describe("staff publishers routes", () => {
     const res = await fetch(`${base}/publishers/requests/history`);
     expect(res.status).toBe(200);
     expect((await res.json()).items[0].status).toBe("rejected");
+    expect(h.listHistory).toHaveBeenCalledWith(undefined);
     caps = { view: false, decide: false };
     expect((await fetch(`${base}/publishers/requests/history`)).status).toBe(403);
+  });
+
+  it("validates and forwards an optional target request id", async () => {
+    expect((await fetch(`${base}/publishers/requests?targetId=bad.id`)).status).toBe(400);
+    expect(h.listRequests).not.toHaveBeenCalled();
+    const response = await fetch(`${base}/publishers/requests?targetId=old_request-1`);
+    expect(response.status).toBe(200);
+    expect(h.listRequests).toHaveBeenCalledWith("old_request-1");
+
+    const history = await fetch(`${base}/publishers/requests/history?targetId=old_request-1`);
+    expect(history.status).toBe(200);
+    expect(h.listHistory).toHaveBeenCalledWith("old_request-1");
+  });
+
+  it("keeps the queue page bounded at the route boundary", async () => {
+    expect((await fetch(`${base}/publishers/queue?limit=0`)).status).toBe(400);
+    expect((await fetch(`${base}/publishers/queue?limit=12&cursor=abc_123`)).status).toBe(200);
+    expect(h.queuePage).toHaveBeenCalledWith({ limit: 12, cursor: "abc_123" });
+  });
+
+  it("returns and audits the welcome-mail result without exposing credentials", async () => {
+    h.approveApplication.mockResolvedValue({
+      application: { id: "ap1" },
+      publisher: { id: "p1" },
+      temporaryPassword: "secret",
+    });
+    h.sendApproved.mockResolvedValue({ success: true });
+    const response = await post("/publishers/applications/ap1/approve", { autoPublish: false, isActive: true });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ publisherId: "p1", mailSent: true });
+    expect(h.sendApproved).toHaveBeenCalledWith({ id: "ap1" }, "secret");
+    expect(h.audit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      newValue: expect.objectContaining({ mailSent: true }),
+    }));
+    expect(JSON.stringify(h.audit.mock.calls.at(-1)?.[1])).not.toContain("secret");
   });
 
   it("refuses readers without the capability", async () => {

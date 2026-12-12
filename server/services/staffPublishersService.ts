@@ -8,6 +8,7 @@ import { db } from "../db";
 import { storage } from "../storage";
 import {
   articles,
+  activityLogs,
   categories,
   publisherApplications,
   publisherCreditLogs,
@@ -26,7 +27,6 @@ import {
   type StaffPublisherHistoryItem,
   applicationHistoryStatus,
   buildDecidedToday,
-  buildStaffQueue,
   countPublishedToday,
   riyadhDayStart,
   type DecidedArticleRow,
@@ -38,13 +38,16 @@ import {
   type StaffPublisherRequest,
   type StaffPublishersHome,
 } from "@shared/staffPublishers";
-import { getAdminActionQueue, listActiveCampaignsAdmin } from "./publisherCampaignService";
+import {
+  listActiveCampaignsAdmin,
+} from "./publisherCampaignService";
 import {
   listPublisherRequests,
   listPublishersRich,
   notifyPublisherUser,
   requestArticleChanges,
 } from "./publisherPortalService";
+import { readQueueCursor, waitingPage } from "./staffPublisherQueue";
 import { listPublisherApplications } from "./publisherApplicationService";
 import { publisherApplicationRef } from "@shared/publisherApplications";
 import { defaultRenewalStart } from "./publisherRenewalService";
@@ -134,34 +137,34 @@ export async function listStaffPublisherAgencies(): Promise<StaffPublisherAgency
 
 const NEEDS_ATTENTION = new Set(["credits_out", "package_expired", "window_ended", "expiring_soon"]);
 
+function withCreditImpact(items: StaffPublisherQueueItem[], rich: RichPublisher[]) {
+  const credit = new Map(rich.map((r) => [r.id, toCredit(r)] as const));
+  return items.map(item => item.kind === "article"
+    ? { ...item, impact: describeCreditImpact(credit.get(item.publisherId ?? "") ?? null) }
+    : item);
+}
+
 export async function getStaffPublishersHome(now: Date = new Date()): Promise<StaffPublishersHome> {
-  const [queue, apps, rich, decided] = await Promise.all([
-    getAdminActionQueue(),
-    listPublisherApplications("pending"),
-    loadAllRich(),
-    listDecidedToday(now),
-  ]);
-  const creditByPublisher = new Map(rich.map((r) => [r.id, toCredit(r)] as const));
-  const logoByPublisher = new Map(rich.map((r) => [r.id, r.logoUrl ?? null] as const));
-  const items = buildStaffQueue({ sabq: queue.sabq, applications: apps.applications, creditByPublisher, logoByPublisher });
-  const count = (kind: StaffPublisherQueueItem["kind"]) => items.filter((i) => i.kind === kind).length;
+  const [page, rich, decided] = await Promise.all([waitingPage(100), loadAllRich(), listDecidedToday(now)]);
   return {
-    summary: {
-      waiting: items.length,
-      articles: count("article"),
-      tweets: count("tweet"),
-      requests: count("request") + count("renewal_accepted"),
-      applications: count("application"),
-      oldestWaitingSince: items[0]?.waitingSince ?? null,
-      publishedToday: countPublishedToday(decided),
-    },
-    queue: items,
+    summary: { ...page.summary, publishedToday: countPublishedToday(decided) },
+    queue: withCreditImpact(page.items, rich),
+    nextCursor: page.nextCursor,
     decided,
     attention: {
       needsAttention: rich.filter((r) => r.isActive && NEEDS_ATTENTION.has(r.health)).length,
       agencies: rich.length,
     },
   };
+}
+
+export async function getStaffPublishersQueuePage(input: { cursor?: string; limit?: number; kind?: "tweet" } = {}) {
+  const cursor = input.cursor ? readQueueCursor(input.cursor) : null;
+  if (input.cursor && !cursor) throw new StaffPublishersError(400, "validation_error", "مؤشر الصفحة غير صالح");
+  const limit = Math.min(50, Math.max(1, Math.floor(input.limit ?? 50)));
+  if (input.kind === "tweet") return waitingPage(limit, cursor, true);
+  const [page, rich] = await Promise.all([waitingPage(limit, cursor), loadAllRich()]);
+  return { ...page, items: withCreditImpact(page.items, rich) };
 }
 
 /**
@@ -196,8 +199,6 @@ export function notMovedAwayFrom(publisherIdColumn: SQLWrapper): SQL {
      order by r.created_at desc limit 1) is distinct from 'credit_refunded'`;
 }
 
-const DECIDED_LIMIT = 200;
-
 /** «حُسم اليوم»: أخبار الوكالات وتغريداتها التي نُشرت أو جُدولت أو أُعيدت منذ منتصف ليل الرياض. */
 export async function listDecidedToday(now: Date = new Date()): Promise<StaffPublisherDecidedItem[]> {
   const since = riyadhDayStart(now);
@@ -231,8 +232,7 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
       .from(articles)
       .innerJoin(publishers, eq(articles.publisherId, publishers.id))
       .where(touched)
-      .orderBy(desc(articles.updatedAt))
-      .limit(DECIDED_LIMIT),
+      .orderBy(desc(articles.updatedAt)),
     db
       .select(articleFields)
       .from(publisherCreditLogs)
@@ -245,16 +245,14 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
           isNull(articles.publisherId),
           notMovedAwayFrom(publishers.id),
         ),
-      )
-      .limit(DECIDED_LIMIT),
+      ),
     db
       .select(articleFields)
       .from(articles)
       .innerJoin(users, eq(articles.authorId, users.id))
       .innerJoin(publishers, or(eq(publishers.userId, users.id), eq(publishers.id, users.linkedPublisherId)))
       .where(and(touched, isNull(articles.publisherId), inArray(articles.status, ["published", "scheduled"]), notMovedAwayFrom(publishers.id)))
-      .orderBy(desc(articles.updatedAt))
-      .limit(DECIDED_LIMIT),
+      .orderBy(desc(articles.updatedAt)),
     db
       .select({
         id: socialPosts.id,
@@ -274,8 +272,7 @@ export async function listDecidedToday(now: Date = new Date()): Promise<StaffPub
       .innerJoin(publishers, eq(socialPosts.publisherId, publishers.id))
       .leftJoin(articles, eq(socialPosts.articleId, articles.id))
       .where(and(ne(socialPosts.status, "draft"), or(gte(socialPosts.publishedAt, since), gte(socialPosts.updatedAt, since))))
-      .orderBy(desc(socialPosts.updatedAt))
-      .limit(DECIDED_LIMIT),
+      .orderBy(desc(socialPosts.updatedAt)),
   ]);
   // المختوم أولًا: إن اختار المحرر وكالة بعينها فاسمها هو الصحيح.
   const articleRows: DecidedArticleRow[] = [...stamped, ...charged, ...byAuthor].map((r) => ({
@@ -539,13 +536,51 @@ export async function returnStaffPublisherArticle(articleId: string, actorId: st
   return { article: row.article, message: result.message };
 }
 
-export async function listStaffPublisherRequests(): Promise<{
+const publisherRequestWaitingForSabq = sql`(${publisherRequests.status} in ('open', 'accepted') or (${publisherRequests.status} = 'offered' and ${publisherRequests.offer}->>'response' = 'contact'))`;
+
+export async function listStaffPublisherRequests(targetId?: string): Promise<{
   requests: StaffPublisherRequest[];
   applications: StaffPublisherApplication[];
 }> {
   const [requests, apps] = await Promise.all([listPublisherRequests("open"), listPublisherApplications("pending")]);
+  if (targetId && !apps.applications.some(app => app.id === targetId)) {
+    const [target] = await db.select({
+      application: publisherApplications,
+      loginEmailInUse: sql<boolean>`exists (select 1 from users u where lower(u.email) = lower(${publisherApplications.loginEmail}))`,
+    }).from(publisherApplications)
+      .where(and(eq(publisherApplications.id, targetId), eq(publisherApplications.status, "pending"))).limit(1);
+    if (target) apps.applications.push({ ...target.application, loginEmailInUse: target.loginEmailInUse, reviewerName: null });
+  }
+  let requestRows = requests;
+  // `listPublisherRequests` intentionally caps the ordinary response. When a
+  // push opens a specific old request, fetch only that id so it can still be
+  // displayed without making the default list unbounded.
+  if (targetId && !requests.some((request) => request.id === targetId)) {
+    const [target] = await db
+      .select({
+        id: publisherRequests.id,
+        type: publisherRequests.type,
+        message: publisherRequests.message,
+        status: publisherRequests.status,
+        createdAt: publisherRequests.createdAt,
+        handledAt: publisherRequests.handledAt,
+        adminNote: publisherRequests.adminNote,
+        offer: publisherRequests.offer,
+        publisherId: publishers.id,
+        agencyName: publishers.agencyName,
+        logoUrl: publishers.logoUrl,
+        contactPerson: publishers.contactPerson,
+        email: publishers.email,
+        phoneNumber: publishers.phoneNumber,
+      })
+      .from(publisherRequests)
+      .innerJoin(publishers, eq(publisherRequests.publisherId, publishers.id))
+      .where(and(eq(publisherRequests.id, targetId), publisherRequestWaitingForSabq))
+      .limit(1);
+    if (target) requestRows = [...requests, target];
+  }
   const withStart = await Promise.all(
-    requests.map(async (r) => ({
+    requestRows.map(async (r) => ({
       id: r.id,
       type: r.type,
       typeLabel: REQUEST_TYPE_LABELS[r.type] ?? "طلب",
@@ -589,14 +624,51 @@ export async function listStaffPublisherRequests(): Promise<{
 }
 
 /**
+ * Reads the latest delivery flag for a batch of join applications. The staff
+ * app history is bounded, so one query is enough and avoids a query per row.
+ * Rows without a boolean flag are ignored; this keeps older audit entries
+ * compatible and lets the optional field remain absent in the response.
+ */
+export async function latestApplicationMailSent(applicationIds: string[]): Promise<Map<string, boolean>> {
+  const result = new Map<string, boolean>();
+  if (applicationIds.length === 0) return result;
+  const rows = await db
+    .select({
+      entityId: activityLogs.entityId,
+      mailSent: sql<boolean | null>`case
+        when lower(${activityLogs.newValue}->>'mailSent') = 'true' then true
+        when lower(${activityLogs.newValue}->>'mailSent') = 'false' then false
+        else null
+      end`,
+    })
+    .from(activityLogs)
+    .where(
+      and(
+        eq(activityLogs.entityType, "publisher_application"),
+        inArray(activityLogs.entityId, applicationIds),
+        sql`lower(${activityLogs.action}) in ('approve', 'publisher_invite_retry')`,
+        sql`${activityLogs.newValue}->>'mailSent' is not null`,
+      ),
+    )
+    .orderBy(desc(activityLogs.createdAt), desc(activityLogs.id));
+  for (const row of rows) {
+    if (row.mailSent === null || result.has(row.entityId)) continue;
+    result.set(row.entityId, row.mailSent);
+  }
+  return result;
+}
+
+/**
  * «السجل»: الطلبات المحسومة وطلبات الانضمام المقبولة أو المعتذر عنها، الأحدث
  * قرارًا أولًا. الترتيب والحد في قاعدة البيانات حسب وقت القرار، فلا يغيب قرار
  * حديث على طلب قديم.
  */
-export async function listStaffPublisherHistory(): Promise<{ items: StaffPublisherHistoryItem[] }> {
+export async function listStaffPublisherHistory(targetId?: string): Promise<{ items: StaffPublisherHistoryItem[] }> {
   const LIMIT = 150;
   const requestDecidedAt = sql`coalesce(${publisherRequests.handledAt}, ${publisherRequests.createdAt})`;
   const applicationDecidedAt = sql`coalesce(${publisherApplications.reviewedAt}, ${publisherApplications.createdAt})`;
+  const requestHistoryWhere = sql`(${publisherRequests.status} in ('closed', 'rejected') or (${publisherRequests.status} = 'offered' and coalesce(${publisherRequests.offer}->>'response', '') <> 'contact'))`;
+  const applicationHistoryWhere = inArray(publisherApplications.status, ["approved", "rejected"]);
   const [requests, apps] = await Promise.all([
     db
       .select({
@@ -615,7 +687,7 @@ export async function listStaffPublisherHistory(): Promise<{ items: StaffPublish
       .from(publisherRequests)
       .innerJoin(publishers, eq(publisherRequests.publisherId, publishers.id))
       // عكس needsSabqDecisionSql: ما خرج من يد سبق.
-      .where(sql`(${publisherRequests.status} in ('closed', 'rejected') or (${publisherRequests.status} = 'offered' and coalesce(${publisherRequests.offer}->>'response', '') <> 'contact'))`)
+      .where(targetId ? and(requestHistoryWhere, eq(publisherRequests.id, targetId)) : requestHistoryWhere)
       .orderBy(desc(requestDecidedAt))
       .limit(LIMIT),
     db
@@ -630,7 +702,7 @@ export async function listStaffPublisherHistory(): Promise<{ items: StaffPublish
         createdAt: publisherApplications.createdAt,
       })
       .from(publisherApplications)
-      .where(inArray(publisherApplications.status, ["approved", "rejected"]))
+      .where(targetId ? and(applicationHistoryWhere, eq(publisherApplications.id, targetId)) : applicationHistoryWhere)
       .orderBy(desc(applicationDecidedAt))
       .limit(LIMIT),
   ]);
@@ -645,6 +717,7 @@ export async function listStaffPublisherHistory(): Promise<{ items: StaffPublish
     : [];
   const deciderName = new Map(deciders.map((u) => [u.id, personName(u.first, u.last, null)] as const));
   const nameOf = (id: string | null) => (id ? deciderName.get(id) ?? null : null);
+  const applicationMailSent = await latestApplicationMailSent(apps.map((a) => a.id));
 
   const items: StaffPublisherHistoryItem[] = [];
   for (const r of requests) {
@@ -681,6 +754,7 @@ export async function listStaffPublisherHistory(): Promise<{ items: StaffPublish
       createdAt: iso(a.createdAt) ?? new Date(0).toISOString(),
       decidedAt: iso(a.reviewedAt),
       decidedBy: nameOf(a.reviewedBy),
+      ...(applicationMailSent.has(a.id) ? { mailSent: applicationMailSent.get(a.id) } : {}),
     });
   }
   items.sort((x, y) => (y.decidedAt ?? y.createdAt).localeCompare(x.decidedAt ?? x.createdAt));

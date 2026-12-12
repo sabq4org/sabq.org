@@ -17,6 +17,7 @@ struct ApplicationDetailView: View {
     @State private var confirmApprove = false
     @State private var rejecting = false
     @State private var busy = false
+    @State private var actionToken = UUID()
 
     private var canAccept: Bool { !application.loginEmailInUse }
 
@@ -176,22 +177,44 @@ struct ApplicationDetailView: View {
     // MARK: - Actions
 
     private func approve() {
+        guard !busy else { return }
         busy = true
+        let token = UUID()
+        actionToken = token
         let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let settings = StaffPublisherApplicationApproval(
             publishingEndsAt: openWindow ? nil : PubDay.string(endsAt),
             autoPublish: autoPublish, isActive: isActive, notes: trimmed.isEmpty ? nil : trimmed)
         Task {
-            defer { busy = false }
+            defer {
+                if actionToken == token { busy = false }
+            }
             do {
                 let result = try await model.client.approvePublisherApplication(id: application.id, settings: settings)
+                guard actionToken == token, !Task.isCancelled else { return }
                 let message = result.message?.trimmingCharacters(in: .whitespacesAndNewlines)
-                model.didChange((message?.isEmpty ?? true) ? "قُبلت الوكالة وأُرسلت بيانات الدخول" : message)
+                if mailDeliveryFailed(result) {
+                    model.deliveryWarning = "قُبلت الوكالة، لكن تعذر إرسال تعليمات الترحيب. أعد المحاولة من السجل أو استخدم لوحة الويب."
+                } else if result.mailSent == true {
+                    model.deliveryWarning = nil
+                }
+                model.didChange((message?.isEmpty ?? true) ? "قُبلت الوكالة" : message)
                 dismiss()
             } catch {
+                guard actionToken == token, !Task.isCancelled else { return }
                 model.fail(error)
             }
         }
+    }
+
+    /// Older servers did not return `mailSent`; their Arabic failure message is
+    /// still a durable signal that the welcome delivery needs attention.
+    private func mailDeliveryFailed(_ result: StaffPublisherActionResult) -> Bool {
+        if result.mailSent == false { return true }
+        let message = result.message ?? ""
+        return message.contains("تعذر إرسال البريد")
+            || message.contains("تعذر إرسال تعليمات الترحيب")
+            || (message.contains("تعذر إرسال") && message.contains("بريد"))
     }
 
     private func joined(_ a: String?, _ b: String?) -> String? {

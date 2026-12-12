@@ -81,53 +81,105 @@ private struct MainTabs: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab: PubTab = .today
     @State private var requestsBadge = 0
+    @State private var todayPath = NavigationPath()
+    @State private var newsPath = NavigationPath()
+    @State private var agenciesPath = NavigationPath()
+    @State private var requestsPath = NavigationPath()
+    @State private var pushReview: QueueRoute?
+
+    private var atRoot: Bool {
+        switch tab {
+        case .today: return todayPath.isEmpty
+        case .news: return newsPath.isEmpty
+        case .agencies: return agenciesPath.isEmpty
+        case .requests: return requestsPath.isEmpty
+        case .account: return true
+        }
+    }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        VStack(spacing: 0) {
             // The system tab bar is hidden on every tab (not only on the
             // TabView), or iOS 26 still draws its glass bar under ours.
             TabView(selection: $tab) {
-                TodayView(openTab: { tab = $0 }).tag(PubTab.today).toolbar(.hidden, for: .tabBar)
-                NewsView().tag(PubTab.news).toolbar(.hidden, for: .tabBar)
-                AgenciesView().tag(PubTab.agencies).toolbar(.hidden, for: .tabBar)
-                RequestsView(onCount: { requestsBadge = $0 }).tag(PubTab.requests).toolbar(.hidden, for: .tabBar)
+                TodayView(path: $todayPath).tag(PubTab.today).toolbar(.hidden, for: .tabBar)
+                NewsView(path: $newsPath).tag(PubTab.news).toolbar(.hidden, for: .tabBar)
+                AgenciesView(path: $agenciesPath).tag(PubTab.agencies).toolbar(.hidden, for: .tabBar)
+                RequestsView(path: $requestsPath, onCount: { requestsBadge = $0 }).tag(PubTab.requests).toolbar(.hidden, for: .tabBar)
                 AccountView().tag(PubTab.account).toolbar(.hidden, for: .tabBar)
             }
             .toolbar(.hidden, for: .tabBar)
-            FloatingTabBar(selection: $tab, badges: [.requests: requestsBadge])
+            if atRoot { FloatingTabBar(selection: $tab, badges: [.requests: requestsBadge]) }
         }
+        .background(DeskTheme.background)
         .modifier(ToastOverlay())
-        .ignoresSafeArea(.keyboard)
-        // A tapped notification: its story over the tabs, or the tab holding the item.
-        .sheet(item: Binding(
-            get: { model.pendingArticleID.map(PushArticle.init) },
-            set: { if $0 == nil { model.closePushArticle() } else { model.pendingArticleID = $0?.id } }
-        )) { article in
+        .sheet(item: $pushReview, onDismiss: {
+            model.didChange(nil)
+        }) { route in
             NavigationStack {
-                ArticleReviewView(articleID: article.id)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("اليوم") { model.closePushArticle() }
-                        }
+                Group {
+                    switch route {
+                    case .article(let id): ArticleReviewView(articleID: id)
+                    case .tweet(let id): TweetReviewView(postID: id)
                     }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("إغلاق") { pushReview = nil }
+                    }
+                }
             }
             .environment(model)
+            .modifier(ToastOverlay())
         }
-        .onChange(of: model.pendingTab) { _, requested in
-            guard let requested else { return }
-            tab = requested
-            model.pendingTab = nil
+        .onChange(of: model.destination, initial: true) { _, destination in
+            guard let destination else { return }
+            model.destination = nil
+            switch destination {
+            case .article(let id):
+                tab = .today
+                todayPath = NavigationPath()
+                model.focusDecidedID = "article:\(id)"
+                pushReview = .article(id)
+            case .tweet(let id):
+                tab = .today
+                todayPath = NavigationPath()
+                model.focusDecidedID = "tweet:\(id)"
+                pushReview = .tweet(id)
+            case .request, .application:
+                pushReview = nil
+                requestsPath = NavigationPath()
+                model.requestTarget = destination
+                model.requestRevision += 1
+                tab = .requests
+            case .attention:
+                agenciesPath = NavigationPath()
+                model.showAttention = true
+                tab = .agencies
+            case .today:
+                pushReview = nil
+                todayPath = NavigationPath()
+                tab = .today
+            }
         }
-        .task { if let requested = model.pendingTab { tab = requested; model.pendingTab = nil } }
-        // Notifications turned on in Settings while away: register again on return.
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.resumePush() } }
+        .onChange(of: scenePhase) { old, next in
+            if next == .background { wasAway = true }
+            if next == .active {
+                if wasAway { wasAway = false; model.didChange(nil) }
+                Task { await model.resumePush() }
+            }
         }
     }
+    @State private var wasAway = false
 }
 
-private struct PushArticle: Identifiable {
-    let id: String
+extension QueueRoute: Identifiable {
+    var id: String {
+        switch self {
+        case .article(let id): return "article:\(id)"
+        case .tweet(let id): return "tweet:\(id)"
+        }
+    }
 }
 
 private struct FloatingTabBar: View {
@@ -145,7 +197,7 @@ private struct FloatingTabBar: View {
                             .font(.system(size: 18, weight: .semibold))
                             .overlay(alignment: .topTrailing) {
                                 if let count = badges[item], count > 0 {
-                                    Text(verbatim: "\(min(count, 99))")
+                                    Text(verbatim: count > 99 ? "99+" : String(count))
                                         .font(DeskFonts.app(size: 10, weight: .bold))
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 5)

@@ -12,18 +12,27 @@ import {
   PUBLISHERS_PUSH_TYPE,
   SABQ_PUBLISHERS_BUNDLE_ID,
   buildPublishersPushEvents,
-  buildStaffQueue,
+  PUBLISHERS_PUSH_MAX_AGE_MS,
   diffPublishersPushEvents,
+  filterPublishersPushEvents,
   normalizePublishersPushPrefs,
+  riyadhDayStart,
   type PublishedAgencyArticle,
   type PublishersPushEvent,
   type PublishersPushState,
   type StaffPublishersPushPrefs,
 } from "@shared/staffPublishers";
+import {
+  buildPublishersDailyDigest,
+  canAttemptPublisherPush,
+  recordPublisherAttempt,
+  isPublishersDailyDigestDue,
+  isPublishersDailyDigestSentToday,
+  publishersRiyadhDayKey,
+} from "./publisherPushDigest";
 import { db } from "../db";
-import { getAdminActionQueue } from "./publisherCampaignService";
+import { waitingForNotifications } from "./staffPublisherQueue";
 import { notMovedAwayFrom } from "./staffPublishersService";
-import { listPublisherApplications } from "./publisherApplicationService";
 import { resolveStaffCapabilitiesAndRoles } from "./staffAppService";
 import { sendPushToUserApp, type UserAppPushMessage } from "./userAppPushService";
 
@@ -57,7 +66,7 @@ export async function savePublishersPushPrefs(
   userId: string,
   patch: Partial<StaffPublishersPushPrefs>,
 ): Promise<StaffPublishersPushPrefs> {
-  const next = { ...(await getPublishersPushPrefs(userId)), ...patch };
+  const next = normalizePublishersPushPrefs({ ...(await getPublishersPushPrefs(userId)), ...patch });
   await db
     .insert(systemSettings)
     .values({ key: publishersPushPrefsKey(userId), value: next, category: SETTINGS_CATEGORY, isPublic: false })
@@ -108,18 +117,19 @@ async function listRecipients(): Promise<string[]> {
  * عضو مرتبط بها، كما في resolveChargeablePublisher). لذلك ثلاثة مصادر:
  * الختم، وسجل الخصم `credit_used`، وكاتب ينتمي لوكالة.
  */
-async function loadPublishedAgencyArticles(now: Date, since: Date): Promise<PublishedAgencyArticle[]> {
+async function loadPublishedAgencyArticles(
+  now: Date,
+  since: Date,
+): Promise<PublishedAgencyArticle[]> {
   const base = and(eq(articles.status, "published"), gte(articles.publishedAt, since));
-  const [stamped, charged, byAuthor] = await Promise.all([
-    db
-      .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName })
+  const stampedQuery = db
+      .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName, agencyId: publishers.id })
       .from(articles)
       .innerJoin(publishers, eq(articles.publisherId, publishers.id))
       .where(and(base, isNotNull(articles.publisherId)))
-      .orderBy(desc(articles.publishedAt))
-      .limit(50),
-    db
-      .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName })
+      .orderBy(desc(articles.publishedAt));
+  const chargedQuery = db
+      .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName, agencyId: publishers.id })
       .from(publisherCreditLogs)
       .innerJoin(articles, eq(publisherCreditLogs.articleId, articles.id))
       .innerJoin(publishers, eq(publisherCreditLogs.publisherId, publishers.id))
@@ -130,16 +140,16 @@ async function loadPublishedAgencyArticles(now: Date, since: Date): Promise<Publ
           eq(articles.status, "published"),
           notMovedAwayFrom(publishers.id),
         ),
-      )
-      .limit(50),
-    db
-      .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName })
+      );
+  const byAuthorQuery = db
+      .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt, agencyName: publishers.agencyName, agencyId: publishers.id })
       .from(articles)
       .innerJoin(users, eq(articles.authorId, users.id))
       .innerJoin(publishers, or(eq(publishers.userId, users.id), eq(publishers.id, users.linkedPublisherId)))
       .where(and(base, notMovedAwayFrom(publishers.id)))
-      .orderBy(desc(articles.publishedAt))
-      .limit(50),
+      .orderBy(desc(articles.publishedAt));
+  const [stamped, charged, byAuthor] = await Promise.all([
+    stampedQuery, chargedQuery, byAuthorQuery,
   ]);
   const byId = new Map<string, PublishedAgencyArticle>();
   for (const r of [...stamped, ...charged, ...byAuthor]) {
@@ -149,23 +159,22 @@ async function loadPublishedAgencyArticles(now: Date, since: Date): Promise<Publ
       title: r.title,
       agencyName: r.agencyName,
       publishedAt: (r.publishedAt ?? now).toISOString(),
+      agencyId: r.agencyId,
     });
   }
   return [...byId.values()];
 }
 
-async function loadEvents(now: Date): Promise<PublishersPushEvent[]> {
-  const since = new Date(now.getTime() - PUBLISHED_WINDOW_MS);
-  const [published, queue, apps] = await Promise.all([
+async function loadEvents(
+  now: Date,
+  since = new Date(now.getTime() - PUBLISHED_WINDOW_MS),
+  options: { fullDay?: boolean } = {},
+): Promise<PublishersPushEvent[]> {
+  const [published, queue] = await Promise.all([
     loadPublishedAgencyArticles(now, since),
-    getAdminActionQueue(),
-    listPublisherApplications("pending"),
+    waitingForNotifications(options.fullDay ? since : new Date(now.getTime() - PUBLISHERS_PUSH_MAX_AGE_MS), now),
   ]);
-  return buildPublishersPushEvents({
-    published,
-    // أثر الباقة لا يلزم في نص الإشعار.
-    queue: buildStaffQueue({ sabq: queue.sabq, applications: apps.applications, creditByPublisher: new Map() }),
-  });
+  return buildPublishersPushEvents({ published, queue });
 }
 
 async function loadState(): Promise<PublishersPushState | null> {
@@ -197,13 +206,25 @@ function toMessage(event: PublishersPushEvent): UserAppPushMessage {
   };
 }
 
-function summaryMessage(count: number): UserAppPushMessage {
+function summaryMessage(count: number, entityId: string): UserAppPushMessage {
   return {
     title: "ناشرو سبق",
     body: `${count} تحديثات جديدة من الوكالات`,
     type: PUBLISHERS_PUSH_TYPE,
     deeplink: "sabqpublishers://today",
-    data: { kind: "summary" },
+    data: { kind: "summary", entityId },
+  };
+}
+
+function dailyDigestMessage(digest: ReturnType<typeof buildPublishersDailyDigest>): UserAppPushMessage | null {
+  if (!digest) return null;
+  return {
+    title: digest.title,
+    body: digest.body,
+    type: PUBLISHERS_PUSH_TYPE,
+    deeplink: "sabqpublishers://today",
+    data: { kind: "summary", entityId: digest.dayKey },
+    collapseId: `publishers:digest:${digest.dayKey}`,
   };
 }
 
@@ -228,31 +249,76 @@ export async function runPublishersAppPush(now: Date = new Date()): Promise<Publ
     // على الأكثر لما انتظر خلال 24 ساعة (حد السيل أدناه).
     if (recipients.length === 0) return result;
 
+    const prefs = await loadPrefs(recipients);
     const state = await loadState();
-    const { fresh, next } = diffPublishersPushEvents(await loadEvents(now), state, now);
+    const events = await loadEvents(now);
+    const { fresh, next } = diffPublishersPushEvents(events, state, now);
     result.initialized = state === null;
     result.events = fresh.length;
-    // الحفظ قبل الإرسال: «مرة على الأكثر»، فلا يتكرر حدث بعد إعادة تشغيل.
-    await saveState(next);
-    if (fresh.length === 0) return result;
-
-    const prefs = await loadPrefs(recipients);
+    const dayKey = publishersRiyadhDayKey(now);
+    const dailyDigestSent = Object.fromEntries(
+      Object.entries(state?.dailyDigestSent ?? {}).filter(([, sentDay]) => sentDay === dayKey),
+    );
+    const retryAttempts: Record<string, Record<string, number>> = {};
+    const nextState = {
+      retryAttempts,
+      ...next,
+      dailyDigestSent,
+    };
+    // Keep the existing first-run baseline. Failed recipients are retried individually.
+    await saveState(nextState);
+    const digestDue = isPublishersDailyDigestDue(now);
+    const digestKey = "digest:" + dayKey;
+    const digestRecipients = digestDue
+      ? recipients.filter((userId) => {
+          const mine = normalizePublishersPushPrefs(prefs.get(userId));
+          return mine.dailyDigest && canAttemptPublisherPush(state?.retryAttempts?.[userId], digestKey) && !isPublishersDailyDigestSentToday(nextState.dailyDigestSent[userId], now);
+        })
+      : [];
+    // لا نعيد تحميل اليوم بعد إرسال الملخص لكل المستلمين. الاستعلام الكامل
+    // يحدث فقط عند وجود مستلم فعلي لم يُرسل له ملخص هذا اليوم.
+    const digestEvents = digestRecipients.length > 0
+      ? await loadEvents(now, riyadhDayStart(now), { fullDay: true })
+      : [];
     for (const userId of recipients) {
       const mine = normalizePublishersPushPrefs(prefs.get(userId));
-      const wanted = fresh.filter((event) => mine[event.pref]);
-      if (wanted.length === 0) continue;
-      const messages = wanted.length > PUBLISHERS_PUSH_BURST_LIMIT ? [summaryMessage(wanted.length)] : wanted.map(toMessage);
-      for (const message of messages) {
+      const prior = state?.retryAttempts?.[userId] ?? {};
+      const failed: Record<string, number> = {};
+      const deliver = async (message: UserAppPushMessage, keys: string[]) => {
+        let accepted = false;
         try {
           const r = await sendPushToUserApp(userId, SABQ_PUBLISHERS_BUNDLE_ID, message);
           result.sent += r.sent;
           result.failed += r.failed;
-        } catch (error) {
+          // A user with multiple devices should not see a second copy when one device succeeded.
+          accepted = r.sent > 0;
+        } catch {
           result.failed++;
-          console.warn(`${LOG_PREFIX} send failed:`, error instanceof Error ? error.message : error);
+        }
+        recordPublisherAttempt(failed, prior, keys, accepted);
+        return accepted;
+      };
+      if (mine.dailyDigest) {
+        if (!canAttemptPublisherPush(prior, digestKey)) {
+          failed[digestKey] = prior[digestKey];
+        } else if (digestRecipients.includes(userId)) {
+          const digest = buildPublishersDailyDigest(filterPublishersPushEvents(digestEvents, mine), now);
+          const message = dailyDigestMessage(digest);
+          if (message && await deliver(message, [digestKey])) dailyDigestSent[userId] = dayKey;
+        }
+      } else {
+        // Only still-visible events are eligible. Re-evaluate mutes before every retry.
+        const retry = events.filter(event => prior[event.key] && canAttemptPublisherPush(prior, event.key));
+        const wanted = filterPublishersPushEvents([...fresh, ...retry], mine);
+        if (wanted.length > PUBLISHERS_PUSH_BURST_LIMIT) {
+          await deliver(summaryMessage(wanted.length, dayKey), wanted.map(event => event.key));
+        } else {
+          for (const event of wanted) await deliver(toMessage(event), [event.key]);
         }
       }
+      if (Object.keys(failed).length) retryAttempts[userId] = failed;
     }
+    if (digestRecipients.length || Object.keys(retryAttempts).length) await saveState(nextState);
     if (result.sent + result.failed > 0) {
       console.log(`${LOG_PREFIX} events=${result.events} recipients=${result.recipients} sent=${result.sent} failed=${result.failed}`);
     }

@@ -141,20 +141,30 @@ struct AgencyAvatar: View {
 struct WaitChip: View {
     let since: Date
 
+    private func duration(_ date: Date) -> String {
+        let minutes = max(0, Int(date.timeIntervalSince(since) / 60))
+        if minutes < 60 { return "\(minutes) د" }
+        if minutes < 48 * 60 {
+            return minutes % 60 == 0 ? "\(minutes / 60) ساعة" : "\(minutes / 60) س و\(minutes % 60) د"
+        }
+        return "\(minutes / 1440) يوم"
+    }
+
     var body: some View {
-        let level = PublisherWait.level(since: since)
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+        let level = PublisherWait.level(since: since, now: context.date)
         HStack(spacing: 4) {
             Circle().fill(color(level)).frame(width: 6, height: 6)
-            Text(verbatim: PublisherWait.text(since: since))
+            Text(verbatim: duration(context.date))
                 .font(DeskFonts.app(size: 12, weight: .semibold))
                 .monospacedDigit()
-                .environment(\.layoutDirection, .leftToRight)
         }
         .foregroundStyle(color(level))
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(color(level).opacity(0.1), in: Capsule())
-        .accessibilityLabel("ينتظر منذ \(PublisherWait.text(since: since))")
+        .accessibilityLabel("ينتظر منذ \(duration(context.date))")
+        }
     }
 
     private func color(_ level: PublisherWait.Level) -> Color {
@@ -336,6 +346,9 @@ struct NoteSheet: View {
     let actionTitle: String
     var minLength = 0
     var destructive = false
+    /// Shortcuts fill the editor; the reviewer can always edit them before
+    /// submitting. Kept optional so existing note sheets remain unchanged.
+    var suggestions: [String] = []
     /// The action sits in the navigation bar (mockup 2026-12-07) instead of a big button.
     var actionInToolbar = false
     let submit: (String) async -> String?
@@ -352,6 +365,21 @@ struct NoteSheet: View {
                 Text(prompt)
                     .deskText(DeskType.excerpt)
                     .foregroundStyle(DeskTheme.textSecondary)
+                if !suggestions.isEmpty {
+                    Menu {
+                        ForEach(suggestions, id: \.self) { suggestion in
+                            Button {
+                                text = suggestion
+                            } label: {
+                                Text(suggestion)
+                            }
+                        }
+                    } label: {
+                        Label("مقترحات سريعة", systemImage: "text.badge.plus")
+                            .font(DeskFonts.app(size: 14, weight: .semibold))
+                    }
+                    .tint(DeskTheme.link)
+                }
                 TextEditor(text: $text)
                     .focused($focused)
                     .font(DeskFonts.app(size: 16))
@@ -360,6 +388,7 @@ struct NoteSheet: View {
                     .frame(minHeight: 150)
                     .background(DeskTheme.surface, in: RoundedRectangle(cornerRadius: DeskRadius.medium))
                     .overlay(RoundedRectangle(cornerRadius: DeskRadius.medium).stroke(DeskTheme.outline))
+                    .environment(\.layoutDirection, .rightToLeft)
                 if minLength > 0 {
                     Text(verbatim: "\(trimmed.count) / \(minLength)+")
                         .deskText(DeskType.timestamp)
