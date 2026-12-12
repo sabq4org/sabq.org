@@ -18,6 +18,8 @@ export const NOINDEX_EXACT: ReadonlySet<string> = new Set<string>([
   '/nd96-preview',
   // نسخة تجريبية من الواجهة لعرض بطاقة إنفاذ على العميل — لا تُفهرس
   '/v2',
+  // صفحات عرض تجريبي عامة الوصول: معاينة الولاء، استوديو البرومبتات، عرض الإنفوجرافيك
+  '/loyalty-preview', '/prompt-studio', '/infographic-demo',
   '/profile', '/bookmarks', '/reading-history',
   '/my-follows', '/my-keywords', '/my-votes',
   '/notification-settings', '/recommendation-settings',
