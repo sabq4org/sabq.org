@@ -8,6 +8,8 @@ export default defineConfig({
     environment: "node",
     include: [
       "tests/web-next/articleViewSeoRender.test.ts",
+      "tests/web-next/localizedEditionBundle.test.ts",
+      "tests/web-next/localizedEditionRender.test.ts",
       "tests/web-next/serviceMiddlewareRobots.test.ts",
     ],
   },

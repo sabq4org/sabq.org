@@ -15,7 +15,7 @@ async function withServer(
   const app = express();
   let calls = 0;
   app.use(seoProjectionCacheMiddleware);
-  app.get("/api/articles/:slug/seo-bundle", async (_req, res) => {
+  app.get(["/api/articles/:slug/seo-bundle", "/api/edge/edition-bundle"], async (_req, res) => {
     calls += 1;
     await routeDelay();
     res.json({ calls });
@@ -77,5 +77,17 @@ describe("SEO projection cache", () => {
       handlerEntered();
       await gate;
     });
+  });
+});
+
+it("isolates pages, sections and languages in the edition cache", async () => {
+  await withServer(async (base, count) => {
+    const route = base + "/api/edge/edition-bundle?";
+    for (const params of ["lang=ur&category=world", "lang=ur&category=world&page=2", "lang=en&category=world&page=2", "lang=ur&category=sports&page=2"]) {
+      await fetch(route + params);
+    }
+    const replay = await fetch(route + "page=2&lang=ur&category=world");
+    expect(await replay.json()).toEqual({calls:2});
+    expect(count()).toBe(4);
   });
 });

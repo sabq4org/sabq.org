@@ -25,6 +25,26 @@ export function timeAgoAr(iso: string | null | undefined): string {
   return year === 1 ? "منذ سنة" : year === 2 ? "منذ سنتين" : `منذ ${year} سنوات`;
 }
 
+export function timeAgo(iso: string | null | undefined, lang: "ar" | "en" | "ur" = "ar"): string {
+  if (lang === "ar") return timeAgoAr(iso);
+  if (!iso) return "";
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return "";
+  const diffSec = Math.max(0, Math.round((Date.now() - then) / 1000));
+  const min = Math.floor(diffSec / 60);
+  const hr = Math.floor(diffSec / 3600);
+  const day = Math.floor(diffSec / 86400);
+  const ur = lang === "ur";
+  if (diffSec < 60) return ur ? "ابھی" : "now";
+  if (min < 60) return ur ? `${min} منٹ پہلے` : `${min} min ago`;
+  if (hr < 24) return ur ? `${hr} گھنٹے پہلے` : `${hr} hr ago`;
+  if (day < 30) return ur ? `${day} دن پہلے` : `${day} d ago`;
+  const month = Math.floor(day / 30);
+  if (month < 12) return ur ? `${month} ماہ پہلے` : `${month} mo ago`;
+  const year = Math.max(1, Math.floor(day / 365));
+  return ur ? `${year} سال پہلے` : `${year} yr ago`;
+}
+
 /** New if published within the last 30 minutes (mirrors NewsArticleCard). */
 export function isNewArticle(iso: string | null | undefined): boolean {
   if (!iso) return false;

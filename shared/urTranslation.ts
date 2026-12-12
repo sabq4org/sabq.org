@@ -20,6 +20,33 @@ export interface UrTranslatedFields {
   seoKeywords?: string[];
 }
 
+/**
+ * Candidate Urdu section slugs for an Arabic category.
+ *
+ * Keep the source slugs first so an existing exact Urdu section always wins;
+ * aliases are only fallbacks for the sections whose Arabic and Urdu desks use
+ * different names (notably business → economy).
+ */
+const UR_CATEGORY_SLUG_ALIASES: Record<string, string> = {
+  business: "economy",
+  "business-news": "economy",
+  saudia: "saudi",
+  "saudi-arabia": "saudi",
+};
+
+export function urCategorySlugCandidates(source: {
+  slug?: string | null;
+  englishSlug?: string | null;
+}): string[] {
+  const direct = [source.englishSlug, source.slug]
+    .map((value) => value?.trim().toLowerCase())
+    .filter((value): value is string => Boolean(value));
+  const aliases = direct
+    .map((slug) => UR_CATEGORY_SLUG_ALIASES[slug])
+    .filter((value): value is string => Boolean(value));
+  return [...new Set([...direct, ...aliases])];
+}
+
 export const UR_TRANSLATION_SYSTEM = `You are the Urdu desk editor of "Sabq" (سبق), a leading Saudi news platform with an Urdu edition read by Urdu speakers in Saudi Arabia, Pakistan and India.
 You turn Arabic news stories into Urdu news stories. This is newsroom adaptation, not word-for-word translation.
 

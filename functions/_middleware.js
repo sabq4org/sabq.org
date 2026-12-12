@@ -227,13 +227,13 @@ export function isServiceDatePath(p) {
   return /^\/services\/[a-z0-9-]+$/.test(p);
 }
 
-// Content surfaces rendered server-side by the Next.js app (web-next). Only the
-// routes that web-next actually implements — Arabic/en/ur articles, Arabic
-// category, service date pages, and the homepage. en/ur category +
-// secondary routes stay on the SPA until migrated (Phase 4). Trailing slashes
-// are already 301'd away above, and query strings live in url.search (not in `p`).
+// Match only the public edition routes implemented in web-next.
+function isEditionListing(path) {
+  return /^\/(?:en|ur)(?:\/category\/[^/]+)?$/.test(path);
+}
+
 function isSsrPath(p) {
-  if (p === "/") return true;
+  if (p === "/" || isEditionListing(p)) return true;
   if (/^\/muqtarab\/[^/]+$/.test(p) && p !== "/muqtarab/writer") return true;
   return (
     /^\/article\/[^/]+$/.test(p) ||
@@ -530,7 +530,7 @@ function hasUsableSsrHtml(path, text) {
   ) {
     return /<h1(?:\s|>)/i.test(visible) && /application\/ld\+json/i.test(text);
   }
-  if (/^\/category\//.test(path)) {
+  if (/^\/category\//.test(path) || isEditionListing(path)) {
     return /<h1(?:\s|>)/i.test(visible) && /ItemList|CollectionPage/i.test(text);
   }
   return /<main(?:\s|>)/i.test(visible) || /application\/ld\+json/i.test(text);
@@ -549,6 +549,9 @@ async function validatedSsrResponse(res, path) {
   if (!hasUsableSsrHtml(path, text)) return null;
   const headers = new Headers(res.headers);
   headers.delete("content-length");
+  if (isEditionListing(path) && /<meta\b(?=[^>]*\bname=["']robots["'])(?=[^>]*\bcontent=["'][^"']*\bnoindex\b)/i.test(text)) {
+    headers.set("X-Robots-Tag", "noindex, follow");
+  }
   return new Response(body, { status: res.status, statusText: res.statusText, headers });
 }
 
@@ -1519,6 +1522,16 @@ async function handleRequest(context) {
     return Response.redirect(`${url.origin}${path.replace(/\/+$/, "")}${url.search}`, 301);
   }
 
+  // Reject ambiguous/noncanonical page numbers before looking up the first-page cache.
+  if ((request.method === "GET" || request.method === "HEAD") && /^\/(en|ur)\/category\/[^/]+$/.test(path)) {
+    const pages = url.searchParams.getAll("page");
+    if (pages.length > 1 || (pages.length && (!/^[1-9]\d*$/.test(pages[0]) || Number(pages[0]) > 10000))) {
+      return new Response("Invalid page", { status: 400, headers: {
+        "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, follow",
+      } });
+    }
+  }
+
   // مواعيدك: الزوار يأخذون صفحة التطبيق (هيدر الموقع وفوتره، والتبويبات في مكانها)،
   // والزواحف النسخة المولَّدة على الحافة من JSON العام (محتوى مكافئ بلا جافاسكربت).
   // الروابط القديمة /mawaeed/:slug تُحوَّل 301 للجميع من الدالة نفسها.
@@ -1827,6 +1840,11 @@ async function handleRequest(context) {
       // crawler or Markdown request.
       const validated = await validatedSsrResponse(ssrRes, path);
       if (!validated) throw new Error("invalid-or-empty-ssr-html");
+      // During a staggered rollout, the previous Next build has no edition routes.
+      // Let seo-meta distinguish a genuinely missing section from a missing renderer.
+      if (validated.status === 404 && isEditionListing(path) && seoEnabled) {
+        throw new Error("edition-route-not-found");
+      }
       if (validated.status !== 200) return deliverHtml(validated, { cacheable: false });
       // web-next renders every route with the root layout's lang="ar" dir="rtl";
       // correct the declared language for the /en|/ur surfaces.
@@ -1834,7 +1852,7 @@ async function handleRequest(context) {
       const localized = ssrLocale
         ? new HTMLRewriter().on("html", new HtmlLangSetter(ssrLocale)).transform(validated)
         : validated;
-      return deliverHtml(localized, { cacheable: true });
+      return deliverHtml(localized, { cacheable: !/noindex/i.test(validated.headers.get("X-Robots-Tag") || "") });
     } catch (err) {
       console.error("[pages-fn] ssr proxy failed, falling back to SPA shell:", err);
       // fall through to the SPA shell / SEO injection path below

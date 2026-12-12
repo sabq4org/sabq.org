@@ -15,7 +15,9 @@ export function archiveHref(path: string, page: number): string {
 
 export function normalizeSeoPath(raw: string): string | null {
   const path = raw.replace(/[?#].*$/, '');
-  if (!/^\/(category|author)\/[^/]+\/?$/.test(path)) return path;
-  const page = archivePage(new URL(raw, 'https://sabq.org').searchParams.get('page'));
+  if (!/^\/(?:(?:en|ur)\/category|category|author)\/[^/]+\/?$/.test(path)) return path;
+  const pages = new URL(raw, 'https://sabq.org').searchParams.getAll('page');
+  if (pages.length > 1 || (pages[0] === '' && /^\/(en|ur)\//.test(path))) return null;
+  const page = archivePage(pages[0]);
   return page === null ? null : archiveHref(path, page);
 }

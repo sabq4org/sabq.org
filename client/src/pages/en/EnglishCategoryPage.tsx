@@ -1,4 +1,4 @@
-import { useParams } from "wouter";
+import { useParams, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { EnglishLayout } from "@/components/en/EnglishLayout";
 import { useCanonical } from "@/hooks/useCanonical";
@@ -8,12 +8,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Clock, Eye, Newspaper, Zap, Flame, Sparkles } from "lucide-react";
 import { Link } from "wouter";
-import type { EnCategory, EnArticle } from "@shared/schema";
 import { formatDistanceToNow } from "date-fns";
 import { EnglishFooter } from "@/components/en/EnglishFooter";
 import { NewsArticleCard } from "@/components/NewsArticleCard";
 import type { ArticleWithDetails } from "@shared/schema";
-import { apiUrl } from "@/lib/queryClient";
+import { useLocalizedCategoryBundle } from "@/hooks/useLocalizedCategoryBundle";
 
 // Helper function to check if article is new (published within last 3 hours)
 const isNewArticle = (publishedAt: Date | string | null | undefined) => {
@@ -26,35 +25,23 @@ const isNewArticle = (publishedAt: Date | string | null | undefined) => {
 
 export default function EnglishCategoryPage() {
   const { slug } = useParams<{ slug: string }>();
+  const search = useSearch();
+  const page = new URLSearchParams(search).get("page") || "1";
 
   const { data: user } = useQuery<{ id: string; firstName?: string; email?: string }>({
     queryKey: ["/api/auth/user"],
     retry: false,
   });
 
-  const { data: category, isLoading: categoryLoading } = useQuery<EnCategory>({
-    queryKey: ["/api/en/categories/slug", slug],
-    queryFn: async () => {
-      const res = await fetch(apiUrl(`/api/en/categories/slug/${slug}`), { credentials: 'include' });
-      if (!res.ok) throw new Error("Failed to fetch category");
-      return res.json();
-    },
-  });
+  const { data: bundle, isLoading, error } = useLocalizedCategoryBundle("en", slug, page);
+  const categoryLoading = isLoading;
+  const articlesLoading = isLoading;
+  const category = bundle;
+  const articles = Array.isArray(bundle?.articles) ? bundle.articles : [];
+  const requestError = error as (Error & { status?: number }) | null;
 
-  useCanonical(category ? `https://sabq.org/en/category/${category.slug || slug}` : null);
-  useAnalyticsPageMetadata(category ? `${category.name} | Sabq` : categoryLoading ? null : "Category Not Found | Sabq");
-
-  const { data: articlesRaw, isLoading: articlesLoading } = useQuery<EnArticle[]>({
-    queryKey: ["/api/en/categories", slug, "articles"],
-    queryFn: async () => {
-      if (!category) return [];
-      const res = await fetch(apiUrl(`/api/en/categories/${category.id}/articles`), { credentials: 'include' });
-      if (!res.ok) throw new Error("Failed to fetch articles");
-      return res.json();
-    },
-    enabled: !!category,
-  });
-  const articles = Array.isArray(articlesRaw) ? articlesRaw : [];
+  useCanonical(bundle?.canonical || null);
+  useAnalyticsPageMetadata(bundle ? `${bundle.name}${page !== "1" ? ` — Page ${page}` : ""} | Sabq` : categoryLoading ? null : "Category Not Found | Sabq");
 
   if (categoryLoading) {
     return (
@@ -66,6 +53,17 @@ export default function EnglishCategoryPage() {
               <Skeleton key={i} className="h-80 rounded-lg" />
             ))}
           </div>
+        </div>
+      </EnglishLayout>
+    );
+  }
+
+  if (requestError && requestError.status !== 404) {
+    return (
+      <EnglishLayout>
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-20 text-center">
+          <h1 className="text-3xl font-bold mb-4">Unable to load this category</h1>
+          <p className="text-muted-foreground">Please try again later.</p>
         </div>
       </EnglishLayout>
     );
@@ -123,7 +121,7 @@ export default function EnglishCategoryPage() {
         ) : (
           <>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              {articles.map((article, index) => <NewsArticleCard key={article.id} article={article as unknown as ArticleWithDetails} viewMode="grid" locale="en" priority={index < 4} metadata={{ views: true }} />)}
+              {articles.map((article, index) => <NewsArticleCard key={article.id} href={article.href} article={article as unknown as ArticleWithDetails} viewMode="grid" locale="en" priority={index < 4} metadata={{ views: true }} />)}
             </div>
             {/* Mobile View: Vertical List */}
             <Card className="hidden overflow-hidden lg:hidden shadow-sm border border-border/40 dark:border-card-border">
@@ -305,6 +303,12 @@ export default function EnglishCategoryPage() {
               ))}
             </div>
           </>
+        )}
+        {bundle?.pagination && (
+          <nav aria-label="Category pages" className="mt-8 flex justify-between gap-4">
+            {bundle.pagination.previousHref ? <a href={bundle.pagination.previousHref} rel="prev" className="text-primary">Previous page</a> : <span />}
+            {bundle.pagination.nextHref && <a href={bundle.pagination.nextHref} rel="next" className="text-primary">Next page</a>}
+          </nav>
         )}
       </div>
       <EnglishFooter />

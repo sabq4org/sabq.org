@@ -3,7 +3,7 @@ const f = vi.hoisted(() => ({ rows: [] as unknown[][], limits: [] as number[], o
 vi.mock('../../server/db', () => ({ db: { select: () => {
   const result = f.rows.shift() || [];
   const query: any = { then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) };
-  for (const method of ['from', 'leftJoin', 'innerJoin', 'where', 'orderBy']) query[method] = () => query;
+  for (const method of ['from', 'leftJoin', 'innerJoin', 'where', 'orderBy', 'groupBy']) query[method] = () => query;
   query.limit = (n: number) => { f.limits.push(n); return query; };
   query.offset = (n: number) => { f.offsets.push(n); return query; };
   return query;
@@ -247,5 +247,59 @@ describe('public SEO projections', () => {
     expect(r.headers['Retry-After']).toBe('1');
     expect(r.headers['Cache-Control']).toBe('no-store');
     expect(calls).toBe(3);
+  });
+});
+
+describe('English and Urdu discovery', () => {
+  const section = {id:'c', name:'World', slug:'world'};
+  const stories = Array.from({length:41},(_,i)=>({
+    id:String(i), slug:'legacy-'+i, englishSlug:'story-'+i, title:'News <'+i+'>', publishedAt:'2026-09-01',
+  }));
+  it.each(['en','ur'])('shares the %s page boundary across metadata and rendered lists', async lang => {
+    const path = '/' + lang + '/category/world';
+    f.rows = [[section], stories, [section], stories];
+    const r = await request('/api/edge/edition-bundle', {}, {lang, category:'world', page:'2'});
+    expect(r.status).toBe(200);
+    expect(f.offsets).toEqual([40]);
+    expect(f.limits).toEqual([1,41]);
+    expect(r.body.articles).toHaveLength(40);
+    expect(r.body.pagination).toMatchObject({previousHref:path, nextHref:path+'?page=3'});
+    expect(r.body.canonical).toBe('https://sabq.org'+path+'?page=2');
+    const meta = (await request('/api/edge/seo-meta', {}, {path:path+'?page=2&utm_medium=qa'})).body;
+    expect(meta.canonical).toBe(r.body.canonical);
+    expect(meta.semanticHtml).toContain(path+'?page=3');
+    expect(meta.semanticHtml).toContain('/'+lang+'/article/story-39');
+    expect(meta.semanticHtml).not.toContain('story-40');
+    expect(meta.semanticHtml).toContain('News &lt;0&gt;');
+  });
+  it('distinguishes empty sections from out-of-range pages', async () => {
+    f.rows = [[section], [], [section], []];
+    const r = await request('/api/edge/seo-meta', {}, {path:'/ur/category/world'});
+    expect(r.body.robots).toContain('noindex');
+    const missing = await request('/api/edge/edition-bundle', {}, {lang:'ur',category:'world',page:'2'});
+    expect(missing.status).toBe(404);
+    expect(missing.headers['Cache-Control']).toBe('no-store');
+  });
+  it('rejects invalid edition requests before a database lookup', async () => {
+    for (const query of [{lang:'ar'}, {lang:'en',page:'2'}, {lang:'ur',category:'../x'}, {lang:'ur',category:'x',page:''}]) {
+      expect((await request('/api/edge/edition-bundle',{},query)).status).toBe(400);
+    }
+    expect(f.limits).toEqual([]);
+  });
+  it('links the active Urdu section and falls back to other Urdu news if it has no siblings', async () => {
+    f.rows = [[{id:'a',slug:'current',status:'published',title:'خبر',content:'<p>خبر</p>',publishedAt:'2026-09-01',
+      categoryName:'دنیا',categorySlug:'world',categoryId:'w'}], [], [stories[0]]];
+    const r = await request('/api/articles/:slug/seo-bundle',{slug:'current'},{lang:'ur'});
+    expect(r.body.categoryHref).toBe('/ur/category/world');
+    expect(r.body.categoryLatest).toMatchObject([{href:'/ur/article/story-0'}]);
+    expect(f.limits.slice(-2)).toEqual([8,8]);
+  });
+  it('only redirects legacy topics to the exact populated keyword', async () => {
+    f.rows = [[{id:'t',nameAr:'خبر',publishedCount:3}], [stories[0]], [{id:'thin',publishedCount:1}]];
+    const r = await request('/api/edge/slug-redirect',{}, {path:'/topic/populated'});
+    expect(r.body).toMatchObject({redirect:'/keyword/populated', noStore:true});
+    for (const path of ['/topic/thin','/topic/missing','/topic/a%2Fb']) {
+      expect((await request('/api/edge/slug-redirect',{}, {path})).body.redirect).toBeNull();
+    }
   });
 });
