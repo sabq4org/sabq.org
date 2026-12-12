@@ -52,4 +52,18 @@ export interface SocialPublishProvider {
     accountId: string,
     input: { text: string; mediaIds?: string[]; videoMediaId?: string },
   ): Promise<ProviderPostResult>;
+  /**
+   * يحذف منشوراً صدر من المنصة نفسها (لا رجعة فيه). يكتمل فقط بعد تأكيد
+   * المنصة؛ أي خطأ يعني أن التغريدة قد تكون باقية على X.
+   */
+  deletePost(accountId: string, post: ProviderDeleteInput): Promise<void>;
+}
+
+export interface ProviderDeleteInput {
+  /** externalPostId كما خُزّن: معرف التغريدة، أو `publer:<jobId>` إن لم يُحل */
+  externalPostId: string | null;
+  externalPostUrl: string | null;
+  text: string;
+  linkUrl: string | null;
+  publishedAt: Date | null;
 }
