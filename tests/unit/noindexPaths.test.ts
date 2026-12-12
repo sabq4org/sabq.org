@@ -12,6 +12,11 @@ describe("isNoindexPath — exact matches", () => {
     (p) => expect(isNoindexPath(p)).toBe(true),
   );
 
+  it.each(["/loyalty-preview", "/prompt-studio", "/infographic-demo", "/v2", "/plus-preview", "/nd96-preview"])(
+    "demo/preview page %s is noindex",
+    (p) => expect(isNoindexPath(p)).toBe(true),
+  );
+
   it("normalizes the trailing-slash variant of exact routes", () => {
     expect(isNoindexPath("/search/")).toBe(true);
     expect(isNoindexPath("/profile/")).toBe(true);

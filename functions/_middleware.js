@@ -145,6 +145,7 @@ const STATIC_EXTENSIONS = [
 const NOINDEX_PREFIXES = [
   "/survey", "/meet", "/verify", "/en/settings", "/ur/settings",
   "/plus-preview", "/nd96-preview", "/v2", "/preferences", "/loyalty",
+  "/loyalty-preview", "/prompt-studio", "/infographic-demo",
   "/sports2", "/sports3", "/sports4", "/sports5",
   // dashboards / admin / internal tooling
   "/dashboard", "/en/dashboard", "/ur/dashboard",
