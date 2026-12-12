@@ -2,6 +2,7 @@ import { Switch, Route, useLocation, useParams, Redirect } from "wouter";
 import { LiveMeetingBanner } from "@/components/meetings/LiveMeetingBanner";
 import DutyChatNotifier from "@/components/dashboard/duty-chat/DutyChatNotifier";
 import { queryClient } from "./lib/queryClient";
+import { useHomepageFeed } from "@/hooks/useHomepageFeed";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ArticleWithDetails } from "@shared/schema";
 import { Toaster } from "@/components/ui/toaster";
@@ -649,6 +650,18 @@ function LazyRoute({ component: Component }: { component: React.LazyExoticCompon
   );
 }
 
+// Start the feed and the module together. One observer owns retries and
+// cancellation even if the response arrives before Home mounts.
+function HomeRoute() {
+  const feed = useHomepageFeed();
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <Home feed={feed} />
+      <AnalyticsRouteCommit />
+    </Suspense>
+  );
+}
+
 // Keep the query observer mounted while the lazy article module loads, so the
 // existing request and the code download run in parallel without a second fetch.
 function ArticleRoute() {
@@ -765,8 +778,8 @@ function Router() {
         <Route path="/ur/dashboard">{() => <LazyRoute component={UrduDashboard} />}</Route>
         
         {/* Arabic Version Routes - Core Pages (Lazy - Code Split) */}
-        <Route path="/">{() => <LazyRoute component={Home} />}</Route>
-        <Route path="/ar">{() => <LazyRoute component={Home} />}</Route>
+        <Route path="/">{() => <ErrorBoundary><HomeRoute /></ErrorBoundary>}</Route>
+        <Route path="/ar">{() => <ErrorBoundary><HomeRoute /></ErrorBoundary>}</Route>
         <Route path="/category/:slug">{() => <LazyRoute component={CategoryPage} />}</Route>
         <Route path="/sponsored">{() => <LazyRoute component={SponsoredArticle} />}</Route>
         <Route path="/article/:slug/passport">{() => <LazyRoute component={ArticlePassport} />}</Route>

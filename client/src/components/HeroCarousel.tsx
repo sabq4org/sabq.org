@@ -1,5 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
-import useEmblaCarousel from "embla-carousel-react";
+import { useState, useMemo } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +13,10 @@ import type { ArticleWithDetails } from "@shared/schema";
 // downloads the hero twice. Quality 72 keeps the largest contentful paint
 // light without a visible drop on the gradient-overlaid hero.
 const HERO_QUALITY = 72;
+
+// Both layouts use w-36 (9rem), reduced to w-24 (6rem) on tablets.
+// Advertise the thumbnail slot, not the full viewport, to the srcset picker.
+const SECONDARY_SIZES = "(min-width: 768px) and (max-width: 1023px) 6rem, 9rem";
 import { formatArticleTimestamp, formatDateOnly } from "@/lib/formatTime";
 import { getObjectPosition, getArticleDisplayImageUrl } from "@/lib/imageUtils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -145,9 +148,8 @@ function MobileHeroCard({
   );
 }
 
-// Simple fade carousel for iOS Safari (no transforms)
+// Simplified iOS Safari layout (no transforms)
 function SafariHeroCarousel({ articles }: HeroCarouselProps) {
-  const [selectedIndex, setSelectedIndex] = useState(0);
   // Only the visible layout's hero image should load eagerly. On a phone the
   // desktop hero (960px) is display:none but an eager <img> would still
   // download; gating priority by viewport keeps the lazy+hidden image from
@@ -209,6 +211,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                             objectPosition={art.objectPosition}
                             priority={false}
                             preferSize="small"
+                            sizes={SECONDARY_SIZES}
                             aspectRatio="16/9"
                           />
                         ) : (
@@ -378,6 +381,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                             objectPosition={article.objectPosition || "center top"}
                             priority={false}
                             preferSize="small"
+                            sizes={SECONDARY_SIZES}
                           />
                         ) : (
                           <div className="w-full h-full bg-gradient-to-br from-primary/20 via-accent/20 to-primary/10" />
@@ -455,41 +459,12 @@ export function HeroCarousel({ articles }: HeroCarouselProps) {
     return <SafariHeroCarousel articles={articles} />;
   }
 
-  return <EmblaHeroCarousel articles={articles} />;
+  return <StandardHeroLayout articles={articles} />;
 }
 
-// Standard Embla carousel for non-Safari browsers
-function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
-  const [emblaRef, emblaApi] = useEmblaCarousel({ 
-    loop: true, 
-    direction: "rtl",
-  });
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  // See SafariHeroCarousel: gate hero image eager-loading by viewport so the
-  // hidden layout's hero never downloads.
+// Static lead and secondary cards. No slider is mounted in either layout.
+function StandardHeroLayout({ articles }: HeroCarouselProps) {
   const isMobile = useIsMobile();
-
-  const onSelect = useCallback(() => {
-    if (!emblaApi) return;
-    setSelectedIndex(emblaApi.selectedScrollSnap());
-  }, [emblaApi]);
-
-  useEffect(() => {
-    if (!emblaApi) return;
-    onSelect();
-    emblaApi.on("select", onSelect);
-    emblaApi.on("reInit", onSelect);
-
-    const interval = setInterval(() => {
-      emblaApi.scrollNext();
-    }, 5000);
-
-    return () => {
-      clearInterval(interval);
-      emblaApi.off("select", onSelect);
-      emblaApi.off("reInit", onSelect);
-    };
-  }, [emblaApi, onSelect]);
 
   const processedArticles = useMemo((): ProcessedHeroArticle[] => {
     const processed = articles.map(article => ({
@@ -546,6 +521,7 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
                             objectPosition={article.objectPosition}
                             priority={false}
                             preferSize="small"
+                            sizes={SECONDARY_SIZES}
                             aspectRatio="16/9"
                           />
                         ) : (
@@ -736,6 +712,7 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
                             objectPosition={article.objectPosition || "center top"}
                             priority={false}
                             preferSize="small"
+                            sizes={SECONDARY_SIZES}
                           />
                         ) : (
                           <div className="w-full h-full bg-gradient-to-br from-primary/20 via-accent/20 to-primary/10" />

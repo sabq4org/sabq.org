@@ -268,11 +268,16 @@ export function OptimizedImage({
           autoSrcSet && !useFallback && (priority || eager) ? (
             <picture className="contents">
               <source
-                srcSet={autoSrcSet}
                 sizes={sizes}
+                srcSet={autoSrcSet}
               />
               <img
-                src={useFallback ? normalizedSrc : (optimizedSrc || normalizedSrc)}
+                data-sabq-optimized=""
+                // React creates the img before attaching it to picture. Give
+                // WebKit the same candidates before it can fetch the fallback.
+                sizes={sizes}
+                srcSet={autoSrcSet}
+                src={optimizedSrc || normalizedSrc}
                 alt={alt}
                 width={width}
                 height={height}
@@ -283,13 +288,16 @@ export function OptimizedImage({
                 onLoad={handleLoad}
                 onError={handleError}
                 decoding={priority ? "sync" : "async"}
-                sizes={sizes}
               />
             </picture>
           ) : (
             <img
-              src={useFallback ? normalizedSrc : (optimizedSrc || normalizedSrc)}
+              data-sabq-optimized=""
+              // WebKit may start fetching as each attribute is set. Resolve
+              // the slot and candidates before assigning the fallback URL.
+              sizes={sizes}
               srcSet={!useFallback && autoSrcSet ? autoSrcSet : undefined}
+              src={useFallback ? normalizedSrc : (optimizedSrc || normalizedSrc)}
               alt={alt}
               width={width}
               height={height}
@@ -300,7 +308,6 @@ export function OptimizedImage({
               onLoad={handleLoad}
               onError={handleError}
               decoding={priority ? "sync" : "async"}
-              sizes={sizes}
             />
           )
       )}

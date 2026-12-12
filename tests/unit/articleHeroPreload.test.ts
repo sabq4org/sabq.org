@@ -23,6 +23,10 @@ describe("article hero discovery", () => {
     }));
     const srcset = html.match(/<source[^>]*srcset="([^"]+)"/i)?.[1].replaceAll("&amp;", "&");
     expect(srcset).toBe(preload.imagesrcset);
+    // WebKit can fetch the img before React attaches it to the picture.
+    const img = html.match(/<img[^>]+>/i)?.[0] ?? "";
+    expect(img.match(/srcset="([^"]+)"/i)?.[1].replaceAll("&amp;", "&")).toBe(srcset);
+    expect(img).toMatch(/sizes="[^"]+"[^>]*srcset="[^"]+"[^>]* src="/i);
     expect(preload.imagesizes).toBe(HERO_SIZES_ATTR);
     expect(html).toContain('fetchpriority="high"');
     expect(html).toContain('loading="eager"');
