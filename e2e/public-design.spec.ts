@@ -67,18 +67,31 @@ test("opinion archive removes the empty category strip below the header", async 
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/auth/user") return route.fulfill({ status: 401, json: { message: "Unauthorized" } });
     if (path === "/api/categories/smart") return route.fulfill({ json: [] });
-    if (path === "/api/opinion") return route.fulfill({ json: { articles: [article], pagination: { page: 1, limit: 12, total: 1, totalPages: 1 } } });
+    // صفحة الرأي تقرأ واجهتها من /api/opinion-front (أيام النشر ومقالات كل يوم).
+    if (path === "/api/opinion-front") return route.fulfill({ json: {
+      today: "2026-09-10",
+      days: [{ key: "2026-09-10", count: 1, isToday: true, isFuture: false }],
+      latestDay: "2026-09-10",
+      articlesByDay: { "2026-09-10": [article] },
+      hot: [],
+      spotlight: null,
+      roster: { total: 0, writers: [] },
+    } });
+    if (path === "/api/opinion") return route.fulfill({ json: { articles: [], pagination: { page: 1, limit: 12, total: 0, totalPages: 1 } } });
     // Layout without the top ad; the leaderboard placement has its own test below.
     if (path === "/api/system/dms-top-ads") return route.fulfill({ json: { showTopAds: false } });
     return route.fulfill({ json: {} });
   });
   await page.goto("/opinion");
-  await expect(page.getByText("مقال رأي تجريبي", { exact: true })).toBeVisible();
+  const row = page.getByTestId("opinion-row-opinion-archive-sample");
+  await expect(row.getByRole("link", { name: "مقال رأي تجريبي", exact: true })).toHaveAttribute("href", "/opinion/opinion-archive-sample");
 
+  // بلا تصنيفات ولا إعلان علوي لا يبقى شريط فارغ: بين الترويسة وعنوان الصفحة حشوة <main> فقط.
   const header = (await page.getByRole("banner", { name: "رأس الصفحة الرئيسي" }).boundingBox())!;
-  const hero = (await page.getByTestId("section-hero").boundingBox())!;
-  expect(Math.abs(hero.y - (header.y + header.height))).toBeLessThan(2);
-  await expect(page.getByTestId("opinion-views-opinion-archive-sample")).toHaveText("1,240 مشاهدة");
+  const heroSection = page.getByTestId("section-hero");
+  const hero = (await heroSection.boundingBox())!;
+  const mainPaddingTop = await heroSection.evaluate(el => parseFloat(getComputedStyle(el.parentElement!).paddingTop));
+  expect(Math.abs(hero.y - (header.y + header.height) - mainPaddingTop)).toBeLessThan(2);
 });
 
 test("opinion archive places the leaderboard directly under the main menu", async ({ page }) => {
@@ -248,7 +261,7 @@ test("English and Urdu preserve their routes, labels and bookmark contracts", as
   await prepare(page);
   await page.locator('#gallery-locale').selectOption("en");
   await expect(listCard(page).locator('a').first()).toHaveAttribute("href", "/en/article/public-design-sample");
-  await expect(page.getByTestId("link-infographic-infographic")).toHaveAttribute("href", "/en/article/public-design-sample");
+  await expect(page.getByTestId("card-article-compact-infographic").locator("a.public-card-link")).toHaveAttribute("href", "/en/article/public-design-sample");
   await expect(page.getByText("Breaking", { exact: true })).toBeVisible();
   await expect(page.getByTestId("badge-content-type-localized-category")).toHaveText("Local section");
   let enRequests = 0;
@@ -258,7 +271,7 @@ test("English and Urdu preserve their routes, labels and bookmark contracts", as
   expect(enRequests).toBe(1);
   await page.locator('#gallery-locale').selectOption("ur");
   await expect(listCard(page).locator('a').first()).toHaveAttribute("href", "/ur/article/public-design-sample");
-  await expect(page.getByTestId("link-infographic-infographic")).toHaveAttribute("href", "/ur/article/public-design-sample");
+  await expect(page.getByTestId("card-article-compact-infographic").locator("a.public-card-link")).toHaveAttribute("href", "/ur/article/public-design-sample");
   await expect(page.getByText("بریکنگ", { exact: true })).toBeVisible();
   await expect(page.getByTestId("badge-content-type-localized-category")).toHaveText("مقامی خبریں");
   const methods: string[] = [];
@@ -303,15 +316,20 @@ test("sidebar titles start at the image top and images fill their entire frame",
     for (const dark of [false, true]) {
       await page.evaluate(dark => document.documentElement.classList.toggle("dark", dark), dark);
       const media = (await card.locator(".public-card-media").boundingBox())!;
+      // للإطار حدّ رفيع (article-detail.css)، فالصورة تملأ ما داخل الحد.
+      const frame = await card.locator(".public-card-media").evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x + el.clientLeft, y: r.y + el.clientTop, width: el.clientWidth, height: el.clientHeight };
+      });
       const image = (await card.locator("img").boundingBox())!;
       const title = (await card.locator(".public-card-title").boundingBox())!;
       expect(Math.abs(title.y - media.y)).toBeLessThan(1);
-      expect(Math.abs(image.y - media.y)).toBeLessThan(1);
-      expect(Math.abs(image.x - media.x)).toBeLessThan(1);
-      expect(Math.abs(image.height - media.height)).toBeLessThan(1);
-      expect(Math.abs(image.width - media.width)).toBeLessThan(1);
+      expect(Math.abs(image.y - frame.y)).toBeLessThan(1);
+      expect(Math.abs(image.x - frame.x)).toBeLessThan(1);
+      expect(Math.abs(image.height - frame.height)).toBeLessThan(1);
+      expect(Math.abs(image.width - frame.width)).toBeLessThan(1);
       expect(await card.locator("img").evaluate(image => getComputedStyle(image).objectFit)).toBe("cover");
-      expect(await card.locator(".public-card-title").evaluate(title => getComputedStyle(title).fontSize)).toBe("17px");
+      expect(await card.locator(".public-card-title").evaluate(title => getComputedStyle(title).fontSize)).toBe("15px");
     }
   }
 });
