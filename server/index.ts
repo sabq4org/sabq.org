@@ -55,6 +55,7 @@ import fs from "fs";
 import path from "path";
 import { randomBytes } from "crypto";
 import { getRealIp, originGate, signProxyHeaders } from "./utils/trustedProxyIp";
+import { armSportsBootWarmup, runSportsBootWarmup, sportsBootWarmupPending } from "./services/sportsBootWarmup";
 import { isNoindexPath } from "./utils/noindexPaths";
 import { httpPressure } from "./utils/httpPressure";
 import { isMcpBridgeCandidate } from "./services/mcp/bridge";
@@ -109,6 +110,12 @@ if ((globalThis as any).__sabqAttachExpress) {
   (globalThis as any).__sabqAttachExpress(app);
 }
 
+// يُسلَّح قبل أن يُرى /health ناجحًا أول مرة: النسخة الجديدة لا تستقبل ترافيك
+// Render حتى تُسخَّن صفحات الرياضة أو يمضي السقف (انظر sportsBootWarmup.ts).
+if (process.env.NODE_ENV === "production") {
+  armSportsBootWarmup();
+}
+
 app.get("/health", async (_req, res) => {
   let dbReady = false;
   // بوابة النشر: Railway لا يحوّل الترافيك للحاوية الجديدة إلا بعد نجاح
@@ -128,6 +135,15 @@ app.get("/health", async (_req, res) => {
       status: "starting",
       timestamp: new Date().toISOString(),
       database: "warming-up",
+    });
+    return;
+  }
+  if (sportsBootWarmupPending()) {
+    res.status(503).json({
+      status: "starting",
+      timestamp: new Date().toISOString(),
+      database: dbReady ? "connected" : "warming-up",
+      sports: "warming-up",
     });
     return;
   }
@@ -1579,7 +1595,25 @@ if (!(globalThis as any).__sabqServer) {
             console.error("[Cache Warmup] ⚠️  Dashboard stats cache warmup failed:", error);
           }
         });
-        
+
+        // صفحات الرياضة: /health يبقى 503 حتى تنتهي (بسقف) — انظر sportsBootWarmup.ts.
+        if (sportsBootWarmupPending()) {
+          setImmediate(() => {
+            const port = parseInt(process.env.PORT || '5000', 10);
+            console.log(`[Sports Warmup] 🔄 Warming sports paths before taking traffic...`);
+            void runSportsBootWarmup({
+              fetchStatus: async (path, timeoutMs) => {
+                const res = await fetch(`http://localhost:${port}${path}`, {
+                  headers: signProxyHeaders("GET", path),
+                  signal: AbortSignal.timeout(timeoutMs),
+                });
+                await res.arrayBuffer().catch(() => undefined);
+                return res.status;
+              },
+            }).catch((error) => console.error("[Sports Warmup] ⚠️ warm-up failed:", error));
+          });
+        }
+
         // Warm up critical caches in background (non-blocking)
         setImmediate(async () => {
           try {
