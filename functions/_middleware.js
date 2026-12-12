@@ -166,7 +166,7 @@ const NOINDEX_PREFIXES = [
   "/onboarding", "/payment", "/payment-callback", "/advertiser-payment-callback",
   // misc legacy private prefixes
   "/settings", "/notifications",
-  "/advertiser/", "/publisher/", "/staff/",
+  "/advertiser/", "/advertise/create", "/advertise/dashboard", "/advertise/payment/", "/advertise/login", "/advertise/register", "/publisher/", "/staff/",
   // روابط دعوات المجالس وواجهاتها شخصية: قابلة للفتح والمشاركة، لا للفهرسة.
   "/gulf-cup/majlis",
 ];
@@ -233,7 +233,7 @@ function isEditionListing(path) {
 }
 
 function isSsrPath(p) {
-  if (p === "/" || isEditionListing(p)) return true;
+  if (p === "/" || p === "/publishers" || isEditionListing(p)) return true;
   if (/^\/muqtarab\/[^/]+$/.test(p) && p !== "/muqtarab/writer") return true;
   return (
     /^\/article\/[^/]+$/.test(p) ||

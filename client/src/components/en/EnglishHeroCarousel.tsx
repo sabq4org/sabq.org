@@ -3,6 +3,9 @@ import useEmblaCarousel from "embla-carousel-react";
 import { Link } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Zap, Star, Clock, Flame } from "lucide-react";
+import { OptimizedImage } from "@/components/OptimizedImage";
+import { HERO_SIZES_ATTR } from "@/lib/cdnImage";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { EnArticle } from "@shared/schema";
 import { formatDistanceToNow } from "date-fns";
 import { enUS } from "date-fns/locale";
@@ -27,6 +30,7 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
     direction: "ltr"
   });
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const isMobile = useIsMobile();
 
   const onSelect = useCallback(() => {
     if (!emblaApi) return;
@@ -67,7 +71,7 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
       <div className="relative w-full overflow-hidden rounded-xl border border-border/60 shadow-sm bg-card">
         <div className="embla overflow-hidden" ref={emblaRef}>
           <div className="embla__container flex">
-            {articles.map((article) => (
+            {articles.map((article, index) => (
             <div key={article.id} className="embla__slide relative flex-shrink-0 flex-grow-0" style={{ flexBasis: '100%' }}>
               <Link href={`/en/article/${article.englishSlug || article.slug}`}>
                 {/* Mobile: Vertical Layout */}
@@ -75,12 +79,18 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
                   {/* Image */}
                   {article.imageUrl && (
                     <div className="relative h-48 overflow-hidden rounded-t-lg">
-                      <img
+                      <OptimizedImage
                         src={article.imageUrl}
                         alt={article.title}
                         className="w-full h-full object-cover"
-                        style={{ objectPosition: getObjectPosition(article) }}
-                        loading="eager"
+                        wrapperClassName="h-full w-full"
+                        objectPosition={getObjectPosition(article)}
+                        priority={isMobile && index === 0}
+                        fetchPriority={isMobile && index === 0 ? "high" : "auto"}
+                        sizes={HERO_SIZES_ATTR}
+                        quality={72}
+                        width={960}
+                        height={540}
                       />
                     </div>
                   )}
@@ -119,7 +129,7 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
                         </Badge>
                       )}
                       
-                      <h1 
+                      <h2
                         className={`text-lg font-bold line-clamp-2 ${
                           article.newsType === "breaking"
                             ? "text-destructive"
@@ -128,7 +138,7 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
                         data-testid={`heading-hero-title-${article.id}`}
                       >
                         {article.title}
-                      </h1>
+                      </h2>
                       
                       {article.excerpt && (
                         <p className="text-muted-foreground text-sm line-clamp-2">
@@ -154,12 +164,18 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
                     {/* Image - 50% of width */}
                     <div className="w-1/2 h-full relative overflow-hidden">
                       {article.imageUrl ? (
-                        <img
+                        <OptimizedImage
                           src={article.imageUrl}
                           alt={article.title}
                           className="w-full h-full object-cover"
-                          style={{ objectPosition: getObjectPosition(article) }}
-                          loading="eager"
+                          wrapperClassName="h-full w-full"
+                          objectPosition={getObjectPosition(article)}
+                          priority={!isMobile && index === 0}
+                          fetchPriority={!isMobile && index === 0 ? "high" : "auto"}
+                          sizes={HERO_SIZES_ATTR}
+                          quality={72}
+                          width={960}
+                          height={540}
                         />
                       ) : (
                         <div className="w-full h-full bg-gradient-to-br from-primary/20 to-primary/5" />
@@ -199,7 +215,7 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
                           </Badge>
                         )}
                         
-                        <h1 
+                        <h2
                           className={`text-3xl lg:text-4xl font-bold line-clamp-3 ${
                             article.newsType === "breaking"
                               ? "text-destructive"
@@ -208,7 +224,7 @@ export function EnglishHeroCarousel({ articles }: EnglishHeroCarouselProps) {
                           data-testid={`heading-hero-title-${article.id}`}
                         >
                           {article.title}
-                        </h1>
+                        </h2>
                         
                         {article.excerpt && (
                           <p className="text-muted-foreground text-base line-clamp-2">

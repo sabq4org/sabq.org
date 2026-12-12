@@ -1,3 +1,4 @@
+import { editionHomeFilter } from "./services/editionSeo";
 import { enHomepageOrder } from "./services/enHomepageOrder";
 import { createSitemapIndexHandler } from "./routes/sitemapIndex";
 import { registerShutdownHook } from "./shutdown";
@@ -26192,7 +26193,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
     for (const page of ['/gulf-live', '/world-days', '/predictions']) {
       xml += `  <url><loc>${baseUrl}${page}</loc><changefreq>daily</changefreq><priority>0.5</priority></url>\n`;
     }
-    for (const page of ['/about', '/privacy', '/terms', '/contact', '/rss', '/categories', '/opinion', '/shorts', '/daily-brief']) {
+    for (const page of ['/about', '/privacy', '/terms', '/contact', '/advertise', '/publishers', '/rss', '/categories', '/opinion', '/shorts', '/daily-brief']) {
       xml += `  <url><loc>${baseUrl}${page}</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>\n`;
     }
     xml += '</urlset>';
@@ -26818,7 +26819,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       }
 
       const homepage = req.query.homepage === "1";
-      if (homepage) conditions.push(eq(enArticles.hideFromHomepage, false));
+      if (homepage) conditions.push(editionHomeFilter("en"));
       const reporterAlias = aliasedTable(users, 'reporter');
 
       // Get articles with category, author and reporter information using leftJoin
@@ -28104,9 +28105,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // this public listing. Staff filtering lives on
       // GET /api/ur/dashboard/articles (requireAuth + articles.view).
       const conditions: any[] = [eq(urArticles.status, "published")];
-      if (categoryId) {
-        conditions.push(eq(urArticles.categoryId, categoryId as string));
-      }
+      if (categoryId) conditions.push(eq(urArticles.categoryId, categoryId as string));
+      if (req.query.homepage === "1") conditions.push(editionHomeFilter("ur"));
 
       const reporterAlias = aliasedTable(users, 'reporter');
 
@@ -28117,7 +28117,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         .leftJoin(users, eq(urArticles.authorId, users.id))
         .leftJoin(reporterAlias, eq(urArticles.reporterId, reporterAlias.id))
         .where(conditions.length > 0 ? and(...conditions) : undefined)
-        .orderBy(desc(urArticles.publishedAt))
+        .orderBy(desc(urArticles.publishedAt), desc(urArticles.id))
         .limit(pg.limit)
         .offset(pg.offset);
 

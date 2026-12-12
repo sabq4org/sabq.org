@@ -1,3 +1,4 @@
+import { isInstitutionalByline, isValidPublicAuthorName, normalizeBylineName } from "@shared/publicByline";
 /**
  * Schema.org helpers for creator/reporter profiles — feeds Google Search Profiles
  * and rich-result Person markup on articles and Muqtarab angle pages.
@@ -97,30 +98,23 @@ export function buildArticleAuthorPerson(
 ): Record<string, unknown> {
   const lang = opts.lang || "ar";
   const fallbackName = opts.fallbackName || (lang === "en" ? "Sabq News" : "صحيفة سبق الإلكترونية");
-  const useReporter = !!opts.reporterName;
+  const reporter = normalizeBylineName(opts.reporterName);
+  const useReporter = !!reporter;
   // A user id is not itself a public profile.  Only a staff slug proves that
   // the /reporter route exists; otherwise use the public name route below.
   const staffSlug = useReporter ? opts.reporterStaffSlug : opts.authorStaffSlug;
-  const name = (useReporter ? opts.reporterName : opts.editorName) || fallbackName;
+  const name = reporter || normalizeBylineName(opts.editorName) || fallbackName;
   const explicitUrl = useReporter ? opts.reporterProfileUrl : opts.authorProfileUrl;
   const url = explicitUrl || (staffSlug
     ? reporterProfileUrl(baseUrl, staffSlug, lang)
-    : name !== fallbackName
+    : name !== fallbackName && isValidPublicAuthorName(name)
       ? authorProfileUrl(baseUrl, name, lang)
       : undefined);
 
   // A corporate byline is an Organization, not a fabricated Person.  This
   // keeps publisher/byline identity consistent when an article has no named
   // reporter or author.
-  const corporateNames = new Set([
-    fallbackName,
-    "صحيفة سبق الإلكترونية",
-    "صحيفة سبق",
-    "سبق",
-    "Sabq News",
-    "SABQ",
-  ]);
-  if (corporateNames.has(name.trim())) {
+  if (name === fallbackName || isInstitutionalByline(name)) {
     const org = lang === "en" ? SABQ_ORG_EN : SABQ_ORG_AR;
     return { "@type": "NewsMediaOrganization", name: name.trim(), url: org.url };
   }

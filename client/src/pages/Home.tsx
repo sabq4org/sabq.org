@@ -24,6 +24,7 @@ import { Footer } from "@/components/Footer";
 import SmartNewsletterForm from "@/components/SmartNewsletterForm";
 import { INLINE_NEWSLETTER_SIGNUP_ENABLED } from "@/config/newsletter";
 import { HeroCarousel } from "@/components/HeroCarousel";
+import { getArticleDisplayImageUrl } from "@shared/articleHeroPreload";
 import { useHeroPreload } from "@/hooks/useHeroPreload";
 import { AdSlot } from "@/components/AdSlot";
 import { DmsLeaderboardAd, useAdTracking } from "@/components/DmsAdSlot";
@@ -277,7 +278,7 @@ export default function Home({ feed, showInfathCard = false }: {
     if (heroes.length === 0) return null;
     const lead =
       heroes.find((a) => a.newsType === "breaking") || heroes[0];
-    return lead?.imageUrl || lead?.thumbnailUrl || null;
+    return getArticleDisplayImageUrl(lead);
   }, [homepage]);
   useHeroPreload(heroLeadImage);
 
@@ -429,6 +430,7 @@ export default function Home({ feed, showInfathCard = false }: {
 
       <main className="flex-1">
         <div className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-8">
+          <h1 className="sr-only">سبق الذكية — أحدث الأخبار</h1>
           {/* Hero Section */}
           {homepage.hero && homepage.hero.length > 0 && <HeroCarousel articles={homepage.hero} />}
         </div>

@@ -303,3 +303,38 @@ describe('English and Urdu discovery', () => {
     }
   });
 });
+
+describe('commercial landing pages and home discovery', () => {
+  it('distinguishes the public landing from the application form and preserves all actions', async () => {
+    const { body } = await request('/api/edge/seo-meta', {}, { path: '/publishers' });
+    expect(body.canonical).toBe('https://sabq.org/publishers');
+    expect(body.robots).not.toContain('noindex');
+    expect(body.jsonLd).toMatchObject({ '@type': 'Service', name: 'ناشرو سبق' });
+    for (const text of ['باقة برصيد أخبار', 'باقة مفتوحة لمدة محددة', '/publisher/register', '/contact?service=publishers', '/advertise']) {
+      expect(body.semanticHtml).toContain(text);
+    }
+    for (const path of ['/about', '/contact']) {
+      const result = await request('/api/edge/seo-meta', {}, { path });
+      expect(result.body.semanticHtml).toContain('href="/publishers"');
+      expect(result.body.semanticHtml).toContain('href="/advertise"');
+    }
+  });
+
+  it('projects current public packages as escaped text and counts bonus impressions once', async () => {
+    f.rows = [[{ nameAr: '<عرض>', priceHalalas: 12345, impressions: 2500, bonusImpressions: 100 }]];
+    const { body } = await request('/api/edge/seo-meta', {}, { path: '/advertise' });
+    expect(body.semanticHtml).toContain('&lt;عرض&gt;');
+    expect(body.semanticHtml).toContain('2,600 ظهور مقابل 123.45 ريال');
+    expect(body.semanticHtml).not.toContain('ملايين');
+    expect(body.semanticHtml).toContain('/advertise/create');
+  });
+
+  it('returns the reciprocal language set and preloads the displayed infographic cover', async () => {
+    f.rows = [[], [], [{ articleType: 'infographic', imageUrl: '/tall.png', infographicBannerUrl: '/wide.png' }]];
+    const { body } = await request('/api/edge/seo-meta', {}, { path: '/' });
+    expect(body.hreflang.map((link: {lang: string}) => link.lang)).toEqual(['ar', 'en', 'ur', 'x-default']);
+    expect(body.heroPreload.href).toContain('wide.png');
+    expect(body.semanticHtml).toContain('href="/ur"');
+    expect(body.semanticHtml).toContain('href="/en"');
+  });
+});

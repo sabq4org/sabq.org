@@ -54,6 +54,20 @@
 .mawaeed-home :where(a, button):focus-visible { outline: 2px solid var(--mw-tone, var(--mw-blue)); outline-offset: 3px; }
 .mawaeed-home :where(a) { color: var(--mw-blue-text); }
 .mawaeed-home :where(a):hover { text-decoration: underline; }
+.mawaeed-home .mw-loading-shell { min-height: 760px; padding-block: 4px 32px; }
+.mawaeed-home .mw-skeleton {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--mw-muted) 10%, transparent), color-mix(in srgb, var(--mw-muted) 18%, transparent), color-mix(in srgb, var(--mw-muted) 10%, transparent));
+  background-size: 200% 100%;
+  animation: mw-skeleton-pulse 1.4s ease-in-out infinite;
+}
+.mawaeed-home .mw-skeleton-breadcrumb { width: 150px; height: 16px; margin-bottom: 28px; }
+.mawaeed-home .mw-skeleton-title { width: min(52%, 390px); height: 42px; }
+.mawaeed-home .mw-skeleton-lede { width: min(76%, 590px); height: 24px; margin-top: 12px; }
+.mawaeed-home .mw-skeleton-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 28px; border-block: 1px solid var(--mw-rule); }
+.mawaeed-home .mw-skeleton-card { height: 76px; margin: 12px; }
+.mawaeed-home .mw-skeleton-hero { height: 260px; margin-top: 24px; }
 .mawaeed-home .article-breadcrumbs { margin-block: 0 20px; color: var(--mw-muted); }
 .mawaeed-home .article-breadcrumbs a { color: var(--mw-muted); }
 .mawaeed-home .article-breadcrumbs svg { width: 15px; height: 15px; }
@@ -208,8 +222,9 @@
 @keyframes mw-fade { from { opacity: .45; } to { opacity: 1; } }
 @keyframes mw-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes mw-ping { 0% { opacity: .6; transform: scale(1); } 80%, 100% { opacity: 0; transform: scale(2.6); } }
+@keyframes mw-skeleton-pulse { 0%, 100% { background-position: 100% 0; } 50% { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .mawaeed-home .mw-rows, .mawaeed-home .mw-hero, .mawaeed-home .mw-live-dot::after { animation: none; }
+  .mawaeed-home .mw-rows, .mawaeed-home .mw-hero, .mawaeed-home .mw-live-dot::after, .mawaeed-home .mw-skeleton { animation: none; }
   .mawaeed-home .mw-pulse-card, .mawaeed-home .mw-pulse-card::after, .mawaeed-home .mw-kind-chip, .mawaeed-home .mw-card, .mawaeed-home .mw-card::before, .mawaeed-home .mw-cta { transition: none; }
 }
 @media (max-width: 1023px) { .mawaeed-home .mw-columns { grid-template-columns: 1fr; gap: 30px; } }
@@ -221,6 +236,9 @@
   .mawaeed-home .mw-pulse-card:nth-child(n + 4) { border-top: 1px solid var(--mw-rule); }
 }
 @media (max-width: 700px) {
+  .mawaeed-home .mw-loading-shell { min-height: 820px; }
+  .mawaeed-home .mw-skeleton-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mawaeed-home .mw-skeleton-card { height: 64px; }
   .mawaeed-home .mw-head-row { align-items: start; flex-direction: column; gap: 9px; padding-bottom: 16px; }
   .mawaeed-home .mw-updated { margin: 0; white-space: normal; }
   .mawaeed-home .mw-pulse-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -11,6 +11,8 @@ import { EnglishQuadCategoriesBlock } from "@/components/en/EnglishQuadCategorie
 import { EnglishFooter } from "@/components/en/EnglishFooter";
 import { useCanonical } from "@/hooks/useCanonical";
 import { useAnalyticsPageMetadata } from "@/hooks/use-analytics";
+import { editionHeroStories } from "@shared/editionHero";
+import { useHeroPreload } from "@/hooks/useHeroPreload";
 import { getObjectPosition } from "@/lib/imageUtils";
 import type { EnArticleWithDetails } from "@shared/schema";
 import { formatDistanceToNow } from "date-fns";
@@ -38,27 +40,14 @@ export default function EnglishHome() {
 
   // Hero: featured stories from the last 3 days; fallback to any featured in first 20, or the newest story.
   const published = articles.filter((article) => article.status === "published");
-  const heroCutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
-  const recentFeatured = published
-    .slice(0, 20)
-    .filter(
-      (article) =>
-        article.isFeatured &&
-        article.publishedAt &&
-        new Date(article.publishedAt).getTime() >= heroCutoff,
-    );
-  const fallbackFeatured = published.slice(0, 20).filter((article) => article.isFeatured);
-  const featuredArticles =
-    recentFeatured.length > 0
-      ? recentFeatured
-      : fallbackFeatured.length > 0
-        ? fallbackFeatured
-        : published.slice(0, 1);
-
+  const featuredArticles = editionHeroStories(published, "en");
   const heroIds = new Set(featuredArticles.map((article) => article.id));
   const regularArticles = published
     .filter((article) => !heroIds.has(article.id))
     .slice(0, LATEST_NEWS_COUNT);
+
+  // Keep the edge preload and the rendered first hero image on the same URL.
+  useHeroPreload(featuredArticles[0]?.imageUrl || null);
 
   if (articlesLoading) {
     return (
@@ -79,8 +68,9 @@ export default function EnglishHome() {
 
   return (
     <EnglishLayout>
-      <div className="flex-1">
+      <div className="flex-1 min-w-0 min-h-screen">
         <div className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4">
+          <h1 className="sr-only">Sabq News — Latest News</h1>
           {featuredArticles.length > 0 && (
             <EnglishHeroCarousel articles={featuredArticles} />
           )}

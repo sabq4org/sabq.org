@@ -194,7 +194,12 @@ export default function ServiceDatePage() {
       <Header user={user || undefined} />
       <main className="article-detail-main container mx-auto px-4 sm:px-6 lg:px-8 py-8 max-w-7xl">
         {pageQuery.isLoading ? (
-          <p className="public-meta">جارٍ تحميل الموعد…</p>
+          <div className="service-date-loading-shell" role="status" aria-live="polite" aria-label="جارٍ تحميل الموعد">
+            <span className="service-loading-skeleton service-loading-breadcrumb" />
+            <span className="service-loading-skeleton service-loading-title" />
+            <span className="service-loading-skeleton service-loading-meta" />
+            <span className="service-loading-skeleton service-loading-panel" />
+          </div>
         ) : pageQuery.isError && !model ? (
           <article className="article-detail-content">
             <h1 className="article-detail-title">تعذر تحميل الموعد</h1>
@@ -260,9 +265,6 @@ function ServiceDateBody({
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="article-detail-title !mt-0 min-w-0">{model.h1}</h1>
             </div>
-            {model.tone === "school" ? (
-              <RegionPicker current={model.region} regions={model.regions} notice={model.regionNotice} />
-            ) : null}
             <div className="article-detail-byline">
               <p className="article-detail-metadata">
                 آخر تحديث: <time dateTime={model.dateModified}>{model.dateModifiedLabel}</time>
@@ -292,7 +294,14 @@ function ServiceDateBody({
                       <span>تعليم {activeRegionLabel}</span>
                     </span>
                   ) : null}
-                  <span className={statusBadgeClass(model.next.certainty)}>{model.next.certaintyLabel}</span>
+                  <span
+                    className={statusBadgeClass(model.next.certainty)}
+                    data-certainty={model.next.certainty}
+                    aria-label={`حالة الموعد: ${model.next.certaintyLabel}`}
+                    title={model.next.certainty === "expected" ? "موعد متوقع حتى يصدر الإعلان الرسمي" : "موعد مؤكد في السجل المنشور"}
+                  >
+                    {model.next.certaintyLabel}
+                  </span>
                 </div>
               </div>
               <div className="service-date-grid">
@@ -357,6 +366,10 @@ function ServiceDateBody({
           )}
 
           <Answer model={model} />
+
+          {model.tone === "school" ? (
+            <RegionPicker current={model.region} regions={model.regions} notice={model.regionNotice} />
+          ) : null}
 
           {laterRows.length > 0 && <section>
             <h2 className="public-section-title">بقية المواعيد</h2>
@@ -586,10 +599,14 @@ function Answer({ model }: { model: ServicePageModel }) {
   }
   const next = model.next;
   const hint = next.expectedHint?.replace(/^متوقع:\s*/, "");
-  if (!hint && !model.shiftRule) return null;
+  const source = next.sourceUrl && next.sourceTitle ? (
+    <p>المصدر: <a href={next.sourceUrl} target="_blank" rel="noreferrer">{next.sourceTitle}</a></p>
+  ) : null;
+  if (!hint && !model.shiftRule && !source) return null;
   return <div className="service-rule-notes" id="answer">
     {hint ? <p>{hint}</p> : null}
     {model.shiftRule ? <p>{model.shiftRule}</p> : null}
+    {source}
   </div>;
 }
 

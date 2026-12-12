@@ -1160,6 +1160,9 @@
         "server/routes/nativeAds.ts",
         "server/routes/advertiserAuth.ts",
         "server/routes/advertiserPayments.ts",
+        "server/services/publicAdPackages.ts",
+        "shared/advertisingOffers.ts",
+        "client/src/pages/AdvertiserLanding.tsx",
         "client/src/pages/dashboard/ads/**",
         "client/src/pages/dashboard/NativeAdsManagement.tsx",
         "client/src/pages/dashboard/AdvertiserDashboard.tsx",
@@ -1173,7 +1176,7 @@
       "owners": [
         "monetization"
       ],
-      "lastReviewed": "2026-12-06"
+      "lastReviewed": "2026-12-12"
     },
     {
       "id": "auth-rbac",
@@ -1309,6 +1312,12 @@
         "server/middleware/slugRedirect.ts",
         "server/routes/edgeMeta.ts",
         "server/services/editionSeo.ts",
+        "shared/editionHero.ts",
+        "shared/publisherLanding.ts",
+        "client/src/pages/PublishersLanding.tsx",
+        "client/src/pages/PublishersLanding.css",
+        "tests/unit/seoCommercial.integration.test.ts",
+        "tests/unit/seoLanding.test.ts",
         "client/src/hooks/useLocalizedCategoryBundle.ts",
         "client/src/pages/en/EnglishCategoryPage.tsx",
         "client/src/pages/ur/CategoryPage.tsx",
@@ -1501,7 +1510,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-11"
+      "lastReviewed": "2026-12-12"
     },
     {
       "id": "infath",
@@ -1803,6 +1812,7 @@
         "server/shutdown.ts",
         "server/routes.ts",
         "server/storage.ts",
+        "server/services/articleStorageReads.ts",
         "server/routes/mobileApiRoutes.ts",
         "server/utils/freshWindowCache.ts",
         "server/utils/postgresPoolErrors.ts",
@@ -1835,7 +1845,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-12-11"
+      "lastReviewed": "2026-12-12"
     },
     {
       "id": "mobile-analytics",

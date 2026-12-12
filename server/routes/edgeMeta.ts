@@ -37,13 +37,13 @@ import {
   articleSmartCategories,
 } from "@shared/schema";
 import { eq, or, and, desc, ne, isNull, aliasedTable, sql, inArray, like, ilike, notIlike } from "drizzle-orm";
-import {
-  buildCloudflareUrl,
-  generateResponsiveSrcSet,
-  normalizeImageSrc,
-  HERO_SIZES_ATTR,
-} from "@shared/cdnImage";
-import { buildArticleHeroPreload, buildCardImagePreload, pickCategoryLandingLead } from "@shared/articleHeroPreload";
+import { buildHeroImagePreload, buildArticleHeroPreload, buildCardImagePreload, pickCategoryLandingLead, getArticleDisplayImageUrl } from "@shared/articleHeroPreload";
+import { editionHeroStories } from "@shared/editionHero";
+import { normalizeBylineName } from "@shared/publicByline";
+import { PUBLISHER_TITLE, PUBLISHER_DESCRIPTION, PUBLISHER_PLANS } from "@shared/publisherLanding";
+import { AD_TITLE, AD_DESCRIPTION, describeAdPackage } from "@shared/advertisingOffers";
+import { getPublicAdPackages } from "../services/publicAdPackages";
+import { getOpinionFront } from "../services/opinionFrontService";
 import { buildNewsArticleSchemaExtras, getArticleSchemaType, htmlToPlainText } from "../utils/newsArticleSchema";
 import { sanitizeArticleHtml } from "../utils/sanitizeHtml";
 import {
@@ -817,8 +817,8 @@ async function buildArArticlePayload(
     220,
   );
   // Byline prefers the chosen reporter over the staff author, then the brand.
-  const reporterName = [row.reporterFirstName, row.reporterLastName].filter(Boolean).join(" ");
-  const editorName = [row.authorFirstName, row.authorLastName].filter(Boolean).join(" ");
+  const reporterName = (normalizeBylineName(row.reporterFirstName, row.reporterLastName) || "");
+  const editorName = (normalizeBylineName(row.authorFirstName, row.authorLastName) || "");
   const author = reporterName || editorName || ARTICLE_BRAND.ar.name;
   const authorPerson = buildArticleAuthorPerson(SITE_URL, {
     reporterName,
@@ -877,7 +877,7 @@ async function buildArArticlePayload(
           content: row.content || "",
           publishedAt: row.publishedAt,
           modifiedAt: getPublicEditorialModifiedAt(row.publishedAt, row.seoMetadata),
-          author, authorHref: typeof authorPerson.url === "string" ? authorPerson.url : undefined,
+          author, authorHref: authorPerson["@type"] === "Person" && typeof authorPerson.url === "string" ? authorPerson.url : undefined,
           articleType: row.articleType, imageAlt: row.imageAlt, imageCaption: row.imageCaption,
           imageSource: row.imageSource, isAiGeneratedImage: row.isAiGeneratedImage,
         }),
@@ -1002,7 +1002,7 @@ async function buildEnArticlePayload(
   );
   // حساب «صحيفة سبق» وأي اسم بلا حروف لاتينية يظهر في الصفحة الإنجليزية
   // باسم النشرة "Sabq News" كجهة ناشرة، لا كاسم عربي داخل بيانات إنجليزية.
-  const authorName = [row.authorFirstName, row.authorLastName].filter(Boolean).join(" ");
+  const authorName = (normalizeBylineName(row.authorFirstName, row.authorLastName) || "");
   const authorIsLatin = /[A-Za-z]/.test(authorName);
   const author = authorIsLatin ? authorName : ARTICLE_BRAND.en.name;
   const enCanonicalSlug = row.englishSlug || slug;
@@ -1082,7 +1082,7 @@ async function buildUrArticlePayload(
     220,
   );
   const author =
-    [row.authorFirstName, row.authorLastName].filter(Boolean).join(" ") ||
+    (normalizeBylineName(row.authorFirstName, row.authorLastName) || "") ||
     ARTICLE_BRAND.ur.name;
   const urCanonicalSlug = row.englishSlug || slug;
   const urSourceId = sourceArticleIdOf(row.seoMetadata);
@@ -1217,7 +1217,6 @@ const LOCALIZED_STATIC_PAGES: Record<
   "/shorts": { title: "أخبار قصيرة — سبق", desc: "أخبار سريعة ومختصرة من صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/rss": { title: "خلاصات RSS — سبق", desc: "خلاصات RSS لأخبار صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/developers": { title: "المطورون — سبق", desc: "موارد المطورين على صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
-  "/advertise": { title: "أعلن معنا — سبق", desc: "فرص الإعلان على صحيفة سبق الإلكترونية", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   // "/news" is a ROUTE_HANDLERS entry (live description + crawlable links).
   "/newsletter": { title: "النشرة الإخبارية — سبق", desc: "اشترك في نشرة سبق الإخبارية لتصلك أهم الأخبار والمستجدات يوميًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/infath": { title: "مزادات إنفاذ العقارية هذا الأسبوع — سبق", desc: "جدول المزادات العقارية التي يشرف عليها مركز الإسناد والتصفية «إنفاذ» هذا الأسبوع: المواعيد والمدن والأصول وحصاد المبيعات، محدثًا أسبوعيًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
@@ -1247,6 +1246,7 @@ function staticPageMeta(path: string) {
     type: "website",
     locale: entry.locale,
     siteName: entry.siteName,
+    ...(path === "/contact" ? { semanticHtml: buildLinkListHtml("خدمات الجهات", COMMERCIAL_LINKS) } : {}),
   };
 }
 
@@ -1374,8 +1374,8 @@ async function buildReporterMeta(idOrSlug: string, isEn: boolean) {
     };
   }
 
-  const fullName = (isEn ? row.name : row.nameAr)
-    || [row.firstName, row.lastName].filter(Boolean).join(" ")
+  const fullName = normalizeBylineName(isEn ? row.name : row.nameAr)
+    || normalizeBylineName(row.firstName, row.lastName)
     || profileSlug;
   const bioText = (isEn ? row.bio : row.bioAr) || "";
   const description = isEn
@@ -1437,7 +1437,7 @@ async function buildAuthorMeta(name: string, page: number) {
   const result = await getAuthorPageByName(name, { page, limit: 18 });
   if (!result || !result.stats.articleCount || (page > 1 && !result.recentArticles.length)) return null;
   const { author } = result;
-  const path = `/author/${encodeURIComponent(author.name)}`;
+  const path = `/author/${encodeURIComponent(normalizeBylineName(author.name) || name.trim())}`;
   const canonical = `${SITE_URL}${archiveHref(path, page)}`;
   const description = trunc(author.bio || `أخبار ومقالات ${author.name} على صحيفة سبق.`, 220);
   const person = buildPersonJsonLd({ name: author.name, url: `${SITE_URL}${path}`,
@@ -1462,7 +1462,12 @@ function hiddenIntroHtml(heading: string, paragraphs: string[]): string {
   return `<section style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;" aria-hidden="true"><h1>${escapeHtml(heading)}</h1>${body}</section>`;
 }
 
+const COMMERCIAL_LINKS = [
+  { href: "/advertise", title: AD_TITLE },
+  { href: "/publishers", title: PUBLISHER_TITLE },
+];
 const INSTITUTIONAL_LINKS = [
+  ...COMMERCIAL_LINKS,
   { href: "/about", title: "من نحن" },
   { href: "/ai-policy", title: "سياسة استخدام الذكاء الاصطناعي" },
   { href: "/sabq-ai", title: "عقل سبق — الذكاء الاصطناعي في خدمة الصحافة" },
@@ -1560,6 +1565,11 @@ function publishedRow<T extends { status: string | null }>(row: T | null | undef
   return row?.status === "published" ? row : null;
 }
 
+const HOME_LANGUAGES = [
+  { lang: "ar", href: SITE_URL }, { lang: "en", href: SITE_URL + "/en" },
+  { lang: "ur", href: SITE_URL + "/ur" }, { lang: "x-default", href: SITE_URL },
+];
+
 async function localizedMeta(lang: "en" | "ur", category?: string, page?: string) {
   const request = editionRequest({ lang, category, page });
   const b = request && await editionBundle(request);
@@ -1577,15 +1587,45 @@ async function localizedMeta(lang: "en" | "ur", category?: string, page?: string
     image: "heroImageUrl" in b && b.heroImageUrl ? abs(b.heroImageUrl) : BRAND_OG_IMAGE,
     robots: b.articles.length ? "index, follow, max-image-preview:large" : "noindex, follow",
     type: "website", locale: ARTICLE_BRAND[lang].locale, siteName: ARTICLE_BRAND[lang].name,
-    hreflang: category ? undefined : [
-      { lang: "ar", href: SITE_URL }, { lang: "en", href: SITE_URL + "/en" },
-      { lang: "ur", href: SITE_URL + "/ur" }, { lang: "x-default", href: SITE_URL },
-    ],
+    hreflang: category ? undefined : HOME_LANGUAGES,
+    heroPreload: category ? undefined : buildHeroImagePreload(editionHeroStories(b.articles, lang)[0]?.imageUrl),
     semanticHtml: buildLinkListHtml(b.name, [...b.sections, ...b.articles, ...extra]),
   };
 }
 
 const ROUTE_HANDLERS: RouteHandler[] = [
+  {
+    pattern: /^\/publishers$/,
+    handle: async () => ({
+      jsonLd: {
+        "@context": "https://schema.org", "@type": "Service", name: PUBLISHER_TITLE,
+        url: SITE_URL + "/publishers", description: PUBLISHER_DESCRIPTION,
+        provider: { "@type": "NewsMediaOrganization", name: "صحيفة سبق الإلكترونية", url: SITE_URL },
+      },
+      ...arabicHubMeta("/publishers", PUBLISHER_TITLE, PUBLISHER_DESCRIPTION,
+      hiddenIntroHtml(PUBLISHER_TITLE, [
+        PUBLISHER_DESCRIPTION,
+        ...PUBLISHER_PLANS.map(plan => plan.title + " — " + plan.description),
+        "يُحدَّد السعر حسب الاتفاق مع فريق سبق. يخضع النشر لسياسة المراجعة والإفصاح. تقديم الطلب لا يضمن نشر المادة.",
+      ]) + (buildLinkListHtml("خدمات الجهات", [
+        { href: "/publisher/register", title: "سجّل جهتك" },
+        { href: "/contact?service=publishers", title: "اطلب عرض سعر" },
+        { href: "/advertise", title: AD_TITLE },
+      ]) || "")),
+    }),
+  },
+  {
+    pattern: /^\/advertise$/,
+    handle: async () => {
+      const offers = await getPublicAdPackages().catch(() => []);
+      return arabicHubMeta("/advertise", AD_TITLE, AD_DESCRIPTION,
+        hiddenIntroHtml(AD_TITLE, [AD_DESCRIPTION, ...offers.map(pkg => pkg.nameAr + " — " + describeAdPackage(pkg))])
+        + (buildLinkListHtml("الخدمات", [
+          { href: "/advertise/create", title: "ابدأ الإعلان الآن" },
+          { href: "/publishers", title: PUBLISHER_TITLE },
+        ]) || ""));
+    },
+  },
   {
     pattern: /^\/services\/([a-z0-9-]+)$/,
     handle: async (match) => buildServicePageEdgeMeta(match[1]),
@@ -1618,12 +1658,21 @@ const ROUTE_HANDLERS: RouteHandler[] = [
   },
   {
     pattern: /^\/opinion$/,
-    handle: async () => arabicHubMeta(
-      "/opinion",
-      "الرأي — سبق",
-      "مقالات الرأي والتحليل في صحيفة سبق الإلكترونية",
-      buildLinkListHtml("أحدث مقالات الرأي على سبق", await latestArticleLinks(40, "opinion")),
-    ),
+    handle: async () => {
+      const [links, front] = await Promise.all([
+        latestArticleLinks(40, "opinion"), getOpinionFront().catch(() => null),
+      ]);
+      // Today rotates by hour. Previous days are displayed newest first.
+      const lead = front && (front.articlesByDay[front.today]?.[0] ??
+        front.days.flatMap(day => front.articlesByDay[day.key] || [])
+          .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))[0]);
+      return {
+        ...arabicHubMeta("/opinion", "الرأي — سبق", "مقالات الرأي والتحليل في صحيفة سبق الإلكترونية",
+          buildLinkListHtml("أحدث مقالات الرأي على سبق", links)),
+        heroPreload: buildHeroImagePreload(lead?.imageUrl || lead?.thumbnailUrl, 85, 480,
+          "(max-width: 639px) calc(100vw - 2rem), 240px"),
+      };
+    },
   },
   {
     pattern: /^\/moment-by-moment$/,
@@ -1699,8 +1748,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         // browser preloads one image and then downloads another.
         db
           .select({
-            imageUrl: articles.imageUrl,
-            thumbnailUrl: articles.thumbnailUrl,
+            ...categoryLeadColumns,
             newsType: articles.newsType,
           })
           .from(articles)
@@ -1748,32 +1796,15 @@ const ROUTE_HANDLERS: RouteHandler[] = [
           title: r.title || "",
         })),
       );
-      const semanticHtml = [sections, services, latest].filter(Boolean).join("") || undefined;
-      // LCP fix: describe the hero image so the Pages middleware can inject a
-      // <link rel="preload" as="image"> into the SPA shell's <head>. The SPA
-      // only discovers this image after React boots + homepage-lite returns
-      // (~1.9s resource-load delay measured on PSI). Lead selection mirrors
-      // HeroCarousel: breaking first, else the top-ordered hero row.
-      // Quality 72 is lockstep with HERO_QUALITY in HeroCarousel.tsx and
-      // useHeroPreload.ts — a different quality is a different URL and the
-      // hero downloads twice.
-      const HERO_PRELOAD_QUALITY = 72;
-      const lead = heroRows.find((r) => r.newsType === "breaking") || heroRows[0];
-      const leadImage = lead?.imageUrl || lead?.thumbnailUrl || null;
-      let heroPreload: { href: string; imagesrcset?: string; imagesizes?: string } | undefined;
-      if (leadImage && !leadImage.startsWith("data:") && !leadImage.startsWith("blob:")) {
-        const normalized = normalizeImageSrc(leadImage);
-        const href =
-          buildCloudflareUrl(normalized, { width: 960, quality: HERO_PRELOAD_QUALITY }) ||
-          normalized;
-        const imagesrcset = generateResponsiveSrcSet(normalized, HERO_PRELOAD_QUALITY);
-        heroPreload = {
-          href,
-          ...(imagesrcset ? { imagesrcset, imagesizes: HERO_SIZES_ATTR } : {}),
-        };
-      }
+      const editions = buildLinkListHtml("إصدارات سبق", [
+        { href: "/en", title: "Sabq English" }, { href: "/ur", title: "سبق اردو" },
+      ]);
+      const semanticHtml = [sections, services, latest, editions].filter(Boolean).join("") || undefined;
+      const lead = heroRows.find(r => r.newsType === "breaking") || heroRows[0];
+      const heroPreload = buildHeroImagePreload(getArticleDisplayImageUrl(lead));
       return {
         ...defaultMeta("/"),
+        hreflang: HOME_LANGUAGES,
         // نفس عنوان ووصف نسخة الزواحف (web-next/app/page.tsx) بدل «سبق الذكية» العامة.
         title: "سبق الذكية - صحيفة سبق الإلكترونية",
         description: "سبق الذكية - منصة الأخبار السعودية الأولى المدعومة بالذكاء الاصطناعي. أخبار عاجلة ومحلية ورياضية وعالمية على مدار الساعة.",
@@ -3163,16 +3194,12 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
         category = r.categoryName || null;
         const catSlug = r.categoryEnglishSlug || r.categorySlug;
         categoryHref = catSlug ? `/category/${catSlug}` : null;
-        const reporterName = [r.reporterFirstName, r.reporterLastName]
-          .filter(Boolean)
-          .join(" ");
-        reporterHref = r.reporterId && reporterName ? `/reporter/${r.reporterId}` : null;
         meta = await buildArArticlePayload(
           r,
           slug,
           `${SITE_URL}/article/${r.englishSlug || r.slug}`,
         );
-        reporterHref = typeof meta.jsonLd.author === "object" && meta.jsonLd.author && "url" in meta.jsonLd.author
+        reporterHref = typeof meta.jsonLd.author === "object" && meta.jsonLd.author && "@type" in meta.jsonLd.author && meta.jsonLd.author["@type"] === "Person" && "url" in meta.jsonLd.author
           ? String(meta.jsonLd.author.url) : null;
         if (r.status === "published") {
           const tagRows = await db

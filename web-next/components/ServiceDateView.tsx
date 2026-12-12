@@ -52,20 +52,6 @@ export function ServiceDateView({
               <div className="flex flex-wrap items-center gap-3">
                 <h1 className="min-w-0 text-2xl font-extrabold leading-tight md:text-4xl">{model.h1}</h1>
               </div>
-              {model.tone === "school" && model.regions.length > 0 ? (
-                <div className="mt-4 rounded-lg border border-border/60 p-3">
-                  <form method="get" className="flex flex-wrap items-end gap-2">
-                    <label htmlFor="service-region" className="flex min-w-48 flex-1 flex-col gap-1 text-sm font-semibold">
-                      إدارة التعليم
-                      <select id="service-region" name="region" defaultValue={model.region} className="h-10 rounded-md border border-border bg-background px-3 font-normal">
-                        {model.regions.map((region) => <option key={region.id} value={region.id}>{region.label}</option>)}
-                      </select>
-                    </label>
-                    <button type="submit" className="h-10 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground">عرض</button>
-                  </form>
-                  {model.regionNotice ? <p className="mt-2 text-sm leading-7 text-muted-foreground">{model.regionNotice}</p> : null}
-                </div>
-              ) : null}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-y border-border py-3 text-sm text-muted-foreground">
                 <p>
                   آخر تحديث: <time dateTime={model.dateModified}>{model.dateModifiedLabel}</time>
@@ -94,7 +80,14 @@ export function ServiceDateView({
                         تعليم {activeRegionLabel}
                       </span>
                     ) : null}
-                    <span className={badgeClasses(nextCertainty)}>{model.next.certaintyLabel}</span>
+                    <span
+                      className={badgeClasses(nextCertainty)}
+                      data-certainty={nextCertainty}
+                      aria-label={`حالة الموعد: ${model.next.certaintyLabel}`}
+                      title={nextCertainty === "expected" ? "موعد متوقع حتى يصدر الإعلان الرسمي" : "موعد مؤكد في السجل المنشور"}
+                    >
+                      {model.next.certaintyLabel}
+                    </span>
                   </div>
                 </div>
                 <div className="grid divide-y divide-border sm:grid-cols-2 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
@@ -126,6 +119,21 @@ export function ServiceDateView({
             )}
 
             <Answer model={model} />
+
+            {model.tone === "school" && model.regions.length > 0 ? (
+              <div className="rounded-lg border border-border/60 p-3">
+                <form method="get" className="flex flex-wrap items-end gap-2">
+                  <label htmlFor="service-region" className="flex min-w-48 flex-1 flex-col gap-1 text-sm font-semibold">
+                    إدارة التعليم
+                    <select id="service-region" name="region" defaultValue={model.region} className="h-10 rounded-md border border-border bg-background px-3 font-normal">
+                      {model.regions.map((region) => <option key={region.id} value={region.id}>{region.label}</option>)}
+                    </select>
+                  </label>
+                  <button type="submit" className="h-10 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground">عرض</button>
+                </form>
+                {model.regionNotice ? <p className="mt-2 text-sm leading-7 text-muted-foreground">{model.regionNotice}</p> : null}
+              </div>
+            ) : null}
 
           {laterRows.length > 0 && <section>
               <h2 className="text-2xl font-bold">بقية المواعيد</h2>
@@ -247,9 +255,13 @@ function Answer({ model }: { model: ServicePageModel }) {
   if (!model.next) return <p className="mt-4 text-lg leading-8" id="answer">{model.leadPrefix}</p>;
   const next = model.next;
   const hint = next.expectedHint?.replace(/^متوقع:\s*/, "");
-  if (!hint && !model.shiftRule) return null;
+  const source = next.sourceUrl && next.sourceTitle ? (
+    <p>المصدر: <a href={next.sourceUrl} target="_blank" rel="noreferrer">{next.sourceTitle}</a></p>
+  ) : null;
+  if (!hint && !model.shiftRule && !source) return null;
   return <div className="mt-3 space-y-1.5 rounded-xl border-r-4 border-primary bg-muted/40 px-4 py-3 text-sm leading-7 text-muted-foreground" id="answer">
     {hint ? <p>{hint}</p> : null}
     {model.shiftRule ? <p>{model.shiftRule}</p> : null}
+    {source}
   </div>;
 }

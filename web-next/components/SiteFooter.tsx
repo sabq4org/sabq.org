@@ -17,6 +17,8 @@ const INFO_LINKS = [
   { label: "النشرة البريدية", href: "/newsletter" },
   { label: "مواعيدك: الرواتب والإجازات", href: "/mawaeed" },
   { label: "من نحن", href: "/about" },
+  { label: "الإعلان في صحيفة سبق", href: "/advertise" },
+  { label: "ناشرو سبق", href: "/publishers" },
   { label: "سياسة الخصوصية", href: "/privacy" },
   { label: "شروط الاستخدام", href: "/terms" },
   { label: "تواصل معنا", href: "/contact" },

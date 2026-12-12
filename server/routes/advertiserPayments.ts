@@ -1,3 +1,4 @@
+import { getPublicAdPackages } from "../services/publicAdPackages";
 import { Router, Request, Response, raw } from "express";
 import { z } from "zod";
 import crypto from "crypto";
@@ -76,6 +77,15 @@ async function getOrCreateWallet(advertiserId: string) {
   
   return wallet;
 }
+
+router.get("/public-packages", async (_req: Request, res: Response) => {
+  try {
+    const data = await getPublicAdPackages();
+    res.set("Cache-Control", "public, max-age=60").json({ data });
+  } catch {
+    res.status(503).set("Cache-Control", "no-store").json({ error: "تعذّر تحميل الباقات" });
+  }
+});
 
 router.get("/packages", async (_req: Request, res: Response) => {
   try {

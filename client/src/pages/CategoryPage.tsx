@@ -36,7 +36,6 @@ import { Link } from "wouter";
 import { NewsArticleCard } from "@/components/NewsArticleCard";
 import { DmsLeaderboardAd, DmsMpuAd, useAdTracking } from "@/components/DmsAdSlot";
 import type { Category, ArticleWithDetails } from "@shared/schema";
-import { motion } from "framer-motion";
 
 // Helper function to check if article is new (published within last 3 hours)
 const isNewArticle = (publishedAt: Date | string | null | undefined) => {
@@ -234,6 +233,7 @@ function CategoryLandingPage() {
   }, []);
 
   const isSmartCategory = category?.type === "smart" || category?.type === "dynamic" || category?.type === "seasonal";
+  const primaryArticle = filteredArticles[0];
 
   // هوية لون القسم لرأس الصفحة (CSS فقط، بلا صور)
   const accent = categoryAccentColor(category?.color);
@@ -242,15 +242,22 @@ function CategoryLandingPage() {
 
   if (categoryLoading) {
     return (
-      <div className="min-h-screen bg-background">
+      <div className="public-page category-listing-page min-h-screen bg-background" dir="rtl">
         <Header user={user} />
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <Skeleton className="h-28 w-full mb-6 rounded-xl" />
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <Skeleton key={i} className="h-80 rounded-lg" />
-            ))}
+        <div className="public-page-header category-page-header border-b border-[#e3ebf2] bg-[#f4f8fb] px-4 py-4 text-[#10202e] dark:border-border dark:bg-[#171e29] dark:text-foreground">
+          <div className="public-container container mx-auto">
+            <Skeleton className="h-8 w-40 rounded-md" />
           </div>
+        </div>
+        <div className="container mx-auto px-4 py-8 sm:px-6 lg:px-8" data-testid="category-primary-lead">
+          {primaryArticle ? (
+            <article className="rounded-lg border border-border bg-card p-4 sm:p-6">
+              <p className="mb-2 text-sm text-muted-foreground">آخر الأخبار</p>
+              <h2 className="text-xl font-bold leading-relaxed sm:text-2xl">{primaryArticle.title}</h2>
+            </article>
+          ) : (
+            <Skeleton className="h-32 w-full rounded-lg" />
+          )}
         </div>
       </div>
     );
@@ -317,12 +324,7 @@ function CategoryLandingPage() {
                 {category.icon ? (
                   <span>{category.icon}</span>
                 ) : (
-                  <motion.span
-                    animate={{ scale: [1, 1.12, 1], rotate: [0, 6, -6, 0] }}
-                    transition={{ duration: 2, repeat: Infinity, repeatDelay: 3 }}
-                  >
-                    <Sparkles className="h-4 w-4 text-primary sm:h-5 sm:w-5" />
-                  </motion.span>
+                  <Sparkles className="h-4 w-4 text-primary sm:h-5 sm:w-5" />
                 )}
               </div>
             )}
@@ -333,18 +335,13 @@ function CategoryLandingPage() {
                   {category.nameAr}
                 </h1>
                 {isSmartCategory ? (
-                  <motion.div
-                    animate={{ opacity: [1, 0.7, 1] }}
-                    transition={{ duration: 2, repeat: Infinity }}
+                  <Badge
+                    className="flex items-center gap-1 min-h-7 px-2 py-0.5 text-xs bg-primary text-primary-foreground border-0 sm:min-h-8 sm:px-2.5 sm:text-sm"
+                    data-testid="badge-category-type"
                   >
-                    <Badge
-                      className="flex items-center gap-1 min-h-7 px-2 py-0.5 text-xs bg-primary text-primary-foreground border-0 sm:min-h-8 sm:px-2.5 sm:text-sm"
-                      data-testid="badge-category-type"
-                    >
-                      <Brain className="h-3 w-3" />
-                      اختيار ذكي
-                    </Badge>
-                  </motion.div>
+                    <Brain className="h-3 w-3" />
+                    اختيار ذكي
+                  </Badge>
                 ) : (
                   getCategoryTypeBadge(category.type) && (
                     <Badge
@@ -591,7 +588,7 @@ function CategoryLandingPage() {
                   {/* MPU Ad after 2nd article on mobile - separate grid item */}
                   {index === 1 && (
                     <div className="md:hidden col-span-1">
-                      <DmsMpuAd />
+                      <DmsMpuAd lazyLoad />
                     </div>
                   )}
                 </Fragment>

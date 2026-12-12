@@ -66,6 +66,7 @@ import { serviceLinkForArticle } from "@shared/servicePages/articleLink";
 import { ArticleMobileDock } from "@/components/public/ArticleMobileDock";
 import { readArticleTextScale, writeArticleTextScale } from "@/lib/articleTextScale";
 import { displayTimeZone } from "@/lib/displayTimeZone";
+import { isInstitutionalByline, isValidPublicAuthorName, normalizeBylineName } from "@shared/publicByline";
 
 // الإعلان البارز أعلى صفحة المقال (تحت الهيدر). أُعيد إظهاره 2026-07-09 (بعد إخفاء المونديال). للإخفاء: بدّل إلى false.
 const SHOW_TOP_AD = true;
@@ -305,10 +306,17 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
-  const bylineName = [resolvedAuthor?.firstName, resolvedAuthor?.lastName].filter(Boolean).join(" ").trim()
-    || article?.staff?.nameAr || "";
+  const bylineName = normalizeBylineName(
+    resolvedAuthor?.firstName,
+    resolvedAuthor?.lastName,
+  ) || normalizeBylineName(article?.staff?.nameAr) || "";
   const bylineTitle = bylineProfile?.title?.trim()
-    || (bylineName === "صحيفة سبق" ? "صحيفة إلكترونية سعودية" : article?.reporterId === resolvedAuthor?.id ? "مراسل صحفي" : "كاتب الخبر");
+    || (isInstitutionalByline(bylineName) ? "صحيفة إلكترونية سعودية" : article?.reporterId === resolvedAuthor?.id ? "مراسل صحفي" : "كاتب الخبر");
+  const bylineHref = isInstitutionalByline(bylineName) ? null : article?.staff?.slug
+    ? `/reporter/${encodeURIComponent(article.staff.slug)}`
+    : isValidPublicAuthorName(bylineName)
+      ? `/author/${encodeURIComponent(bylineName)}`
+      : null;
 
   // Fetch existing short link for article (idempotent GET first)
   const { data: existingShortLink, isLoading: isLoadingShortLink, error: shortLinkError } = useQuery<{ shortCode: string; originalUrl: string } | null>({
@@ -1204,16 +1212,16 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                   
                   {/* Author Name & Title */}
                   <div className="min-w-0">
-                    {article.staff ? (
+                    {bylineHref ? (
                       <Link 
-                        href={`/reporter/${article.staff.slug}`} 
+                        href={bylineHref}
                         className="text-sm font-bold hover:text-primary transition-colors flex items-center gap-1" 
                         data-testid="link-reporter-profile"
                       >
                         <span data-testid="text-author-name">
                           {bylineName}
                         </span>
-                        {article.staff.isVerified && (
+                        {article.staff?.isVerified && (
                           <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0" />
                         )}
                       </Link>
