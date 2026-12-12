@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildComparisonPeriod, buildRecommendations, classifyRunway, confidenceForSample, percentChange } from "@shared/staffPublisherInsights";
+import { buildComparisonPeriod, buildRecommendations, classifyRunway, confidenceForSample, percentChange, selectCurrentPackage } from "@shared/staffPublisherInsights";
 
 describe("staff publisher insights pure calculations", () => {
   it("uses Riyadh month start and the same period from the first day of the previous month", () => {
@@ -34,5 +34,23 @@ describe("staff publisher insights pure calculations", () => {
     expect(confidenceForSample(2)).toBe("insufficient");
     const recommendations = buildRecommendations({ current: { published: 5, views: 50, avgViews: 10, medianViews: 10 }, comparison: { viewsPct: -30 }, reworkRate: 0.4, reworkConfidence: "high", runway: "exhausted", daysUntilExpiry: 3, isIdle: false, idleDays: null });
     expect(recommendations.map((item) => item.code)).toEqual(expect.arrayContaining(["renewal_required", "renewal_due", "reduce_rework", "review_distribution"]));
+  });
+});
+
+describe("current publisher package among active packages", () => {
+  const empty = { startDate: new Date("2026-10-01"), expiryDate: new Date("2026-11-16"), remainingCredits: 0, isUnlimited: false };
+  const available = { ...empty, expiryDate: new Date("2026-12-17"), remainingCredits: 32 };
+
+  it("uses the balance that publishing can actually charge before an earlier exhausted package", () => {
+    expect(selectCurrentPackage([empty, available])).toBe(available);
+    const unlimited = { ...empty, isUnlimited: true, expiryDate: null };
+    expect(selectCurrentPackage([available, unlimited, empty])).toBe(unlimited);
+  });
+
+  it("keeps the earliest expiry for usable balances and falls back only after exhaustion", () => {
+    const earlier = { ...empty, remainingCredits: 1 };
+    expect(selectCurrentPackage([available, earlier])).toBe(earlier);
+    expect(selectCurrentPackage([empty])).toBe(empty);
+    expect(selectCurrentPackage([])).toBeNull();
   });
 });

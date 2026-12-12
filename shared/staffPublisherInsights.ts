@@ -8,6 +8,28 @@ export type InsightsConfidence = "high" | "limited" | "insufficient";
 export type PackageStatus = "active" | "upcoming" | "expired" | "inactive";
 export type RunwayStatus = "unlimited" | "days" | "insufficient_sample" | "exhausted" | "no_package";
 
+type CreditBalance = { isUnlimited: boolean; remainingCredits: number };
+type ActivePackage = CreditBalance & { startDate: Date; expiryDate: Date | null };
+
+export function hasUsableCredits(pkg: CreditBalance): boolean {
+  return pkg.isUnlimited || pkg.remainingCredits > 0;
+}
+
+// Caller supplies only packages within their active publishing window.
+// Keep an exhausted package visible when no usable balance remains.
+export function selectCurrentPackage<T extends ActivePackage>(active: readonly T[]): T | null {
+  const usable = active.filter(hasUsableCredits);
+  return (usable.length ? usable : [...active]).sort((a, b) => {
+    // Match publisherCreditService: an unlimited package is selected before
+    // a limited package, then the package expiring soonest.
+    if (a.isUnlimited !== b.isUnlimited) return a.isUnlimited ? -1 : 1;
+    if (!a.expiryDate && !b.expiryDate) return a.startDate.getTime() - b.startDate.getTime();
+    if (!a.expiryDate) return 1;
+    if (!b.expiryDate) return -1;
+    return a.expiryDate.getTime() - b.expiryDate.getTime();
+  })[0] ?? null;
+}
+
 export interface PublishingPeriod {
   published: number;
   views: number;

@@ -17,6 +17,8 @@ import {
   classifyRunway,
   confidenceForSample,
   DAY_MS,
+  hasUsableCredits,
+  selectCurrentPackage,
   percentChange,
   type InsightsConfidence,
   type PackageStatus,
@@ -68,26 +70,14 @@ function asConfidence(sample: number): InsightsConfidence {
   return confidenceForSample(sample);
 }
 
-function currentPackage(packages: PackageRow[], now: Date): PackageRow | null {
-  const active = packages.filter((pkg) => packageStatus(pkg, now) === "active");
-  return active.sort((a, b) => {
-    // Match publisherCreditService: an unlimited package is selected before
-    // a limited package, then the package expiring soonest.
-    if (a.isUnlimited !== b.isUnlimited) return a.isUnlimited ? -1 : 1;
-    if (!a.expiryDate && !b.expiryDate) return a.startDate.getTime() - b.startDate.getTime();
-    if (!a.expiryDate) return 1;
-    if (!b.expiryDate) return -1;
-    return a.expiryDate.getTime() - b.expiryDate.getTime();
-  })[0] ?? null;
-}
-
 function healthFor(publisher: Publisher, packages: PackageRow[], now: Date, windowEndsAt: Date | null): StaffPublisherInsights["agency"]["health"] {
   if (!publisher.isActive || (publisher.suspendedUntil && publisher.suspendedUntil.getTime() > now.getTime())) return "suspended";
   if (windowEndsAt && windowEndsAt.getTime() < now.getTime()) return "window_ended";
   const active = packages.filter((pkg) => packageStatus(pkg, now) === "active");
   if (active.length === 0) return packages.some((pkg) => packageStatus(pkg, now) === "expired") ? "package_expired" : "no_package";
-  if (active.every((pkg) => !pkg.isUnlimited && pkg.remainingCredits <= 0)) return "credits_out";
-  const expiring = active.some((pkg) => pkg.expiryDate && Math.ceil((pkg.expiryDate.getTime() - now.getTime()) / DAY_MS) <= 7);
+  const usable = active.filter(hasUsableCredits);
+  if (!usable.length) return "credits_out";
+  const expiring = usable.some((pkg) => pkg.expiryDate && Math.ceil((pkg.expiryDate.getTime() - now.getTime()) / DAY_MS) <= 7);
   if (expiring) return "expiring_soon";
   return "healthy";
 }
@@ -194,7 +184,7 @@ export async function getPublisherInsights(agencyID: string, now = new Date()): 
   ]);
 
   const activePackages = packages.filter((pkg) => packageStatus(pkg, now) === "active");
-  const current = currentPackage(packages, now);
+  const current = selectCurrentPackage(activePackages);
   const next = packages.filter((pkg) => pkg.isActive && pkg.startDate.getTime() > now.getTime()).sort((a, b) => a.startDate.getTime() - b.startDate.getTime())[0] ?? null;
   const windowEndsAt = effectivePublishingEndsAt(publisher.publishingEndsAt, packages, now);
   const hasPackageWindow = packages.some((pkg) => pkg.isActive && (!pkg.expiryDate || pkg.expiryDate.getTime() >= now.getTime()));
