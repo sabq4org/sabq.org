@@ -1069,6 +1069,8 @@ const port = (globalThis as any).__sabqPort || parseInt(process.env.PORT || '500
 let livenessDb: { isDatabaseReadyOnce: () => boolean } | null = null;
 let livenessDbLoading = false;
 const livenessIsReady = (): boolean => {
+  // نفس بوابة تسخين الرياضة في /health (بسقفها)، حتى لو نُقل فحص Render إلى /healthz.
+  if (sportsBootWarmupPending()) return false;
   if (livenessDb) return livenessDb.isDatabaseReadyOnce();
   if (!livenessDbLoading) {
     livenessDbLoading = true;
