@@ -45,6 +45,10 @@ vi.mock("../../server/services/publisherPortalService", () => ({
   resolvePublisherRequest: h.resolveRequest,
 }));
 vi.mock("../../server/services/publisherRenewalService", () => ({ activateRenewal: vi.fn(), sendRenewalOffer: vi.fn() }));
+vi.mock("../../server/services/staffPublisherPulse", () => ({
+  loadAgencyPulses: vi.fn(async () => new Map()),
+  loadDailyThisMonth: vi.fn(async () => []),
+}));
 vi.mock("../../server/services/publisherApplicationService", () => ({
   PublisherApplicationError: class extends Error {},
   approvePublisherApplication: h.approveApplication,
