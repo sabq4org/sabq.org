@@ -317,6 +317,21 @@
   --service-soft: color-mix(in srgb, var(--service-fill) 12%, transparent);
   --service-faint: color-mix(in srgb, var(--service-fill) 5%, transparent);
 }
+.service-date-loading-shell {
+  min-height: 760px;
+  padding-block: 4px 32px;
+}
+.service-loading-skeleton {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--article-muted) 10%, transparent), color-mix(in srgb, var(--article-muted) 18%, transparent), color-mix(in srgb, var(--article-muted) 10%, transparent));
+  background-size: 200% 100%;
+  animation: service-skeleton-pulse 1.4s ease-in-out infinite;
+}
+.service-loading-breadcrumb { width: 150px; height: 16px; margin-bottom: 28px; }
+.service-loading-title { width: min(72%, 520px); height: 48px; }
+.service-loading-meta { width: 210px; height: 22px; margin-top: 16px; }
+.service-loading-panel { height: 310px; margin-top: 28px; }
 
 .service-region {
   display: flex;
@@ -793,10 +808,13 @@
 
 @keyframes service-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes service-ping { 0% { opacity: .6; transform: scale(1); } 80%, 100% { opacity: 0; transform: scale(2.6); } }
+@keyframes service-skeleton-pulse { 0%, 100% { background-position: 100% 0; } 50% { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .service-date-page .service-next-panel, .service-live-dot::after { animation: none; }
+  .service-date-page .service-next-panel, .service-live-dot::after, .service-loading-skeleton { animation: none; }
 }
 @media (max-width: 639px) {
+  .service-date-loading-shell { min-height: 820px; }
+  .service-loading-panel { height: 350px; }
   .service-next-mark { top: 8px; inset-inline-end: -18px; transform: rotate(-8deg); opacity: .08; }
   .service-next-mark svg { width: 120px; height: 120px; }
   .service-date-page .service-timeline-row { padding-inline: 30px 0; }

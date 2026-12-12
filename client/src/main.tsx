@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
-import "./index.css";
+import "./critical.css";
 import "./mobile.css";
 import "./styles/public-design.css";
 import "./styles/public-opinion-card.css";
@@ -93,7 +93,15 @@ window.addEventListener("unhandledrejection", (event) => {
   }
 });
 
-createRoot(document.getElementById("root")!).render(<App />);
+// Only render early on surfaces covered by critical.css. Other routes, in
+// particular the editor and dashboards, need their complete styles at mount.
+const fullStyles = import("./index.css");
+const mount = () => createRoot(document.getElementById("root")!).render(<App />);
+if (/^\/(?:en|ur|opinion|advertise|publishers|mawaeed|category\/[^/]+|services\/[^/]+|article\/[^/]+)?\/?$/.test(window.location.pathname)) {
+  mount();
+} else {
+  void fullStyles.then(mount, mount);
+}
 
 import { Capacitor } from "@capacitor/core";
 if (import.meta.env.PROD && Capacitor.isNativePlatform()) {

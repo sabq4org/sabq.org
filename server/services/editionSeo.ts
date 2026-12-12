@@ -40,11 +40,16 @@ function visible(a: typeof enArticles | typeof urArticles) {
     sql`btrim(${a.title}) <> ''`, sql`btrim(coalesce(nullif(${a.englishSlug}, ''), ${a.slug})) <> ''`);
 }
 
+export function editionHomeFilter(lang: Edition) {
+  const { a } = tables(lang);
+  return and(visible(a), eq(a.hideFromHomepage, false));
+}
+
 function articleFields(a: typeof enArticles | typeof urArticles) {
   return {
     id: a.id, slug: a.slug, englishSlug: a.englishSlug, title: a.title, views: a.views,
     excerpt: sql<string>`left(coalesce(${a.excerpt}, ''), 220)`, imageUrl: a.imageUrl,
-    publishedAt: a.publishedAt, newsType: a.newsType,
+    publishedAt: a.publishedAt, newsType: a.newsType, isFeatured: a.isFeatured,
   };
 }
 
@@ -64,7 +69,7 @@ export async function editionBundle({lang, category, page}: NonNullable<ReturnTy
   if (!pg.ok) return null;
   const [rows, sections] = await Promise.all([
     db.select(articleFields(a)).from(a)
-      .where(and(visible(a), section ? eq(a.categoryId, section.id) : eq(a.hideFromHomepage, false)))
+      .where(section ? and(visible(a), eq(a.categoryId, section.id)) : editionHomeFilter(lang))
       .orderBy(...(!section && lang === "en" ? [enHomepageOrder()] : []), desc(a.publishedAt), desc(a.id))
       .offset(pg.offset).limit(boundedLimit(pg.limit + (section ? 1 : 0))),
     section ? [] : db.select({ name: c.name, slug: c.slug }).from(c)

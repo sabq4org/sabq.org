@@ -87,7 +87,7 @@ function WriterAvatar({ name, src, size = "h-11 w-11" }: { name: string; src?: s
   );
 }
 
-function OpinionRow({ article, eager, showDate }: { article: FrontArticle; eager?: boolean; showDate?: boolean }) {
+function OpinionRow({ article, priority, showDate }: { article: FrontArticle; priority?: boolean; showDate?: boolean }) {
   const name = getOpinionAuthorName(article);
   const role = cleanOpinionAuthorBio(article.author?.bio, name);
   const href = `/opinion/${article.englishSlug || article.slug}`;
@@ -135,7 +135,10 @@ function OpinionRow({ article, eager, showDate }: { article: FrontArticle; eager
             wrapperClassName="h-full w-full"
             objectPosition={getObjectPosition(article, "center top")}
             width={480}
-            eager={eager}
+            quality={85}
+            sizes="(max-width: 639px) calc(100vw - 2rem), 240px"
+            priority={priority}
+            fetchPriority={priority ? "high" : "auto"}
           />
         </Link>
       )}
@@ -637,7 +640,7 @@ export default function OpinionPage() {
                     {selectedDayArticles.length ? (
                       <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
                         {selectedDayArticles.map((a, i) => (
-                          <OpinionRow key={a.id} article={a} eager={i < 2} />
+                          <OpinionRow key={a.id} article={a} priority={i === 0} />
                         ))}
                       </div>
                     ) : (
@@ -659,7 +662,7 @@ export default function OpinionPage() {
                         </div>
                         <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
                           {todayArticles.map((a, i) => (
-                            <OpinionRow key={a.id} article={a} eager={i < 2} />
+                            <OpinionRow key={a.id} article={a} priority={i === 0} />
                           ))}
                         </div>
                       </div>
@@ -675,7 +678,7 @@ export default function OpinionPage() {
                       {visiblePastArticles.length ? (
                         <div className="rounded-[22px] bg-card shadow-[0_1px_2px_rgba(27,43,58,0.04),0_8px_24px_rgba(27,43,58,0.04)] overflow-hidden">
                           {visiblePastArticles.map((a, i) => (
-                            <OpinionRow key={a.id} article={a} eager={todayArticles.length === 0 && i < 2} showDate />
+                            <OpinionRow key={a.id} article={a} priority={todayArticles.length === 0 && i === 0} showDate />
                           ))}
                         </div>
                       ) : todayArticles.length === 0 ? (

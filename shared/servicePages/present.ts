@@ -208,20 +208,29 @@ function explanationParagraphs(summary: string): string[] {
 function pageTitle(spec: ServicePageSpec, next: ServicePageNext | null): string {
   if (!next) return spec.title;
   const { month, year } = formatGregorian(next.startsOn);
-  return spec.datedTitle.replace("{month}", `${month} ${year}`);
+  const monthYear = `${month} ${year}`;
+  const title = spec.datedTitle.replace("{month}", monthYear);
+  if (next.certainty !== "expected") return title;
+  if (spec.tone === "school") return title.replace("موعد أقرب إجازة في", "موعد أقرب إجازة متوقعة في");
+  const monthIndex = title.indexOf(monthYear);
+  return monthIndex < 0
+    ? title
+    : `${title.slice(0, monthIndex).trimEnd()} المتوقع ${title.slice(monthIndex)}`;
 }
 
 function metaDescription(next: ServicePageNext | null, _shiftRule: string | null, spec: ServicePageSpec): string {
   if (!next) return spec.fallbackDescription;
   const status = next.certainty === "expected"
-    ? "الموعد محسوب من الجدول المعتاد إلى أن يصدر الإعلان الرسمي."
+    ? "الموعد المتوقع محسوب من الجدول المعتاد إلى أن يصدر الإعلان الرسمي."
     : "الموعد مؤكد.";
+  const source = next.sourceTitle ? `المصدر: ${clip(next.sourceTitle, 44)}.` : "";
   // الموعد الجاري (إجازة بدأت ولم تنتهِ) لا يوصف بـ«القادم».
   const prefix = next.isOngoing
     ? spec.tone === "school" ? "الإجازة الجارية بدأت" : "الصرف الجاري بدأ"
     : spec.tone === "school" ? "موعد الإجازة القادمة" : "موعد الصرف القادم";
   const text = `${prefix} ${next.gregorianLabel} الموافق ${next.hijriLabel}، ${next.countdownText}. ${status}`;
-  return clip(text, 180);
+  if (!source) return clip(text, 180);
+  return `${clip(text, 180 - source.length - 1)} ${source}`;
 }
 
 function clip(text: string, max: number): string {

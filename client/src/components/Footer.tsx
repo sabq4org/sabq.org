@@ -70,8 +70,12 @@ export function Footer() {
     { label: "النشرة البريدية", href: "/newsletter" },
     { label: "مواعيدك: الرواتب والإجازات", href: "/mawaeed" },
     { label: "من نحن", href: "/about" },
-    { label: "سياسة الخصوصية", href: "/ar/privacy" },
-    { label: "شروط الاستخدام", href: "/ar/terms" },
+    { label: "الإعلان في صحيفة سبق", href: "/advertise" },
+    { label: "ناشرو سبق", href: "/publishers" },
+    { label: "English", href: "/en" },
+    { label: "اردو", href: "/ur" },
+    { label: "سياسة الخصوصية", href: "/privacy" },
+    { label: "شروط الاستخدام", href: "/terms" },
   ];
 
   const socialLinks = [

@@ -186,7 +186,9 @@ describe("citizen account service page", () => {
       }),
     ]);
     expect(model.h1).toBe("موعد صرف حساب المواطن");
-    expect(model.title).toBe("موعد صرف حساب المواطن نوفمبر 2026: الدفعة القادمة بالتاريخ الهجري والميلادي | سبق");
+    expect(model.title).toBe("موعد صرف حساب المواطن المتوقع نوفمبر 2026: الدفعة القادمة بالتاريخ الهجري والميلادي | سبق");
+    expect(model.description).toContain("الموعد المتوقع");
+    expect(model.description).toContain("المصدر: حساب المواطن");
     expect(model.next?.certaintyLabel).toBe("متوقع");
     expect(model.next?.expectedHint).toBe(EXPECTED_HINT);
     expect(model.shiftRule).toContain("الجدول المعتاد");

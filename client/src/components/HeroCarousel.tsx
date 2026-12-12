@@ -139,9 +139,9 @@ function MobileHeroCard({
             )}
             {relativeTime && <span>{relativeTime}</span>}
           </div>
-          <h1 className="text-lg font-bold leading-relaxed text-foreground">
+          <h2 className="text-lg font-bold leading-relaxed text-foreground">
             {article.title}
-          </h1>
+          </h2>
         </div>
       </article>
     </Link>
@@ -324,9 +324,9 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                   )}
                 </div>
                 
-                <h1 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg">
+                <h2 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg">
                   {heroArticle.title}
-                </h1>
+                </h2>
                 
                 <div className="flex items-center gap-2 mt-3 flex-wrap">
                   {heroArticle.category && (
@@ -654,9 +654,9 @@ function StandardHeroLayout({ articles }: HeroCarouselProps) {
                 </div>
                 
                 {/* Title */}
-                <h1 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg mb-2">
+                <h2 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg mb-2">
                   {heroArticle.title}
-                </h1>
+                </h2>
                 
                 {/* Category and Date */}
                 <div className="flex items-center gap-2 flex-wrap">

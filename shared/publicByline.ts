@@ -2,6 +2,34 @@
 
 export type PublicStaffType = "reporter" | "opinion_author";
 
+/** Build a public byline from persisted parts without leaking whitespace. */
+export function normalizeBylineName(...parts: unknown[]): string | null {
+  const value = parts
+    .filter((part): part is string => typeof part === "string")
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return value || null;
+}
+
+/** Names that represent the publication rather than an individual author. */
+export function isInstitutionalByline(name: string | null | undefined): boolean {
+  const normalized = normalizeBylineName(name);
+  if (!normalized) return false;
+  const latin = normalized.toLocaleLowerCase("en-US");
+  return normalized === "صحيفة سبق الإلكترونية"
+    || normalized === "صحيفة سبق"
+    || normalized === "سبق"
+    || latin === "sabq"
+    || latin === "sabq news";
+}
+
+/** A by-name author page needs a real, two-part public name. */
+export function isValidPublicAuthorName(name: string | null | undefined): boolean {
+  const normalized = normalizeBylineName(name);
+  return Boolean(normalized && !isInstitutionalByline(normalized) && normalized.split(" ").length >= 2);
+}
+
 /** الأدوار التي لها صفحة كاتب عامة، بالأولوية: كاتب الرأي قبل المراسل. */
 export function pickPublicStaffType(roleNames: readonly string[]): PublicStaffType | null {
   if (roleNames.includes("opinion_author")) return "opinion_author";

@@ -1,3 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import { AD_DESCRIPTION, AD_TITLE, describeAdPackage, type PublicAdPackage } from "@shared/advertisingOffers";
+import { useCanonical } from "@/hooks/useCanonical";
+import { trackEvent } from "@/lib/analytics";
 import { useEffect } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -15,20 +19,26 @@ import {
 } from "lucide-react";
 
 export default function AdvertiserLanding() {
+  useCanonical("https://sabq.org/advertise");
+  const packages = useQuery<{ data: PublicAdPackage[] }>({
+    queryKey: ["/api/advertiser-payments/public-packages"],
+    staleTime: 60_000,
+    retry: 1,
+  });
   useEffect(() => {
-    document.title = "أعلن مع سبق - الوصول إلى ملايين القراء";
+    document.title = AD_TITLE;
   }, []);
 
   const benefits = [
     {
       icon: Users,
-      title: "وصول واسع",
-      description: "إعلانك يصل إلى ملايين القراء يومياً عبر منصة سبق الإخبارية"
+      title: "الإعلان على سبق",
+      description: "أضف عنوان الإعلان وصورته ورابط الوجهة"
     },
     {
       icon: Target,
-      title: "استهداف دقيق",
-      description: "استهدف جمهورك المثالي بناءً على الموقع الجغرافي والاهتمامات"
+      title: "اختيار الفئة",
+      description: "حدّد الفئة المناسبة لموضوع إعلانك"
     },
     {
       icon: BarChart3,
@@ -37,8 +47,8 @@ export default function AdvertiserLanding() {
     },
     {
       icon: Banknote,
-      title: "أسعار تنافسية",
-      description: "باقات إعلانية تناسب جميع الميزانيات بأسعار منافسة"
+      title: "باقات ظهور",
+      description: "اختر عدد مرات الظهور المناسب لميزانيتك"
     }
   ];
 
@@ -58,15 +68,14 @@ export default function AdvertiserLanding() {
     {
       icon: CheckCircle,
       number: 3,
-      title: "نراجع وننشر",
-      description: "فريقنا يراجع إعلانك وينشره خلال 24 ساعة"
+      title: "مراجعة الإعلان",
+      description: "يخضع الإعلان للمراجعة قبل النشر"
     }
   ];
 
   return (
     <div dir="rtl" className="min-h-screen bg-background">
       <section className="relative overflow-hidden bg-gradient-to-br from-primary/10 via-background to-accent/10 py-20 lg:py-32">
-        <div className="absolute inset-0 bg-[url('/assets/pattern.svg')] opacity-5" />
         <div className="container mx-auto px-4 relative z-10">
           <div className="max-w-3xl mx-auto text-center">
             <div className="inline-flex items-center gap-2 bg-primary/10 text-primary px-4 py-2 rounded-full mb-6">
@@ -77,16 +86,16 @@ export default function AdvertiserLanding() {
               className="text-4xl md:text-5xl lg:text-6xl font-bold text-foreground mb-6"
               data-testid="text-hero-title"
             >
-              أعلن مع سبق
+              {AD_TITLE}
             </h1>
             <p 
               className="text-xl md:text-2xl text-muted-foreground mb-8 leading-relaxed"
               data-testid="text-hero-subtitle"
             >
-              اوصل رسالتك لملايين القراء يومياً عبر أكبر منصة إخبارية في المملكة
+              {AD_DESCRIPTION}
             </p>
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Link href="/advertise/create">
+              <Link href="/advertise/create" onClick={() => trackEvent("advertiser_start", "advertising")}>
                 <Button 
                   size="lg" 
                   className="gap-2 text-lg px-8"
@@ -206,52 +215,26 @@ export default function AdvertiserLanding() {
               اختر الباقة المناسبة لاحتياجاتك وميزانيتك
             </p>
           </div>
-          <div className="max-w-md mx-auto">
-            <Card 
-              className="border-2 border-primary hover-elevate transition-all"
-              data-testid="card-pricing-basic"
-            >
-              <CardContent className="pt-8 pb-8">
-                <div className="text-center">
-                  <span className="inline-block bg-primary/10 text-primary text-sm font-medium px-3 py-1 rounded-full mb-4">
-                    الباقة الأساسية
-                  </span>
-                  <div className="mb-6">
-                    <span className="text-5xl font-bold text-foreground">500</span>
-                    <span className="text-xl text-muted-foreground mr-2">ريال</span>
-                  </div>
-                  <p className="text-muted-foreground mb-6">لمدة 7 أيام</p>
-                  <ul className="text-right space-y-3 mb-8">
-                    <li className="flex items-center gap-3">
-                      <CheckCircle className="h-5 w-5 text-green-500 flex-shrink-0" />
-                      <span>ظهور في الصفحة الرئيسية</span>
-                    </li>
-                    <li className="flex items-center gap-3">
-                      <CheckCircle className="h-5 w-5 text-green-500 flex-shrink-0" />
-                      <span>تقارير أداء يومية</span>
-                    </li>
-                    <li className="flex items-center gap-3">
-                      <CheckCircle className="h-5 w-5 text-green-500 flex-shrink-0" />
-                      <span>استهداف حسب الفئة</span>
-                    </li>
-                    <li className="flex items-center gap-3">
-                      <CheckCircle className="h-5 w-5 text-green-500 flex-shrink-0" />
-                      <span>دعم فني على مدار الساعة</span>
-                    </li>
-                  </ul>
-                  <Link href="/advertise/create">
-                    <Button 
-                      size="lg" 
-                      className="w-full gap-2"
-                      data-testid="button-choose-plan"
-                    >
-                      اختر هذه الباقة
-                      <ArrowLeft className="h-5 w-5" />
-                    </Button>
-                  </Link>
-                </div>
-              </CardContent>
-            </Card>
+          <div className="max-w-2xl mx-auto text-center">
+            {packages.isLoading ? (
+              <p role="status">جارٍ تحميل الباقات…</p>
+            ) : packages.isError ? (
+              <p role="alert">تعذّر تحميل الباقات. <Button variant="outline" onClick={() => packages.refetch()}>أعد المحاولة</Button></p>
+            ) : packages.data?.data?.length ? (
+              <Card>
+                <CardContent className="divide-y py-2">
+                  {packages.data.data.map((pkg, index) => (
+                    <div key={index} className="py-5">
+                      <h3 className="text-xl font-bold">{pkg.nameAr}</h3>
+                      <p className="mt-2">{describeAdPackage(pkg)}</p>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            ) : (
+              <p>لا توجد باقات متاحة حاليًا. <Link href="/contact" className="underline">تواصل معنا</Link></p>
+            )}
+            <p className="mt-6">لنشر أخبار جهتك وبياناتها الصحفية، تعرّف على <Link className="underline" href="/publishers">ناشرو سبق</Link>.</p>
           </div>
         </div>
       </section>
@@ -266,9 +249,9 @@ export default function AdvertiserLanding() {
               جاهز للبدء؟
             </h2>
             <p className="text-xl opacity-90 mb-8">
-              انضم إلى مئات المعلنين الذين يثقون بمنصة سبق
+              أنشئ إعلانك وأرسله للمراجعة من منصة المعلنين
             </p>
-            <Link href="/advertise/create">
+            <Link href="/advertise/create" onClick={() => trackEvent("advertiser_start", "advertising")}>
               <Button 
                 size="lg" 
                 variant="secondary"

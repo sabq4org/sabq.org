@@ -170,6 +170,7 @@ const PrivacyPage = lazy(() => retryImport(() => import("@/pages/PrivacyPage")))
 const DeleteAccountPage = lazy(() => retryImport(() => import("@/pages/DeleteAccountPage")));
 const TermsPage = lazy(() => retryImport(() => import("@/pages/TermsPage")));
 const ContactPage = lazy(() => retryImport(() => import("@/pages/ContactPage")));
+const PublishersLanding = lazy(() => retryImport(() => import("@/pages/PublishersLanding")));
 const AccessibilityStatement = lazy(() => retryImport(() => import("@/pages/AccessibilityStatement")));
 const DevelopersPage = lazy(() => retryImport(() => import("@/pages/DevelopersPage")));
 const AIPolicy = lazy(() => retryImport(() => import("@/pages/AIPolicy")));
@@ -1278,6 +1279,7 @@ function Router() {
         <Route path="/gulf-live">{() => <LazyRoute component={GulfLiveCoverage} />}</Route>
         {/* رابط دعوة اجتماعات سبق — عام: الضيوف يدخلون بلا حساب بعد موافقة المضيف */}
         <Route path="/meet/:token">{() => <LazyRoute component={MeetingInvite} />}</Route>
+        <Route path="/publishers">{() => <LazyRoute component={PublishersLanding} />}</Route>
         {/* عقل سبق — التعريف بمنظومة الذكاء الاصطناعي؛ /about-ai تحويلة إليه */}
         <Route path="/sabq-ai">{() => <LazyRoute component={SabqAI} />}</Route>
         <Route path="/about-ai">{() => <Redirect to="/sabq-ai" />}</Route>
