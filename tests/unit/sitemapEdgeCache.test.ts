@@ -43,6 +43,8 @@ describe("shared sitemap edge copy", () => {
   it("matches the sitemap paths only", () => {
     expect(isSitemapPath("/sitemap.xml")).toBe(true);
     expect(isSitemapPath("/sitemap-articles-139.xml")).toBe(true);
+    expect(isSitemapPath("/sitemap-news-en.xml")).toBe(true);
+    expect(isSitemapPath("/sitemap-news-ur.xml")).toBe(true);
     expect(isSitemapPath("/sitemaps/x.xml")).toBe(false);
     expect(isSitemapPath("/api/sitemap.xml")).toBe(false);
   });

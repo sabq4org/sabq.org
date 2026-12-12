@@ -1,6 +1,6 @@
 # SEO و SSR (`seo-ssr`)
 
-> آخر مراجعة: 2026-12-11 (استثناء `/fonts/*` من دالة Pages بعد استضافة الخطوط ذاتيًا؛ قياس سرعة الأرشفة عبر URL Inspection API) | المالك: platform
+> آخر مراجعة: 2026-12-12 (خريطة أخبار Google لكل لغة باسم مطبوعة واحد؛ استثناء `/fonts/*` من دالة Pages بعد استضافة الخطوط ذاتيًا؛ قياس سرعة الأرشفة عبر URL Inspection API) | المالك: platform
 
 
 ## الغرض
@@ -245,3 +245,10 @@
 - **تحويل 301 للـ `slug` غير العربي المكرر (`server/routes/edgeMeta.ts`):** `computeSlugRedirect` يحوّل الآن 301 إلى `englishSlug` حتى للـ slugs اللاتينية المختلفة عن `englishSlug` في `/article/:slug` (للمنشور)، `/en|ur/article/:slug` (للمنشور)، و`/category/:slug`. المسارات غير المنشورة لا تُحوَّل فتصل مباشرةً إلى `410 Gone` دون قفزة إضافية.
 - **404 حقيقي بدل `200 + noindex` في `/api/edge/seo-meta`:** عند عدم مطابقة سجل في `ROUTE_HANDLERS` يُعاد `notFoundMeta(path)` (`status: 404`, `canonical: ""`, `robots: "noindex, follow"`) بدل قشرة 200 بـ `defaultMeta`، مع إبقاء `/omq/stats` على `defaultMeta("/omq/stats")` كصفحة SPA صالحة (200).
 - **توحيد الروابط الداخلية على `englishSlug || slug`:** في `server/agentReady.ts` و`server/socialCrawler.ts` وبطاقات الأقسام في `server/routes.ts` ومكونات الرأي والرياضة والمونديال في `client/src/`، لتفادي توليد روابط 301 أثناء الزحف. الحارس: `tests/unit/edgeSeoReadiness.test.ts`.
+
+## خرائط أخبار Google لكل لغة — 2026-12-12
+- **المسارات:** `/sitemap-news.xml` للعربي فقط (الرابط المسجّل في Search Console لا يتغير)، و`/sitemap-news-en.xml` و`/sitemap-news-ur.xml`. معلنة في `robots.txt` وفي فهرس `sitemap.xml`. الكود: `server/routes/newsSitemap.ts` (المسارات)، `server/services/newsSitemapService.ts` (القراءة)، `server/utils/newsSitemap.ts` (بناء XML النقي). خرج المعالج من `routes.ts` فانخفض سقف `max-lines`.
+- **اسم المطبوعة:** `<news:name>` واحد للغات الثلاث: «صحيفة سبق الإلكترونية» (`NEWS_PUBLICATION_NAME`). Google يشترط مطابقته لاسم المطبوعة كما يظهر على أخبارها في news.google.com. في 2026-12-12 كانت أخبار `sabq.org/en` تظهر هناك بهذا الاسم لا «Sabq News»، والأردية لا تظهر. قبلها كانت الخريطة الواحدة تعلن «Sabq News» للإنجليزي و«سبق نیوز» للأردو. `og:site_name` وناشر JSON-LD للإنجليزي والأردو لم يتغيرا.
+- **ما لم يتغير:** نافذة 48 ساعة، شروط الخبر (منشور، تاريخ نشره مضى، عنوان غير فارغ)، الرابط `englishSlug || slug`، صيغة XML، `Cache-Control: public, max-age=180, s-maxage=180`، وكاش الذاكرة 3 دقائق (نسخة لكل لغة، و`clearNewsSitemapMemoryCache()` يسقطها كلها). الحد 1000 خبر لكل خريطة بدل 800/100/100 داخل ملف واحد.
+- **المسح عند النشر:** النشر العربي يمسح `/sitemap-news.xml` من الحافة كما كان. نشر الإنجليزي من البوت أو اللوحة (`enBotDraftPublishEffects.ts`) يمسح `/sitemap-news-en.xml`. الترجمة الإنجليزية والأردية تسقط كاش الذاكرة فقط، كما كانت.
+- **القياس:** أثر التغيير يُقرأ من `seo_index_checks` (نسبة الإنجليزي والأردو عند 10 دقائق وعند ساعة) قبل الدمج وبعده. الحارس: `tests/unit/newsSitemap.test.ts`.

@@ -171,10 +171,7 @@ import { invalidatePublishedContent, invalidateArticleWrite } from "./services/c
 import { getNewsPulseExtras } from "./services/newsPulseInsights";
 import { bestEffortWithin } from "./utils/bestEffortDeadline";
 import { getOrBuildSitemapXml, invalidateSitemapXmlCache } from "./services/sitemapCacheService";
-import {
-  readNewsSitemapMemoryCache,
-  writeNewsSitemapMemoryCache,
-} from "./services/newsSitemapMemoryCache";
+import { registerNewsSitemapRoutes } from "./routes/newsSitemap";
 import {
   EnTranslationError,
   syncBreakingToArabicSource,
@@ -26422,125 +26419,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
   registerBucketedSitemap("/sitemap-en-articles-:page.xml", "__sitemapEnArticles", enSitemapSpec, "/en/article", SITEMAP_EN_BUCKETS);
   registerBucketedSitemap("/sitemap-ur-articles-:page.xml", "__sitemapUrArticles", urSitemapSpec, "/ur/article", SITEMAP_UR_BUCKETS);
 
-  // Google News sitemap: last 48h only. Spec: https://support.google.com/news/publisher-center/answer/9606710
-  app.get("/sitemap-news.xml", async (req, res) => {
-    try {
-      const baseUrl = "https://sabq.org";
-      const cutoff = new Date(Date.now() - 48 * 60 * 60 * 1000);
-
-      const now = Date.now();
-      const cache = readNewsSitemapMemoryCache();
-      if (cache && now - cache.ts < 3 * 60 * 1000) {
-        res.header('Content-Type', 'application/xml; charset=utf-8');
-        res.setHeader('Cache-Control', 'public, max-age=180, s-maxage=180');
-        return res.send(cache.xml);
-      }
-
-      const now2 = new Date();
-      type NewsTable = typeof articles | typeof enArticles | typeof urArticles;
-      const baseFilter = (table: NewsTable) =>
-        and(
-          eq(table.status, "published"),
-          isNotNull(table.publishedAt),
-          isNotNull(table.title),
-          ne(table.title, ""),
-          gte(table.publishedAt, cutoff),
-          lte(table.publishedAt, now2),
-        );
-
-      // Google News sitemap caps at 1,000 URLs total.
-      const NEWS_SITEMAP_TOTAL_LIMIT = 1000;
-      const NEWS_AR_LIMIT = 800;
-      const NEWS_EN_LIMIT = 100;
-      const NEWS_UR_LIMIT = 100;
-
-      const [arRecent, enRecent, urRecent] = await Promise.all([
-        db.select({
-          slug: articles.slug,
-          englishSlug: articles.englishSlug,
-          title: articles.title,
-          publishedAt: articles.publishedAt,
-        }).from(articles).where(baseFilter(articles)).orderBy(desc(articles.publishedAt)).limit(NEWS_AR_LIMIT),
-        db.select({
-          slug: enArticles.slug,
-          englishSlug: enArticles.englishSlug,
-          title: enArticles.title,
-          publishedAt: enArticles.publishedAt,
-        }).from(enArticles).where(baseFilter(enArticles)).orderBy(desc(enArticles.publishedAt)).limit(NEWS_EN_LIMIT),
-        db.select({
-          slug: urArticles.slug,
-          englishSlug: urArticles.englishSlug,
-          title: urArticles.title,
-          publishedAt: urArticles.publishedAt,
-        }).from(urArticles).where(baseFilter(urArticles)).orderBy(desc(urArticles.publishedAt)).limit(NEWS_UR_LIMIT),
-      ]);
-
-      const totalCount = arRecent.length + enRecent.length + urRecent.length;
-      if (totalCount > NEWS_SITEMAP_TOTAL_LIMIT) {
-        console.warn(`[Sitemap-News] Total ${totalCount} exceeded 1000-URL cap; truncating`);
-      }
-
-      let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
-      xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n';
-      xml += '        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n';
-
-      const escapeXml = (s: string) => s
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-
-      const writeNewsEntry = (
-        canonicalSlug: string,
-        pathPrefix: string,
-        title: string,
-        publishedAt: Date | null,
-        publicationName: string,
-        language: string,
-      ) => {
-        if (!canonicalSlug || !title) return;
-        const pubDate = (publishedAt ? new Date(publishedAt) : new Date()).toISOString();
-        xml += `  <url>\n`;
-        xml += `    <loc>${baseUrl}${pathPrefix}/${encodeURIComponent(canonicalSlug)}</loc>\n`;
-        xml += `    <news:news>\n`;
-        xml += `      <news:publication>\n`;
-        xml += `        <news:name>${escapeXml(publicationName)}</news:name>\n`;
-        xml += `        <news:language>${language}</news:language>\n`;
-        xml += `      </news:publication>\n`;
-        xml += `      <news:publication_date>${pubDate}</news:publication_date>\n`;
-        xml += `      <news:title>${escapeXml(title)}</news:title>\n`;
-        xml += `    </news:news>\n`;
-        xml += `  </url>\n`;
-      };
-
-      let written = 0;
-      const writeIfRoom = (fn: () => void) => {
-        if (written >= NEWS_SITEMAP_TOTAL_LIMIT) return;
-        fn();
-        written++;
-      };
-      for (const a of arRecent) {
-        writeIfRoom(() => writeNewsEntry(a.englishSlug || a.slug, '/article', a.title || '', a.publishedAt, 'صحيفة سبق الإلكترونية', 'ar'));
-      }
-      for (const a of enRecent) {
-        writeIfRoom(() => writeNewsEntry(a.englishSlug || a.slug, '/en/article', a.title || '', a.publishedAt, 'Sabq News', 'en'));
-      }
-      for (const a of urRecent) {
-        writeIfRoom(() => writeNewsEntry(a.englishSlug || a.slug, '/ur/article', a.title || '', a.publishedAt, 'سبق نیوز', 'ur'));
-      }
-
-      xml += '</urlset>';
-
-      writeNewsSitemapMemoryCache({ xml, ts: now });
-
-      res.header('Content-Type', 'application/xml; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=180, s-maxage=180');
-      res.send(xml);
-    } catch (error) {
-      console.error("Error generating news sitemap:", error);
-      res.status(500).send("Error generating news sitemap");
-    }
-  });
+  // خرائط أخبار Google، واحدة لكل لغة (آخر 48 ساعة): server/routes/newsSitemap.ts
+  registerNewsSitemapRoutes(app);
 
   // ============================================================
   // IndexNow Key Verification File
