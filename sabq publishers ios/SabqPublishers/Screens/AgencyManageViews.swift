@@ -26,63 +26,109 @@ enum PubSocialMode {
     }
 }
 
-// MARK: - The section inside the agency file
+// MARK: - «الإدارة» tab inside the agency file (mockup v4, 2026-12-12)
 
-struct AgencyManageSection: View {
+/// Three groups (الباقة والنشر · الفريق · الحملات الجارية) and the suspend row.
+/// Admins (`model.canDecide` with `manage`) get links and actions; everyone
+/// else sees the same rows read-only from the file itself.
+struct AgencyAdminPane: View {
     @Environment(PublishersModel.self) private var model
     let agencyID: String
-    let manage: StaffPublisherManage
+    let detail: StaffPublisherDetail
+    let manage: StaffPublisherManage?
     let onEdit: () -> Void
 
     @State private var pickTweets = false
     @State private var confirmSuspend = false
     @State private var busy = false
 
-    private var activeCredits: Int { manage.credits.filter { $0.state == "active" || $0.state == "upcoming" }.count }
+    private var canManage: Bool { model.canDecide && manage != nil }
+    private var agency: StaffPublisherDetail.Agency { detail.agency }
+    private var isActive: Bool { manage?.profile.isActive ?? agency.isActive }
+    private var socialMode: String? { manage?.profile.socialPublishMode ?? agency.socialPublishMode }
+
+    private var packagesValue: String {
+        guard let manage else {
+            return agency.activeCredit.map { $0.packageName ?? ($0.isUnlimited ? "باقة مفتوحة" : "باقة محددة") } ?? "لا توجد"
+        }
+        let active = manage.credits.first { $0.state == "active" }
+        let upcoming = manage.credits.filter { $0.state == "upcoming" }.count
+        let name = active?.packageName ?? "لا توجد فعّالة"
+        return upcoming > 0 ? "\(name) + \(upcoming) قادمة" : name
+    }
 
     var body: some View {
-        PubGroup(title: "إدارة الوكالة") {
-            Button(action: onEdit) {
-                PubRow(symbol: "pencil", title: "تعديل البيانات", opens: true)
-            }
-            .buttonStyle(.plain)
-            PubRowDivider()
-            NavigationLink(value: AgencyRoute.packages(agencyID: agencyID)) {
-                PubRow(symbol: "square.stack.3d.up", title: "الباقات", value: "\(activeCredits)", opens: true)
-            }
-            .buttonStyle(.plain)
-            PubRowDivider()
-            NavigationLink(value: AgencyRoute.members(agencyID: agencyID)) {
-                PubRow(symbol: "person.2", title: "موظفو الوكالة", value: "\(manage.members.count)", opens: true)
-            }
-            .buttonStyle(.plain)
-            PubRowDivider()
-            NavigationLink(value: AgencyRoute.editors(agencyID: agencyID)) {
-                PubRow(symbol: "pencil.line", title: "محررو سبق", value: "\(manage.editors.count)", opens: true)
-            }
-            .buttonStyle(.plain)
-            PubRowDivider()
-            Button { pickTweets = true } label: {
-                PubRow(symbol: "bubble.left", title: "نشر التغريدات",
-                       value: PubSocialMode.label(manage.profile.socialPublishMode), opens: true)
-            }
-            .buttonStyle(.plain)
-            PubRowDivider()
-            Button { confirmSuspend = true } label: {
-                HStack {
-                    PubRow(symbol: manage.profile.isActive ? "pause.circle" : "play.circle",
-                           title: manage.profile.isActive ? "تعليق الوكالة" : "تفعيل الوكالة",
-                           tone: manage.profile.isActive ? .danger : .success)
-                    if busy { ProgressView().padding(.trailing, 14) }
+        VStack(alignment: .leading, spacing: DeskLayout.space12) {
+            PubGroup(title: "الباقة والنشر") {
+                link(.packages(agencyID: agencyID)) {
+                    PubRow(symbol: "square.stack.3d.up", title: "الباقات", value: packagesValue, opens: canManage)
+                }
+                PubRowDivider()
+                action(onEdit) {
+                    PubRow(symbol: "checkmark.seal", title: "نشر الأخبار",
+                           value: (manage?.profile.autoPublish ?? agency.autoPublish ?? false) ? "فوري" : "بمراجعة سبق",
+                           opens: canManage)
+                }
+                PubRowDivider()
+                action({ pickTweets = true }) {
+                    PubRow(symbol: "bubble.left", title: "نشر التغريدات",
+                           value: PubSocialMode.label(socialMode), opens: canManage)
+                }
+                if let ends = agency.publishingEndsAt {
+                    PubRowDivider()
+                    PubRow(symbol: "calendar.badge.clock", title: "نهاية فترة النشر",
+                           value: PubDate.day(ends), ltr: true)
                 }
             }
-            .buttonStyle(.plain)
-            .disabled(busy)
+
+            PubGroup(title: "الفريق") {
+                if let manage {
+                    link(.members(agencyID: agencyID)) {
+                        PubRow(symbol: "person.2", title: "أعضاء الوكالة",
+                               value: "\(manage.members.count)", opens: canManage)
+                    }
+                    PubRowDivider()
+                }
+                link(.editors(agencyID: agencyID)) {
+                    PubRow(symbol: "pencil.line", title: "محررو سبق للوكالة",
+                           value: "\(manage?.editors.count ?? detail.editors.count)", opens: canManage)
+                }
+                if let contact = agency.contactPerson, !contact.isEmpty {
+                    PubRowDivider()
+                    PubRow(symbol: "person.text.rectangle", title: "مسؤول التواصل", value: contact)
+                }
+            }
+
+            if !detail.campaigns.isEmpty {
+                PubGroup(title: "الحملات الجارية") {
+                    ForEach(Array(detail.campaigns.enumerated()), id: \.element.id) { index, campaign in
+                        if index > 0 { PubRowDivider() }
+                        PubRow(symbol: "megaphone", title: campaign.name,
+                               value: ArabicCount.news(campaign.articleCount))
+                    }
+                }
+            }
+
+            if canManage {
+                PubGroup {
+                    Button { confirmSuspend = true } label: {
+                        HStack {
+                            PubRow(symbol: isActive ? "pause.circle" : "play.circle",
+                                   title: isActive ? "إيقاف الوكالة مؤقتًا" : "تفعيل الوكالة",
+                                   tone: isActive ? .danger : .success)
+                            if busy { ProgressView().padding(.trailing, 14) }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                }
+                .padding(.top, 4)
+            }
         }
         .confirmationDialog("نشر التغريدات", isPresented: $pickTweets, titleVisibility: .visible) {
             ForEach(PubSocialMode.all, id: \.self) { mode in
-                Button(PubSocialMode.label(mode) + (mode == manage.profile.socialPublishMode ? " ✓" : "")) {
-                    guard mode != manage.profile.socialPublishMode else { return }
+                Button(PubSocialMode.label(mode) + (mode == socialMode ? " ✓" : "")) {
+                    guard mode != socialMode else { return }
                     var update = StaffPublisherUpdate()
                     update.socialPublishMode = mode
                     save(update, fallback: "تغيّر نمط التغريدات")
@@ -92,25 +138,44 @@ struct AgencyManageSection: View {
         } message: {
             Text("«بعد موافقة سبق»: تصل تغريدات الوكالة إلى «الطلبات» قبل نشرها.")
         }
-        .alert(manage.profile.isActive ? "تعليق «\(manage.profile.agencyName)»؟" : "تفعيل «\(manage.profile.agencyName)»؟",
+        .alert(isActive ? "إيقاف «\(agency.agencyName)»؟" : "تفعيل «\(agency.agencyName)»؟",
                isPresented: $confirmSuspend) {
             Button("إلغاء", role: .cancel) {}
-            if manage.profile.isActive {
-                Button("علّق الوكالة", role: .destructive) { setActive(false) }
+            if isActive {
+                Button("أوقف الوكالة", role: .destructive) { setActive(false) }
             } else {
                 Button("فعّل الوكالة") { setActive(true) }
             }
         } message: {
-            Text(manage.profile.isActive
+            Text(isActive
                  ? "سيُحجب دخول كل أعضائها إلى بوابة الناشر فورًا، ويتوقف النشر، ولن تصلهم تنبيهات أو تقارير حتى إعادة التفعيل."
                  : "تعود الوكالة نشطة ويستطيع أعضاؤها الدخول والنشر.")
+        }
+    }
+
+    /// A link for admins; the same row, inert, for everyone else.
+    @ViewBuilder
+    private func link<RowLabel: View>(_ route: AgencyRoute, @ViewBuilder label: () -> RowLabel) -> some View {
+        if canManage {
+            NavigationLink(value: route) { label() }.buttonStyle(.plain)
+        } else {
+            label()
+        }
+    }
+
+    @ViewBuilder
+    private func action<RowLabel: View>(_ run: @escaping () -> Void, @ViewBuilder label: () -> RowLabel) -> some View {
+        if canManage {
+            Button(action: run) { label() }.buttonStyle(.plain)
+        } else {
+            label()
         }
     }
 
     private func setActive(_ active: Bool) {
         var update = StaffPublisherUpdate()
         update.isActive = active
-        save(update, fallback: active ? "عادت الوكالة نشطة" : "عُلقت الوكالة")
+        save(update, fallback: active ? "عادت الوكالة نشطة" : "أُوقفت الوكالة")
     }
 
     private func save(_ update: StaffPublisherUpdate, fallback: String) {

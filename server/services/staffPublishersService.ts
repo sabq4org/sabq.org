@@ -172,15 +172,27 @@ export async function getStaffPublishersQueuePage(input: { cursor?: string; limi
  * مالكها أو عضو مرتبط بها (نفس قاعدة إشعارات «ناشرو سبق» وresolveChargeablePublisher).
  */
 export function agencyArticleCondition(publisherId: string): SQL {
-  return or(
-    eq(articles.publisherId, publisherId),
-    and(
-      isNull(articles.publisherId),
-      // نُقل من الوكالة إلى «خبر سبق» (أُعيد خصمه): لم يعد خبرها.
-      notMovedAwayFrom(sql`${publisherId}`),
-      or(
-        sql`${articles.id} in (select ${publisherCreditLogs.articleId} from ${publisherCreditLogs} where ${publisherCreditLogs.publisherId} = ${publisherId} and ${publisherCreditLogs.actionType} = 'credit_used')`,
-        sql`${articles.authorId} in (select ${publishers.userId} from ${publishers} where ${publishers.id} = ${publisherId} union select ${users.id} from ${users} where ${users.linkedPublisherId} = ${publisherId})`,
+  // مرشحون عبر الفهارس أولًا (publisher_id، سجل الخصم، الكاتب) بدل OR على
+  // «publisher_id is null» الذي يمسح جدول الأخبار كله مع استعلام فرعي لكل صف.
+  // المعنى نفسه: المختوم بها، أو غير المختوم المخصوم منها/كتبه فريقها ولم يُنقل عنها.
+  return and(
+    sql`${articles.id} in (
+      select a.id from ${articles} a where a.publisher_id = ${publisherId}
+      union
+      select l.article_id from ${publisherCreditLogs} l
+        where l.publisher_id = ${publisherId} and l.action_type = 'credit_used' and l.article_id is not null
+      union
+      select a2.id from ${articles} a2 where a2.author_id in (
+        select ${publishers.userId} from ${publishers} where ${publishers.id} = ${publisherId}
+        union select ${users.id} from ${users} where ${users.linkedPublisherId} = ${publisherId}
+      )
+    )`,
+    or(
+      eq(articles.publisherId, publisherId),
+      and(
+        isNull(articles.publisherId),
+        // نُقل من الوكالة إلى «خبر سبق» (أُعيد خصمه): لم يعد خبرها.
+        notMovedAwayFrom(sql`${publisherId}`),
       ),
     ),
   ) as SQL;
@@ -340,6 +352,7 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
         submittedAt: articles.publisherSubmittedAt,
         updatedAt: articles.updatedAt,
         views: articles.views,
+        authorId: articles.authorId,
       })
       .from(articles)
       // نفس شرط toStaffRecentArticle في قاعدة البيانات، حتى لا يأكل المستبعد الحد.
@@ -369,6 +382,8 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
   if (!entry) throw new StaffPublishersError(404, "not_found", "الوكالة غير موجودة");
   const mode = publisher.socialPublishMode;
   const avg = avgRow[0]?.avg;
+  // «أدخلته سارة»: اسم موظف الوكالة كاتب الخبر (تصور 4). فشل الأسماء لا يُسقط الملف.
+  const names = await loadPersonNames(recent.map((r) => r.authorId)).catch(() => new Map<string, string>());
 
   return {
     agency: {
@@ -387,7 +402,10 @@ export async function getStaffPublisherDetail(publisherId: string): Promise<Staf
       .map((c) => ({ id: c.id, name: c.name, articleCount: c.counts.total })),
     editors: editors.map((e) => ({ id: e.id, name: e.name })),
     recentArticles: recent
-      .map(toStaffRecentArticle)
+      .map((row) => {
+        const summary = toStaffRecentArticle(row);
+        return summary ? { ...summary, enteredBy: row.authorId ? names.get(row.authorId) ?? null : null } : null;
+      })
       .filter((a): a is NonNullable<typeof a> => a !== null),
   };
 }
