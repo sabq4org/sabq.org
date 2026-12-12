@@ -48,10 +48,12 @@ describe("formatSaveTime", () => {
 });
 
 describe("fieldsSignature", () => {
-  it("treats tag-only content differences and key order as equal", () => {
+  it("ignores whitespace and key order but not formatting, links or images", () => {
     const a = fieldsSignature({ title: "عنوان ", content: "<p>نص</p>", categoryId: "1" });
     const b = fieldsSignature({ categoryId: "1", content: "<p>نص</p>\n", title: "عنوان" });
     expect(a).toBe(b);
+    expect(fieldsSignature({ content: "<p><strong>نص</strong></p>" })).not.toBe(fieldsSignature({ content: "<p>نص</p>" }));
+    expect(fieldsSignature({ content: '<p>نص</p><img src="x.png">' })).not.toBe(fieldsSignature({ content: "<p>نص</p>" }));
     expect(fieldsSignature({ title: "عنوان", content: "<p>نص آخر</p>" })).not.toBe(
       fieldsSignature({ title: "عنوان", content: "<p>نص</p>" }),
     );

@@ -777,7 +777,6 @@ export default function ArticleEditor() {
   const [serverSaveFailed, setServerSaveFailed] = useState(false);
   const [lastServerSavedAt, setLastServerSavedAt] = useState<Date | null>(null);
   const [leaveHref, setLeaveHref] = useState<string | null>(null);
-  const saveArticleMutationPendingRef = useRef(false);
   const [showDraftRecoveryDialog, setShowDraftRecoveryDialog] = useState(false);
   const [showProofreadDialog, setShowProofreadDialog] = useState(false);
   const [showSabqAssistant, setShowSabqAssistant] = useState(false);
@@ -1651,7 +1650,7 @@ export default function ArticleEditor() {
   });
   const otherFieldsSignature = fieldsSignature({
     isFeatured, newsType, hideFromHomepage, isReading, publishType, scheduledAt,
-    thumbnailUrl, isVideoTemplate, videoUrl,
+    thumbnailUrl, isVideoTemplate, videoUrl, reporterId, opinionAuthorId, albumImages, imageFocalPoint,
   });
   const savedAutosavedSigRef = useRef<string | null>(null);
   const savedOtherSigRef = useRef<string | null>(null);
@@ -1728,7 +1727,8 @@ export default function ArticleEditor() {
   // تنبيه المغادرة مع تغييرات غير محفوظة: إغلاق التبويب/التحديث (تنبيه المتصفح)،
   // وروابط اللوحة الداخلية (نافذة «لديك تغييرات لم تُحفظ»).
   const leaveGuardRef = useRef(false);
-  leaveGuardRef.current = hasUnsavedChanges && !serverSaving && !saveArticleMutationPendingRef.current;
+  // يبقى فعالًا حتى يتأكد الحفظ (لا يُرفع لمجرد أن طلب حفظ جارٍ).
+  leaveGuardRef.current = hasUnsavedChanges;
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!leaveGuardRef.current) return;
@@ -3240,7 +3240,6 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   });
 
   const isSaving = saveArticleMutation.isPending;
-  saveArticleMutationPendingRef.current = isSaving;
   const isGeneratingAI = 
     generateSummaryMutation.isPending || 
     generateTitlesMutation.isPending || 

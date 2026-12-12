@@ -53,19 +53,24 @@ export function formatSaveTime(date: Date): string {
 }
 
 /**
- * بصمة الحقول لمقارنة «ما في الشاشة» بـ«آخر ما حُفظ». المتن يُقارن بنصه الظاهر
- * حتى لا يُعدّ تطبيعُ المحرر للوسوم عند الفتح تعديلًا.
+ * بصمة الحقول لمقارنة «ما في الشاشة» بـ«آخر ما حُفظ». المتن يُقارن بـHTML كاملًا
+ * (التنسيق والروابط والصور تعديل حقيقي) مع تجاهل فروق المسافات فقط؛ تطبيع المحرر
+ * عند الفتح تغطيه نافذة الاستقرار في المحرر.
  */
 export function fieldsSignature(fields: Record<string, unknown>): string {
   const normalized: Record<string, unknown> = {};
   for (const key of Object.keys(fields).sort()) {
     const value = fields[key];
-    if (key === "content") normalized[key] = stripHtmlToPlain(String(value ?? ""));
+    if (key === "content") normalized[key] = normalizeHtmlWhitespace(String(value ?? ""));
     else if (typeof value === "string") normalized[key] = value.trim();
     else if (value === undefined) normalized[key] = null;
     else normalized[key] = value;
   }
   return JSON.stringify(normalized);
+}
+
+function normalizeHtmlWhitespace(html: string): string {
+  return html.replace(/>\s+</g, "><").replace(/\s+/g, " ").trim();
 }
 
 /** رابط داخلي يستحق سؤال «لديك تغييرات لم تُحفظ» قبل الانتقال إليه. */
