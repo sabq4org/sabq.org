@@ -387,7 +387,7 @@ export default {
     // cacheEverything is safe here: this branch only serves XML/text, never the
     // HTML shell (whose staleness causes post-deploy white pages).
     if (isApiDirect(url.pathname)) {
-      const cacheTtl = url.pathname === "/sitemap-news.xml" ? 120 : 3600;
+      const cacheTtl = url.pathname.startsWith("/sitemap-news") ? 120 : 3600;
       return fetch(`${env.API_ORIGIN}${url.pathname}${url.search}`, {
         cf: { cacheTtl, cacheEverything: true },
       });

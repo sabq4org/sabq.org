@@ -1270,6 +1270,11 @@
       ],
       "pathGlobs": [
         "server/routes/sitemapIndex.ts",
+        "server/routes/newsSitemap.ts",
+        "server/services/newsSitemapService.ts",
+        "server/services/newsSitemapMemoryCache.ts",
+        "server/utils/newsSitemap.ts",
+        "tests/unit/newsSitemap.test.ts",
         "tests/unit/sitemapIndex.test.ts",
         "shared/seoWeekly.ts",
         "server/services/seoWeeklyService.ts",
@@ -1332,7 +1337,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-12-11"
+      "lastReviewed": "2026-12-12"
     },
     {
       "id": "comments",

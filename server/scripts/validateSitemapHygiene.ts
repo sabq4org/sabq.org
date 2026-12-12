@@ -158,6 +158,8 @@ async function main() {
   const sitemaps = [
     `${BASE}/sitemap.xml`,
     `${BASE}/sitemap-news.xml`,
+    `${BASE}/sitemap-news-en.xml`,
+    `${BASE}/sitemap-news-ur.xml`,
   ];
 
   let allUrls: string[] = [];
