@@ -62,6 +62,14 @@ jobs:
           PW_BASE_URL: http://127.0.0.1:5184
         run: npx playwright test e2e/public-design.spec.ts
 
+      # Artifacts can be unreachable from some review environments, so print
+      # each failure's page snapshot into the job log as well.
+      - name: Print failure context
+        if: failure()
+        run: |
+          find test-results -name error-context.md -print0 2>/dev/null |
+            while IFS= read -r -d '' f; do echo "=== $f"; head -c 8000 "$f"; echo; done
+
       - name: Upload report
         if: failure()
         uses: actions/upload-artifact@v4
