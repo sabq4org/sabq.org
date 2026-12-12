@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDailyThisMonth, buildPulse, pulseWindow } from "../../shared/staffPublisherPulse";
+import { buildDailyFromDays, buildDailyThisMonth, buildPulse, buildPulseFromDays, pulseWindow, riyadhKey } from "../../shared/staffPublisherPulse";
 
 // 2026-12-12 20:00 Riyadh = 17:00Z
 const now = new Date("2026-12-12T17:00:00Z");
@@ -38,5 +38,25 @@ describe("staffPublisherPulse", () => {
     expect(d).toHaveLength(12);
     expect(d[0]).toBe(1);
     expect(d[11]).toBe(2);
+  });
+});
+
+describe("buildPulseFromDays (DB-aggregated, no row cap)", () => {
+  it("matches buildPulse/buildDailyThisMonth for the same publishes", () => {
+    const now = new Date("2026-12-12T17:00:00Z");
+    const times = [
+      "2026-11-30T20:59:00Z", // Nov 30 Riyadh (prev period)
+      "2026-11-30T21:00:00Z", // Dec 1 Riyadh
+      "2026-12-05T10:00:00Z",
+      "2026-12-12T16:00:00Z",
+      "2026-12-12T16:30:00Z",
+      "2026-11-12T16:59:00Z", // inside prev same period
+    ].map((s) => new Date(s));
+    const days = new Map<string, number>();
+    for (const t of times) days.set(riyadhKey(t), (days.get(riyadhKey(t)) ?? 0) + 1);
+    const w = pulseWindow(now);
+    const previous = times.filter((t) => t >= w.prevMonthStart && t < w.prevSameEnd).length;
+    expect(buildPulseFromDays(days, previous, now)).toEqual(buildPulse(times, now));
+    expect(buildDailyFromDays(days, now)).toEqual(buildDailyThisMonth(times, now));
   });
 });

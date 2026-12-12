@@ -15,6 +15,9 @@ struct AgencyPerformancePane: View {
     let openRequests: Int
     let retry: () -> Void
     let openRequestsAction: () -> Void
+    /// The file's own numbers, shown when the server has no insights route.
+    var fallbackPublished: Int?
+    var fallbackAverageViews: Int?
 
     @State private var expanded = false
 
@@ -124,6 +127,13 @@ struct AgencyPerformancePane: View {
             VStack(spacing: 0) {
                 if let insights {
                     kpis(insights.publishing)
+                } else if let fallbackPublished {
+                    HStack(spacing: 0) {
+                        kpi("منشور", value: "\(fallbackPublished)", delta: nil)
+                        Divider().overlay(DeskTheme.hairline)
+                        kpi("متوسط القراءات (30 يومًا)", value: fallbackAverageViews.map(compact(_:)) ?? "—", delta: nil)
+                    }
+                    .padding(.vertical, 14)
                 }
                 if let daily, daily.count > 0 {
                     DailyBars(values: daily)

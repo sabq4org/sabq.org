@@ -64,7 +64,9 @@ struct AgencyDetailView: View {
                                           daily: detail.stats.dailyThisMonth,
                                           openRequests: detail.agency.openRequests,
                                           retry: { Task { await loadInsights() } },
-                                          openRequestsAction: { model.destination = .request(nil) })
+                                          openRequestsAction: { model.destination = .request(nil) },
+                                          fallbackPublished: detail.stats.publishedThisMonth,
+                                          fallbackAverageViews: detail.stats.averageViews30d)
                         .transition(.opacity)
                 case .news:
                     newsPane(detail)

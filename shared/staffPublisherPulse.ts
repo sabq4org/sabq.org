@@ -80,3 +80,27 @@ export function buildDailyThisMonth(publishedAt: Date[], now: Date): number[] {
   return days;
 }
 
+
+/**
+ * النبض من عدّ مجمّع في القاعدة (لا حدّ لعدد الأخبار): `dayCounts` منشور كل
+ * يوم رياض `YYYY-MM-DD` منذ `pulseWindow.from` حتى الآن، و`previousPeriod`
+ * عدد الفترة المماثلة من الشهر الماضي محسوبًا بالوقت الدقيق.
+ */
+export function buildPulseFromDays(dayCounts: Map<string, number>, previousPeriod: number, now: Date): StaffPublisherPulse {
+  const w = pulseWindow(now);
+  const monthKey = riyadhKey(w.monthStart);
+  let thisMonth = 0;
+  dayCounts.forEach((n, key) => {
+    if (key >= monthKey) thisMonth += n;
+  });
+  const last14 = Array.from({ length: PULSE_DAYS }, (_, i) =>
+    dayCounts.get(riyadhKey(new Date(w.sparkStart.getTime() + i * DAY_MS))) ?? 0);
+  return { publishedThisMonth: thisMonth, publishedPreviousPeriod: previousPeriod, last14Days: last14 };
+}
+
+/** النشر اليومي للشهر الجاري من العدّ المجمّع (اليوم الأول أولًا). */
+export function buildDailyFromDays(dayCounts: Map<string, number>, now: Date): number[] {
+  const w = pulseWindow(now);
+  return Array.from({ length: w.dayOfMonth }, (_, i) =>
+    dayCounts.get(riyadhKey(new Date(w.monthStart.getTime() + i * DAY_MS))) ?? 0);
+}
