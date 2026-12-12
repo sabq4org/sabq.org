@@ -1,0 +1,74 @@
+name: Public design (e2e)
+
+# Runs e2e/public-design.spec.ts against the Vite dev server on every PR that
+# touches the web client. The spec mocks every /api/* call and refuses any
+# origin other than localhost, so it never reaches production. It renders the
+# dev-only gallery /__preview/public-design with the real public components at
+# 320/390/768/1024/1440 in light and dark (docs/design/PUBLIC_INTERFACE.md).
+# Not a required check yet: promote it once it has been green for a while.
+
+on:
+  pull_request:
+    paths:
+      - "client/**"
+      - "shared/**"
+      - "e2e/public-design.spec.ts"
+      - "tailwind.config.ts"
+      - "vite.config.ts"
+      - "package-lock.json"
+      - ".github/workflows/public-design.yml"
+
+concurrency:
+  group: public-design-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  public-design:
+    name: Public design (Playwright)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Start Vite dev server
+        run: |
+          npx vite --port 5184 --strictPort --host 127.0.0.1 > vite.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:5184/ && exit 0
+            sleep 2
+          done
+          cat vite.log
+          exit 1
+
+      - name: Run public design spec
+        env:
+          PW_PUBLIC_DESIGN: "1"
+          PW_BASE_URL: http://127.0.0.1:5184
+        run: npx playwright test e2e/public-design.spec.ts
+
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-design-report
+          path: |
+            playwright-report/
+            test-results/
+            vite.log
+          retention-days: 7
