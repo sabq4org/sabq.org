@@ -808,9 +808,10 @@ export class StaleWhileRevalidateCache {
     const now = Date.now();
     for (const [key, entry] of this.cache) {
       if (now - entry.timestamp > entry.ttl + entry.staleWhileRevalidate) {
+        // Only the expired data (a «last good» copy) goes. A refetch already
+        // running for this key keeps its single-flight bookkeeping, or the
+        // next request would start a duplicate provider call mid-throttle.
         this.cache.delete(key);
-        this.refreshing.delete(key);
-        this.inflight.delete(key);
       }
     }
     if (this.cache.size < this.maxEntries) return;

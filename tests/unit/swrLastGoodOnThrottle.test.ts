@@ -59,6 +59,24 @@ describe("StaleWhileRevalidateCache — last good copy", () => {
     expect(swr.getLastGood("k")).toBeNull();
   });
 
+  it("evicting an expired copy for space keeps that key's running refetch", () => {
+    vi.useFakeTimers();
+    const swr = new StaleWhileRevalidateCache(2);
+    swr.set("expired", "v1", 1_000, 1_000);
+    swr.set("live", "v2", 60_000, 60_000);
+    vi.advanceTimersByTime(5_000);
+    expect(swr.get("expired").data).toBeNull();
+    const pending = new Promise<string>(() => {});
+    swr.markRefreshing("expired");
+    swr.trackInflight("expired", pending);
+
+    swr.set("other", "v3", 60_000, 60_000); // cap hit → expired copy evicted
+
+    expect(swr.getLastGood("expired")).toBeNull();
+    expect(swr.getInflight("expired")).toBe(pending);
+    expect(swr.isRefreshing("expired")).toBe(true);
+  });
+
   it("invalidation removes the last good copy too", () => {
     const swr = new StaleWhileRevalidateCache(10);
     swr.set("spl:live:1", "v1", 1_000, 1_000);
