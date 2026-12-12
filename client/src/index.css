@@ -109,7 +109,7 @@ input, select, textarea {
 
   --sidebar-border: 205.0000 25.0000% 90.5882%;
 
-  --sidebar-primary: 203.8863 88.2845% 53.1373%;
+  --sidebar-primary: 200.78 91.79% 38.24%;
 
   --sidebar-primary-foreground: 0 0% 100%;
 
@@ -125,17 +125,20 @@ input, select, textarea {
 
   --popover-border: 220 18% 82%;
 
-  --primary: 203.8863 88.2845% 53.1373%;
+  /* أزرق الهوية = --public-primary (#087dbb): 4.51:1 مع الأبيض (WCAG AA). كان 2.94:1. */
+  --primary: 200.78 91.79% 38.24%;
 
   --primary-foreground: 0 0% 100%;
 
   --secondary: 210deg 4.94% 68.24%;
 
-  --secondary-foreground: 0 0% 100%;
+  /* نص داكن على الرمادي الثانوي: 8.3:1 بدل 2.2:1 للأبيض. */
+  --secondary-foreground: 210 25% 7.8431%;
 
   --muted: 240 1.9608% 90%;
 
-  --muted-foreground: 210 25% 7.8431%;
+  /* رمادي ثانوي فعلي (كان مطابقًا للنص الأساسي): 5.9:1 على الأبيض و4.7:1 على --muted. */
+  --muted-foreground: 209 15% 40%;
 
   --footer: 220 15% 96%;
 
@@ -143,7 +146,7 @@ input, select, textarea {
 
   --accent: 211.5789 51.3514% 92.7451%;
 
-  --accent-foreground: 203.8863 88.2845% 53.1373%;
+  --accent-foreground: 200.78 91.79% 38.24%;
 
   --accent-blue: 220 84% 88%;
 
