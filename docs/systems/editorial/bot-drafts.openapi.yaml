@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Sabq Bot Drafts API
-  version: 1.8.0
+  version: 1.9.0
   description: |
     مسودات لبوت «نشر سبق» ومهندّس (Grok Bot). الإنشاء draft.
     النسخة الإنجليزية تحت /api/internal/bot-drafts/en بنفس التوكن. جسم المسار العربي لا يقبل sourceArticleId.
@@ -210,7 +210,7 @@ paths:
       responses:
         "200":
           description: "{ mode, agency, publishers[{ id, name, logoUrl, canPublish, blockedReason,
-            isUnlimited, remainingCredits, expiresAt }], defaultPublisherId, canChangeAfterPublish }"
+            isUnlimited, remainingCredits, expiresAt }], defaultPublisherId, canChangeAfterPublish, canViewReport }"
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
@@ -221,6 +221,56 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /api/internal/bot-drafts/admin/report:
+    get:
+      operationId: getBotDraftAdminReport
+      summary: تقرير تشغيل نشر سبق لمسؤول النظام
+      description: >
+        قراءة فقط. يتطلب توكناً شخصياً botpub_* مرتبطاً بحساب يحمل دور
+        system_admin أو system.admin أو superadmin وصلاحية system.view_audit.
+        توكنات البوت المشتركة مرفوضة. يدعم from وto وagencyId وeditorId وstatus
+        وlimit وoffset، ويعيد عدادات اليوم بتوقيت الرياض والتاريخ والجدولة والرصيد والتنبيهات.
+      parameters:
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: agencyId, in: query, required: false, schema: { type: string } }
+        - { name: editorId, in: query, required: false, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [draft, ready_to_publish, scheduled, published, archived] } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200": { description: تقرير JSON خاص بلا محتوى المقالات, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: مسؤول النظام فقط }
+  /api/internal/bot-drafts/duplicates:
+    post:
+      operationId: findBotDraftDuplicates
+      summary: فحص عناوين مشابهة قبل النشر
+      description: >
+        جسم POST يمنع تسريب العنوان في URL والسجلات. افتراضياً يفحص آخر 30 يوماً
+        من المنشور و30 يوماً قادمة من المجدول. المستخدم الشخصي غير الإداري يرى
+        المنشور العام والمجدول المملوك له فقط؛ مسؤول النظام يرى كل المواد. لا يعرض
+        رابطاً عاماً للمجدول ولا يعيد المتن أو بيانات الحسابات.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 3, maxLength: 300 }
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
+                agencyId: { type: string }
+                excludeId: { type: string }
+                limit: { type: integer, minimum: 1, maximum: 20 }
+      responses:
+        "200": { description: العناوين المتشابهة, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: الهوية غير مخوّلة }
   /api/internal/bot-drafts/{id}/publisher:
     parameters:
       - name: id

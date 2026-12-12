@@ -152,7 +152,7 @@
       "nameEn": "Editorial / Newsroom",
       "status": "active",
       "category": "content",
-      "summary": "غرفة الأخبار + أدوات التحرير بالذكاء الاصطناعي: عناوين، مقالات، تصنيف، SEO، روابط ذكية، صور، وكلاء بريد/واتساب، ورأي الكاتب. الموجز العام يتزامن من excerpt عند الحفظ؛ BotDrafts يعيد حقلي SEO canonical ويحافظ على ضوابط التوكن والملكية والحصة. تطبيق الديسك يضيف للمشرفين صحة النظام وتنبيهات الإدارة وتفضيلاتها (ai_hub.view).",
+      "summary": "غرفة الأخبار + أدوات التحرير بالذكاء الاصطناعي: عناوين، مقالات، تصنيف، SEO، روابط ذكية، صور، وكلاء بريد/واتساب، ورأي الكاتب. الموجز العام يتزامن من excerpt عند الحفظ؛ BotDrafts يعيد حقلي SEO canonical ويحافظ على ضوابط التوكن والملكية والحصة. تقارير نشر سبق وفحص العناوين قراءة فقط مع حراسة مسؤول النظام والملكية. تطبيق الديسك يضيف للمشرفين صحة النظام وتنبيهات الإدارة وتفضيلاتها (ai_hub.view).",
       "docPath": "docs/systems/editorial/SYSTEM.md",
       "relatedDocs": [
         "docs/editorial/sabq-unified-editorial-prompt.md",
@@ -493,6 +493,7 @@
         "server/services/articleReadOverlay.ts",
         "tests/unit/articleReadOverlay.test.ts",
         "server/routes/botDrafts.ts",
+        "server/services/botDraftReportingService.ts",
         "server/routes/enBotDrafts.ts",
         "server/services/botDraftsService.ts",
         "server/services/enBotDraftsService.ts",
@@ -500,6 +501,8 @@
         "server/services/enBotDraftPublishEffects.ts",
         "tests/unit/enBotDrafts.test.ts",
         "tests/unit/enBotDrafts.integration.test.ts",
+        "tests/unit/botDraftReporting.test.ts",
+        "tests/unit/botDrafts.test.ts",
         "migrations/20261110_en_bot_publish_operations.sql",
         "shared/botDrafts.ts",
         "shared/publishFirst.ts",
@@ -694,7 +697,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-11"
+      "lastReviewed": "2026-12-12"
     },
     {
       "id": "ifox",
