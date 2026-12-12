@@ -10,7 +10,7 @@ struct TweetReviewView: View {
 
     @State private var detail: StaffSocialDetail?
     @State private var error: String?
-    @State private var isPublishing = false
+    @State private var isDecisionInFlight = false
     @State private var confirmPublish = false
     @State private var showsReject = false
 
@@ -25,10 +25,11 @@ struct TweetReviewView: View {
             }
         }
         .background(DeskTheme.background)
+        .environment(\.layoutDirection, .rightToLeft)
         .safeAreaInset(edge: .bottom) {
-            if let detail, detail.post.status.isActionable, !detail.isWithdrawnBySender,
-               model.canPublishTweets || model.canRejectTweets {
-                decisionBar
+            if let detail, !detail.isWithdrawnBySender {
+                let actions = model.capabilities.socialActions(for: detail.post.status)
+                if !actions.isEmpty { decisionBar(actions: actions) }
             }
         }
         .navigationTitle("تغريدة وكالة")
@@ -41,17 +42,16 @@ struct TweetReviewView: View {
             Button("إلغاء", role: .cancel) {}
         }
         .sheet(isPresented: $showsReject) {
-            NoteSheet(title: "رفض التغريدة",
-                      prompt: "سبب الرفض يصل للوكالة.",
-                      actionTitle: "ارفض",
-                      minLength: 3,
-                      destructive: true) { reason in
+            SocialRejectionSheet { reason in
+                guard beginDecision() else { return "يوجد قرار آخر قيد التنفيذ" }
                 do {
                     _ = try await model.client.rejectSocialPost(id: postID, reason: reason)
                     model.didChange("رُفضت التغريدة")
+                    endDecision()
                     dismiss()
                     return nil
                 } catch {
+                    endDecision()
                     if model.handle(error) { return nil }
                     return PublishersModel.message(for: error)
                 }
@@ -68,7 +68,7 @@ struct TweetReviewView: View {
                         .deskText(DeskType.metaEmphasis)
                         .foregroundStyle(DeskTheme.textPrimary)
                     Spacer()
-                    PubTag(text: statusLabel(detail), tone: detail.post.status.isActionable ? .warning : .neutral)
+                    PubTag(text: statusLabel(detail), tone: statusTone(detail))
                 }
             }
             VStack(alignment: .leading, spacing: DeskLayout.space12) {
@@ -85,15 +85,16 @@ struct TweetReviewView: View {
                     .deskText(DeskType.body)
                     .foregroundStyle(DeskTheme.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .environment(\.layoutDirection, .rightToLeft)
                 if let url = (detail.preview.imageUrl ?? detail.post.imageUrl).flatMap(URL.init(string:)),
-                   url.scheme == "https" {
+                   url.scheme?.lowercased() == "https" {
                     AsyncImage(url: url) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() } else { DeskTheme.surfaceMuted }
+                        if let image = phase.image { image.resizable().scaledToFit() } else { DeskTheme.surfaceMuted }
                     }
-                    .frame(height: 180)
+                    .frame(maxHeight: 220)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .accessibilityHidden(true)
+                    .accessibilityLabel("صورة التغريدة")
                 }
                 HStack {
                     Text(verbatim: "\(detail.preview.weightedLength) / \(detail.preview.maxLength)")
@@ -108,6 +109,10 @@ struct TweetReviewView: View {
             }
             .deskCard(radius: DeskRadius.large)
 
+            if detail.post.status == .failed {
+                failureCard(detail)
+            }
+
             if let article = detail.article, let title = article.title {
                 Label(title, systemImage: "link")
                     .deskText(DeskType.meta)
@@ -116,6 +121,53 @@ struct TweetReviewView: View {
             }
         }
         .padding(DeskLayout.pageMargin)
+    }
+
+    private func failureCard(_ detail: StaffSocialDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("فشل النشر على X", systemImage: "exclamationmark.triangle.fill")
+                .deskText(DeskType.metaEmphasis)
+                .foregroundStyle(DeskTheme.danger)
+            if let lastError = detail.post.lastError, !lastError.isEmpty {
+                Text(lastError)
+                    .deskText(DeskType.meta)
+                    .foregroundStyle(DeskTheme.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let attempt = detail.attempts.sorted(by: { $0.createdAt > $1.createdAt }).first {
+                if detail.post.lastError?.isEmpty != false, let reason = attempt.errorMessage, !reason.isEmpty {
+                    Text(reason).deskText(DeskType.meta).foregroundStyle(DeskTheme.textSecondary)
+                }
+                Text("آخر محاولة " + PubDate.day(attempt.createdAt) + " · \u{2066}" + PubDate.time(attempt.createdAt) + "\u{2069}")
+                    .deskText(DeskType.timestamp).foregroundStyle(DeskTheme.textSecondary)
+                if attempt.retryable == true {
+                    Text("يمكن إعادة المحاولة من زر «أعد النشر على X» بعد التأكد من صحة النص.")
+                        .deskText(DeskType.timestamp)
+                        .foregroundStyle(DeskTheme.link)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if attempt.retryable == false {
+                    Text("راجع سبب الرفض أعلاه وعدّل المقترح من مصدره قبل إعادة المحاولة.")
+                        .deskText(DeskType.timestamp)
+                        .foregroundStyle(DeskTheme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text("لم يسجل الخادم محاولة تفصيلية لهذا الفشل.")
+                    .deskText(DeskType.timestamp)
+                    .foregroundStyle(DeskTheme.textSecondary)
+                Text("يمكنك إعادة المحاولة إذا كان المقترح صالحًا للنشر.")
+                    .deskText(DeskType.timestamp)
+                    .foregroundStyle(DeskTheme.link)
+            }
+            if !detail.preview.valid {
+                Text("لا يمكن إعادة النشر قبل تقصير النص إلى الحد المسموح.")
+                    .deskText(DeskType.timestamp)
+                    .foregroundStyle(DeskTheme.danger)
+            }
+        }
+        .padding(12)
+        .background(DeskTheme.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(DeskTheme.danger.opacity(0.25)))
     }
 
     private func statusLabel(_ detail: StaffSocialDetail) -> String {
@@ -131,21 +183,31 @@ struct TweetReviewView: View {
         }
     }
 
-    private var decisionBar: some View {
+    private func statusTone(_ detail: StaffSocialDetail) -> DeskTone {
+        switch detail.post.status {
+        case .failed: return .danger
+        case .published: return .success
+        case .canceled: return .neutral
+        default: return .warning
+        }
+    }
+
+    private func decisionBar(actions: SocialActionSet) -> some View {
         HStack(spacing: 10) {
-            if model.canRejectTweets {
-                Button { showsReject = true } label: { Text("ارفض") }
+            if actions.reject {
+                Button { guard !isDecisionInFlight else { return }; showsReject = true } label: { Text("ارفض") }
                     .buttonStyle(DeskSecondaryButtonStyle(destructive: true))
+                    .disabled(isDecisionInFlight)
             }
-            if model.canPublishTweets {
-                Button { confirmPublish = true } label: {
+            if actions.publish {
+                Button { guard !isDecisionInFlight else { return }; confirmPublish = true } label: {
                     HStack {
-                        if isPublishing { ProgressView().tint(.white) }
-                        Text("انشر على X")
+                        if isDecisionInFlight { ProgressView().tint(.white) }
+                        Text(detail?.post.status == .failed ? "أعد النشر على X" : "انشر على X")
                     }
                 }
                 .buttonStyle(DeskPrimaryButtonStyle())
-                .disabled(isPublishing || detail?.preview.valid == false)
+                .disabled(isDecisionInFlight || detail?.preview.valid == false)
             }
         }
         .padding(.horizontal, DeskLayout.pageMargin)
@@ -162,15 +224,24 @@ struct TweetReviewView: View {
         }
     }
 
+    private func beginDecision() -> Bool {
+        guard !isDecisionInFlight else { return false }
+        isDecisionInFlight = true
+        return true
+    }
+
+    private func endDecision() { isDecisionInFlight = false }
+
     private func publish() {
-        isPublishing = true
+        guard beginDecision() else { return }
         Task {
-            defer { isPublishing = false }
             do {
                 _ = try await model.client.publishSocialPost(id: postID)
                 model.didChange("نُشرت التغريدة")
+                endDecision()
                 dismiss()
             } catch {
+                endDecision()
                 model.fail(error)
                 await load()
             }

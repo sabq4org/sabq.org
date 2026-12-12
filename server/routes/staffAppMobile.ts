@@ -89,6 +89,7 @@ import { registerStaffPublishHoldsRoutes } from "./staffPublishHolds";
 import { registerDeskAgentsRoutes } from "./deskAgents";
 import { registerStaffAgentStudioRoutes } from "./staffAgentStudio";
 import { registerStaffOpinionTitleRoutes } from "./staffOpinionTitle";
+import { registerPublisherExtrasRoutes } from "./staffPublisherExtras";
 import { registerStaffPublishersRoutes } from "./staffPublishers";
 import { registerStaffPublishersAdminRoutes } from "./staffPublishersAdmin";
 import {
@@ -1394,6 +1395,11 @@ registerStaffPublishHoldsRoutes(subRouter, {
 
 // ── 5ب2) «ناشرو سبق» (/publishers/*) — المسار في routes/staffPublishers.ts.
 registerStaffPublishersRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+registerPublisherExtrasRoutes(subRouter, {
   requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
   sendError,
   audit: auditStaffAppWrite,

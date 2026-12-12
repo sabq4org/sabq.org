@@ -73,6 +73,7 @@ export interface StaffPublishersHome {
   };
   /** الأقدم أولًا. */
   queue: StaffPublisherQueueItem[];
+  nextCursor?: string | null;
   /** «حُسم اليوم»: ما نُشر أو جُدول أو أُعيد اليوم، الأحدث أولًا. */
   decided: StaffPublisherDecidedItem[];
   attention: { needsAttention: number; agencies: number };
@@ -394,6 +395,7 @@ export interface StaffPublisherHistoryItem {
   createdAt: string;
   decidedAt: string | null;
   decidedBy: string | null;
+  mailSent?: boolean;
 }
 
 /**
@@ -538,6 +540,7 @@ export function buildStaffQueue(input: {
 
 export const SABQ_PUBLISHERS_BUNDLE_ID = "com.sabq.publishers";
 export const PUBLISHERS_PUSH_TYPE = "publishers.event";
+export type PublishersPushPref = "published" | "pending" | "tweets" | "requests";
 
 export interface StaffPublishersPushPrefs {
   /** خبر نُشر لوكالة (أنا عمّدته أو نشرته الوكالة). */
@@ -548,6 +551,10 @@ export interface StaffPublishersPushPrefs {
   tweets: boolean;
   /** طلبات الوكالات، قبول عرض التجديد، وطلبات الانضمام. */
   requests: boolean;
+  /** الوكالات التي لا يريد العضو رؤية أحداثها. المعرّفات لا الأسماء. */
+  mutedAgencyIds: string[];
+  /** إرسال ملخص واحد لأحداث اليوم بدل الإشعارات الفورية. */
+  dailyDigest: boolean;
 }
 
 export const DEFAULT_PUBLISHERS_PUSH_PREFS: StaffPublishersPushPrefs = {
@@ -555,6 +562,8 @@ export const DEFAULT_PUBLISHERS_PUSH_PREFS: StaffPublishersPushPrefs = {
   pending: true,
   tweets: true,
   requests: true,
+  mutedAgencyIds: [],
+  dailyDigest: false,
 };
 
 export const staffPublishersPushPrefsSchema = z
@@ -563,21 +572,33 @@ export const staffPublishersPushPrefsSchema = z
     pending: z.boolean().optional(),
     tweets: z.boolean().optional(),
     requests: z.boolean().optional(),
+    mutedAgencyIds: z.array(z.string().min(1).max(128)).max(500).optional(),
+    dailyDigest: z.boolean().optional(),
   })
   .strict();
 
 /** يقرأ قيمة محفوظة مهما كان شكلها؛ أي مفتاح غائب أو غير منطقي = مفعّل. */
 export function normalizePublishersPushPrefs(value: unknown): StaffPublishersPushPrefs {
   const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  const pick = (key: keyof StaffPublishersPushPrefs) =>
+  const pick = (key: "published" | "pending" | "tweets" | "requests" | "dailyDigest") =>
     typeof raw[key] === "boolean" ? (raw[key] as boolean) : DEFAULT_PUBLISHERS_PUSH_PREFS[key];
-  return { published: pick("published"), pending: pick("pending"), tweets: pick("tweets"), requests: pick("requests") };
+  const mutedAgencyIds = Array.isArray(raw.mutedAgencyIds)
+    ? [...new Set(raw.mutedAgencyIds.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, 500)
+    : DEFAULT_PUBLISHERS_PUSH_PREFS.mutedAgencyIds;
+  return {
+    published: pick("published"),
+    pending: pick("pending"),
+    tweets: pick("tweets"),
+    requests: pick("requests"),
+    mutedAgencyIds,
+    dailyDigest: pick("dailyDigest"),
+  };
 }
 
 export interface PublishersPushEvent {
   /** مفتاح فريد يمنع التكرار، مثل «published:<articleId>». */
   key: string;
-  pref: keyof StaffPublishersPushPrefs;
+  pref: PublishersPushPref;
   kind: "published" | StaffPublisherQueueKind;
   entityId: string;
   /** للمواد فقط: يفتح التطبيق شاشة الخبر عند لمس الإشعار. */
@@ -586,6 +607,8 @@ export interface PublishersPushEvent {
   body: string;
   /** ISO — وقت النشر أو بداية الانتظار. */
   at: string;
+  /** هوية الوكالة للحجب؛ null لطلب انضمام لم يتحول إلى وكالة بعد. */
+  agencyId: string | null;
 }
 
 export interface PublishedAgencyArticle {
@@ -593,6 +616,10 @@ export interface PublishedAgencyArticle {
   title: string;
   agencyName: string;
   publishedAt: string;
+  /** معرّف الوكالة؛ اختياري لقراءة الصفوف القديمة المتوافقة. */
+  agencyId?: string | null;
+  /** اسم بديل متوافق مع صفوف الخدمة القديمة. */
+  publisherId?: string | null;
 }
 
 export function buildPublishersPushEvents(input: {
@@ -608,10 +635,17 @@ export function buildPublishersPushEvents(input: {
     title: `نُشر خبر من ${a.agencyName}`,
     body: a.title,
     at: a.publishedAt,
+    agencyId: a.agencyId ?? a.publisherId ?? null,
   }));
   for (const item of input.queue) {
     // وقت الانتظار جزء من المفتاح: خبر أُعيد ثم أُرسل من جديد يُبلَّغ عنه مرة أخرى.
-    const base = { key: `${item.kind}:${item.entityId}:${item.waitingSince}`, kind: item.kind, entityId: item.entityId, at: item.waitingSince };
+    const base = {
+      key: `${item.kind}:${item.entityId}:${item.waitingSince}`,
+      kind: item.kind,
+      entityId: item.entityId,
+      at: item.waitingSince,
+      agencyId: item.publisherId,
+    };
     switch (item.kind) {
       case "article":
         events.push({ ...base, pref: "pending", articleId: item.entityId, title: `خبر ينتظر التعميد · ${item.agencyName}`, body: item.title });
@@ -636,6 +670,10 @@ export function buildPublishersPushEvents(input: {
 /** حالة منع التكرار: مفتاح كل حدث أُبلغ عنه ووقت تسجيله. */
 export interface PublishersPushState {
   seen: Record<string, string>;
+  /** يوم الرياض الأخير الذي أُرسل فيه ملخص لكل عضو. اختياري للتوافق. */
+  dailyDigestSent?: Record<string, string>;
+  /** Failed sends only. Never store a notification body, title or device token. */
+  retryAttempts?: Record<string, Record<string, number>>;
 }
 
 /** أحداث الانتظار الأقدم من هذا لا تُرسل (جهاز سُجّل للتو لا يغرق بالمتأخر). */
@@ -667,8 +705,31 @@ export function diffPublishersPushEvents(
     if (Number.isFinite(at) && nowMs - at > PUBLISHERS_PUSH_MAX_AGE_MS) continue;
     fresh.push(event);
   }
-  return { fresh, next: { seen } };
+  return {
+    fresh,
+    next: {
+      seen,
+      ...(state?.dailyDigestSent ? { dailyDigestSent: state.dailyDigestSent } : {}),
+    },
+  };
 }
 
 /** أكثر من هذا في دقيقة واحدة لعضو واحد = إشعار ملخّص بدل سيل. */
 export const PUBLISHERS_PUSH_BURST_LIMIT = 4;
+
+/** يطبّق مفتاح النوع وحجب الوكالة على حدث واحد. */
+export function isPublishersPushEventAllowed(
+  event: PublishersPushEvent,
+  prefs: StaffPublishersPushPrefs | unknown,
+): boolean {
+  const normalized = normalizePublishersPushPrefs(prefs);
+  return normalized[event.pref] && (event.agencyId === null || !normalized.mutedAgencyIds.includes(event.agencyId));
+}
+
+/** يصفّي الأحداث قبل العد أو الإرسال؛ الحجب بالهوية لا بالاسم الظاهر. */
+export function filterPublishersPushEvents(
+  events: PublishersPushEvent[],
+  prefs: StaffPublishersPushPrefs | unknown,
+): PublishersPushEvent[] {
+  return events.filter((event) => isPublishersPushEventAllowed(event, prefs));
+}

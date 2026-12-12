@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>يُستخدم Face ID لحماية محتوى ناشرو سبق على هذا الجهاز.</string>
 	<key>UIUserInterfaceStyle</key>
 	<string>Light</string>
 </dict>

@@ -5,10 +5,10 @@ import SwiftUI
 /// «اليوم»: everything waiting for Sabq, oldest first, then «حُسم اليوم» —
 /// what agencies published or Sabq decided today (owner, 2026-12-06).
 struct TodayView: View {
+    @Binding var path: NavigationPath
     @Environment(PublishersModel.self) private var model
-    let openTab: (PubTab) -> Void
 
-    private enum Filter: Hashable { case all, articles, tweets, requests }
+    private enum Filter: Hashable { case all, overdue, articles, tweets, requests, published }
 
     @State private var home: StaffPublishersHome?
     @State private var error: String?
@@ -16,15 +16,35 @@ struct TodayView: View {
     @State private var confirming: StaffPublisherQueueItem?
     @State private var busyID: String?
     @State private var highlightedID: String?
+    @State private var refreshedAt: Date?
+    @State private var moreCursor: String?
+    @State private var paging = false
+    @State private var pageFailure: String?
+    @State private var generation = UUID()
+    @State private var clock = Date()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: DeskLayout.space16) {
-                    PubHeader(title: "اليوم", subtitle: greeting)
+                VStack(alignment: .leading, spacing: DeskLayout.space12) {
+                    HStack(alignment: .bottom) {
+                        PubHeader(title: "اليوم", subtitle: greeting)
+                        if let refreshedAt {
+                            Text("آخر تحديث " + "\u{2066}" + PubDate.time(refreshedAt) + "\u{2069}")
+                                .deskText(DeskType.timestamp)
+                                .foregroundStyle(DeskTheme.textSecondary)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
                     if let home {
+                        if let error {
+                            Button { Task { await load() } } label: {
+                                PubErrorLine(message: "تعذر التحديث. البيانات سابقة. اضغط للمحاولة. " + error)
+                            }
+                        }
                         hero(home)
+                        brief(home)
                         filters(home)
                         queue(home)
                         decided(home)
@@ -36,7 +56,7 @@ struct TodayView: View {
                 }
                 .padding(.horizontal, DeskLayout.pageMargin)
                 .padding(.top, DeskLayout.space8)
-                .padding(.bottom, DeskLayout.tabBarClearance + 12)
+                .padding(.bottom, 16)
             }
             .background(DeskTheme.background)
             .refreshable { await load() }
@@ -52,6 +72,12 @@ struct TodayView: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .task(id: model.dataVersion) { await load() }
+        .task {
+            while !Task.isCancelled {
+                clock = Date()
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+        }
         .confirmationDialog("اعتماد الخبر", isPresented: confirmBinding, titleVisibility: .visible,
                             presenting: confirming) { item in
             Button("اعتمد وانشر") { approve(item) }
@@ -63,7 +89,7 @@ struct TodayView: View {
 
     private var greeting: String? {
         guard let name = model.me?.firstName ?? model.me?.name else { return nil }
-        return "صباح العمل يا \(name)"
+        return PublisherBrief.greeting(at: clock) + " يا " + name
     }
 
     // MARK: - Hero
@@ -94,16 +120,16 @@ struct TodayView: View {
                 .foregroundStyle(DeskTheme.textSecondary)
             }
             HStack(spacing: 8) {
-                stat("أخبار", home.summary.articles)
-                stat("تغريدات", home.summary.tweets)
-                stat("طلبات", home.summary.requests + home.summary.applications)
+                stat("أخبار", home.summary.articles, .articles)
+                stat("تغريدات", home.summary.tweets, .tweets)
+                stat("طلبات", home.summary.requests + home.summary.applications, .requests)
                 if let published = home.summary.publishedToday {
-                    stat("نُشر اليوم", published)
+                    stat("نُشر اليوم", published, .published)
                 }
             }
             if home.attention.needsAttention > 0 {
                 Button {
-                    openTab(.agencies)
+                    model.destination = .attention
                 } label: {
                     HStack {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -128,7 +154,8 @@ struct TodayView: View {
             in: RoundedRectangle(cornerRadius: DeskRadius.large, style: .continuous))
     }
 
-    private func stat(_ title: String, _ value: Int) -> some View {
+    private func stat(_ title: String, _ value: Int, _ selection: Filter) -> some View {
+        Button { filter = selection } label: {
         VStack(spacing: 2) {
             Text(verbatim: "\(value)")
                 .font(DeskFonts.app(size: 20, weight: .bold))
@@ -137,8 +164,37 @@ struct TodayView: View {
         }
         .foregroundStyle(DeskTheme.textPrimary)
         .frame(maxWidth: .infinity, minHeight: 54)
-        .background(DeskTheme.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+        .background(filter == selection ? DeskTheme.softBlue : DeskTheme.surface.opacity(0.75),
+                    in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(DeskTheme.link, lineWidth: filter == selection ? 1 : 0))
         .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(filter == selection ? .isSelected : [])
+    }
+
+    private func brief(_ home: StaffPublishersHome) -> some View {
+        Button {
+            switch PublisherBrief.priority(home, now: clock) {
+            case .overdue: filter = .overdue
+            case .renewal:
+                if let item = home.queue.first(where: { $0.kind == .renewalAccepted }) {
+                    model.destination = .request(item.entityId)
+                }
+            case .agencies: model.destination = .attention
+            case .queue, .clear: filter = .all
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Label("موجز اليوم", systemImage: "sparkles").deskText(DeskType.metaEmphasis)
+                    .foregroundStyle(DeskTheme.link)
+                Text(PublisherBrief.recommendation(home, now: clock))
+                    .deskText(DeskType.meta).foregroundStyle(DeskTheme.textPrimary)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            .background(DeskTheme.softBlue, in: RoundedRectangle(cornerRadius: 14))
+        }.buttonStyle(.plain)
     }
 
     // MARK: - Queue
@@ -146,7 +202,11 @@ struct TodayView: View {
     private func filters(_ home: StaffPublishersHome) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                FilterChip(title: "الكل", count: home.queue.count, selected: filter == .all) { filter = .all }
+                FilterChip(title: "الكل", count: home.summary.waiting, selected: filter == .all) { filter = .all }
+                let late = home.queue.filter { PublisherWait.level(since: $0.waitingSince, now: clock) == .late }.count
+                if late > 0 || filter == .overdue {
+                    FilterChip(title: "متأخر", count: moreCursor == nil ? late : nil, selected: filter == .overdue) { filter = .overdue }
+                }
                 FilterChip(title: "أخبار", count: home.summary.articles, selected: filter == .articles) { filter = .articles }
                 FilterChip(title: "تغريدات", count: home.summary.tweets, selected: filter == .tweets) { filter = .tweets }
                 FilterChip(title: "طلبات", count: home.summary.requests + home.summary.applications,
@@ -159,6 +219,8 @@ struct TodayView: View {
         home.queue.filter { item in
             switch filter {
             case .all: return true
+            case .published: return false
+            case .overdue: return PublisherWait.level(since: item.waitingSince, now: clock) == .late
             case .articles: return item.kind == .article
             case .tweets: return item.kind == .tweet
             case .requests: return [.request, .renewalAccepted, .application].contains(item.kind)
@@ -170,6 +232,8 @@ struct TodayView: View {
         let all = home.decided ?? []
         switch filter {
         case .all: return all
+        case .published: return all.filter { $0.outcome == "published" || $0.outcome == "approved" }
+        case .overdue: return []
         case .articles: return all.filter { $0.kind == "article" }
         case .tweets: return all.filter { $0.kind == "tweet" }
         case .requests: return []
@@ -195,20 +259,32 @@ struct TodayView: View {
     @ViewBuilder
     private func queue(_ home: StaffPublishersHome) -> some View {
         let list = items(home)
-        if home.decided != nil {
+        if filter != .published && filter != .all {
             sectionTitle("ينتظرك", "الأقدم أولًا")
         }
-        if list.isEmpty {
-            PubEmptyState(title: "الطابور فارغ", message: "لا توجد أخبار أو طلبات تنتظر الآن.")
+        if list.isEmpty && filter != .published && moreCursor == nil && pageFailure == nil {
+            PubEmptyState(title: "لا عناصر هنا", message: "لا توجد مهام تنتظر ضمن هذا الاختيار.")
         } else {
             LazyVStack(spacing: DeskLayout.cardGap) {
                 ForEach(list) { item in
                     QueueCard(item: item,
-                              canDecide: model.canDecide,
+                              canDecide: model.canDecide && error == nil,
                               isBusy: busyID == item.id,
                               approve: { confirming = item },
-                              openRequests: { openTab(.requests) })
+                              openRequests: {
+                                  model.destination = PublisherDestination(kind: item.kind.rawValue, entityID: item.entityId)
+                              })
                 }
+            }
+        }
+        if filter != .published {
+            if let pageFailure { PubErrorLine(message: pageFailure) }
+            if moreCursor != nil || pageFailure != nil {
+                Button(paging ? "جارٍ التحميل…" : (pageFailure == nil ? "عرض المزيد" : "إعادة المحاولة")) {
+                    Task { await loadMore() }
+                }
+                .buttonStyle(PillButtonStyle(kind: .soft))
+                .disabled(paging)
             }
         }
     }
@@ -216,7 +292,9 @@ struct TodayView: View {
     @ViewBuilder
     private func decided(_ home: StaffPublishersHome) -> some View {
         let list = decidedItems(home)
-        if !list.isEmpty {
+        if filter == .published && list.isEmpty {
+            PubEmptyState(title: "لا منشورات اليوم", message: nil)
+        } else if !list.isEmpty {
             sectionTitle("حُسم اليوم", "منذ منتصف الليل")
             DecidedSummaryCard(items: list)
             LazyVStack(alignment: .leading, spacing: 10) {
@@ -255,15 +333,48 @@ struct TodayView: View {
     // MARK: - Data
 
     private func load() async {
+        let id = UUID()
+        generation = id
+        paging = false
         do {
-            home = try await model.client.publishersHome()
+            let result = try await model.client.publishersHome()
+            guard generation == id, !Task.isCancelled else { return }
+            refreshedAt = Date()
+            clock = Date()
+            home = result
             error = nil
+            pageFailure = nil
+            moreCursor = result.nextCursor
+            if moreCursor == nil && result.summary.waiting > result.queue.count { await loadMore() }
         } catch {
+            guard generation == id, !Task.isCancelled else { return }
             if !model.handle(error) { self.error = PublishersModel.message(for: error) }
         }
     }
 
+    private func loadMore() async {
+        guard !paging, var result = home else { return }
+        let id = generation
+        let cursor = moreCursor
+        paging = true
+        defer { if generation == id { paging = false } }
+        do {
+            let page = try await model.client.publisherQueue(cursor: cursor)
+            guard generation == id, !Task.isCancelled else { return }
+            let known = Set(result.queue.map(\.id))
+            if cursor == nil { result.queue = page.items }
+            else { result.queue += page.items.filter { !known.contains($0.id) } }
+            home = result
+            moreCursor = page.nextCursor
+            pageFailure = nil
+        } catch {
+            guard generation == id, !Task.isCancelled else { return }
+            if !model.handle(error) { pageFailure = "تعذر تحميل بقية قائمة الانتظار." }
+        }
+    }
+
     private func approve(_ item: StaffPublisherQueueItem) {
+        guard busyID == nil else { return }
         busyID = item.id
         Task {
             defer { busyID = nil }
@@ -331,7 +442,7 @@ private struct QueueCard: View {
         HStack(spacing: 8) {
             switch item.kind {
             case .article:
-                if canDecide {
+                if canDecide && item.impact?.contains("لن يمر") != true {
                     Button(action: approve) {
                         if isBusy { ProgressView().tint(.white) } else { Text("اعتمد") }
                     }

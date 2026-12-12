@@ -24,6 +24,7 @@ import {
   getStaffPublisherArticle,
   getStaffPublisherDetail,
   getStaffPublishersHome,
+  getStaffPublishersQueuePage,
   listStaffPublisherAgencies,
   listStaffPublisherHistory,
   listStaffPublisherRequests,
@@ -86,6 +87,16 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
     return next();
   };
 
+  const optionalTargetId = (req: Request, res: Response): string | undefined | null => {
+    if (req.query.targetId === undefined) return undefined;
+    const targetId = typeof req.query.targetId === "string" ? req.query.targetId : "";
+    if (!ID_PATTERN.test(targetId)) {
+      sendError(res, 400, { code: "validation_error", message: "معرّف الهدف غير صالح" });
+      return null;
+    }
+    return targetId;
+  };
+
   const actionLimiter = rateLimit({
     windowMs: 5 * 60 * 1000,
     limit: () => Number(process.env.STAFF_APP_PUBLISHERS_RATE_LIMIT) || 60,
@@ -111,7 +122,7 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
 
   const parseBody = <T>(
     res: Response,
-    schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: any } },
+    schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: { issues?: ReadonlyArray<{ message?: string }> } } },
     body: unknown,
   ): T | null => {
     const parsed = schema.safeParse(body ?? {});
@@ -163,6 +174,33 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
     }
   });
 
+  // قراءة إضافية bounded للطابور؛ تبقى /home متوافقة مع الإصدارات القديمة.
+  router.get("/publishers/queue", requireStaffAuth, requireView, async (req: StaffRequest, res: Response) => {
+    const { kind } = req.query;
+    if ((kind !== undefined && kind !== "tweet") ||
+        (req.query.limit !== undefined && typeof req.query.limit !== "string") ||
+        (req.query.cursor !== undefined && typeof req.query.cursor !== "string")) {
+      return sendError(res, 400, { code: "validation_error", message: "خيارات الطابور غير صالحة" });
+    }
+    const rawLimit = typeof req.query.limit === "string" ? req.query.limit : undefined;
+    const rawCursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
+    if (rawLimit !== undefined && !/^\d+$/.test(rawLimit)) {
+      return sendError(res, 400, { code: "validation_error", message: "limit يجب أن يكون رقمًا صحيحًا" });
+    }
+    if (rawCursor !== undefined && (rawCursor.length === 0 || rawCursor.length > 512 || !/^[A-Za-z0-9_-]+$/.test(rawCursor))) {
+      return sendError(res, 400, { code: "validation_error", message: "cursor غير صالح" });
+    }
+    const limit = rawLimit === undefined ? undefined : Number(rawLimit);
+    if (limit !== undefined && (limit < 1 || limit > 50)) {
+      return sendError(res, 400, { code: "validation_error", message: "limit بين 1 و50" });
+    }
+    try {
+      res.json(await getStaffPublishersQueuePage({ limit, cursor: rawCursor, ...(kind === "tweet" ? { kind: "tweet" } : {}) }));
+    } catch (error) {
+      handle(res, error, "تعذر تحميل صفحة طابور الناشرين");
+    }
+  });
+
   router.get("/publishers/agencies", requireStaffAuth, requireView, async (_req: StaffRequest, res: Response) => {
     try {
       res.json({ agencies: await listStaffPublisherAgencies() });
@@ -187,17 +225,21 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
     }
   });
 
-  router.get("/publishers/requests/history", requireStaffAuth, requireView, async (_req: StaffRequest, res: Response) => {
+  router.get("/publishers/requests/history", requireStaffAuth, requireView, async (req: StaffRequest, res: Response) => {
+    const targetId = optionalTargetId(req, res);
+    if (targetId === null) return;
     try {
-      res.json(await listStaffPublisherHistory());
+      res.json(await listStaffPublisherHistory(targetId));
     } catch (error) {
       handle(res, error, "تعذر تحميل سجل الطلبات");
     }
   });
 
-  router.get("/publishers/requests", requireStaffAuth, requireView, async (_req: StaffRequest, res: Response) => {
+  router.get("/publishers/requests", requireStaffAuth, requireView, async (req: StaffRequest, res: Response) => {
+    const targetId = optionalTargetId(req, res);
+    if (targetId === null) return;
     try {
-      res.json(await listStaffPublisherRequests());
+      res.json(await listStaffPublisherRequests(targetId));
     } catch (error) {
       handle(res, error, "تعذر تحميل الطلبات");
     }
@@ -329,18 +371,29 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
       if (!body) return;
       try {
         const result = await approvePublisherApplication(req.params.id, actor(req), body);
+        // Approval is durable even when the provider refuses the welcome
+        // email. Never put the temporary password or provider error in the
+        // audit record; the boolean is enough for operators to follow up.
+        let mailSent = false;
+        try {
+          const mail = await sendPublisherApplicationApproved(result.application, result.temporaryPassword);
+          mailSent = Boolean(mail?.success);
+        } catch {
+          mailSent = false;
+        }
         await audit(req, {
           action: "approve",
           entityType: "publisher_application",
           entityId: req.params.id,
-          newValue: { status: "approved", publisherId: result.publisher.id },
+          newValue: { status: "approved", publisherId: result.publisher.id, mailSent },
+          extraMetadata: { mailSent, mailDelivery: mailSent ? "sent" : "failed" },
         });
-        const mail = await sendPublisherApplicationApproved(result.application, result.temporaryPassword);
         res.json({
-          message: mail.success
-            ? "قُبلت الوكالة ووصلتها بيانات الدخول على بريدها"
-            : "قُبلت الوكالة، لكن تعذر إرسال البريد. أعد تعيين كلمة المرور من لوحة الويب.",
+          message: mailSent
+            ? "قُبلت الوكالة وأُرسل بريد الترحيب إليها"
+            : "قُبلت الوكالة، لكن تعذر إرسال البريد. يمكنك إعادة المحاولة من سجل الطلبات.",
           publisherId: result.publisher.id,
+          mailSent,
         });
       } catch (error) {
         handle(res, error, "تعذر قبول الطلب");
