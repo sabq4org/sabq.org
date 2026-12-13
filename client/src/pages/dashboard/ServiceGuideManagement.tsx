@@ -7,7 +7,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
-  ChevronDown,
+  ChevronRight,
   Clock3,
   ExternalLink,
   FileCheck2,
@@ -53,6 +53,7 @@ import type {
 } from "@shared/servicePages/guideAdmin";
 import type { GuideEntry } from "@shared/servicePages/guideEntries";
 import { cn } from "@/lib/utils";
+import "@/styles/service-guide-admin.css";
 
 type Tab = "sources" | "history" | "today";
 type SourceFilter = "all" | "enabled" | "disabled" | "needs_review";
@@ -105,6 +106,14 @@ function formatDate(value: string | null | undefined): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
 }
 
 function toExpiryIso(value: string): string {
@@ -225,6 +234,7 @@ export default function ServiceGuideManagement() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<SourceFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const [dialog, setDialog] = useState<"create" | "edit" | "approve" | null>(
     null,
   );
@@ -267,8 +277,7 @@ export default function ServiceGuideManagement() {
   const fixedCopy = sources.find(s => s.id === approvalTarget?.sourceId)?.url.startsWith("https://x.com/");
   const chooseSource = (id: string) => {
     setSelectedId(id);
-    if (window.innerWidth < 1024) requestAnimationFrame(() =>
-      document.getElementById("guide-review")?.scrollIntoView({ block: "start" }));
+    if (window.innerWidth < 1024) setReading(true);
   };
   const commandMutation = useMutation({
     mutationFn: async (command: GuideCommand) => {
@@ -315,98 +324,93 @@ export default function ServiceGuideManagement() {
     setDialog("approve");
   };
 
-  const headerStats = overview
-    ? `${sources.filter((source) => source.enabled).length} مصدرًا مفعّلًا  ·  ${sources.filter((source) => !source.enabled).length} معطّلًا  ·  ${sources.filter((source) => source.kind === "guide").length} دليلًا`
-    : "جارٍ تحميل الإحصاءات…";
+  const needsReview = (source: GuideRecord) => !source.check || !source.check.passed;
+  const counts: Record<SourceFilter, number> = {
+    all: sources.length,
+    needs_review: sources.filter(needsReview).length,
+    enabled: sources.filter((source) => source.enabled).length,
+    disabled: sources.filter((source) => !source.enabled).length,
+  };
+  const lastCheck = sources.reduce<string | null>((latest, source) => {
+    const at = source.check?.checkedAt;
+    return at && (!latest || at > latest) ? at : latest;
+  }, null);
+  const grouped = (Object.keys(GROUP_LABELS) as GuideEntry["group"][])
+    .map((key) => ({
+      key,
+      label: GROUP_LABELS[key],
+      items: filteredSources.filter((source) => source.groupKey === key),
+    }))
+    .filter((group) => group.items.length > 0);
 
   return (
-    <DashboardLayout fullBleed defaultSidebarOpen={false}>
-      <main
-        dir="rtl"
-        className="min-h-full bg-[#f4f7fb] px-4 py-5 text-[#16304b] sm:px-6 lg:px-10 lg:py-7 dark:bg-slate-950 dark:text-slate-100"
-      >
-        <div className="mx-auto max-w-[1320px]">
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
-            <nav
-              aria-label="مسار التنقل"
-              className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400"
-            >
-              <span className="font-bold text-sky-600">سبق</span>
-              <span aria-hidden>›</span>
-              <span>لوحة التحكم</span>
-              <span aria-hidden>›</span>
-              <span>التحرير والنشر</span>
-              <span aria-hidden>›</span>
-              <span className="text-slate-700 dark:text-slate-200">
-                إدارة دليل سبق
-              </span>
-            </nav>
-          </div>
-
-          <header className="flex flex-col gap-5 pb-7 lg:flex-row lg:items-end lg:justify-between">
+    <DashboardLayout fullBleed>
+      <main dir="rtl" className="sg-admin">
+        <div className="sg-wrap">
+          <header className="sg-head">
             <div>
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-100 text-sky-600 dark:bg-sky-950/50 dark:text-sky-300">
-                  <BookOpen className="h-5 w-5" aria-hidden />
-                </span>
-                <div>
-                  <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
-                    إدارة دليل سبق
-                  </h1>
-                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    مراجعة المصادر، اعتماد الأدلة، ومتابعة سجل التغييرات
-                  </p>
-                </div>
-              </div>
-              <p className="mt-4 text-sm text-slate-500 dark:text-slate-400">
-                {headerStats}
-              </p>
+              <span className="sg-eye">التحرير والنشر · دليل سبق للخدمات</span>
+              <h1>إدارة دليل سبق</h1>
+              <p>مراجعة المصادر، واعتماد الأدلة، ومتابعة ما نشره مُعين.</p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
+            <div className="sg-acts">
+              <button
                 type="button"
-                variant="outline"
-                className="h-10 border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                className="sg-pill"
                 onClick={() =>
-                  overview?.paused
-                    ? overview &&
-                      runCommand({
-                        action: "resume",
-                        controlId: overview.controlId,
-                      })
-                    : overview &&
-                      runCommand({
-                        action: "pause",
-                        controlId: overview.controlId,
-                      })
+                  overview &&
+                  runCommand({
+                    action: overview.paused ? "resume" : "pause",
+                    controlId: overview.controlId,
+                  })
                 }
                 disabled={commandMutation.isPending || !overview}
               >
-                {overview?.paused ? (
-                  <Play className="ms-2 h-4 w-4" aria-hidden />
-                ) : (
-                  <Pause className="ms-2 h-4 w-4" aria-hidden />
-                )}
+                {overview?.paused ? <Play aria-hidden /> : <Pause aria-hidden />}
                 {overview?.paused ? "استئناف النشر" : "إيقاف النشر"}
-              </Button>
-              <Button
+              </button>
+              <button
                 type="button"
-                className="h-10 bg-sky-600 text-white shadow-sm hover:bg-sky-700"
+                className="sg-pill primary"
                 onClick={() => {
-                  setSourceDraft({
-                    kind: "guide",
-                    groupKey: "government",
-                    enabled: true,
-                  });
+                  setSourceDraft({ kind: "guide", groupKey: "government", enabled: true });
                   setDialog("create");
                 }}
               >
-                <Plus className="ms-2 h-4 w-4" aria-hidden /> إضافة مصدر
-              </Button>
+                <Plus aria-hidden /> إضافة مصدر
+              </button>
             </div>
           </header>
 
-          <div className="mb-4 flex items-center gap-1 border-b border-slate-200 dark:border-slate-800">
+          <section className="sg-hero" aria-label="حالة دليل سبق">
+            <img className="sg-mascot" src="/desk-assets/mascots/jojo.webp" alt="" />
+            <div className="sg-hero-main">
+              <span className={cn("sg-live", overview?.paused && "is-paused")}>
+                {!overview
+                  ? "جارٍ تحميل الحالة…"
+                  : overview.paused
+                    ? "النشر موقوف حتى تستأنفه"
+                    : `النشر يعمل${lastCheck ? ` · آخر فحص ${formatRelative(lastCheck)}` : ""}`}
+              </span>
+              <div className="sg-lead">
+                <span className="sg-big">{overview ? counts.needs_review : "—"}</span>
+                <b>مصادر تحتاج مراجعتك</b>
+              </div>
+              <div className="sg-facts">
+                <span><strong>{counts.enabled}</strong> مفعّل</span>
+                <span><strong>{counts.disabled}</strong> معطّل</span>
+                <span><strong>{counts.all}</strong> مصدرًا</span>
+                <span><strong>{sources.filter((source) => source.kind === "news").length}</strong> خبر مؤقت</span>
+              </div>
+            </div>
+            <div className="sg-today">
+              <div><span>فحوص اليوم</span><b>{overview?.today.checks ?? "—"}</b></div>
+              <div><span>تحديثات اعتُمدت</span><b>{overview?.today.revisions ?? "—"}</b></div>
+              <div><span>فحوص تعثّرت</span><b>{overview?.today.failures ?? "—"}</b></div>
+            </div>
+          </section>
+
+          <div className="sg-tabs" role="tablist" aria-label="أقسام دليل سبق">
             {(
               [
                 ["sources", "المصادر", Link2],
@@ -417,150 +421,111 @@ export default function ServiceGuideManagement() {
               <button
                 key={key}
                 type="button"
+                role="tab"
+                aria-selected={tab === key}
+                className="sg-chip"
                 onClick={() => setTab(key)}
-                className={cn(
-                  "relative flex min-h-11 items-center gap-2 px-4 text-sm font-bold text-slate-500 transition-colors hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200",
-                  tab === key && "text-sky-600 dark:text-sky-300",
-                )}
-                aria-current={tab === key ? "page" : undefined}
               >
-                <Icon className="h-4 w-4" aria-hidden />
+                <Icon aria-hidden />
                 {label}
-                {tab === key && (
-                  <span className="absolute inset-x-3 -bottom-px h-0.5 bg-sky-500" />
-                )}
               </button>
             ))}
           </div>
 
           {overviewQuery.isLoading ? (
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(300px,0.85fr)]">
-              <Card className="h-[520px] animate-pulse rounded-2xl border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950" />
-              <Card className="h-[520px] animate-pulse rounded-2xl border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950" />
+            <div className="sg-board">
+              <Card className="h-[520px] animate-pulse rounded-[22px] border-0 bg-white dark:bg-slate-950" />
+              <Card className="h-[520px] animate-pulse rounded-[22px] border-0 bg-white dark:bg-slate-950" />
             </div>
           ) : overviewQuery.isError ? (
-            <Card className="rounded-2xl border-red-200 bg-white dark:border-red-900 dark:bg-slate-950">
+            <Card className="rounded-[22px] border-red-200 bg-white dark:border-red-900 dark:bg-slate-950">
               <EmptyState
                 icon={AlertTriangle}
                 title="تعذّر تحميل دليل سبق"
                 description="تحقق من الاتصال ثم أعد المحاولة. لم تُجرَ أي تغييرات."
               />
               <div className="flex justify-center pb-10">
-                <Button
-                  variant="outline"
-                  onClick={() => void overviewQuery.refetch()}
-                >
-                  <RefreshCw className="ms-2 h-4 w-4" aria-hidden /> إعادة
-                  المحاولة
+                <Button variant="outline" onClick={() => void overviewQuery.refetch()}>
+                  <RefreshCw className="ms-2 h-4 w-4" aria-hidden /> إعادة المحاولة
                 </Button>
               </div>
             </Card>
           ) : tab === "sources" ? (
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.85fr)]">
-              <Card className="min-w-0 overflow-hidden rounded-2xl border-slate-200 bg-white shadow-[0_8px_28px_rgba(24,55,87,0.04)] dark:border-slate-800 dark:bg-slate-950">
-                <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row dark:border-slate-800">
-                  <label className="relative flex-1">
-                    <Search
-                      className="pointer-events-none absolute end-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                      aria-hidden
-                    />
-                    <Input
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                      className="h-10 border-slate-200 pe-9 dark:border-slate-700"
-                      placeholder="ابحث باسم الخدمة أو الجهة"
-                      aria-label="بحث في المصادر"
-                    />
-                  </label>
-                  <Select
-                    value={filter}
-                    onValueChange={(value) => setFilter(value as SourceFilter)}
-                  >
-                    <SelectTrigger className="h-10 w-full border-slate-200 sm:w-40 dark:border-slate-700">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">كل الحالات</SelectItem>
-                      <SelectItem value="enabled">مفعّل</SelectItem>
-                      <SelectItem value="disabled">معطّل</SelectItem>
-                      <SelectItem value="needs_review">تحتاج مراجعة</SelectItem>
-                    </SelectContent>
-                  </Select>
+            <div className={cn("sg-board", reading && selected && "is-reading")}>
+              <section className="sg-list" aria-label="المصادر">
+                <label className="sg-find">
+                  <Search aria-hidden />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.currentTarget.value)}
+                    placeholder="ابحث باسم الخدمة أو الجهة"
+                    aria-label="بحث في المصادر"
+                  />
+                </label>
+                <div className="sg-filters" role="group" aria-label="تصفية حسب الحالة">
+                  {(
+                    [
+                      ["all", "الكل"],
+                      ["needs_review", "تحتاج مراجعة"],
+                      ["enabled", "مفعّل"],
+                      ["disabled", "معطّل"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={cn("sg-chip small", key === "needs_review" && "warn")}
+                      aria-pressed={filter === key}
+                      onClick={() => setFilter(key)}
+                    >
+                      {label} <em>{counts[key]}</em>
+                    </button>
+                  ))}
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full table-fixed text-sm">
-                    <thead className="bg-slate-50 text-xs text-slate-500 dark:bg-slate-900/70 dark:text-slate-400">
-                      <tr>
-                        <th className="w-[48%] px-3 py-3 text-start font-medium sm:w-[42%] sm:px-5">
-                          الخدمة
-                        </th>
-                        <th className="hidden px-4 py-3 text-start font-medium sm:table-cell">
-                          الجهة
-                        </th>
-                        <th className="w-[32%] px-3 py-3 text-start font-medium sm:w-auto sm:px-4">
-                          الحالة
-                        </th>
-                        <th className="hidden px-5 py-3 text-start font-medium sm:table-cell">
-                          آخر فحص
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredSources.map((source) => (
-                        <tr
-                          key={source.id}
-                          tabIndex={0}
-                          onKeyDown={e => { if (e.key === "Enter") chooseSource(source.id); }}
-                          onClick={() => chooseSource(source.id)}
-                          className={cn(
-                            "cursor-pointer border-t border-slate-100 transition-colors hover:bg-sky-50/60 dark:border-slate-800 dark:hover:bg-slate-900/70",
-                            selected?.id === source.id &&
-                              "bg-sky-50 dark:bg-sky-950/30",
-                          )}
-                        >
-                          <td
-                            className="border-e-2 border-transparent px-3 py-3.5 font-bold text-[#16304b] dark:text-slate-100 sm:px-5"
-                            style={
-                              selected?.id === source.id
-                                ? { borderInlineEndColor: "#168bd0" }
-                                : undefined
-                            }
-                          >
-                            <div className="break-words leading-6">
-                              {source.title}
-                            </div>
-                            <div className="mt-0.5 text-xs font-normal text-slate-400">
-                              {source.kind === "news" ? "خبر" : "دليل"}
-                            </div>
-                          </td>
-                          <td className="hidden px-4 py-3.5 text-slate-500 sm:table-cell">
-                            {GROUP_LABELS[source.groupKey]}
-                          </td>
-                          <td className="px-3 py-3.5 sm:px-4">
-                            <StatusPill source={source} />
-                          </td>
-                          <td className="hidden px-5 py-3.5 text-xs text-slate-500 sm:table-cell">
-                            {source.check
-                              ? formatRelative(source.check.checkedAt)
-                              : "لم يُفحص"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {filteredSources.length === 0 && (
-                    <EmptyState
-                      title="لا توجد مصادر مطابقة"
-                      description="غيّر البحث أو مرشح الحالة، أو أضف مصدرًا جديدًا."
-                    />
-                  )}
-                </div>
-              </Card>
+                {grouped.map((group) => (
+                  <div key={group.key}>
+                    <div className="sg-ghead">
+                      <span>{group.label}</span>
+                      <span>{group.items.length}</span>
+                    </div>
+                    {group.items.map((source) => (
+                      <button
+                        key={source.id}
+                        type="button"
+                        className="sg-row"
+                        aria-current={selected?.id === source.id}
+                        onClick={() => chooseSource(source.id)}
+                      >
+                        <span className="sg-row-head">
+                          <span className="sg-row-title">{source.title}</span>
+                          <StatusPill source={source} />
+                        </span>
+                        <span className="sg-row-meta">
+                          <span>
+                            {source.kind === "news" ? "خبر" : "دليل"} ·{" "}
+                            <bdi dir="ltr">{hostOf(source.url)}</bdi>
+                          </span>
+                          <span>
+                            {source.check ? `فُحص ${formatRelative(source.check.checkedAt)}` : "لم يُفحص"}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+                {filteredSources.length === 0 && (
+                  <EmptyState
+                    title="لا توجد مصادر مطابقة"
+                    description="غيّر البحث أو مرشح الحالة، أو أضف مصدرًا جديدًا."
+                  />
+                )}
+              </section>
 
-              <Card className="min-w-0 rounded-2xl border-slate-200 bg-white p-5 shadow-[0_8px_28px_rgba(24,55,87,0.04)] dark:border-slate-800 dark:bg-slate-950">
+              <article className="sg-sheet" aria-label="تفاصيل المصدر">
                 {selected ? (
                   <SourceDetails
                     source={selected}
+                    onBack={() => setReading(false)}
                     onEdit={() => openEdit(selected)}
                     onCheck={() =>
                       runCommand({
@@ -585,7 +550,7 @@ export default function ServiceGuideManagement() {
                     description="ستظهر هنا تفاصيل المصدر ونتيجة فحصه وإجراءات المراجعة."
                   />
                 )}
-              </Card>
+              </article>
             </div>
           ) : tab === "history" ? (
             <HistoryPanel
@@ -794,8 +759,23 @@ export default function ServiceGuideManagement() {
   );
 }
 
+function joJoSays(source: GuideRecord): string {
+  const check = source.check;
+  if (!check) return "لم أفحص هذا المصدر بعد. اضغط «إعادة الفحص» لأقرأ الصفحة الرسمية قبل أي اعتماد.";
+  if (!check.passed) {
+    const reason = check.reason ? ERROR_LABELS[check.reason] ?? check.reason : "";
+    return `لم يجتز المصدر الفحص${reason ? `: ${reason}` : "."} راجعه قبل أن أحدّث الدليل.`;
+  }
+  const n = check.units.length;
+  if (source.enabled) return `الدليل المنشور مطابق للمصدر. قرأت ${n} جملة من الصفحة الرسمية.`;
+  if (Date.now() - Date.parse(check.checkedAt) > 1800000)
+    return "مرّ أكثر من نصف ساعة على آخر فحص. أعد الفحص ثم اعتمد الصياغة.";
+  return `قرأت ${n} جملة من الصفحة الرسمية. راجع الصياغة واعتمدها ليظهر الدليل للقراء.`;
+}
+
 function SourceDetails({
   source,
+  onBack,
   onEdit,
   onCheck,
   onApprove,
@@ -803,130 +783,87 @@ function SourceDetails({
   pending,
 }: {
   source: GuideRecord;
+  onBack: () => void;
   onEdit: () => void;
   onCheck: () => void;
   onApprove: () => void;
   onDisable: () => void;
   pending: boolean;
 }) {
+  const check = source.check;
+  const canApprove =
+    !source.enabled && !!check?.passed && Date.now() - Date.parse(check.checkedAt) <= 1800000;
   return (
-    <div id="guide-review" className="scroll-mt-24 flex flex-col">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold text-slate-400">مراجعة المصدر</p>
-          <h2 className="mt-2 break-words text-lg font-extrabold leading-8">
-            {source.title}
-          </h2>
-        </div>
-        <StatusPill source={source} />
+    <div id="guide-review" className="sg-details">
+      <button type="button" className="sg-back" onClick={onBack}>
+        <ChevronRight aria-hidden /> المصادر
+      </button>
+      <StatusPill source={source} />
+      <h2>{source.title}</h2>
+      <div className="sg-meta">
+        <span>{GROUP_LABELS[source.groupKey]}</span>
+        <a href={source.url} target="_blank" rel="noreferrer">
+          {source.label} · <bdi dir="ltr">{hostOf(source.url)}</bdi>
+          <ExternalLink aria-hidden />
+        </a>
       </div>
-      <a
-        href={source.url}
-        target="_blank"
-        rel="noreferrer"
-        className="mt-2 inline-flex max-w-full items-center gap-1.5 break-all text-sm text-sky-600 hover:underline dark:text-sky-300"
-      >
-        {source.label} · <bdi dir="ltr">{new URL(source.url).hostname}</bdi>
-        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      </a>
-      <div className="my-6 border-t border-slate-100 dark:border-slate-800" />
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h3 className="font-bold">نتيجة فحص مُعين</h3>
-          <p className="mt-1 text-sm text-slate-500">
-            {source.check
-              ? formatDate(source.check.checkedAt)
-              : "لم يبدأ الفحص بعد"}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <img
-            src="/desk-assets/mascots/atlas.webp"
-            alt="مُعين"
-            className="h-10 w-10 rounded-full object-cover"
-          />
-          <span className="text-xs font-semibold text-slate-500">مُعين</span>
-          {source.check?.passed ? (
-            <CheckCircle2
-              className="h-6 w-6 text-emerald-500"
-              aria-label="اجتاز الفحص"
-            />
-          ) : (
-            <Clock3
-              className="h-6 w-6 text-slate-300"
-              aria-label="بانتظار الفحص"
-            />
+
+      <div className="sg-say">
+        <img className="sg-mascot" src="/desk-assets/mascots/jojo.webp" alt="" />
+        <div className="sg-say-body">
+          <div className="sg-who">
+            <b>مُعين</b>
+            {check ? `فحصت المصدر ${formatRelative(check.checkedAt)}` : "بانتظار أول فحص"}
+            {check?.passed ? (
+              <CheckCircle2 className="sg-ok" aria-label="اجتاز الفحص" />
+            ) : (
+              <Clock3 className="sg-wait" aria-label="بانتظار الفحص" />
+            )}
+          </div>
+          <p>{joJoSays(source)}</p>
+          {check && check.units.length > 0 && (
+            <ul className="sg-units" aria-label="النص المستخرج من المصدر">
+              {check.units.map((unit, index) => (
+                <li key={`${unit}-${index}`}>{unit}</li>
+              ))}
+            </ul>
           )}
         </div>
       </div>
-      {source.check ? (
-        <div className="mt-4 rounded-xl bg-slate-50 p-4 dark:bg-slate-900">
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-slate-500">النص المستخرج</span>
-            <span className="font-bold">{source.check.units.length} جمل</span>
-          </div>
-          <div className="mt-2 flex items-center justify-between text-sm">
-            <span className="text-slate-500">النتيجة</span>
-            <span
-              className={
-                source.check.passed
-                  ? "font-bold text-emerald-600"
-                  : "font-bold text-amber-600"
-              }
-            >
-              {source.check.passed
-                ? "مطابق"
-                : "يحتاج مراجعة"}
-            </span>
-          </div>
-          {source.check.reason && !source.check.passed && (
-            <p className="mt-3 text-sm leading-6 text-amber-700 dark:text-amber-300">
-              {ERROR_LABELS[source.check.reason] ?? source.check.reason}
-            </p>
-          )}
-          <div className="mt-4 max-h-32 space-y-2 overflow-y-auto border-t border-slate-200 pt-3 dark:border-slate-700">
-            {source.check.units.map((unit, index) => (
-              <p
-                key={`${unit}-${index}`}
-                className="rounded-lg bg-white px-3 py-2 text-sm leading-6 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-              >
-                {unit}
-              </p>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-500 dark:bg-slate-900">
-          افحص المصدر للتأكد من حالته قبل اعتماد أي تحديث.
-        </div>
+
+      <dl className="sg-kv">
+        <div><dt>النوع</dt><dd>{source.kind === "news" ? "خبر مؤقت" : "دليل خدمة"}</dd></div>
+        <div><dt>المعرّف</dt><dd><bdi dir="ltr">{source.slug}</bdi></dd></div>
+        <div><dt>آخر فحص</dt><dd>{check ? formatDate(check.checkedAt) : "—"}</dd></div>
+        {source.expiresAt && (
+          <div><dt>ينتهي في</dt><dd>{formatDate(source.expiresAt)}</dd></div>
+        )}
+      </dl>
+      {source.enabled && (
+        <p className="sg-note">التعديل أو إعادة الفحص يوقفان هذا المصدر حتى تعتمده مجددًا.</p>
       )}
-      {source.enabled && <p className="mt-3 text-sm text-slate-500">التعديل أو إعادة الفحص يوقفان هذا المصدر حتى تعتمده مجددًا.</p>}
-      <div className="grid grid-cols-2 gap-2 pt-4">
-        <Button variant="outline" onClick={onEdit} disabled={pending}>
-          <Pencil className="ms-2 h-4 w-4" aria-hidden /> تعديل
-        </Button>
-        <Button variant="outline" onClick={onCheck} disabled={pending}>
-          <RefreshCw className="ms-2 h-4 w-4" aria-hidden /> إعادة الفحص
-        </Button>
-        <Button
-          className="col-span-2 bg-sky-600 hover:bg-sky-700"
-          onClick={onApprove}
-          disabled={pending || source.enabled || !source.check?.passed || Date.now() - Date.parse(source.check.checkedAt) > 1800000}
-        >
-          <ShieldCheck className="ms-2 h-4 w-4" aria-hidden /> اعتماد وتفعيل
-        </Button>
-        <Button
-          variant="ghost"
-          className="col-span-2 text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/30"
-          onClick={onDisable}
-          disabled={pending || !source.enabled}
-        >
-          <X className="ms-2 h-4 w-4" aria-hidden /> تعطيل المصدر
-        </Button>
+      <div className="sg-btns">
+        {!source.enabled && (
+          <button type="button" className="sg-pill primary wide" onClick={onApprove} disabled={pending || !canApprove}>
+            <ShieldCheck aria-hidden /> اعتماد وتفعيل
+          </button>
+        )}
+        <button type="button" className="sg-pill" onClick={onCheck} disabled={pending}>
+          <RefreshCw aria-hidden /> إعادة الفحص
+        </button>
+        <button type="button" className="sg-pill" onClick={onEdit} disabled={pending}>
+          <Pencil aria-hidden /> تعديل
+        </button>
+        {source.enabled && (
+          <button type="button" className="sg-pill danger" onClick={onDisable} disabled={pending}>
+            <X aria-hidden /> تعطيل المصدر
+          </button>
+        )}
       </div>
     </div>
   );
 }
+
 
 function SourceForm({
   draft,
@@ -1086,7 +1023,7 @@ function HistoryPanel({
 }) {
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.72fr)]">
-      <Card className="rounded-2xl border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-950">
+      <Card className="rounded-[22px] border-0 bg-white p-5 shadow-[0_2px_14px_rgba(27,43,58,0.05)] dark:bg-slate-950">
         <div className="mb-5 flex items-center justify-between">
           <div>
             <h2 className="text-lg font-extrabold">سجل النشاط</h2>
@@ -1128,7 +1065,7 @@ function HistoryPanel({
           </div>
         )}
       </Card>
-      <Card className="rounded-2xl border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-950">
+      <Card className="rounded-[22px] border-0 bg-white p-5 shadow-[0_2px_14px_rgba(27,43,58,0.05)] dark:bg-slate-950">
         <h2 className="text-lg font-extrabold">آخر المنشورات</h2>
         <p className="mt-1 text-sm text-slate-500">
           ما ظهر للقارئ بعد الاعتماد
@@ -1178,7 +1115,7 @@ function HistoryPanel({
 function TodayPanel({ overview }: { overview: GuideOverview | undefined }) {
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.72fr)]">
-      <Card className="rounded-2xl border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-950">
+      <Card className="rounded-[22px] border-0 bg-white p-5 shadow-[0_2px_14px_rgba(27,43,58,0.05)] dark:bg-slate-950">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-lg font-extrabold">نشاط اليوم</h2>
@@ -1214,7 +1151,7 @@ function TodayPanel({ overview }: { overview: GuideOverview | undefined }) {
           />
         </div>
       </Card>
-      <Card className="rounded-2xl border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-950">
+      <Card className="rounded-[22px] border-0 bg-white p-5 shadow-[0_2px_14px_rgba(27,43,58,0.05)] dark:bg-slate-950">
         <h2 className="text-lg font-extrabold">ملاحظات التشغيل</h2>
         <ul className="mt-4 space-y-3 text-sm leading-6 text-slate-500">
           <li className="flex gap-2">

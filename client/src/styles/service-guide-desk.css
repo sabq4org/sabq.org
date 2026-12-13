@@ -22,14 +22,6 @@
 .mueen-desk .btn.primary { color: white; background: #06679f; border-color: #06679f; }
 .mueen-desk .btn.primary:hover { background: #005684; }
 .mueen-desk .quiet { font-size: 14px; font-weight: 500; color: #52697b; }
-.mueen-desk .team { display: flex; align-items: center; flex-wrap: wrap; padding: 14px 21px; gap: 15px; background: #112e49; color: white; border-radius: 14px; margin-bottom: 22px; }
-.mueen-desk .team img { width: 51px; height: 51px; object-fit: contain; }
-.mueen-desk .team .who { gap: 12px; }
-.mueen-desk .team small { display: block; color: #bfd6e5; font-size: 13px; }
-.mueen-desk .team .pipe { width: 65px; border-top: 1px dashed #7fa1bc; position: relative; margin-inline: 6px; }
-.mueen-desk .team .pipe svg { position: absolute; left: -4px; top: -10px; color: #a0cde9; }
-.mueen-desk .team button { color: #fff; margin-inline-start: auto; font-size: 14px; padding: 7px 0; }
-.mueen-desk .team button:hover { text-decoration: underline; }
 .mueen-desk .tabs { display: flex; gap: 25px; overflow: auto; scrollbar-width: thin; }
 .mueen-desk .tab { flex: none; font-size: 15px; white-space: nowrap; border-bottom: 3px solid transparent; min-height: 50px; color: #52697b; font-weight: 500; }
 .mueen-desk .tab b { font: 600 13px Arial; color: #476175; background: #e3ebf2; padding: 3px 6px; border-radius: 5px; }
@@ -99,10 +91,6 @@
   .mueen-desk .tabs { gap: 17px; }
   .mueen-desk .row { padding: 14px; }
   .mueen-desk .info { grid-template-columns: 1fr; gap: 3px; }
-  .mueen-desk .team .pipe { width: 30px; }
-  .mueen-desk .team { padding: 11px 14px; gap: 10px; }
-  .mueen-desk .team .who { gap: 8px; }
-  .mueen-desk .team img { width: 39px; height: 39px; }
 }
 
 @media(max-width:730px){
@@ -110,11 +98,6 @@
   .mueen-desk .intro { padding: 17px 0 13px; }
   .mueen-desk .intro h1 { font-size: 26px; }
   .mueen-desk .intro p { font-size: 14px; }
-  .mueen-desk .team { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 9px; }
-  .mueen-desk .team .pipe { display: none; }
-  .mueen-desk .team .who { align-items: flex-start; font-size: 14px; }
-  .mueen-desk .team small { font-size: 12px; }
-  .mueen-desk .team button { grid-column: span 2; justify-self: stretch; border-top: 1px solid #35536d; width: 100%; justify-content: space-between; padding: 8px 0 0; font-size: 13px; }
   .mueen-desk .tabs { gap: 16px; }
   .mueen-desk .paper { display: block; min-height: 380px; }
   .mueen-desk .queue { border: 0; }
@@ -130,7 +113,6 @@
   .mueen-desk .foot { gap: 10px; }
   .mueen-desk .stamp { font-size: 12px; }
   .mueen-desk .evidence { padding: 10px 12px; }
-  .mueen-desk .team img { width: 32px; height: 32px; }
   .mueen-desk .bar { gap: 7px; }
   .mueen-desk .sheet .info { display: block; }
   .mueen-desk .sheet .info .meta { margin-bottom: 4px; }
@@ -148,7 +130,6 @@
 .mueen-desk button:disabled { cursor: not-allowed; opacity: .58; }
 .mueen-desk .log ol { list-style: decimal; }
 .mueen-desk .btn.primary:hover { color: white; }
-.mueen-desk .team button:hover { color: white; }
 @media (max-width: 730px) {
   .mueen-desk .queue { max-height: none; }
   .mueen-desk .intro { align-items: start; }
@@ -237,3 +218,112 @@
 .mueen-desk .vq .act:disabled { opacity: .5; cursor: not-allowed; }
 .mueen-desk .vq-note { margin: 12px 0 0; color: #5d6b7a; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .mueen-desk .vq-jojo { animation: none; } }
+
+/* لمسات 2026-12-13: القائمة الجانبية ظاهرة، مسار الجولة الفاتح، الشرائح، حوار البوتين */
+.mueen-desk { background: #f4f7fb; color: #1b2b3a; }
+.mueen-desk .intro { padding: 22px 0 16px; align-items: flex-end; }
+.mueen-desk .intro .eyebrow { display: block; font-size: 13px; color: #617183; }
+.mueen-desk .intro h1 { font-size: 28px; line-height: 1.35; letter-spacing: 0; margin-top: 2px; }
+.mueen-desk .intro p { font-size: 14px; color: #55667a; margin-top: 2px; }
+.mueen-desk .btn { border-radius: 999px; border-color: #e3eaf1; min-height: 42px; padding: 8px 18px; font-size: 14px; }
+.mueen-desk .btn:hover { border-color: #cfdbe6; }
+.mueen-desk .btn.primary { background: #1e9be6; border-color: #1e9be6; box-shadow: 0 4px 14px rgba(30,155,230,.28); }
+.mueen-desk .btn.primary:hover { background: #168bd0; }
+.mueen-desk a.btn.quiet { border: 0; background: transparent; color: #0b6fa8; font-weight: 600; }
+
+.mueen-desk .route { display: flex; align-items: center; gap: 14px; padding: 14px 18px; margin-bottom: 16px; border: 1px solid #fff; border-radius: 22px; background: linear-gradient(115deg,#e2f2fd,#eef1fe); box-shadow: 0 2px 14px rgba(27,43,58,.05); }
+.mueen-desk .station { display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 14px; border: 2px solid transparent; border-radius: 18px; background: rgba(255,255,255,.7); text-align: start; }
+.mueen-desk .station:hover { background: #fff; color: inherit; }
+.mueen-desk .station[aria-pressed=true] { background: #fff; border-color: #1e9be6; box-shadow: 0 4px 14px rgba(30,155,230,.18); }
+.mueen-desk .station .label b { display: flex; align-items: center; gap: 6px; font-size: 15px; white-space: nowrap; }
+.mueen-desk .station .label small { display: block; font-size: 12.5px; color: #55667a; white-space: nowrap; }
+.mueen-desk .station .num { font: 700 26px/1 "IBM Plex Sans Arabic",sans-serif; margin-inline-start: 6px; }
+.mueen-desk .station.decide .num { color: #946000; }
+.mueen-desk .station .hand { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: #fff6e5; color: #946000; }
+.mueen-desk .station .hand svg { width: 24px; height: 24px; }
+.mueen-desk .mascot { width: 52px; height: 52px; object-fit: contain; animation: mueen-bob 3.2s ease-in-out infinite; transform-origin: 50% 90%; }
+.mueen-desk .mascot.late { animation-delay: -1.4s; }
+@keyframes mueen-bob { 0%,100% { transform: translateY(0) rotate(0); } 30% { transform: translateY(-5px) rotate(-3deg); } 60% { transform: translateY(0) rotate(2deg); } }
+.mueen-desk .flow { flex: 1; min-width: 36px; height: 2px; position: relative; background-image: linear-gradient(90deg,#9fcdee 50%,transparent 0); background-size: 10px 2px; }
+.mueen-desk .flow i { position: absolute; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: #1e9be6; box-shadow: 0 0 0 4px rgba(30,155,230,.18); animation: mueen-run 2.6s linear infinite; }
+.mueen-desk .flow i + i { animation-delay: -1.3s; }
+@keyframes mueen-run { from { right: 0; opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } to { right: 100%; opacity: 0; } }
+.mueen-desk .typing { display: inline-flex; gap: 3px; }
+.mueen-desk .typing i { width: 5px; height: 5px; border-radius: 50%; background: #7fbde6; animation: mueen-dot 1.2s infinite; }
+.mueen-desk .typing i:nth-child(2) { animation-delay: .2s; }
+.mueen-desk .typing i:nth-child(3) { animation-delay: .4s; }
+@keyframes mueen-dot { 0%,60%,100% { opacity: .25; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
+
+.mueen-desk .tabs { gap: 8px; padding: 2px 2px 8px; margin-bottom: 6px; scrollbar-width: none; }
+.mueen-desk .tab { min-height: 38px; padding: 0 15px; border: 0; border-radius: 999px; background: #fff; color: #55667a; font-weight: 600; font-size: 14px; box-shadow: 0 1px 4px rgba(27,43,58,.06); }
+.mueen-desk .tab b { font: 600 12px/20px "IBM Plex Sans Arabic",sans-serif; padding: 0 7px; border-radius: 999px; background: #f0f4f8; color: #55667a; }
+.mueen-desk .tab.warn b { background: #fff6e5; color: #946000; }
+.mueen-desk .tab[aria-pressed=true] { background: #1e9be6; color: #fff; box-shadow: 0 4px 12px rgba(30,155,230,.3); }
+.mueen-desk .tab[aria-pressed=true] b { background: rgba(255,255,255,.25); color: #fff; }
+.mueen-desk .tab:hover { color: #1b2b3a; }
+.mueen-desk .tab[aria-pressed=true]:hover { color: #fff; }
+
+.mueen-desk .paper { gap: 14px; border: 0; border-radius: 0; background: transparent; align-items: start; grid-template-columns: minmax(0,38%) minmax(0,1fr); }
+.mueen-desk .queue, .mueen-desk .sheet { background: #fff; border: 0; border-radius: 22px; box-shadow: 0 2px 14px rgba(27,43,58,.05); }
+.mueen-desk .sheet { position: sticky; top: 12px; padding: 22px clamp(18px,2.4vw,30px); }
+.mueen-desk .queue .search { margin: 12px; padding: 0 14px; min-height: 42px; border: 0; border-radius: 999px; background: #f4f7fb; top: 12px; }
+.mueen-desk .row { border-bottom: 0; border-top: 1px solid #eef2f6; padding: 13px 18px; }
+.mueen-desk .row:hover { background: #fafcfe; }
+.mueen-desk .row[aria-current=true] { background: #f2f9fe; box-shadow: inset -3px 0 #1e9be6; }
+.mueen-desk .row strong { font-size: 15.5px; font-weight: 600; margin: 5px 0 3px; }
+.mueen-desk .row .sub, .mueen-desk .row .meta { font-size: 12.5px; color: #617183; }
+.mueen-desk .status { padding: 1px 9px; border-radius: 999px; font-size: 12px; line-height: 20px; background: #e6f4fd; color: #0b6fa8; }
+.mueen-desk .status:before { width: 6px; height: 6px; }
+.mueen-desk .s1 { background: #f1edfb; color: #6a4fb0; }
+.mueen-desk .s2, .mueen-desk .s3 { background: #fff6e5; color: #946000; }
+.mueen-desk .s4 { background: #e8f6ef; color: #13734e; }
+.mueen-desk .s5 { background: #f0f3f6; color: #5d7082; }
+.mueen-desk .sheet h2 { font-size: clamp(21px,1.8vw,25px); margin: 10px 0 14px; }
+
+.mueen-desk .voice { display: flex; gap: 12px; margin: 6px 0 14px; }
+.mueen-desk .voice > img { width: 40px; height: 40px; object-fit: contain; flex: none; }
+.mueen-desk .voice-body { flex: 1; min-width: 0; }
+.mueen-desk .voice-head { font-size: 13px; color: #617183; margin-bottom: 5px; }
+.mueen-desk .voice-head b { color: #1b2b3a; font-size: 14px; margin-inline-end: 4px; }
+.mueen-desk .evidence { margin: 0; border: 0; border-radius: 18px; border-start-start-radius: 4px; background: #f6f9fc; padding: 12px 15px; }
+.mueen-desk .signal { border-inline-start: 3px solid #bfd6e6; padding-inline-start: 12px; }
+.mueen-desk .signal + .signal { border-top: 0; margin-top: 10px; padding-top: 0; }
+.mueen-desk .info { border-bottom-color: #eef2f6; }
+.mueen-desk .decision { padding-top: 14px; }
+.mueen-desk .decision .who img { width: 40px; height: 40px; }
+.mueen-desk .decision .proposal { margin: 8px 0 10px; padding: 12px 15px; border-radius: 18px; border-start-start-radius: 4px; background: #eaf6fe; line-height: 1.8; }
+.mueen-desk .note, .mueen-desk .alert { border-radius: 12px; }
+.mueen-desk .sheet textarea, .mueen-desk .sheet :is(input,select) { border-color: #d6e2ec; border-radius: 12px; }
+.mueen-desk .toast { background: #fff; color: #1b2b3a; border: 1px solid #e3eaf1; border-radius: 999px; box-shadow: 0 10px 30px rgba(27,43,58,.15); }
+.mueen-desk .foot { color: #617183; }
+
+@media (max-width: 870px) {
+  .mueen-desk .route { gap: 8px; padding: 12px; }
+  .mueen-desk .station { padding: 8px 10px; }
+  .mueen-desk .station .label small { display: none; }
+  .mueen-desk .flow { min-width: 16px; }
+}
+@media (max-width: 730px) {
+  .mueen-desk .route { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 10px; }
+  .mueen-desk .flow, .mueen-desk .wide-only { display: none; }
+  .mueen-desk .station { flex-direction: column; gap: 2px; padding: 10px 6px; text-align: center; }
+  .mueen-desk .station .num { margin: 0; font-size: 22px; }
+  .mueen-desk .mascot, .mueen-desk .station .hand { width: 42px; height: 42px; }
+  .mueen-desk .station .hand { border-radius: 13px; }
+  .mueen-desk .intro .flex { width: 100%; }
+  .mueen-desk .intro .flex .btn { flex: 1; min-height: 44px; white-space: nowrap; }
+  .mueen-desk .intro .flex a.btn.quiet { display: none; }
+  .mueen-desk .sheet { position: static; }
+  .mueen-desk .row[aria-current=true] { box-shadow: none; }
+}
+.dark .mueen-desk { background: #0b1825; }
+.dark .mueen-desk .route { background: linear-gradient(115deg,#12304a,#1a2a4a); border-color: #23415a; }
+.dark .mueen-desk :is(.station, .tab, .queue, .sheet) { background: #12273a; color: #e5eff7; }
+.dark .mueen-desk .station .label small { color: #bed2e3; }
+.dark .mueen-desk :is(.evidence, .decision .proposal, .queue .search) { background: #1a364b; }
+.dark .mueen-desk .tab[aria-pressed=true] { background: #1e9be6; color: #fff; }
+.dark .mueen-desk .toast { background: #12273a; color: #e5eff7; border-color: #34516a; }
+.dark .mueen-desk .voice-head b { color: #e5eff7; }
+@media (prefers-reduced-motion: reduce) { .mueen-desk :is(.mascot, .flow i, .typing i) { animation: none; } }
+.dark .mueen-desk .status { background: rgba(255,255,255,.08); }
+.mueen-desk .queue .search input { background: transparent !important; border: 0 !important; box-shadow: none !important; }
