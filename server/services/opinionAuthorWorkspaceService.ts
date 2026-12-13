@@ -23,6 +23,31 @@ function parseJson<T>(content: string): T {
   return JSON.parse(cleaned) as T;
 }
 
+const IDEA_COACH_TOTAL_TIMEOUT_MS = 30_000;
+
+function deadlineError() {
+  return new Error("OPINION_IDEA_COACH_TIMEOUT");
+}
+
+async function completeIdeaCoachWithinDeadline(
+  request: Parameters<typeof aiGateway.complete>[0],
+  deadline: number,
+) {
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) throw deadlineError();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      aiGateway.complete({ ...request, timeoutMs: remainingMs }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(deadlineError()), remainingMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 // مقالات الرأي التي يملكها الكاتب (كاتبًا أو مُرسِلًا).
 function writerOpinionScope(userId: string) {
   return and(
@@ -410,7 +435,7 @@ export async function generateWriterIdeas(userId: string): Promise<{ ideas: Writ
 }
 
 export async function coachWriterIdea(userId: string, idea: string) {
-  const response = await aiGateway.complete({
+  const request = {
     feature: "opinion-writer-coach",
     userId,
     messages: [
@@ -421,8 +446,28 @@ export async function coachWriterIdea(userId: string, idea: string) {
       { role: "user", content: idea },
     ],
     options: { jsonMode: true, temperature: 0.55, maxTokens: 1400 },
-  });
-  return parseJson<Record<string, unknown>>(response.content);
+  } satisfies Parameters<typeof aiGateway.complete>[0];
+  const deadline = Date.now() + IDEA_COACH_TOTAL_TIMEOUT_MS;
+  const response = await completeIdeaCoachWithinDeadline(request, deadline);
+  try {
+    return parseJson<Record<string, unknown>>(response.content);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    // JSON المبتور (خصوصًا النص العربي) يستحق محاولة تصحيح واحدة فقط؛ لا نعيد
+    // بناء JSON جزئيًا لأن ذلك قد يغيّر معنى إجابة المدرب أو يخترع حقولًا.
+    const repairedResponse = await completeIdeaCoachWithinDeadline({
+      ...request,
+      messages: [
+        ...request.messages,
+        {
+          role: "system",
+          content: "أعد المحاولة. كانت الإجابة السابقة JSON مبتورًا. أعد كائن JSON مكتملًا فقط، دون Markdown أو شرح، وبنفس الحقول المطلوبة. اختصر النصوص إذا لزم كي تنهي جميع السلاسل والأقواس.",
+        },
+      ],
+      options: { ...request.options, maxTokens: 1800 },
+    }, deadline);
+    return parseJson<Record<string, unknown>>(repairedResponse.content);
+  }
 }
 
 async function getOwnedArticle(userId: string, articleId: string) {

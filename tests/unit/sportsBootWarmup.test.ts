@@ -97,6 +97,68 @@ describe("runSportsBootWarmup", () => {
     expect(sleep).toHaveBeenCalledTimes(2);
   });
 
+  it("stops the pass at provider backpressure and waits for Retry-After", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    armSportsBootWarmup(0);
+    let clock = 0;
+    const calls: string[] = [];
+    const sleeps: number[] = [];
+    let first = true;
+    const warmed = await runSportsBootWarmup({
+      paths: ["/a", "/b", "/c"],
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+      fetchStatus: async (path) => {
+        calls.push(path);
+        if (path === "/a" && first) {
+          first = false;
+          return 503;
+        }
+        return 200;
+      },
+    });
+    expect(warmed).toBe(3);
+    expect(calls).toEqual(["/a", "/a", "/b", "/c"]);
+    expect(sleeps).toEqual([15_000]);
+  });
+
+  it("uses the advertised Retry-After instead of retrying aggressively", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    armSportsBootWarmup(0);
+    let clock = 0;
+    const sleeps: number[] = [];
+    await runSportsBootWarmup({
+      paths: ["/a"],
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+      fetchStatus: async () => ({ status: 503, retryAfterMs: 42_000 }),
+    });
+    expect(sleeps[0]).toBe(42_000);
+  });
+
+  it("never sleeps past the warm-up cap for a large Retry-After", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let clock = 0;
+    armSportsBootWarmup(clock);
+    const sleeps: number[] = [];
+    await runSportsBootWarmup({
+      paths: ["/a"],
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+      fetchStatus: async () => ({ status: 503, retryAfterMs: 5 * 60_000 }),
+    });
+    expect(sleeps).toEqual([60_000]);
+  });
+
   it("gives up at the cap and still opens the gate", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     let clock = 0;

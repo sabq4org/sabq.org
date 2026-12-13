@@ -18,6 +18,7 @@
 const DEFAULT_MAX_MS = 60_000;
 const DEFAULT_PER_REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_RETRY_PAUSE_MS = 3_000;
+const DEFAULT_PROVIDER_COOLDOWN_MS = 15_000;
 
 /** المسارات التي رجعت 502/503 بعد نشري 12 ديسمبر — مرتبة بأثرها على القرّاء. */
 export const SPORTS_BOOT_WARMUP_PATHS: readonly string[] = [
@@ -87,13 +88,26 @@ export function resetSportsBootWarmupForTests(): void {
 
 export interface SportsBootWarmupOptions {
   /** يطلب المسار محليًا ويعيد رمز HTTP (أو يرمي عند فشل الشبكة/المهلة). */
-  fetchStatus: (path: string, timeoutMs: number) => Promise<number>;
+  fetchStatus: (path: string, timeoutMs: number) => Promise<number | SportsWarmupResponse>;
   paths?: readonly string[];
   /** كم ينتظر قبل جولة إعادة للمسارات التي لم تنجح (تهدئة المزوّد 15 ثانية). */
   retryPauseMs?: number;
   perRequestTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+}
+
+export interface SportsWarmupResponse {
+  status: number;
+  /** Retry-After من المزود/المسار، بالميلي ثانية. */
+  retryAfterMs?: number;
+}
+
+function providerCooldownMs(response: SportsWarmupResponse): number {
+  if (response.retryAfterMs != null && Number.isFinite(response.retryAfterMs)) {
+    return Math.max(0, response.retryAfterMs);
+  }
+  return DEFAULT_PROVIDER_COOLDOWN_MS;
 }
 
 /**
@@ -113,22 +127,43 @@ export async function runSportsBootWarmup(options: SportsBootWarmupOptions): Pro
   try {
     while (pending.length > 0 && sportsBootWarmupPending(now())) {
       const failed: string[] = [];
-      for (const path of pending) {
+      let providerPaused = false;
+      for (let index = 0; index < pending.length; index += 1) {
+        const path = pending[index];
         if (!sportsBootWarmupPending(now())) {
           failed.push(path);
           continue;
         }
-        let status = 0;
+        let response: SportsWarmupResponse = { status: 0 };
         try {
-          status = await options.fetchStatus(path, perRequestTimeoutMs);
+          const result = await options.fetchStatus(path, perRequestTimeoutMs);
+          response = typeof result === "number" ? { status: result } : result;
         } catch {
-          status = 0;
+          response = { status: 0 };
         }
-        if (status >= 200 && status < 300) warmed.push(path);
-        else failed.push(path);
+        if (response.status >= 200 && response.status < 300) {
+          warmed.push(path);
+          continue;
+        }
+        failed.push(path);
+
+        // 502/503 here is usually the API-Football guard opening during the
+        // same boot burst. Stop the pass immediately; continuing to hammer the
+        // remaining paths only consumes more provider quota. The next pass
+        // waits for Retry-After (or the provider's normal 15s cooldown).
+        if (response.status === 502 || response.status === 503) {
+          for (const remaining of pending.slice(index + 1)) failed.push(remaining);
+          const cooldown = providerCooldownMs(response);
+          if (cooldown > 0 && sportsBootWarmupPending(now())) {
+            providerPaused = true;
+            const remainingBeforeCap = Math.max(0, maxMs - (now() - armedAt));
+            await sleep(Math.min(cooldown, remainingBeforeCap));
+          }
+          break;
+        }
       }
       pending = failed;
-      if (pending.length > 0 && sportsBootWarmupPending(now())) await sleep(retryPauseMs);
+      if (pending.length > 0 && sportsBootWarmupPending(now()) && !providerPaused) await sleep(retryPauseMs);
     }
   } finally {
     finishSportsBootWarmup();

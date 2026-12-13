@@ -1610,7 +1610,13 @@ if (!(globalThis as any).__sabqServer) {
                   signal: AbortSignal.timeout(timeoutMs),
                 });
                 await res.arrayBuffer().catch(() => undefined);
-                return res.status;
+                const retryAfter = Number.parseInt(res.headers.get("retry-after") || "", 10);
+                return {
+                  status: res.status,
+                  ...(Number.isFinite(retryAfter) && retryAfter > 0
+                    ? { retryAfterMs: retryAfter * 1_000 }
+                    : {}),
+                };
               },
             }).catch((error) => console.error("[Sports Warmup] ⚠️ warm-up failed:", error));
           });
