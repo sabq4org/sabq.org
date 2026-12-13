@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   Clock3,
   FileText,
+  Hand,
   History,
   Link2,
   Loader2,
@@ -463,6 +464,8 @@ export default function ServiceGuideDesk() {
       });
   };
 
+  const tabCount = (id: TabId) => rows.filter((row) => tabMatches(row, id)).length;
+
   const changeTab = (next: TabId) => {
     if (!mayLeave()) return;
     setTab(next);
@@ -472,13 +475,14 @@ export default function ServiceGuideDesk() {
   };
 
   return (
-    <DashboardLayout fullBleed defaultSidebarOpen={false}>
+    <DashboardLayout fullBleed>
       <div className="mueen-desk" dir="rtl">
         <main className="wrap">
           <div className="bar intro">
             <div>
+              <span className="eyebrow">التحرير والنشر · {today}</span>
               <h1>مكتب مُعين</h1>
-              <p>{today} · جولة الخدمات</p>
+              <p>جولة الخدمات: ما يرصده راصد إكس، وما يحرّره مُعين، وما ينتظر قرارك.</p>
             </div>
             <div className="flex">
               <button
@@ -495,6 +499,9 @@ export default function ServiceGuideDesk() {
               >
                 <RefreshCw aria-hidden /> تحديث الجولة
               </button>
+              <button type="button" className="btn" onClick={() => setDialog("runs")}>
+                <History aria-hidden /> <span>سجل الجولة<span className="wide-only"> والمصادر</span></span>
+              </button>
               {admin && (
                 <a className="btn quiet" href="/dashboard/service-guides">
                   إدارة الأدلة <ArrowLeft aria-hidden />
@@ -503,40 +510,40 @@ export default function ServiceGuideDesk() {
             </div>
           </div>
 
-          <div className="team">
-            <div className="who">
-              <img src="/desk-assets/mascots/nugget.webp" alt="" />
-              <div>
-                <b>راصد إكس</b>
-                <small>Grok · جمع ردود الجهات</small>
-              </div>
-            </div>
-            <div className="pipe">
-              <ArrowLeft aria-hidden />
-            </div>
-            <div className="who">
-              <img src="/desk-assets/mascots/jojo.webp" alt="" />
-              <div>
-                <b>مُعين</b>
-                <small>Muse · التحقق والتحرير</small>
-              </div>
-            </div>
-            <button type="button" className="flex" onClick={() => setDialog("runs")}>
-              <History aria-hidden /> سجل الجولة والمصادر <ChevronLeft aria-hidden />
+          <section className="route" aria-label="مسار الجولة">
+            <button type="button" className="station" aria-pressed={!visitors && tab === "opportunities"} onClick={() => changeTab("opportunities")}>
+              <img className="mascot" src="/desk-assets/mascots/nugget.webp" alt="" />
+              <span className="label"><b>راصد إكس</b><small>فرص رصدها من ردود الجهات</small></span>
+              <span className="num">{tabCount("opportunities")}</span>
             </button>
-          </div>
+            <span className="flow" aria-hidden><i /><i /></span>
+            <button type="button" className="station" aria-pressed={!visitors && tab === "progress"} onClick={() => changeTab("progress")}>
+              <img className="mascot late" src="/desk-assets/mascots/jojo.webp" alt="" />
+              <span className="label">
+                <b>مُعين {tabCount("progress") > 0 && <span className="typing" aria-hidden><i /><i /><i /></span>}</b>
+                <small>قيد التحقق والتحرير</small>
+              </span>
+              <span className="num">{tabCount("progress")}</span>
+            </button>
+            <span className="flow" aria-hidden><i /><i /></span>
+            <button type="button" className="station decide" aria-pressed={!visitors && tab === "decision"} onClick={() => changeTab("decision")}>
+              <span className="hand"><Hand aria-hidden /></span>
+              <span className="label"><b>قرارك</b><small>صياغات تنتظر حسمك</small></span>
+              <span className="num">{tabCount("decision")}</span>
+            </button>
+          </section>
 
           <nav className="tabs" aria-label="حالة المواد">
             {TABS.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
-                className="tab"
+                className={`tab${entry.id === "decision" ? " warn" : ""}`}
                 aria-pressed={!visitors && tab === entry.id}
                 onClick={() => changeTab(entry.id)}
               >
                 {entry.label}
-                <b>{rows.filter((row) => tabMatches(row, entry.id)).length}</b>
+                <b>{tabCount(entry.id)}</b>
               </button>
             ))}
             {admin && (
@@ -911,20 +918,16 @@ function ItemSheet({
         {itemBadge(item)}
       </div>
       <h2>{item.question}</h2>
-      <div className="bar">
-        <div className="who">
-          <img src="/desk-assets/mascots/nugget.webp" alt="" />
-          <div>
-            <span>راصد إكس</span>
-            <small>الرصد والتحقق الأولي</small>
+      <div className="voice">
+        <img src="/desk-assets/mascots/nugget.webp" alt="" />
+        <div className="voice-body">
+          <div className="bar voice-head">
+            <span><b>راصد إكس</b> ما رصدته من الجهات · {item.signals.length} إشارة</span>
+            <span className="stamp">تحديث {formatDateTime(item.updatedAt)}</span>
           </div>
-        </div>
-        <span className="stamp">تحديث {formatDateTime(item.updatedAt)}</span>
-      </div>
       <div className="evidence">
         <div className="bar meta">
           <b>{item.cycle === "evergreen" ? "سؤال متجدد" : item.cycle}</b>
-          <span>{item.signals.length} إشارة</span>
         </div>
         {item.signals.map((signal) => (
           <div className="signal" key={`${signal.handle}-${signal.postId}`}>
@@ -937,6 +940,8 @@ function ItemSheet({
             <small>{formatDateTime(signal.postedAt)}</small>
           </div>
         ))}
+      </div>
+        </div>
       </div>
       <div className="info">
         <div className="meta">
@@ -960,7 +965,7 @@ function ItemSheet({
       )}
       <section className="decision">
         <div className="who">
-          <img src="/desk-assets/mascots/jojo.webp" alt="" />
+          <img className="mascot late" src="/desk-assets/mascots/jojo.webp" alt="" />
           <h3>
             {item.state === "new"
               ? "بانتظار الاستلام"
@@ -995,7 +1000,7 @@ function ItemSheet({
             />
           </>
         )}
-        {item.proposal && !canEdit && <p>{item.proposal}</p>}
+        {item.proposal && !canEdit && <p className="proposal">{item.proposal}</p>}
         {item.state === "new" && (
           <p className="note">
             <Clock3 aria-hidden /> تصل الفرصة من راصد إكس، ويستلمها مُعين عبر مسار العمل المخصص قبل تحرير المقترح.
