@@ -23,6 +23,7 @@ import {
   type SabqAdKind,
   type SabqAdPlacement,
 } from "@shared/sabqAds";
+import { ADVERTISER_PAUSE_MARK } from "@shared/advertiserPortal";
 
 export class SabqAdsError extends Error {
   constructor(message: string, public httpStatus = 400) {
@@ -245,6 +246,7 @@ export interface AdminAd {
   reportToken: string | null;
   check: { ok: boolean; notes: string[] };
   paidHalalas: number;
+  pausedByAdvertiser: boolean;
 }
 
 const iso = (d: Date | string | null) => (d == null ? null : d instanceof Date ? d.toISOString() : new Date(d).toISOString());
@@ -275,10 +277,11 @@ function toAdmin(r: AdRow, paid = 0): AdminAd {
     reportToken: r.reportToken,
     check: checkAdContent(r),
     paidHalalas: paid,
+    pausedByAdvertiser: r.status === "paused" && r.rejectionReason === ADVERTISER_PAUSE_MARK,
   };
 }
 
-async function paidByAd(adIds: string[]): Promise<Map<string, number>> {
+export async function paidByAd(adIds: string[]): Promise<Map<string, number>> {
   if (adIds.length === 0) return new Map();
   const rows = await db
     .select({ adId: advertiserTransactions.adId, total: sql<number>`coalesce(sum(${advertiserTransactions.amountHalalas}), 0)::int` })
@@ -293,7 +296,7 @@ export async function paidHalalasForAd(adId: string): Promise<number> {
   return (await paidByAd([adId])).get(adId) ?? 0;
 }
 
-function lastDays(n: number, now = new Date()): string[] {
+export function lastDays(n: number, now = new Date()): string[] {
   const out: string[] = [];
   for (let i = n - 1; i >= 0; i--) out.push(riyadhDay(new Date(now.getTime() - i * 86_400_000)));
   return out;
@@ -435,6 +438,8 @@ export async function decideAd(input: { id: string; decision: "approve" | "rejec
   } else {
     if (ad.status !== "paused") throw new SabqAdsError("الإعلان ليس موقوفًا", 409);
     set.status = "active";
+    // إيقاف المعلن نفسه يُعلَّم في rejectionReason (shared/advertiserPortal.ts)؛ الاستئناف يمسحه.
+    if (ad.rejectionReason === ADVERTISER_PAUSE_MARK) set.rejectionReason = null;
   }
   const [row] = await db.update(nativeAds).set(set).where(eq(nativeAds.id, ad.id)).returning();
   return row;

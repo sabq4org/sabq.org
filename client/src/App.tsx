@@ -463,6 +463,7 @@ const AdvertiseDonePage = lazy(() => retryImport(() => import("@/pages/Advertise
 const AdvertiserLogin = lazy(() => retryImport(() => import("@/pages/AdvertiserLogin")));
 const AdvertiserRegister = lazy(() => retryImport(() => import("@/pages/AdvertiserRegister")));
 const AdvertiserPortalDashboard = lazy(() => retryImport(() => import("@/pages/AdvertiserPortalDashboard")));
+const AdvertiserReceipt = lazy(() => retryImport(() => import("@/pages/AdvertiserReceipt")));
 const AdvertiserPaymentCallback = lazy(() => retryImport(() => import("@/pages/AdvertiserPaymentCallback")));
 const PaymentCallback = lazy(() => retryImport(() => import("@/pages/PaymentCallback")));
 const MediaStore = lazy(() => retryImport(() => import("@/pages/MediaStore")));
@@ -887,6 +888,8 @@ function Router() {
         <Route path="/payment/callback">{() => <LazyRoute component={PaymentCallback} />}</Route>
         
         {/* Advertiser self-service routes */}
+        <Route path="/advertise/dashboard/receipts/:id">{() => <LazyRoute component={AdvertiserReceipt} />}</Route>
+        <Route path="/advertise/dashboard/receipts">{() => <LazyRoute component={AdvertiserPortalDashboard} />}</Route>
         <Route path="/advertise/dashboard">{() => <LazyRoute component={AdvertiserPortalDashboard} />}</Route>
         <Route path="/advertise/payment/callback">{() => <LazyRoute component={AdvertiserPaymentCallback} />}</Route>
         <Route path="/advertise/login">{() => <LazyRoute component={AdvertiserLogin} />}</Route>

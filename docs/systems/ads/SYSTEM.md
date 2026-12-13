@@ -36,10 +36,19 @@
 
 ## «أعلن معنا» الجديدة — 2026-12-13
 النموذج المعتمد: https://claude.ai/artifact/Mwj2XxgXL9tGu5xyEPW8SR. صفحة واحدة بثلاث خطوات بلا حساب ولا كلمة مرور.
-- **الواجهة:** `client/src/pages/AdvertiserLanding.tsx` (`/advertise`، و`/advertise/create` تفتح على خطوة «جهّز إعلانك»)، و`AdvertiseDonePage.tsx` (`/advertise/done?order=<report_token>`، noindex)، والأنماط في `components/sabq-ads/AdvertiseUi.tsx`. حُذفت `AdvertiserCreate.tsx`؛ تسجيل الدخول ولوحة المعلن القديمة باقيتان.
+- **الواجهة:** `client/src/pages/AdvertiserLanding.tsx` (`/advertise`، و`/advertise/create` تفتح على خطوة «جهّز إعلانك»)، و`AdvertiseDonePage.tsx` (`/advertise/done?order=<report_token>`، noindex)، والأنماط في `components/sabq-ads/AdvertiseUi.tsx`. حُذفت `AdvertiserCreate.tsx`. الدخول واللوحة أُعيد بناؤهما (القسم التالي).
 - **الخادم:** `server/routes/sabqAdsPublic.ts` + `server/services/sabqAdsOrders.ts`: `GET /api/sabq-ads/public/packages` (مع الضريبة)، `POST …/public/autofill` (20/15د لكل IP)، `POST …/public/order` (8/15د لكل IP، معفى من CSRF، حقل `website` مخفي للروبوتات)، `GET …/public/order/:token`.
 - **التدفق:** الطلب ينشئ (أو يربط بالبريد) `advertiser_profiles` بكلمة مرور عشوائية، وإعلانًا بحالة `pending_payment`، ومعاملة `pending` بسعر الباقة + 15%، ثم رابط Tap (`src_all`). `settleAdvertiserTransaction` (مُصدّرة) تنقل `pending_payment` → `pending_approval` وتضيف ظهور الباقة إلى الهدف وترسل للمعلن رابط التقرير. صفحة ما بعد الدفع تسأل Tap إن تأخر الإشعار.
 - **الرفض بعد الدفع:** الإعادة **يدوية** من لوحة Tap؛ `notifyRefundNeeded` ينبه الإدارة بالمبلغ، ورسالة الرفض للمعلن تذكر الإعادة. `pending_payment` لا يظهر للمحرر (`displayStatus` = draft) ولا للقراء.
+
+## حساب المعلن الجديد (الدخول والتسجيل واللوحة) — 2026-12-13
+- النموذج المعتمد: https://claude.ai/artifact/5UC7wY18GGGWfXK5qzSxAU. لا تغيير في قاعدة البيانات.
+- الدخول (`/advertise/login`): البريد ثم رمز من 6 أرقام بالبريد (`server/services/advertiserLoginCode.ts`، Redis/ذاكرة، 10 دقائق، 5 محاولات، رسالة كل 60 ثانية و5 كل 15 دقيقة، رد واحد للبريد المسجل وغير المسجل). كلمة المرور القديمة رابط ثانوي فقط. المسارات `POST /api/advertiser/login-code/send|verify` في `server/routes/advertiserPortal.ts`؛ الرمز الخاطئ 400 لا 401 (401 يفتح «انتهت الجلسة» العامة في الواجهة).
+- `/advertise/register` لم يعد نموذج تسجيل: يأخذ الرابط ويفتح `/advertise/create?url=` فيقرؤه «لافت» (الحساب يُنشأ مع أول طلب في `createOrder`).
+- اللوحة (`/advertise/dashboard`، `GET /api/advertiser/portal`، `advertiserPortalService.ts`): ظهور فعلي ونقرات، آخر 7 أيام من `sabq_ad_events`، مقارنة نقرات الأسبوع بما قبله، بطاقة لكل إعلان (حالة `orderStatusOf`)، «جدّده بنقرة» و«عدّله وأرسله» يملآن مسودة «أعلن معنا» (`client/src/lib/advertiseDraft.ts`) ويفتحان التجهيز (طلب ودفع جديدان). الطلب غير المدفوع لا يظهر.
+- إيقاف المعلن: `status=paused` + `rejection_reason='advertiser_paused'` (`ADVERTISER_PAUSE_MARK`)؛ يستأنف ما أوقفه هو فقط، واستئناف فريق سبق يمسح العلامة. لوحة سبق تعرض «أوقفه المعلن».
+- الإيصالات (`/advertise/dashboard/receipts(/:id)`): من `advertiser_transactions` (deposit مكتمل)، المبلغ قبل الضريبة والضريبة من metadata وقت الدفع. إيصال دفع قابل للطباعة، ليس فاتورة ضريبية إلكترونية (تحتاج رقم سبق الضريبي والربط مع «فاتورة»). الإعلان المرفوض = «تُعاد» (الإعادة يدوية عبر Tap).
+- أُزيلت من اللوحة: المحفظة وشراء الباقة والميزانية اليومية (مسارات `advertiser-payments` القديمة باقية بلا واجهة).
 
 ## صحة وتشغيل
 - لوحات تحت `/dashboard/ads*`

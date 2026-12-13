@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { aiHubRouter } from "./aiHub";
 import sabqAdsRouter from "./sabqAds";
 import sabqAdsPublicRouter from "./sabqAdsPublic";
+import advertiserPortalRouter from "./advertiserPortal";
 import { editAndGenerateStreamRouter } from "./editAndGenerateStream";
 import { integrationsStatusRouter } from "./integrationsStatus";
 import systemSettingsRouter from "./systemSettings";
@@ -391,5 +392,6 @@ export function registerSplitRoutes(app: Express) {
   app.use(irabRouter);
   // «إعلانات سبق» الموحدة (docs/systems/ads/SYSTEM.md)
   app.use(sabqAdsPublicRouter);
+  app.use(advertiserPortalRouter);
   app.use(sabqAdsRouter);
 }
