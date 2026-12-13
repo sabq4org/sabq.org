@@ -5,8 +5,13 @@ import type { AddressInfo } from "node:net";
 import { presentMawaeed } from "@shared/mawaeed/present";
 import type { OccurrenceRecord, SeriesRecord } from "@shared/mawaeed/model";
 
+vi.mock("../../server/services/serviceGuideStore", () => ({
+  loadGuideEntries: mocks.loadGuideEntries,
+}));
+
 const mocks = vi.hoisted(() => ({
   getPublicPage: vi.fn(),
+  loadGuideEntries: vi.fn(),
   renderServiceOgPng: vi.fn(),
 }));
 
@@ -70,6 +75,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  mocks.loadGuideEntries.mockReset().mockResolvedValue(GUIDE_ENTRIES);
   mocks.getPublicPage.mockReset();
   mocks.renderServiceOgPng.mockReset();
   mocks.getPublicPage.mockImplementation(async (slug: string, region: string | null) => {
@@ -80,6 +86,19 @@ beforeEach(() => {
 });
 
 describe("service pages API region", () => {
+  it("links a new published guide from the date JSON and edge, keeping dates available on guide errors", async () => {
+    const extra = { ...GUIDE_ENTRIES[0], group: "education", slug: "new-education", title: "دليل التعليم الجديد" };
+    mocks.loadGuideEntries.mockResolvedValue([...GUIDE_ENTRIES, extra]);
+    const url = base + "/api/service-pages/school-calendar-date";
+    const page = await (await fetch(url)).json();
+    expect(page.guideLinks).toContainEqual({ label: extra.title, href: "/services/new-education" });
+    expect((await buildServicePageEdgeMeta("school-calendar-date"))?.semanticHtml).toContain("/services/new-education");
+    mocks.loadGuideEntries.mockRejectedValueOnce(new Error("unavailable"));
+    const fallback = await (await fetch(url)).json();
+    expect(fallback.next).toEqual(page.next);
+    expect(fallback.guideLinks).not.toContainEqual({ label: extra.title, href: "/services/new-education" });
+  });
+
   it("passes the region through JSON, calendar and share image", async () => {
     const json = await (await fetch(`${base}/api/service-pages/school-calendar-date?region=makkah`)).json();
     expect(mocks.getPublicPage).toHaveBeenCalledWith("school-calendar-1448", "makkah");

@@ -167,6 +167,7 @@ import mcpBotsAdminRouter from "./mcpBotsAdmin";
 import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
 import servicePagesRouter from "./servicePages";
+import serviceGuidesRouter from "./serviceGuides";
 import contentDutyRouter from "./contentDuty";
 import contentDutyMonthlyReportsRouter from "./contentDutyMonthlyReports";
 import dutyChatRouter from "./dutyChat";
@@ -376,6 +377,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(seoWeeklyRouter);
   app.use(infathRouter);
   app.use(servicePagesRouter);
+  app.use(serviceGuidesRouter);
   app.use(contentDutyRouter);
   app.use(contentDutyMonthlyReportsRouter);
   app.use(dutyChatRouter);

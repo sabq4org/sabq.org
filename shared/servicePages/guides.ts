@@ -23,17 +23,17 @@ const entryLink = (entry: GuideEntry): Link => ({ href: `/services/${entry.slug}
 const indexLink = { href: "/services/guide", label: INDEX_TITLE };
 const datesLink = { href: "/mawaeed", label: "كل مواعيدك" };
 
-function topicLinks(topic: Topic): Link[] {
+function topicLinks(topic: Topic, entries: readonly GuideEntry[]): Link[] {
   const date = SERVICE_PAGES.find((item) => item.id === topic.dateId);
   return [
     ...(date ? [{ href: date.path, label: date.navLabel }] : []),
-    ...GUIDE_ENTRIES.filter((entry) => entry.group === topic.key).map(entryLink),
+    ...entries.filter((entry) => entry.group === topic.key).map(entryLink),
   ];
 }
 
-export function guidesForDate(id: string): Link[] {
+export function guidesForDate(id: string, entries: readonly GuideEntry[] = GUIDE_ENTRIES): Link[] {
   const topic = topics.find((item) => item.dateId === id);
-  return topic ? GUIDE_ENTRIES.filter((entry) => entry.group === topic.key).map(entryLink) : [];
+  return topic ? entries.filter((entry) => entry.group === topic.key).map(entryLink) : [];
 }
 
 export type GuidePage = {
@@ -50,22 +50,22 @@ export type GuidePage = {
   guide: { groups: Group[]; steps: string[]; sources: Link[] };
 };
 
-function latestReview(): string {
-  return GUIDE_ENTRIES.map((entry) => entry.reviewedAt).sort().at(-1)!;
+function latestReview(entries: readonly GuideEntry[]): string {
+  return entries.map((entry) => entry.reviewedAt).sort().at(-1)!;
 }
 
 /** Standalone procedures share the service route, but never acquire a payment date or calendar. */
-export function presentGuide(id: string): GuidePage | null {
-  const entry = GUIDE_ENTRIES.find((item) => item.slug === id);
+export function presentGuide(id: string, entries: readonly GuideEntry[] = GUIDE_ENTRIES): GuidePage | null {
+  const entry = entries.find((item) => item.slug === id);
   if (!entry && id !== "guide") return null;
   const h1 = entry?.title ?? INDEX_TITLE;
   const canonical = `${SITE}/services/${id}`;
   const description = entry?.summary ?? "اختر خدمة لمعرفة موعدها وخطوات الاستعلام عنها والوصول إلى الجهة الرسمية.";
-  const dateModified = entry?.reviewedAt ?? latestReview();
-  const groups = entry ? [] : topics.map((topic) => ({ title: topic.title, summary: topic.summary, links: topicLinks(topic) }))
+  const dateModified = entry?.reviewedAt ?? latestReview(entries);
+  const groups = entry ? [] : topics.map((topic) => ({ title: topic.title, summary: topic.summary, links: topicLinks(topic, entries) }))
     .filter((group) => group.links.length > 0);
   const links = entry
-    ? [...topicLinks(topics.find((topic) => topic.key === entry.group)!).filter((item) => item.href !== entryLink(entry).href), indexLink, datesLink]
+    ? [...topicLinks(topics.find((topic) => topic.key === entry.group)!, entries).filter((item) => item.href !== entryLink(entry).href), indexLink, datesLink]
     : [datesLink, ...SERVICE_PAGES.map((page) => ({ href: page.path, label: page.navLabel }))];
   const crumbs = [{ label: "سبق", href: "/" }, ...(entry ? [indexLink] : []), { label: h1, href: `/services/${id}` }];
   const jsonLd = {
@@ -85,9 +85,9 @@ export function presentGuide(id: string): GuidePage | null {
   };
 }
 
-export function guideSitemapEntries() {
+export function guideSitemapEntries(entries: readonly GuideEntry[] = GUIDE_ENTRIES) {
   return [
-    { loc: SITE + indexLink.href, lastmod: latestReview() },
-    ...GUIDE_ENTRIES.map((entry) => ({ loc: SITE + entryLink(entry).href, lastmod: entry.reviewedAt })),
+    { loc: SITE + indexLink.href, lastmod: latestReview(entries) },
+    ...entries.map((entry) => ({ loc: SITE + entryLink(entry).href, lastmod: entry.reviewedAt })),
   ];
 }

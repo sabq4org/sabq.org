@@ -3,6 +3,10 @@ import express from "express";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
+vi.mock("../../server/services/serviceGuideStore", () => ({
+  loadGuideEntries: async () => (await import("@shared/servicePages/guideEntries")).GUIDE_ENTRIES,
+}));
+
 const mocks = vi.hoisted(() => ({
   getPublicPage: vi.fn(),
   getAdminBundle: vi.fn(),
