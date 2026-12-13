@@ -77,6 +77,7 @@ import { isKnownSpaTopLevelPath } from "../utils/spaTopLevelRoutes";
 import { AI_POLICY_ALLOWED, AI_POLICY_FORBIDDEN, AI_POLICY_INTRO } from "@shared/aiPolicyContent";
 import { articleGuides } from "@shared/servicePages/articleGuides";
 import { serviceLinkForArticle, withServiceLinkHtml } from "@shared/servicePages/articleLink";
+import { linkLeaderMentions } from "@shared/leaderLinks";
 import { SERVICE_PAGES } from "@shared/servicePages/catalog";
 import { getEnHeroImageText } from "@shared/enArticleImageText";
 import { archivePage, archiveHref, normalizeSeoPath, SEO_ARCHIVE_PAGE_SIZE } from "../utils/seoArchive";
@@ -1228,6 +1229,9 @@ const LOCALIZED_STATIC_PAGES: Record<
   // "/news" is a ROUTE_HANDLERS entry (live description + crawlable links).
   "/newsletter": { title: "النشرة الإخبارية — سبق", desc: "اشترك في نشرة سبق الإخبارية لتصلك أهم الأخبار والمستجدات يوميًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/infath": { title: "مزادات إنفاذ العقارية هذا الأسبوع — سبق", desc: "جدول المزادات العقارية التي يشرف عليها مركز الإسناد والتصفية «إنفاذ» هذا الأسبوع: المواعيد والمدن والأصول وحصاد المبيعات، محدثًا أسبوعيًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
+  // صفحتا القيادة (client/src/pages/leaders/leaderProfiles.ts — العنوان والوصف نفسهما هناك)
+  "/leaders/king-salman": { title: "خادم الحرمين الشريفين الملك سلمان بن عبدالعزيز آل سعود | سبق", desc: "سيرة خادم الحرمين الشريفين الملك سلمان بن عبدالعزيز آل سعود، سابع ملوك المملكة العربية السعودية: المسيرة من إمارة الرياض إلى الحكم، والقرارات التاريخية، والعمل الإنساني. المصدر: سعوديبيديا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
+  "/leaders/crown-prince": { title: "صاحب السمو الملكي الأمير محمد بن سلمان بن عبدالعزيز آل سعود ولي العهد رئيس مجلس الوزراء | سبق", desc: "سيرة صاحب السمو الملكي الأمير محمد بن سلمان بن عبدالعزيز آل سعود ولي العهد رئيس مجلس الوزراء: المسيرة، والمناصب، ورؤية السعودية 2030، والمشاريع الكبرى. المصدر: سعوديبيديا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/ai": { title: "iFox — مساعد سبق الذكي", desc: "iFox هو مساعد سبق الذكي للأخبار والمعلومات والإجابات الفورية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   // Urdu
   // "/ur" intentionally NOT here: it has a dynamic ROUTE_HANDLERS entry that
@@ -3293,11 +3297,11 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
       excerpt: row.excerpt || row.aiSummary || "",
       contentHtml:
         lang === "ar"
-          ? withServiceLinkHtml(withWorldCupHubLink(stripUnsafeHtml(row.content || ""), row.title), {
+          ? linkLeaderMentions(withServiceLinkHtml(withWorldCupHubLink(stripUnsafeHtml(row.content || ""), row.title), {
               title: row.title,
               categorySlug: "categorySlug" in row ? row.categorySlug : null,
               articleType: "articleType" in row ? row.articleType : null,
-            })
+            }))
           : stripUnsafeHtml(row.content || ""),
       imageUrl: abs(row.imageUrl),
       ...("articleType" in row ? { articleType: row.articleType, imageAlt: row.imageAlt,
