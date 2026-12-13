@@ -11,6 +11,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { LAFET_IMG, LafetBot, LafetSays, Num, SabqAdsStyle } from "@/components/sabq-ads/SabqAdsUi";
 import { ReportView, type SabqAdReport } from "@/components/sabq-ads/ReportView";
 import { AwaitingTab, PaymentSettingsTab, useAwaiting } from "@/components/sabq-ads/TransferTabs";
+import { InvoiceSheet } from "@/components/sabq-ads/InvoiceSheet";
 import {
   SABQ_AD_DISPLAY_LABELS,
   SABQ_AD_DURATIONS,
@@ -170,6 +171,7 @@ function PlacementPreview({ kind, placement, title, imageUrl }: { kind: SabqAdKi
 function DecisionCard({ ad, full, onDecide, busy }: { ad: AdminAd; full?: boolean; onDecide: (decision: "approve" | "reject", reason?: string) => void; busy: boolean }) {
   const [rejecting, setRejecting] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [showInvoice, setShowInvoice] = useState(false);
   const kind: SabqAdKind = ad.adKind === "banner" ? "banner" : "native";
   const meta = [kindLabel(ad.adKind), SABQ_AD_PLACEMENT_LABELS[ad.placement]];
   if (full) meta.push(ad.paidHalalas > 0 ? `مدفوع ${fmtNum(ad.paidHalalas / 100)} ريال` : ad.isSelfServe ? "لم يدفع بعد" : "إعلان داخلي");
@@ -223,8 +225,14 @@ function DecisionCard({ ad, full, onDecide, busy }: { ad: AdminAd; full?: boolea
           <button className="btn sec" onClick={() => setPreview((v) => !v)}>
             {preview ? "أخفِ المعاينة" : "معاينة"}
           </button>
+          {ad.isSelfServe && (
+            <button className="btn ghost" onClick={() => setShowInvoice(true)}>
+              بيانات الفاتورة
+            </button>
+          )}
         </div>
       )}
+      {showInvoice && <InvoiceSheet adId={ad.id} title={ad.advertiserName} onClose={() => setShowInvoice(false)} />}
     </div>
   );
 }

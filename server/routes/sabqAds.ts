@@ -37,6 +37,8 @@ import {
   markTransferSent,
   prepareTransferDetails,
   receiptKeyForAd,
+  invoiceDocKeyForAd,
+  invoiceForAd,
   savePaymentSettings,
   tapConfigured,
 } from "../services/sabqAdsTransfer";
@@ -320,6 +322,29 @@ router.get("/api/sabq-ads/awaiting/:id/receipt", ...staffOnly, async (req, res) 
     return res.redirect(302, url);
   } catch (err) {
     return fail(res, err, "receipt");
+  }
+});
+
+router.get("/api/sabq-ads/ads/:id/invoice", ...staffOnly, async (req, res) => {
+  noStore(res);
+  try {
+    const view = await invoiceForAd(String(req.params.id));
+    if (!view) return res.status(404).json({ message: "لا يوجد طلب دفع لهذا الإعلان" });
+    return res.json(view);
+  } catch (err) {
+    return fail(res, err, "invoice");
+  }
+});
+
+router.get("/api/sabq-ads/ads/:id/invoice-doc/:kind(vat|address)", ...staffOnly, async (req, res) => {
+  noStore(res);
+  try {
+    const key = await invoiceDocKeyForAd(String(req.params.id), req.params.kind === "vat" ? "vat" : "address");
+    if (!key) return res.status(404).json({ message: "لا يوجد ملف" });
+    const url = await new ObjectStorageService().getPrivateFileDownloadURL(key, 300);
+    return res.redirect(302, url);
+  } catch (err) {
+    return fail(res, err, "invoice-doc");
   }
 });
 

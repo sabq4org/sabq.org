@@ -8584,6 +8584,15 @@ export const advertiserProfiles = pgTable("advertiser_profiles", {
   // الإحصائيات الإجمالية
   totalAds: integer("total_ads").default(0).notNull(),
   totalSpent: integer("total_spent").default(0).notNull(), // بالهللات
+
+  // بيانات الفاتورة الضريبية (2026-12-13، migrations/20261213_advertiser_invoice_info.sql)
+  invoiceType: text("invoice_type"), // tax | simplified
+  invoiceLegalName: text("invoice_legal_name"),
+  vatNumber: text("vat_number"),
+  nationalAddress: jsonb("national_address"),
+  vatCertificateKey: text("vat_certificate_key"), // مفتاح التخزين الخاص
+  nationalAddressDocKey: text("national_address_doc_key"),
+  invoiceInfoUpdatedAt: timestamp("invoice_info_updated_at"),
   
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -8598,6 +8607,13 @@ export const insertAdvertiserProfileSchema = createInsertSchema(advertiserProfil
   isActive: true,
   totalAds: true,
   totalSpent: true,
+  invoiceType: true,
+  invoiceLegalName: true,
+  vatNumber: true,
+  nationalAddress: true,
+  vatCertificateKey: true,
+  nationalAddressDocKey: true,
+  invoiceInfoUpdatedAt: true,
   createdAt: true,
   updatedAt: true,
 }).extend({

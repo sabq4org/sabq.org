@@ -18,6 +18,8 @@ import {
 import { useCanonical } from "@/hooks/useCanonical";
 import { trackEvent } from "@/lib/analytics";
 import { apiUrl } from "@/lib/queryClient";
+import { EMPTY_INVOICE, InvoiceFields, invoiceMissing, invoicePayload, type InvoiceDraft, type SavedDocs } from "@/components/sabq-ads/InvoiceFields";
+import type { NationalAddress } from "@shared/sabqAdsInvoice";
 import { ADVERTISE_DRAFT_SLOT } from "@/lib/advertiseDraft";
 import { AdvertiseShell, LafetBubble, MiniPage, fmtSar } from "@/components/sabq-ads/AdvertiseUi";
 import { LAFET_IMG } from "@/components/sabq-ads/SabqAdsUi";
@@ -58,6 +60,7 @@ interface Draft {
   mobile: string;
   email: string;
   company: string;
+  invoice: InvoiceDraft;
 }
 
 const EMPTY: Draft = {
@@ -71,12 +74,15 @@ const EMPTY: Draft = {
   mobile: "",
   email: "",
   company: "",
+  invoice: EMPTY_INVOICE,
 };
 
 function loadDraft(): Draft {
   try {
     const raw = sessionStorage.getItem(DRAFT_SLOT);
-    return raw ? { ...EMPTY, ...(JSON.parse(raw) as Partial<Draft>) } : EMPTY;
+    if (!raw) return EMPTY;
+    const saved = JSON.parse(raw) as Partial<Draft>;
+    return { ...EMPTY, ...saved, invoice: { ...EMPTY_INVOICE, ...(saved.invoice ?? {}), address: { ...EMPTY_INVOICE.address, ...(saved.invoice?.address ?? {}) } } };
   } catch {
     return EMPTY;
   }
@@ -92,12 +98,23 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(apiUrl(path), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    credentials: "omit",
+    // same-origin: إن كان المعلن مسجلًا دخوله تُستعمل ملفات فاتورته المحفوظة.
+    credentials: "same-origin",
     body: JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((data as { message?: string }).message || (r.status === 429 ? "طلبات كثيرة. حاول بعد قليل." : "تعذر إكمال الطلب، حاول بعد قليل"));
   return data as T;
+}
+
+interface SavedInvoiceView {
+  email: string;
+  type: "tax" | "simplified" | null;
+  legalName: string | null;
+  vatNumber: string | null;
+  address: NationalAddress | null;
+  hasVatCertificate: boolean;
+  hasNationalAddress: boolean;
 }
 
 type Fill = { state: "idle" } | { state: "loading" } | { state: "ok"; siteName: string | null; gotImage: boolean } | { state: "fail"; message: string };
@@ -120,6 +137,32 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
   const topRef = useRef<HTMLDivElement>(null);
 
   const set = (patch: Partial<Draft>) => setD((p) => ({ ...p, ...patch }));
+  const setInvoice = (patch: Partial<InvoiceDraft>) => setD((p) => ({ ...p, invoice: { ...p.invoice, ...patch } }));
+  const [savedInvoice, setSavedInvoice] = useState<SavedInvoiceView | null>(null);
+
+  // معلن مسجل دخوله: نملأ بيانات منشأته المحفوظة فلا يرفع الشهادة كل مرة.
+  useEffect(() => {
+    let off = false;
+    fetch(apiUrl("/api/sabq-ads/public/invoice-saved"), { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { saved: SavedInvoiceView | null } | null) => {
+        const s = data?.saved;
+        if (off || !s) return;
+        setSavedInvoice(s);
+        setD((p) => {
+          if (p.invoice.legalName.trim() || s.type !== "tax") return p;
+          return {
+            ...p,
+            email: p.email || s.email,
+            invoice: { ...p.invoice, type: "tax", legalName: s.legalName ?? "", vatNumber: s.vatNumber ?? "", address: { ...EMPTY_INVOICE.address, ...(s.address ?? {}) } },
+          };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      off = true;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -216,7 +259,12 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
   const buildReady = Boolean(withHttps(d.url) && d.title.trim().length >= 8 && d.imageUrl && pkg);
   const mobileOk = normalizeSaudiMobile(d.mobile) != null;
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(d.email.trim());
-  const payReady = buildReady && d.name.trim().length >= 2 && mobileOk && emailOk;
+  const savedDocs: SavedDocs =
+    savedInvoice && savedInvoice.email === d.email.trim().toLowerCase()
+      ? { vat: savedInvoice.hasVatCertificate, address: savedInvoice.hasNationalAddress }
+      : { vat: false, address: false };
+  const invoiceGap = invoiceMissing(d.invoice, savedDocs);
+  const payReady = buildReady && d.name.trim().length >= 2 && mobileOk && emailOk && !invoiceGap;
   const advertiserLabel = d.company.trim() || null;
 
   async function pay() {
@@ -235,6 +283,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
         mobile: d.mobile,
         email: d.email.trim(),
         company: d.company.trim() || null,
+        invoice: invoicePayload(d.invoice),
         website: hp,
       });
       if (!r.paymentUrl) {
@@ -631,6 +680,10 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                 </p>
               </div>
               <div className="step">
+                <span className="lbl">لمن الفاتورة؟</span>
+                <InvoiceFields value={d.invoice} onChange={setInvoice} saved={savedDocs} />
+              </div>
+              <div className="step">
                 <span className="lbl">طريقة الدفع</span>
                 {bankMode ? (
                   <div className="bankpay">
@@ -674,6 +727,10 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                   <span className="num">{pkg ? fmtSar(pkg.vatHalalas) : "—"}</span> ر.س
                 </span>
               </div>
+              <div className="item">
+                <span className="grow d">الفاتورة</span>
+                <span className="pill blu">{d.invoice.type === "tax" ? "ضريبية باسم المنشأة" : "مبسطة"}</span>
+              </div>
               <div className="total">
                 <span className="t">الإجمالي</span>
                 <b>
@@ -689,6 +746,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                     الإعلان ينقصه {!d.imageUrl ? "صورة" : "عنوان أو رابط"}. <button type="button" className="back" style={{ margin: 0 }} onClick={() => go("build")}>أكمله</button>
                   </p>
                 )}
+                {buildReady && invoiceGap && <p className="err">بيانات الفاتورة ينقصها: {invoiceGap}.</p>}
                 {error && <p className="err">{error}</p>}
                 <p className="small" style={{ margin: "10px 2px 0", textAlign: "center" }}>
                   {bankMode ? "لا يُنشر الإعلان قبل وصول التحويل ومراجعة الفريق." : "إن رفضت سبق الإعلان نعيد المبلغ كاملًا إلى بطاقتك."}

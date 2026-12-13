@@ -12,6 +12,8 @@ import type { PortalAd, PortalData, PortalReceipt } from "@shared/advertiserPort
 import { apiRequest, apiUrl, queryClient } from "@/lib/queryClient";
 import { saveAdvertiseDraft } from "@/lib/advertiseDraft";
 import { AdvertiseShell, LafetBubble, fmtSar } from "@/components/sabq-ads/AdvertiseUi";
+import { EMPTY_INVOICE, InvoiceFields, invoiceMissing, invoicePayload, type InvoiceDraft } from "@/components/sabq-ads/InvoiceFields";
+import { formatAddress, type NationalAddress } from "@shared/sabqAdsInvoice";
 
 const NOT_SIGNED_IN = "NOT_SIGNED_IN";
 
@@ -371,6 +373,96 @@ function AdsView({ data }: { data: PortalData }) {
   );
 }
 
+interface PortalInvoice {
+  type: "tax" | "simplified" | null;
+  legalName: string | null;
+  vatNumber: string | null;
+  address: NationalAddress | null;
+  hasVatCertificate: boolean;
+  hasNationalAddress: boolean;
+  updatedAt: string | null;
+}
+
+/** «بيانات الفاتورة»: تُحفظ في الحساب وتُستخدم في كل طلب قادم، فلا يرفع المعلن الشهادة كل مرة. */
+function InvoiceCard() {
+  const q = useQuery<PortalInvoice>({ queryKey: ["advertiser-portal", "invoice"], queryFn: () => getJson("/api/advertiser/portal/invoice") });
+  const [draft, setDraft] = useState<InvoiceDraft | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const saved = q.data;
+  const savedDocs = { vat: !!saved?.hasVatCertificate, address: !!saved?.hasNationalAddress };
+  const startEdit = () => {
+    setError(null);
+    setDraft({
+      ...EMPTY_INVOICE,
+      type: saved?.type === "tax" ? "tax" : "simplified",
+      legalName: saved?.legalName ?? "",
+      vatNumber: saved?.vatNumber ?? "",
+      address: { ...EMPTY_INVOICE.address, ...(saved?.address ?? {}) },
+    });
+  };
+  const save = useMutation({
+    mutationFn: (d: InvoiceDraft) => send("/api/advertiser/portal/invoice", "PUT", invoicePayload(d)),
+    onSuccess: () => {
+      setDraft(null);
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["advertiser-portal", "invoice"] });
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "تعذر الحفظ"),
+  });
+  const gap = draft ? invoiceMissing(draft, savedDocs) : null;
+
+  return (
+    <>
+      <h3>بيانات الفاتورة</h3>
+      <div className="group" data-testid="portal-invoice">
+        {q.isLoading && <div className="item d">لحظة…</div>}
+        {!q.isLoading && !draft && (
+          <div className="item">
+            <div className="grow">
+              {saved?.type === "tax" ? (
+                <>
+                  <div className="t" style={{ fontSize: 14 }}>{saved.legalName}</div>
+                  <div className="d">
+                    الرقم الضريبي <span className="num" dir="ltr">{saved.vatNumber}</span>
+                  </div>
+                  {saved.address && <div className="d">{formatAddress(saved.address)}</div>}
+                  <div className="d">
+                    {saved.hasVatCertificate ? "✓ الشهادة الضريبية" : "✗ الشهادة الضريبية"} ·{" "}
+                    {saved.hasNationalAddress ? "✓ العنوان الوطني" : "✗ العنوان الوطني"}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="t" style={{ fontSize: 14 }}>فاتورة مبسطة</div>
+                  <div className="d">إن كانت منشأتك مسجلة في الضريبة، أضف بياناتها لنصدر لك فاتورة ضريبية باسمها.</div>
+                </>
+              )}
+            </div>
+            <button className="btn ghost" style={{ minHeight: 40 }} onClick={startEdit}>
+              {saved?.type === "tax" ? "عدّل" : "أضف بيانات المنشأة"}
+            </button>
+          </div>
+        )}
+        {draft && (
+          <div className="item" style={{ display: "block" }}>
+            <InvoiceFields value={draft} onChange={(patch) => setDraft((p) => (p ? { ...p, ...patch } : p))} saved={savedDocs} compactLabels />
+            {gap && <p className="err">ينقص: {gap}</p>}
+            {error && <p className="err">{error}</p>}
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              <button className="btn" disabled={!!gap || save.isPending} onClick={() => save.mutate(draft)}>
+                {save.isPending ? "يحفظ…" : "احفظ"}
+              </button>
+              <button className="btn ghost" onClick={() => setDraft(null)}>
+                تراجع
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
 function ReceiptsView({ data }: { data: PortalData }) {
   const [, navigate] = useLocation();
   const receipts = useQuery<{ data: PortalReceipt[] }>({ queryKey: ["advertiser-portal", "receipts"], queryFn: () => getJson("/api/advertiser/portal/receipts") });
@@ -430,6 +522,8 @@ function ReceiptsView({ data }: { data: PortalData }) {
           </div>
         ))}
       </div>
+
+      <InvoiceCard />
 
       <h3>الحساب</h3>
       <div className="group">

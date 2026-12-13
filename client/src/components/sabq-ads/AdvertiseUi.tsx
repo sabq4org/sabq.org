@@ -33,6 +33,7 @@ export const ADVERTISE_CSS = `
 .sabq-adv .d{font-size:12.5px;color:var(--ink2)}
 .sabq-adv .btn{border:0;border-radius:99px;padding:0 20px;min-height:46px;font-weight:600;background:var(--blue);color:#fff;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}
 .sabq-adv .btn.sec{background:var(--soft);color:var(--link)}
+.sabq-adv .btn.sm{min-height:38px;padding:0 14px;font-size:13.5px}
 .sabq-adv .btn.ghost{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 1px #DCE4EC}
 .sabq-adv .btn:focus-visible,.sabq-adv .chip:focus-visible,.sabq-adv .pkc:focus-visible,.sabq-adv .in:focus-visible{outline:3px solid #9ED3F5;outline-offset:2px}
 .sabq-adv .num{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
@@ -113,6 +114,21 @@ export const ADVERTISE_CSS = `
 .sabq-adv .bankpay b{display:block;margin-bottom:2px}
 .sabq-adv .bankpay .d{display:block}
 .sabq-adv .ordno{font-weight:700;direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+.sabq-adv .inv-seg{display:flex;background:var(--bg,#F4F7FB);border-radius:99px;padding:4px;gap:4px;margin-top:10px}
+.sabq-adv .inv-seg button{flex:1;border:0;background:none;border-radius:99px;padding:8px 10px;min-height:42px;color:var(--ink2,#55667A);font-size:14px}
+.sabq-adv .inv-seg button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(27,43,58,.12)}
+.sabq-adv .inv-vat{position:relative}.sabq-adv .inv-vat .ok{position:absolute;left:16px;top:21px;color:#13734E;font-size:13px;font-weight:600}
+.sabq-adv .inv-addr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 8px}
+@media (max-width:640px){.sabq-adv .inv-addr{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sabq-adv .inv-files{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+@media (max-width:640px){.sabq-adv .inv-files{grid-template-columns:minmax(0,1fr)}}
+.sabq-adv .inv-file{display:flex;gap:10px;align-items:center;border:1.5px dashed #B9D7EE;border-radius:18px;padding:12px;background:#F8FBFE}
+.sabq-adv .inv-file.ok{border-style:solid;border-color:#BFE6D3;background:#E8F6EF}
+.sabq-adv .inv-file .ic{width:38px;height:38px;border-radius:12px;background:#fff;display:grid;place-items:center;flex:none;color:#13734E;font-weight:700}
+.sabq-adv .inv-file b{display:block;font-size:14px}.sabq-adv .inv-file small{display:block;color:var(--ink2,#55667A);font-size:12px;overflow-wrap:anywhere}
+.sabq-adv .inv-file small.bad{color:var(--red,#B42318)}
+.sabq-adv .inv-file label.btn{position:relative;flex:none;cursor:pointer;display:inline-flex;align-items:center}
+.sabq-adv .inv-file label.btn input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 .sabq-adv .upl{display:block;border:1.5px dashed #B9D7EE;border-radius:18px;padding:16px;text-align:center;background:#F8FBFE;color:var(--link);font-weight:600;cursor:pointer;min-height:46px}
 .sabq-adv .upl input{position:absolute;width:1px;height:1px;opacity:0}
 .sabq-adv .upl.ok{border-style:solid;border-color:#BFE6D3;background:#E8F6EF;color:#13734E}

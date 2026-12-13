@@ -6,6 +6,8 @@
  * النموذج المعتمد: https://claude.ai/artifact/Mwj2XxgXL9tGu5xyEPW8SR
  */
 import { randomBytes, randomUUID } from "node:crypto";
+import type { InvoiceInput } from "@shared/sabqAdsInvoice";
+import { resolveInvoice, saveProfileInvoice } from "./sabqAdsInvoice";
 import bcrypt from "bcrypt";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "../db";
@@ -76,6 +78,9 @@ export interface CreateOrderInput {
   mobile: string; // 5XXXXXXXX
   email: string;
   company: string | null;
+  invoice: InvoiceInput;
+  /** معرّف المعلن في الجلسة إن كان مسجلًا دخوله، لإعادة استعمال ملفاته المحفوظة. */
+  sessionAdvertiserId: string | null;
 }
 
 async function findOrCreateAdvertiser(input: CreateOrderInput): Promise<string> {
@@ -120,6 +125,7 @@ export async function createOrder(input: CreateOrderInput, baseUrl: string): Pro
   const pkg = (await listOrderPackages()).find((p) => p.id === input.packageId);
   if (!pkg) throw new SabqAdsError("الباقة غير متاحة، حدّث الصفحة");
   const advertiserId = await findOrCreateAdvertiser(input);
+  const invoice = await resolveInvoice(input.invoice, advertiserId, input.sessionAdvertiserId);
   const walletId = await walletIdFor(advertiserId);
   const token = randomBytes(18).toString("base64url");
 
@@ -169,8 +175,10 @@ export async function createOrder(input: CreateOrderInput, baseUrl: string): Pro
       vatRate: "15%",
       source: "advertise_page",
       method,
+      invoice,
     },
   });
+  await saveProfileInvoice(advertiserId, invoice).catch((err) => console.error("[sabq-ads] save invoice info failed", err));
   const orderNumber = receiptNumber(transactionId, new Date());
   if (method === "bank") return { token, paymentUrl: null, method, orderNumber, adId: ad.id };
 
