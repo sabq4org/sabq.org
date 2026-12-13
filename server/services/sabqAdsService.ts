@@ -254,7 +254,7 @@ function toAdmin(r: AdRow, paid = 0): AdminAd {
     id: r.id,
     title: r.title,
     description: r.description,
-    imageUrl: normalizeAdImageUrl(r.imageUrl),
+    imageUrl: r.imageUrl,
     destinationUrl: r.destinationUrl,
     advertiserName: r.advertiserName,
     advertiserEmail: r.advertiserEmail,

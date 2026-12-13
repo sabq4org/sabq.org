@@ -20,6 +20,7 @@ import {
   SABQ_AD_REJECT_REASONS,
   checkAdContent,
   fmtNum,
+  normalizeAdImageUrl,
   isSabqAdKind,
   riyadhDay,
   type SabqAdDisplayStatus,
@@ -224,17 +225,28 @@ function DecisionCard({ ad, full, onDecide, busy }: { ad: AdminAd; full?: boolea
   );
 }
 
-/** صورة إعلان تعود لاسم المعلن إذا تعذّر تحميلها بدل أيقونة صورة مكسورة. */
+/**
+ * صورة إعلان: تجرب المسار المحفوظ، ثم نسخة /public-objects/ للصور القديمة المحفوظة بمسار /uploads/،
+ * ثم تعود لاسم المعلن بدل أيقونة صورة مكسورة.
+ */
 function AdImg({ src, fallback }: { src: string; fallback: string }) {
-  const [broken, setBroken] = useState(false);
+  const candidates = useMemo(() => {
+    const alt = normalizeAdImageUrl(src);
+    return alt && alt !== src ? [src, alt] : [src];
+  }, [src]);
+  const [idx, setIdx] = useState(0);
   const ref = useRef<HTMLImageElement>(null);
+  const next = () => setIdx((i) => i + 1);
+  useEffect(() => {
+    setIdx(0);
+  }, [src]);
   useEffect(() => {
     // الخطأ قد يقع قبل ربط المعالج؛ نتحقق من الحالة بعد التركيب.
     const img = ref.current;
-    if (img && img.complete && img.naturalWidth === 0) setBroken(true);
-  }, [src]);
-  if (broken) return <>{fallback}</>;
-  return <img ref={ref} src={src} alt="" onError={() => setBroken(true)} />;
+    if (img && img.complete && img.naturalWidth === 0) next();
+  }, [idx]);
+  if (idx >= candidates.length) return <>{fallback}</>;
+  return <img ref={ref} src={candidates[idx]} alt="" onError={next} />;
 }
 
 function useDecide() {
