@@ -11,6 +11,11 @@ import {
   percentOfGoal,
   placementFitsKind,
   riyadhDay,
+  kindForPlacement,
+  maskEmail,
+  normalizeSaudiMobile,
+  orderStatusOf,
+  priceWithVat,
 } from "../../shared/sabqAds";
 import { extractPreview, isBlockedAddress, parseAllowedUrl } from "../../server/services/sabqAdsAutofill";
 
@@ -127,5 +132,41 @@ describe("«املأ من الرابط»: الحماية والاستخراج", 
     expect(r.siteName).toBe("الواحة");
     expect(extractPreview("<title>فقط عنوان</title>", "https://a.sa").title).toBe("فقط عنوان");
     expect(extractPreview('<meta property="og:image" content="javascript:alert(1)">', "https://a.sa").imageUrl).toBeNull();
+  });
+});
+
+describe("«أعلن معنا»: الطلب الذاتي", () => {
+  it("يضيف ضريبة 15% فوق سعر الباقة", () => {
+    expect(priceWithVat(20000)).toEqual({ base: 20000, vat: 3000, total: 23000 });
+    expect(priceWithVat(5000).total).toBe(5750);
+  });
+
+  it("يقبل الجوال السعودي بصيغه الشائعة ويرفض غيره", () => {
+    for (const v of ["0501234567", "+966501234567", "966 50 123 4567", "00966501234567", "٠٥٠١٢٣٤٥٦٧"]) {
+      expect(normalizeSaudiMobile(v)).toBe("501234567");
+    }
+    expect(normalizeSaudiMobile("0112345678")).toBeNull();
+    expect(normalizeSaudiMobile("05012345")).toBeNull();
+    expect(normalizeSaudiMobile("")).toBeNull();
+  });
+
+  it("حالة الطلب للمعلن: بانتظار الدفع لا يظهر للمحرر ولا يُعرض", () => {
+    const unpaid = { ...base, status: "pending_payment", goalImpressions: null, viewableImpressions: 0 };
+    expect(orderStatusOf(unpaid, NOW)).toBe("pending_payment");
+    expect(displayStatus(unpaid, NOW)).toBe("draft");
+    expect(isServable(unpaid, NOW)).toBe(false);
+    expect(orderStatusOf({ ...unpaid, status: "pending_approval" }, NOW)).toBe("reviewing");
+    expect(orderStatusOf({ ...base }, NOW)).toBe("live");
+    expect(orderStatusOf({ ...base, viewableImpressions: 50_000 }, NOW)).toBe("done");
+    expect(orderStatusOf({ ...base, status: "rejected" }, NOW)).toBe("rejected");
+    expect(orderStatusOf({ ...base, status: "paused" }, NOW)).toBe("paused");
+  });
+
+  it("النوع من المكان، وإخفاء البريد", () => {
+    expect(kindForPlacement("home_top")).toBe("banner");
+    expect(kindForPlacement("home_feed")).toBe("native");
+    expect(kindForPlacement("article_bottom")).toBe("native");
+    expect(maskEmail("name@company.sa")).toBe("na•••@company.sa");
+    expect(maskEmail(null)).toBe("");
   });
 });

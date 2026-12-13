@@ -156,6 +156,9 @@ const EXEMPT_REGEX = [
   /^\/api\/native-ads\/(submit|upload)$/,
   // «إعلانات سبق»: حدث الظهور/النقر المجهول فقط (لوحة التحكم تبقى محمية).
   /^\/api\/sabq-ads\/event$/,
+  // «أعلن معنا»: نموذج عام بلا جلسة (قراءة الرابط وإنشاء الطلب). محميان بحد لكل IP،
+  // ولا يقرآن الجلسة ولا يغيّران حساب مستخدم مسجّل.
+  /^\/api\/sabq-ads\/public\/(autofill|order)$/,
   /^\/api\/native-ads\/my-ads\/[^/]+\/budget$/,
   // Muqtarab public topic view counter only; the signed-in topic comment POST
   // under the same /topics/:id/ prefix stays protected.

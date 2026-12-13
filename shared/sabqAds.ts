@@ -115,7 +115,8 @@ export function displayStatus(ad: SabqAdStatusInput, now: Date = new Date()): Sa
   if (ad.status === "pending_approval" || ad.status === "pending") return "pending";
   if (ad.status === "rejected") return "rejected";
   if (ad.status === "paused") return "paused";
-  if (ad.status === "draft") return "draft";
+  // طلب ذاتي لم يُدفع بعد: لا يظهر للمحرر ولا للقراء.
+  if (ad.status === "draft" || ad.status === "pending_payment") return "draft";
   if (ad.status === "expired") return "done";
   const t = now.getTime();
   const start = toMs(ad.startDate);
@@ -212,4 +213,53 @@ export function checkAdContent(input: { title: string; description?: string | nu
   if ((input.title ?? "").trim().length < 8) notes.push("العنوان قصير جدًا");
   if (RISKY_CLAIMS.some((re) => re.test(text))) notes.push("فيه ادعاء طبي أو مالي، راجعه");
   return { ok: notes.length === 0, notes };
+}
+
+// ─── صفحة «أعلن معنا» (/advertise) ───
+// النموذج المعتمد: https://claude.ai/artifact/Mwj2XxgXL9tGu5xyEPW8SR
+
+export const SABQ_ADS_VAT_RATE = 0.15;
+
+/** ضريبة القيمة المضافة 15% فوق سعر الباقة (بالهللات)، كما في advertiserPayments. */
+export function priceWithVat(baseHalalas: number): { base: number; vat: number; total: number } {
+  const base = Math.max(0, Math.round(baseHalalas || 0));
+  const vat = Math.round(base * SABQ_ADS_VAT_RATE);
+  return { base, vat, total: base + vat };
+}
+
+/** الأماكن التي يختارها المعلن بنفسه، بالترتيب الظاهر في الصفحة. */
+export const SELF_SERVE_PLACEMENTS: SabqAdPlacement[] = ["home_top", "home_feed", "article_bottom"];
+
+export function kindForPlacement(p: SabqAdPlacement): SabqAdKind {
+  return SABQ_AD_PLACEMENTS_BY_KIND.banner.includes(p) ? "banner" : "native";
+}
+
+export type SabqAdOrderStatus = "pending_payment" | "reviewing" | "live" | "paused" | "rejected" | "done";
+
+/** حالة الطلب كما تظهر للمعلن في صفحة ما بعد الدفع. */
+export function orderStatusOf(ad: SabqAdStatusInput, now: Date = new Date()): SabqAdOrderStatus {
+  if (ad.status === "pending_payment") return "pending_payment";
+  if (ad.status === "rejected") return "rejected";
+  if (ad.status === "pending_approval" || ad.status === "pending" || ad.status === "draft") return "reviewing";
+  const shown = displayStatus(ad, now);
+  if (shown === "done") return "done";
+  if (shown === "paused") return "paused";
+  return "live";
+}
+
+/** يخفي معظم البريد: ab•••@domain.com */
+export function maskEmail(email: string | null | undefined): string {
+  if (!email || !email.includes("@")) return "";
+  const [user, domain] = email.split("@");
+  return `${user.slice(0, 2)}•••@${domain}`;
+}
+
+/** رقم جوال سعودي بصيغة 5XXXXXXXX، أو null. يقبل 05… و+9665… و9665… */
+export function normalizeSaudiMobile(raw: string | null | undefined): string | null {
+  const d = String(raw ?? "")
+    .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+    .replace(/[^\d]/g, "");
+  const m = d.match(/^(?:00966|966|0)?(5\d{8})$/);
+  return m ? m[1] : null;
 }

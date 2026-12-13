@@ -1,6 +1,8 @@
 import crypto from "crypto";
 
 const TAP_API_BASE = "https://api.tap.company/v2";
+// لا ننتظر Tap إلى ما لا نهاية: الطلب المعلّق يحجز اتصالًا في كل مسار يستدعيها.
+const TAP_TIMEOUT_MS = 15_000;
 
 interface TapCustomer {
   firstName: string;
@@ -133,6 +135,7 @@ export async function createCharge(params: CreateChargeParams): Promise<TapCharg
       "Accept": "application/json",
     },
     body: JSON.stringify(requestBody),
+    signal: AbortSignal.timeout(TAP_TIMEOUT_MS),
   });
   
   if (!response.ok) {
@@ -156,6 +159,7 @@ export async function retrieveCharge(chargeId: string): Promise<TapChargeRespons
       "Authorization": `Bearer ${getSecretKey()}`,
       "Accept": "application/json",
     },
+    signal: AbortSignal.timeout(TAP_TIMEOUT_MS),
   });
   
   if (!response.ok) {
