@@ -1087,7 +1087,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
     );
   const summaryBlock = (summaryText || (shouldFetchBullets && isLoadingBullets)) ? (
     <ArticleSummary
-      key={article.id}
+      key={`summary-${article.id}`}
       text={summaryText}
       loading={!summaryText && shouldFetchBullets && isLoadingBullets}
       audioProvider={audioProvider}
@@ -1374,7 +1374,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
               )}
             </div>
 
-            {canDiscuss && <DiscussArticle key={article.id} slug={article.englishSlug || article.slug || slug || ""} />}
+            {canDiscuss && <DiscussArticle key={`discussion-${article.id}`} slug={article.englishSlug || article.slug || slug || ""} />}
 
             {/* Weekly Photos Section */}
             {article.articleType === 'weekly_photos' && (article as any).weeklyPhotosData?.photos && (
