@@ -132,4 +132,12 @@ describe("topic guides", () => {
       ? { ...entry, followUp: undefined } : entry);
     expect(presentGuide("guide-security", updated)?.guide.faq).not.toContainEqual(deadline);
   });
+
+  it("keeps detail FAQs to closely related other procedures", () => {
+    const model = presentGuide("citizen-account-objection")!;
+    expect(model.guide.faq!.length).toBeLessThanOrEqual(3);
+    expect(model.guide.faq!.every((item) => !item.answer.includes("رفع اعتراض إلكتروني"))).toBe(true);
+    expect(model.guide.faq!.some((item) => item.question.includes("أهليتي"))).toBe(true);
+    expect(model.guide.faq!.some((item) => item.question.includes("الدفعات السابقة"))).toBe(false);
+  });
 });

@@ -42,6 +42,50 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Service-guide integration tests (isolated PostgreSQL socket)
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg_bin="$(pg_config --bindir)"
+          test -x "$pg_bin/postgres"
+          "$pg_bin/postgres" --version
+          pg_root="$(mktemp -d /tmp/mueen-int.XXXXXX)"
+          pg_socket="$pg_root"
+          pg_data="$pg_root/data"
+          pg_log="$pg_root/postgres.log"
+          cleanup() {
+            "$pg_bin/pg_ctl" -D "$pg_data" -m immediate stop >/dev/null 2>&1 || true
+            rm -rf -- "$pg_root"
+          }
+          trap cleanup EXIT
+
+          "$pg_bin/initdb" --no-locale --encoding=UTF8 --auth-local=trust --auth-host=reject \
+            -U "$(id -un)" -D "$pg_data" >/dev/null
+          "$pg_bin/pg_ctl" -D "$pg_data" -o "-k $pg_socket -p 56478 -c listen_addresses=''" \
+            -l "$pg_log" -w start >/dev/null
+          test -S "$pg_socket/.s.PGSQL.56478"
+          ! grep -Eq 'listening on IPv[46]' "$pg_log"
+
+          "$pg_bin/psql" -h "$pg_socket" -p 56478 -U "$(id -un)" -d postgres -v ON_ERROR_STOP=1 \
+            -c 'CREATE ROLE sabq_runtime NOLOGIN' \
+            -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto' >/dev/null
+
+          export GUIDE_TEST_SOCKET="$pg_socket"
+          unset DATABASE_URL NEON_DATABASE_URL
+          test "${GUIDE_TEST_SOCKET}" = "$pg_root"
+          test -d "$GUIDE_TEST_SOCKET"
+          set +e
+          output="$(npm exec -- vitest run \
+            tests/unit/serviceGuideFlow.integration.test.ts \
+            tests/unit/serviceGuideDesk.integration.test.ts \
+            --reporter=verbose 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          test "$status" -eq 0
+          if grep -Eiq '[0-9]+ (skipped|todo|pending)' <<<"$output"; then exit 1; fi
+          grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' <<<"$output"
+
       - name: Unit tests (vitest)
         env:
           SESSION_REVOCATION_TEST_URL: postgresql://audit_local:local_test_only@127.0.0.1:5432/postgres

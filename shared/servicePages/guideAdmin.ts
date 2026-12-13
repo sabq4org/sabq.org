@@ -26,3 +26,11 @@ export type GuideCommand =
   | { action: "check" | "disable"; sourceId: string; revision: string }
   | { action: "approve"; sourceId: string; revision: string; wordings?: GuideWording[] }
   | { action: "pause" | "resume"; controlId: string | null };
+
+export type EditionRequest = {
+  id: string; version: number; postIds: string[]; summary: string; steps: string[];
+} & ({ action: "previewEdition" } | { action: "approveEdition"; digest: string });
+export type EditionPreview = {
+  digest: string; originals: { text: string; url: string }[]; title: string;
+  summary: string; steps: string[]; path: string;
+};

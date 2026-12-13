@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
+import { deskEvents } from "@shared/servicePages/guideDeskSchema";
 import { GuideError } from "./serviceGuideError";
 
 const ALLOWED_ACCOUNTS = new Map<string, "citizen" | "security">([
@@ -9,7 +10,8 @@ const ALLOWED_ACCOUNTS = new Map<string, "citizen" | "security">([
   ["hrsd_care", "security"],
 ]);
 
-function cleanText(value: string): string {
+function cleanText(value: string, preserveLines = false): string {
+  if (preserveLines) return value.split(/\r?\n|\r/).map(line => cleanText(line)).filter(Boolean).join("\n");
   return value
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
     .replace(/<[^>]*>/g, "")
@@ -28,17 +30,17 @@ const FREE_TEXT_FORBIDDEN = [
 ];
 
 /** Zod parser for bounded, normalized prose used by the desk editor. */
-export function deskText(max: number): z.ZodType<string> {
+export function deskText(max: number, options: { preserveLines?: boolean } = {}): z.ZodType<string> {
   if (!Number.isInteger(max) || max < 1) throw new RangeError("deskText max must be positive");
   return z
     .string()
-    .transform(cleanText)
+    .transform(value => cleanText(value, options.preserveLines === true))
     .superRefine((value, ctx) => {
       if (!value) ctx.addIssue({ code: z.ZodIssueCode.too_small, minimum: 1, origin: "string", inclusive: true });
       if (value.length > max) ctx.addIssue({ code: z.ZodIssueCode.too_big, maximum: max, origin: "string", inclusive: true });
       const normalized = value.normalize("NFKC").replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) & 15));
       if (/[@<>]|[\u200b-\u200f\u202a-\u202e\u2066-\u2069]|(?:[a-z0-9-]+\.)+[a-z]{2,}/iu.test(normalized)
-          || FREE_TEXT_FORBIDDEN.some(pattern => pattern.test(normalized.replace(/[ ()-]/g, "")))) {
+          || FREE_TEXT_FORBIDDEN.some(pattern => pattern.test(normalized.replace(/[\s()-]/g, "")))) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "free text contains a forbidden link, mention, or identifier" });
       }
     });
@@ -146,14 +148,26 @@ export async function submitSignal(actor: string, body: unknown): Promise<{ id: 
 
     // A second reference changes the evidence an editor is reviewing. Invalidate
     // stale decisions while keeping ownership and previous publication intact.
+    // The state and the evidence set move together even if the last
+    // timeline entry was a monitor run or an edit after approval.
+    const reopen = sql`service_desk_items.state IN ('linked', 'covered', 'draft')
+      OR (service_desk_items.state = 'review' AND service_desk_items.reason LIKE 'مقترح تصحيح · %')`;
     const itemRows = await tx.execute(sql`
       INSERT INTO service_desk_items (topic, intent, cycle, question)
       VALUES (${input.topic}, ${input.intent}, ${input.cycle}, ${input.question})
       ON CONFLICT (topic, intent, cycle) DO UPDATE
-        SET updated_at = now(), version = service_desk_items.version + 1
-      RETURNING id
+        SET updated_at = now(),
+            version = service_desk_items.version + 1,
+            state = CASE
+              WHEN ${reopen}
+              THEN 'review' ELSE service_desk_items.state END,
+            reason = CASE
+              WHEN ${reopen}
+              THEN 'رد جديد · ' || ${input.postId} ELSE service_desk_items.reason END
+      RETURNING id, state, reason, version
     `);
-    const itemId = String(resultRows<{ id: unknown }>(itemRows)[0]?.id ?? "");
+    const current = resultRows<{ id: string; state: string; reason: string | null; version: number }>(itemRows)[0];
+    const itemId = current?.id;
     if (!itemId) throw new GuideError(500, "ITEM_INSERT_FAILED");
 
     const signalRows = await tx.execute(sql`
@@ -169,6 +183,11 @@ export async function submitSignal(actor: string, body: unknown): Promise<{ id: 
       INSERT INTO service_desk_events (item_id, actor_id, action, note)
       VALUES (${itemId}, ${actor}, 'signal_submitted', NULL)
     `);
+    if (current?.state === "review" && current.reason === "رد جديد · " + input.postId) {
+      const reason = "رد جديد · " + input.postId;
+      await tx.insert(deskEvents).values({ itemId, actorId: actor, action: "reopened",
+        note: JSON.stringify({ human: false, monitor: true, version: current.version, text: reason }) });
+    }
     return { id: itemId, duplicate: false };
   });
 }

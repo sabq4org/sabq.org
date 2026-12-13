@@ -6,7 +6,7 @@ import { articleTopicHubForArticle } from "@shared/servicePages/articleLink";
 import { relatedArticlesFromSearch, relatedArticleMeta } from "@shared/servicePages/related";
 
 type GuideTopic = GuideEntry["group"];
-type GuideNews = { href: string; label: string; date: string; archive: boolean };
+
 
 type ArticleRow = {
   title: string | null; englishSlug?: string; slug?: string; categorySlug?: string;
@@ -16,6 +16,23 @@ type ArticleRow = {
 const CACHE_TTL_MS = 60_000;
 const MAX_RECENT_ARTICLES = 5_000;
 const MAX_CANDIDATES = 80;
+
+function newsTerms(title: string): string[] {
+  return [...new Set(title.normalize("NFKC")
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[إأآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .split(/\s+/)
+    .map((term) => term.replace(/[^\p{L}\p{N}]/gu, ""))
+    .filter((term) => term.length >= 3))];
+}
+
+function answerMatchesNews(title: string, terms: readonly string[]): boolean {
+  if (!terms.length) return false;
+  const articleTerms = new Set(newsTerms(title));
+  return terms.some((term) => articleTerms.has(term));
+}
 
 // Coarse database filter only. Apply the same final decision as the article itself.
 const TOPIC_TERMS: Record<GuideTopic, readonly string[]> = {
@@ -35,11 +52,10 @@ function rowsOf(result: unknown): ArticleRow[] {
   return Array.isArray(rows) ? rows.filter((row): row is ArticleRow => Boolean(row) && typeof row === "object") : [];
 }
 
-async function loadTopicNews(topic: GuideTopic): Promise<GuideNews[]> {
+async function loadTopicNews(topic: GuideTopic): Promise<ArticleRow[]> {
   // Per-replica caching is intentional. Only public article metadata is cached,
   // never guide versions or permission decisions. withCache bounds in-flight waits.
   return withCache("service-guide:coverage:" + topic, CACHE_TTL_MS, async () => {
-    const now = new Date();
     const { db } = await import("../db");
     const titleMatches = sql.join(TOPIC_TERMS[topic].map((term) => sql`a.title ILIKE ${`%${term}%`}`), sql` OR `);
     const result = await db.execute(sql`
@@ -60,16 +76,13 @@ async function loadTopicNews(topic: GuideTopic): Promise<GuideNews[]> {
       ORDER BY a."publishedAt" DESC
       LIMIT ${MAX_CANDIDATES}
     `);
-    const results = rowsOf(result).flatMap(row => {
+    return rowsOf(result).flatMap(row => {
       if (typeof row.title !== "string" || !row.publishedAt ||
           articleTopicHubForArticle(row)?.href !== "/services/guide-" + topic) return [];
       const date = new Date(row.publishedAt);
       return Number.isFinite(date.getTime()) ? [{ ...row, publishedAt: date.toISOString() }] : [];
     });
-    return relatedArticlesFromSearch({ results }).map(link => {
-      const meta = relatedArticleMeta(link, now);
-      return { href: link.href, label: link.title, date: meta.dateLabel ?? "", archive: meta.archived };
-    });
+
   });
 }
 
@@ -79,8 +92,16 @@ export async function withGuideCoverage(model: GuidePage | null): Promise<GuideP
   const topic = model.guide.topic;
   if (!topic || !TOPIC_TERMS[topic]) return model;
   try {
-    const news = await loadTopicNews(topic);
-    return { ...model, guide: { ...model.guide, news } };
+    const pool = await loadTopicNews(topic);
+    const results = model.guide.answerSlug
+      ? pool.filter(item => item.title && answerMatchesNews(item.title, model.guide.answerTerms ?? []))
+      : pool;
+    const now = new Date();
+    const news = relatedArticlesFromSearch({ results }).map(link => {
+      const meta = relatedArticleMeta(link, now);
+      return { href: link.href, label: link.title, date: meta.dateLabel ?? "", archive: meta.archived };
+    });
+    return { ...model, guide: { ...model.guide, news: model.guide.answerSlug ? news.slice(0, 2) : news } };
   } catch (error) {
     console.warn("[service-guides] coverage unavailable", error instanceof Error ? error.message : error);
     return model;

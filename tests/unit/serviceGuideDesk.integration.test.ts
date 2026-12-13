@@ -56,6 +56,14 @@ describe.skipIf(!local)("local PostgreSQL service-guide desk", () => {
     `);
 
     await owner.query(readFileSync("migrations/20261213_service_guides.sql", "utf8"));
+    // Bootstrap belongs to public in production. Keep both runs inside the
+    // local test schema, before assigning any account or creating the desk.
+    const roleSql = readFileSync("migrations/20261213_service_mueen_role.sql", "utf8")
+      .replaceAll("public.", schema + ".");
+    await owner.query(roleSql);
+    await owner.query(roleSql);
+    expect((await owner.query("SELECT count(*)::int AS n FROM role_permissions")).rows[0].n).toBe(5);
+    expect((await owner.query("SELECT count(*)::int AS n FROM user_roles")).rows[0].n).toBe(0);
     for (const name of ["service_guides_management","service_guide_desk","service_desk_supervisor","service_desk_editions"]) {
       await owner.query(readFileSync("migrations/20261213_" + name + ".sql", "utf8"));
     }
@@ -237,5 +245,64 @@ describe.skipIf(!local)("local PostgreSQL service-guide desk", () => {
       const hub=presentGuide("guide-citizen",await loadGuideEntries());
       expect(hub?.guide.faq?.some(q=>q.question===data.edition.title)).toBe(true);
     } finally { post.mockRestore(); }
+  });
+
+  it("reopens published work for a new monitored reply and keeps the proposal review-only", async () => {
+    const before = (await desk.deskOverview()).items.find(item => item.intent === intent)!;
+    expect(before.state).toBe("linked");
+    const draftId = before.draftId;
+    await intake.submitSignal(scout, {
+      topic, intent, cycle, question: before.question,
+      url: "https://x.com/Citizen_care/status/123456789012347",
+      summary: "رد رسمي جديد يغيّر تفاصيل الإجراء.", postedAt: new Date().toISOString(),
+    });
+    const reopened = (await desk.deskOverview()).items.find(item => item.intent === intent)!;
+    expect(reopened.state).toBe("review");
+    expect(reopened.reason).toMatch(/^رد جديد · /);
+    expect(reopened.draftId).toBe(draftId);
+    expect(reopened.events.some(event => event.by === "monitor")).toBe(true);
+    const museQueue = (await desk.deskOverview(muse)).items.find(item => item.intent === intent)!;
+    expect(museQueue.reason).toMatch(/^رد جديد · /);
+
+    const proposal = "خلاصة جديدة\nالخطوة الأولى\nالخطوة الثانية";
+    const prepared = await desk.actOnItem(muse, {
+      id: reopened.id, version: reopened.version, action: "draft", proposal,
+    }, false);
+    expect(prepared.state).toBe("review");
+    const afterDraft = (await desk.deskOverview()).items.find(item => item.id === reopened.id)!;
+    expect(afterDraft.proposal).toBe(proposal);
+    expect(afterDraft.reason).toMatch(/^مقترح تصحيح · رد جديد · /);
+    expect((await desk.deskOverview(muse)).items.some(item => item.id === reopened.id)).toBe(false);
+    expect(afterDraft.publishedCopy).toEqual(expect.objectContaining({ summary: expect.any(String), steps: expect.any(Array) }));
+    await expect(desk.actOnItem(muse, {
+      id: afterDraft.id, version: afterDraft.version, action: "retain", reason: "الإصدار المنشور ما زال كافياً.",
+    }, false)).rejects.toMatchObject({ status: 403 });
+    const retained = await desk.actOnItem(admin, {
+      id: afterDraft.id, version: afterDraft.version, action: "retain", reason: "الإصدار المنشور ما زال كافياً.",
+    }, true);
+    expect(retained.state).toBe("linked");
+    expect((await desk.deskOverview()).items.find(item => item.id === reopened.id)?.draftId).toBe(draftId);
+  });
+
+  it("reopens a covered topic just once and leaves a human escalation intact", async () => {
+    const body = { topic, cycle, intent: "citizen-inquiry", question: "ما طريقة الاستعلام عن الاستحقاق؟",
+      postedAt: new Date().toISOString(), summary: "تفاصيل الاستعلام المنشورة من حساب المواطن." };
+    const add = (n: number) => intake.submitSignal(scout, { ...body, url: "https://x.com/Citizen_care/status/183456789012345" + n });
+    const { id } = await add(1);
+    const claim = await desk.actOnItem(muse, { id, version: 1, action: "claim" }, false);
+    const done = await desk.actOnItem(muse, { id, version: claim.version, action: "covered", reason: "يغطيه الدليل الحالي.",
+      targetPath: "/services/guide-citizen" }, false);
+    await add(2);
+    expect((await add(2)).duplicate).toBe(true);
+    const find = async () => (await desk.deskOverview()).items.find(i => i.id === id)!;
+    expect(await find()).toMatchObject({ state: "review", version: done.version + 1, targetPath: "/services/guide-citizen" });
+    await desk.actOnItem(admin, { id, version: done.version + 1, action: "escalate", reason: "راجع نطاق التصريح." }, true);
+    await add(3);
+    const row = await find();
+    expect(row.escalated).toBe(true);
+    await expect(desk.actOnItem(muse, { id, version: row.version, action: "draft", proposal: "تفاصيل جديدة." }, false))
+      .rejects.toThrow("admin_decision_required");
+    expect((await desk.actOnItem(admin, { id, version: row.version, action: "retain", reason: "المعلومة مؤكدة." }, true, true)).state)
+      .toBe("covered");
   });
 });
