@@ -13,7 +13,7 @@ const START = `(?<!${L})`;
 const END = `(?!${L})`;
 const ABDULAZIZ = "عبد ?العزيز";
 
-type Rule = { href: string; patterns: RegExp[]; skipWords?: string[]; className?: string; prefixWords?: readonly string[] };
+type Rule = { href: string; patterns: RegExp[]; skipWords?: string[]; className?: string; prefixWords?: readonly string[]; notAfter?: RegExp };
 
 // الأطول أولًا: الاسم الكامل قبل المختصر.
 const RULES: Rule[] = [
@@ -74,7 +74,9 @@ function findMention(text: string, rule: Rule, context: string): { index: number
     const re = new RegExp(pattern.source, "gu");
     let m: RegExpExecArray | null;
     while ((m = re.exec(text))) {
-      if (!isEntityName(context + text.slice(0, m.index), rule.prefixWords) && !nearSkipWord(rule, context, text, m.index, m[0].length)) {
+      const before = context + text.slice(0, m.index);
+      if (rule.notAfter?.test(before)) continue;
+      if (!isEntityName(before, rule.prefixWords) && !nearSkipWord(rule, context, text, m.index, m[0].length)) {
         if (!best || m.index < best.index) best = { index: m.index, length: m[0].length };
         break;
       }

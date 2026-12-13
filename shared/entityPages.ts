@@ -124,6 +124,8 @@ export type EntityLinkRule = {
   href: string;
   patterns: RegExp[];
   skipWords?: string[];
+  /** نص سابق للذكر يمنع الربط ولو فصله وسم تنسيق («نائب <strong>أمير…</strong>»). */
+  notAfter?: RegExp;
 };
 
 const L = "[\\p{L}\\p{M}]";
@@ -152,6 +154,7 @@ export function buildEntityLinkRules(inputs: EntityLinkRuleInput[]): EntityLinkR
         .sort((a, b) => b.length - a.length)
         .map(phrasePattern),
       skipWords: input.skipWords?.length ? input.skipWords : undefined,
+      notAfter: input.phrases.some((ph) => /^[أإآا]مير\s/.test(ph.trim())) ? /نائب\s*$/u : undefined,
     }))
     .filter((rule) => rule.patterns.length > 0);
 }

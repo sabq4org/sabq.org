@@ -111,7 +111,7 @@ function entityArticleWhere(entity: EntityRecord, since?: Date): SQL {
   return and(...conds) as SQL;
 }
 
-export async function getEntityArticles(entity: EntityRecord, limit: number, offset: number): Promise<{ articles: EntityArticle[]; hasMore: boolean }> {
+export async function getEntityArticles(entity: EntityRecord, limit: number, offset: number): Promise<{ articles: EntityArticle[]; hasMore: boolean; nextOffset: number }> {
   const rows = await db
     .select({
       id: articles.id,
@@ -147,7 +147,8 @@ export async function getEntityArticles(entity: EntityRecord, limit: number, off
       articleType: r.articleType,
     });
   }
-  return { articles: list, hasMore: rows.length > limit };
+  // الموضع التالي بعدد الصفوف المقروءة لا بعدد ما بقي بعد إزالة المكرر.
+  return { articles: list, hasMore: rows.length > limit, nextOffset: offset + Math.min(rows.length, limit) };
 }
 
 /** عدد أخبار سبق عن الكيان (حتى 1000)، لشريط الحقائق ولقرار الفهرسة. */
@@ -173,6 +174,7 @@ export type EntityPageView = {
   regionName: string | null;
   articles: EntityArticle[];
   hasMore: boolean;
+  nextOffset: number;
 };
 
 export async function getEntityBySlug(slug: string): Promise<EntityRecord | null> {
@@ -185,7 +187,7 @@ export async function getEntityPage(slug: string): Promise<EntityPageView | null
   const entity = all.find((e) => e.slug === slug);
   if (!entity) return null;
   const bySlug = new Map(all.map((e) => [e.slug, e]));
-  const [{ articles: list, hasMore }, articleCount] = await Promise.all([
+  const [{ articles: list, hasMore, nextOffset }, articleCount] = await Promise.all([
     getEntityArticles(entity, 20, 0),
     countEntityArticles(entity),
   ]);
@@ -203,6 +205,7 @@ export async function getEntityPage(slug: string): Promise<EntityPageView | null
     regionName: entity.page.region ? bySlug.get(entity.page.region)?.name || null : null,
     articles: list,
     hasMore,
+    nextOffset,
   };
 }
 

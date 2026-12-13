@@ -52,14 +52,19 @@ router.get("/api/entity-pages/:slug", async (req, res) => {
   }
 });
 
+const MAX_OFFSET = 2000;
+
 router.get("/api/entity-pages/:slug/articles", async (req, res) => {
   try {
     const entity = await getEntityBySlug(req.params.slug);
     if (!entity) return res.status(404).json({ message: "الصفحة غير موجودة" });
-    const offset = Math.max(0, Math.min(2000, Number(req.query.offset) || 0));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
     const limit = Math.max(1, Math.min(30, Number(req.query.limit) || 20));
     res.setHeader("Cache-Control", PUBLIC_CACHE);
-    res.json(await getEntityArticles(entity, limit, offset));
+    // نهاية صريحة للتصفح بعد MAX_OFFSET بدل تكرار الصفحة نفسها.
+    if (offset > MAX_OFFSET) return res.json({ articles: [], hasMore: false, nextOffset: offset });
+    const page = await getEntityArticles(entity, limit, offset);
+    res.json({ ...page, hasMore: page.hasMore && page.nextOffset <= MAX_OFFSET });
   } catch (error) {
     fail(res, error, "articles");
   }

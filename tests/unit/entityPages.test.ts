@@ -81,6 +81,11 @@ describe("linkLeaderMentions with entity rules", () => {
     expect(out).toContain(href("منطقة-عسير"));
   });
 
+  it("does not link a deputy title split by a formatting tag", () => {
+    const out = linkLeaderMentions("<p>استقبل نائب <strong>أمير منطقة عسير</strong> الوفد.</p>", rules);
+    expect(out).not.toContain(href("تركي-بن-طلال"));
+  });
+
   it("does not link a name glued to a preposition", () => {
     expect(linkLeaderMentions("<p>وصل وفد لأبها اليوم.</p>", rules)).not.toContain(href("أبها"));
   });

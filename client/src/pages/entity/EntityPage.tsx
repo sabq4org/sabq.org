@@ -23,6 +23,7 @@ type View = {
   regionName: string | null;
   articles: Article[];
   hasMore: boolean;
+  nextOffset?: number;
 };
 
 const MONTH = new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", { month: "long", year: "numeric", timeZone: "Asia/Riyadh" });
@@ -89,16 +90,21 @@ function ShareButton({ title }: { title: string }) {
   return <button type="button" className="ep-btn s" onClick={share}>{done ? "نُسخ الرابط ✓" : "شارك الصفحة"}</button>;
 }
 
-function NewsList({ slug, first, firstHasMore }: { slug: string; first: Article[]; firstHasMore: boolean }) {
+function NewsList({ slug, first, firstHasMore, firstNextOffset }: { slug: string; first: Article[]; firstHasMore: boolean; firstNextOffset: number }) {
   const [extra, setExtra] = useState<Article[]>([]);
   const [hasMore, setHasMore] = useState(firstHasMore);
+  const [nextOffset, setNextOffset] = useState(firstNextOffset);
   const [loading, setLoading] = useState(false);
   const [cat, setCat] = useState<string | null>(null);
-  useEffect(() => { setExtra([]); setHasMore(firstHasMore); setCat(null); }, [slug, firstHasMore]);
+  useEffect(() => { setExtra([]); setHasMore(firstHasMore); setNextOffset(firstNextOffset); setCat(null); }, [slug, firstHasMore, firstNextOffset]);
 
   const all = useMemo(() => {
     const seen = new Set<string>();
-    return [...first, ...extra].filter((a) => (seen.has(a.id) ? false : (seen.add(a.id), true)));
+    // نسخ مكررة بالعنوان نفسه قد تأتي في صفحتين متتاليتين.
+    return [...first, ...extra].filter((a) => {
+      const key = a.title.trim();
+      return seen.has(a.id) || seen.has(key) ? false : (seen.add(a.id), seen.add(key), true);
+    });
   }, [first, extra]);
   const cats = useMemo(() => {
     const count = new Map<string, number>();
@@ -110,9 +116,10 @@ function NewsList({ slug, first, firstHasMore }: { slug: string; first: Article[
   const loadMore = async () => {
     setLoading(true);
     try {
-      const data = await apiRequest<{ articles?: Article[]; hasMore?: boolean }>(`/api/entity-pages/${encodeURIComponent(slug)}/articles?offset=${first.length + extra.length}&limit=20`);
+      const data = await apiRequest<{ articles?: Article[]; hasMore?: boolean; nextOffset?: number }>(`/api/entity-pages/${encodeURIComponent(slug)}/articles?offset=${nextOffset}&limit=20`);
       setExtra((x) => [...x, ...(Array.isArray(data.articles) ? data.articles : [])]);
-      setHasMore(!!data.hasMore);
+      setHasMore(!!data.hasMore && typeof data.nextOffset === "number" && data.nextOffset > nextOffset);
+      if (typeof data.nextOffset === "number") setNextOffset(data.nextOffset);
     } finally {
       setLoading(false);
     }
@@ -232,7 +239,7 @@ export default function EntityPage() {
         <div className="ep-cols">
           <section aria-labelledby="ep-news">
             <div className="ep-sec-t"><h2 id="ep-news">{p.kind === "person" || p.kind === "body" ? "آخر أخبار سبق عنه" : `آخر أخبار ${entity.name}`}</h2><span>تتحدث تلقائيًا</span></div>
-            <NewsList slug={entity.slug} first={Array.isArray(data.articles) ? data.articles : []} firstHasMore={data.hasMore} />
+            <NewsList slug={entity.slug} first={Array.isArray(data.articles) ? data.articles : []} firstHasMore={data.hasMore} firstNextOffset={typeof data.nextOffset === "number" ? data.nextOffset : (Array.isArray(data.articles) ? data.articles.length : 0)} />
           </section>
           <aside className="ep-side">
             {related.length ? (
