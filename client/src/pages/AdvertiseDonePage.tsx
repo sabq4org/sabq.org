@@ -2,7 +2,7 @@
  * «أعلن معنا»: صفحة ما بعد الدفع /advertise/done?order=<رمز التقرير>.
  * Tap يعيد المعلن إليها؛ الخادم يسأل Tap عن الدفع إن لم يصل إشعاره بعد.
  */
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { SABQ_AD_PLACEMENT_LABELS, fmtNum, normalizePlacement, type SabqAdOrderStatus } from "@shared/sabqAds";
@@ -20,6 +20,111 @@ interface OrderView {
   rejectionReason: string | null;
   reportToken: string | null;
   paymentFailed: boolean;
+  method?: "bank" | "tap";
+  orderNumber?: string | null;
+  transferStage?: "new" | "sent" | "receipt" | null;
+}
+
+/** طلب بتحويل بنكي لم يُسدَّد بعد: وصل الطلب، الخطوات الأربع، ورفع الإيصال (النموذج المعتمد، الشاشة ٢). */
+function TransferPending({ o, token, onUploaded }: { o: OrderView; token: string; onUploaded: () => void }) {
+  const fresh = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("new") === "1";
+  const stage = o.transferStage || "new";
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function upload(file: File) {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const r = await fetch(apiUrl(`/api/sabq-ads/public/order/${encodeURIComponent(token)}/receipt`), { method: "POST", body: fd, credentials: "omit" });
+      const data = (await r.json().catch(() => ({}))) as { message?: string };
+      if (!r.ok) throw new Error(data.message || "تعذر رفع الإيصال، حاول بعد قليل");
+      setMsg({ ok: true, text: "وصلنا الإيصال. نؤكد السداد ونراجع إعلانك." });
+      onUploaded();
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "تعذر رفع الإيصال" });
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  const bubble =
+    stage === "receipt"
+      ? "وصلنا إيصالك. نؤكد السداد ثم نراجع إعلانك."
+      : stage === "sent"
+        ? "أرسلنا لك بيانات التحويل على بريدك. بعد التحويل ارفع الإيصال هنا."
+        : "سأخبر الفريق الآن. سيصلك رقم الحساب على بريدك خلال يوم عمل.";
+  const dot = (n: number) => {
+    const at = stage === "new" ? 2 : stage === "sent" ? 3 : 4;
+    return n < at ? "ok" : n === at ? "now" : "wait";
+  };
+  const steps: [string, string][] = [
+    ["وصل طلبك", "أرسلنا نسخة إلى بريدك"],
+    ["نرسل لك بيانات التحويل", "رقم الحساب والمبلغ ورقم الطلب، على بريدك"],
+    ["تحوّل المبلغ وترسل الإيصال", "من هذه الصفحة أو بالرد على البريد"],
+    ["نؤكد السداد ونراجع الإعلان وننشره", "ويصلك رابط التقرير"],
+  ];
+  return (
+    <div className="done">
+      <div className="bot">
+        <span className={fresh ? "spark" : undefined}>
+          <img alt="لافت" src={LAFET_IMG} />
+        </span>
+        <div className="bubble" style={{ borderRadius: 18 }} role="status" aria-live="polite">
+          {bubble}
+        </div>
+      </div>
+      <h2 style={{ margin: "14px 0 4px" }}>{fresh ? "وصل طلبك" : "طلب إعلانك"}</h2>
+      {o.orderNumber && (
+        <p className="d" style={{ margin: 0 }}>
+          رقم الطلب <span className="ordno">{o.orderNumber}</span> · <span className="num">{fmtSar(o.totalHalalas)}</span> ر.س شامل الضريبة ·{" "}
+          {SABQ_AD_PLACEMENT_LABELS[normalizePlacement(o.placement)]}
+        </p>
+      )}
+      <div className="group tl">
+        {steps.map(([t, d], i) => {
+          const s = dot(i + 1);
+          return (
+            <div className="item" key={t}>
+              <span className={`dot ${s}`}>{s === "ok" ? "✓" : i + 1}</span>
+              <div className="grow">
+                <div className="t">{t}</div>
+                <div className="d">{d}</div>
+              </div>
+              {s === "now" && <span className="pill amb">الآن</span>}
+            </div>
+          );
+        })}
+      </div>
+      {stage !== "new" && (
+        <div className="group" style={{ marginTop: 12, textAlign: "start", padding: 16 }}>
+          <div className="t" style={{ marginBottom: 8 }}>أرسل إيصال التحويل</div>
+          <label className={`upl${stage === "receipt" || msg?.ok ? " ok" : ""}`}>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*,application/pdf"
+              disabled={busy}
+              onChange={(e) => {
+                const f = e.currentTarget.files?.[0];
+                if (f) void upload(f);
+              }}
+            />
+            {busy ? "يرفع الإيصال…" : stage === "receipt" || msg?.ok ? "✓ وصل الإيصال · ارفع غيره" : "⬆︎ ارفع صورة الإيصال أو ملف PDF"}
+          </label>
+          {msg && !msg.ok && <p className="err">{msg.text}</p>}
+          <p className="small" style={{ margin: "8px 2px 0" }}>
+            اختياري ويسرّع التأكيد. تستطيع بدلًا منه الرد على بريد بيانات التحويل بصورة الإيصال.
+          </p>
+        </div>
+      )}
+      <p className="note">لا يُنشر الإعلان قبل وصول التحويل ومراجعة الفريق. إن لم نعتمده بعد السداد نعيد المبلغ كاملًا.</p>
+    </div>
+  );
 }
 
 export default function AdvertiseDonePage() {
@@ -44,7 +149,7 @@ export default function AdvertiseDonePage() {
     // إن لم يصل تأكيد الدفع بعد نعيد السؤال كل ٥ ثوانٍ لدقيقتين.
     refetchInterval: (query) => {
       const data = query.state.data as OrderView | undefined;
-      return data?.status === "pending_payment" && !data.paymentFailed && query.state.dataUpdateCount < 24 ? 5000 : false;
+      return data?.status === "pending_payment" && data.method !== "bank" && !data.paymentFailed && query.state.dataUpdateCount < 24 ? 5000 : false;
     },
     retry: 1,
   });
@@ -71,10 +176,33 @@ export default function AdvertiseDonePage() {
           <div className="bot">
             <img alt="لافت" src={LAFET_IMG} />
             <div className="bubble" style={{ borderRadius: 18 }}>
-              أتأكد من الدفع…
+              أفتح طلبك…
             </div>
           </div>
         </div>
+      </AdvertiseShell>
+    );
+  }
+
+  if (o.status === "cancelled") {
+    return (
+      <AdvertiseShell>
+        <div className="done">
+          <div className="bot">
+            <img alt="لافت" src={LAFET_IMG} />
+            <div className="bubble" style={{ borderRadius: 18 }}>
+              أُغلق هذا الطلب ولن يُنشر، ولم يُخصم منك شيء. إن كان لك طلب آخر فتابعه من رابطه، أو <Link href="/contact">تواصل معنا</Link>.
+            </div>
+          </div>
+        </div>
+      </AdvertiseShell>
+    );
+  }
+
+  if (o.method === "bank" && o.status === "pending_payment") {
+    return (
+      <AdvertiseShell>
+        <TransferPending o={o} token={token} onUploaded={() => void q.refetch()} />
       </AdvertiseShell>
     );
   }

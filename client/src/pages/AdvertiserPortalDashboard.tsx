@@ -48,6 +48,7 @@ const STATUS: Record<PortalAd["status"], { label: string; cls: string }> = {
   rejected: { label: "مرفوض", cls: "amb" },
   done: { label: "انتهى", cls: "muted" },
   pending_payment: { label: "بانتظار الدفع", cls: "muted" },
+  cancelled: { label: "ملغى", cls: "muted" },
 };
 
 type Filter = "all" | "live" | "reviewing" | "done";

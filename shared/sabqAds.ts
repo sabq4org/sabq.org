@@ -234,11 +234,12 @@ export function kindForPlacement(p: SabqAdPlacement): SabqAdKind {
   return SABQ_AD_PLACEMENTS_BY_KIND.banner.includes(p) ? "banner" : "native";
 }
 
-export type SabqAdOrderStatus = "pending_payment" | "reviewing" | "live" | "paused" | "rejected" | "done";
+export type SabqAdOrderStatus = "pending_payment" | "reviewing" | "live" | "paused" | "rejected" | "done" | "cancelled";
 
 /** حالة الطلب كما تظهر للمعلن في صفحة ما بعد الدفع. */
 export function orderStatusOf(ad: SabqAdStatusInput, now: Date = new Date()): SabqAdOrderStatus {
   if (ad.status === "pending_payment") return "pending_payment";
+  if (ad.status === "cancelled") return "cancelled";
   if (ad.status === "rejected") return "rejected";
   if (ad.status === "pending_approval" || ad.status === "pending" || ad.status === "draft") return "reviewing";
   const shown = displayStatus(ad, now);

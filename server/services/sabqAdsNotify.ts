@@ -17,7 +17,7 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-async function notifyStaff(input: { type: string; title: string; body: string; adId: string; collapse: string }) {
+async function notifyStaff(input: { type: string; title: string; body: string; adId: string; collapse: string; deeplink?: string }) {
   try {
     const ids = await listStaffPermissionRecipientUserIds(STAFF_ADMIN_ALERT_PERMISSION);
     await Promise.all(
@@ -28,7 +28,7 @@ async function notifyStaff(input: { type: string; title: string; body: string; a
             type: input.type,
             title: input.title,
             body: input.body,
-            deeplink: "/dashboard/ads?tab=requests",
+            deeplink: input.deeplink || "/dashboard/ads?tab=requests",
             metadata: { adId: input.adId, bot: SABQ_ADS_BOT.name },
           })
           .catch((err) => console.error("[sabq-ads] inbox notify failed", err)),
@@ -67,12 +67,12 @@ export function notifyAdvertiserPaid(ad: { id: string; title: string; advertiser
   });
 }
 
-/** رفض طلب مدفوع: المبلغ يُعاد يدويًا من لوحة Tap، فننبه الإدارة بالمبلغ. */
+/** رفض طلب مدفوع: المبلغ يُعاد يدويًا (من لوحة Tap أو بتحويل بنكي)، فننبه الإدارة بالمبلغ. */
 export function notifyRefundNeeded(ad: { id: string; title: string; advertiserName: string }, amountSar: number): void {
   void notifyStaff({
     type: "sabq_ads_refund",
     title: `${SABQ_ADS_BOT.name}: أعد المبلغ للمعلن`,
-    body: `رُفض إعلان «${ad.title.slice(0, 60)}» من ${ad.advertiserName} بعد الدفع. أعد ${fmtNum(amountSar)} ريال من لوحة Tap.`,
+    body: `رُفض إعلان «${ad.title.slice(0, 60)}» من ${ad.advertiserName} بعد الدفع. أعد ${fmtNum(amountSar)} ريال بطريقة دفعه نفسها.`,
     adId: ad.id,
     collapse: `sabq-ads-refund-${ad.id}`,
   });
@@ -160,4 +160,89 @@ export async function emailWeeklyReport(ad: {
     .join("")}<p style="color:#6B7A89;font-size:13px">إعلانات سبق — يصلك هذا الملخص كل أحد</p></div>`;
   const r = await sendEmailNotification({ to: ad.advertiserEmail, subject: `ملخص أسبوعي: «${ad.title}» على سبق`, text: lines.join("\n\n"), html });
   return r.success;
+}
+
+// ─── التحويل البنكي ───
+
+const AWAITING_LINK = "/dashboard/ads?tab=awaiting";
+
+/** مهلة حول مزوّد البريد: تعطله لا يحبس طلب المعلن أو الموظف. */
+async function sendEmailWithTimeout(o: { to: string; subject: string; text: string; html: string }, ms = 15_000): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const r = await Promise.race([
+      sendEmailNotification(o),
+      new Promise<{ success: boolean }>((resolve) => {
+        timer = setTimeout(() => resolve({ success: false }), ms);
+      }),
+    ]);
+    return r.success;
+  } catch (err) {
+    console.error("[sabq-ads] email failed", err);
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function htmlOf(lines: string[], footer = "إعلانات سبق"): string {
+  return `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:15px;line-height:1.8;color:#1B2B3A">${lines
+    .map((l) => `<p>${escapeHtml(l)}</p>`)
+    .join("")}<p style="color:#6B7A89;font-size:13px">${escapeHtml(footer)}</p></div>`;
+}
+
+/** طلب تحويل جديد: تنبيه الفريق (مكتب سبق + صندوق التنبيهات + بريد الإعدادات إن وُجد). */
+export function notifyNewTransferOrder(
+  ad: { id: string; title: string; advertiserName: string },
+  info: { amountSar: number; orderNumber: string; alertEmail?: string | null },
+): void {
+  void notifyStaff({
+    type: "sabq_ads_transfer_order",
+    title: `${SABQ_ADS_BOT.name}: طلب إعلان بانتظار التحويل`,
+    body: `${ad.advertiserName} طلب «${ad.title.slice(0, 60)}» (${fmtNum(info.amountSar)} ريال). أرسل له بيانات التحويل.`,
+    adId: ad.id,
+    collapse: `sabq-ads-transfer-${ad.id}`,
+    deeplink: AWAITING_LINK,
+  });
+  if (info.alertEmail) {
+    const lines = [
+      `طلب إعلان جديد من «أعلن معنا» بانتظار التحويل البنكي.`,
+      `المعلن: ${ad.advertiserName}`,
+      `الإعلان: ${ad.title}`,
+      `المبلغ: ${fmtNum(info.amountSar)} ريال · رقم الطلب ${info.orderNumber}`,
+      `أرسل له بيانات التحويل من: ${SITE}${AWAITING_LINK}`,
+    ];
+    void sendEmailWithTimeout({ to: info.alertEmail, subject: `طلب إعلان بانتظار التحويل: ${ad.title.slice(0, 60)}`, text: lines.join("\n\n"), html: htmlOf(lines) });
+  }
+}
+
+export function notifyReceiptUploaded(ad: { id: string; title: string; advertiserName: string }): void {
+  void notifyStaff({
+    type: "sabq_ads_transfer_receipt",
+    title: `${SABQ_ADS_BOT.name}: وصل إيصال تحويل`,
+    body: `${ad.advertiserName} رفع إيصال التحويل لإعلان «${ad.title.slice(0, 60)}». راجعه وأكّد السداد.`,
+    adId: ad.id,
+    collapse: `sabq-ads-receipt-${ad.id}`,
+    deeplink: AWAITING_LINK,
+  });
+}
+
+/** للمعلن بعد إرسال الطلب: وصل طلبك، لا دفع الآن، ورابط صفحة الطلب. */
+export async function emailAdvertiserOrderReceived(
+  ad: { title: string; advertiserName: string; advertiserEmail: string | null },
+  info: { orderNumber: string; amountSar: number; orderUrl: string },
+): Promise<void> {
+  if (!ad.advertiserEmail) return;
+  const lines = [
+    `مرحبًا ${ad.advertiserName}،`,
+    `وصل طلب إعلانك «${ad.title}». رقم الطلب: ${info.orderNumber}.`,
+    `لن تدفع الآن. يتواصل معك فريق سبق خلال يوم عمل ويرسل لك بيانات التحويل (${fmtNum(info.amountSar)} ريال شامل الضريبة).`,
+    `تابع طلبك من هنا: ${info.orderUrl}`,
+  ];
+  await sendEmailWithTimeout({ to: ad.advertiserEmail, subject: `وصل طلب إعلانك «${ad.title.slice(0, 60)}»`, text: lines.join("\n\n"), html: htmlOf(lines) });
+}
+
+/** بيانات التحويل للمعلن (يرسلها الفريق من اللوحة). */
+export async function emailTransferDetails(to: string, lines: string[]): Promise<boolean> {
+  return sendEmailWithTimeout({ to, subject: "بيانات التحويل لطلب إعلانك في سبق", text: lines.join("\n\n"), html: htmlOf(lines) });
 }
