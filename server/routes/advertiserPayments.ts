@@ -283,7 +283,8 @@ router.post("/purchase-package", async (req: Request, res: Response) => {
   }
 });
 
-async function settleAdvertiserTransaction(
+// تُستعمل أيضًا من «أعلن معنا» (server/services/sabqAdsOrders.ts) لتسوية الدفع عند عودة المعلن.
+export async function settleAdvertiserTransaction(
   transaction: typeof advertiserTransactions.$inferSelect,
   chargeId: string,
   verifiedStatus: string,
@@ -337,6 +338,8 @@ async function settleAdvertiserTransaction(
             ...(packageImpressions > 0
               ? { goalImpressions: sql`COALESCE(${nativeAds.goalImpressions}, 0) + ${packageImpressions}` }
               : {}),
+            // طلب «أعلن معنا» ينتظر الدفع: بعد الدفع ينتقل إلى قائمة المراجعة.
+            status: sql`CASE WHEN ${nativeAds.status} = 'pending_payment' THEN 'pending_approval' ELSE ${nativeAds.status} END`,
             updatedAt: new Date(),
           })
           .where(
@@ -358,8 +361,9 @@ async function settleAdvertiserTransaction(
         .then(async ({ getAd }) => {
           const ad = await getAd(adId);
           if (!ad) return;
-          const { notifyAdvertiserPaid } = await import("../services/sabqAdsNotify");
+          const { notifyAdvertiserPaid, emailAdvertiserOrderPaid } = await import("../services/sabqAdsNotify");
           notifyAdvertiserPaid(ad, Math.round(transaction.amountHalalas / 100));
+          if (ad.isSelfServe) await emailAdvertiserOrderPaid(ad, Math.round(transaction.amountHalalas / 100));
         })
         .catch((err) => console.error("[Advertiser Payments] paid notify failed", err));
     }

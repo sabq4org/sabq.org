@@ -25,9 +25,10 @@ import {
   recordEvent,
   serveAds,
   clearServeCache,
+  paidHalalasForAd,
 } from "../services/sabqAdsService";
 import { autofillFromUrl } from "../services/sabqAdsAutofill";
-import { emailAdvertiserDecision } from "../services/sabqAdsNotify";
+import { emailAdvertiserDecision, notifyRefundNeeded } from "../services/sabqAdsNotify";
 
 const router = Router();
 
@@ -233,7 +234,13 @@ router.post("/api/sabq-ads/:id/decision", ...staffOnly, async (req, res) => {
   try {
     const ad = await decideAd({ id: String(req.params.id), ...parsed.data, userId: userIdOf(req) });
     clearServeCache();
-    if (parsed.data.decision === "approve" || parsed.data.decision === "reject") void emailAdvertiserDecision(ad);
+    if (parsed.data.decision === "approve") void emailAdvertiserDecision(ad);
+    if (parsed.data.decision === "reject") {
+      // طلب مدفوع من «أعلن معنا»: نعيد المبلغ كاملًا (يدويًا من Tap) ونخبر المعلن والإدارة.
+      const paidSar = ad.isSelfServe ? Math.round((await paidHalalasForAd(ad.id).catch(() => 0)) / 100) : 0;
+      if (paidSar > 0) notifyRefundNeeded(ad, paidSar);
+      void emailAdvertiserDecision(ad, { refundSar: paidSar || undefined });
+    }
     return res.json({ id: ad.id, status: ad.status });
   } catch (err) {
     return fail(res, err, "decision");

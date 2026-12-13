@@ -30,7 +30,7 @@ export const NOINDEX_EXACT: ReadonlySet<string> = new Set<string>([
 
 export const NOINDEX_PREFIXES: readonly string[] = [
   '/publisher',
-  '/advertise/create', '/advertise/dashboard', '/advertise/payment', '/advertise/login', '/advertise/register',
+  '/advertise/create', '/advertise/dashboard', '/advertise/payment', '/advertise/login', '/advertise/register', '/advertise/done',
   '/dashboard',
   '/admin',
   '/ifox',

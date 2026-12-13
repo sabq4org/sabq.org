@@ -67,6 +67,40 @@ export function notifyAdvertiserPaid(ad: { id: string; title: string; advertiser
   });
 }
 
+/** رفض طلب مدفوع: المبلغ يُعاد يدويًا من لوحة Tap، فننبه الإدارة بالمبلغ. */
+export function notifyRefundNeeded(ad: { id: string; title: string; advertiserName: string }, amountSar: number): void {
+  void notifyStaff({
+    type: "sabq_ads_refund",
+    title: `${SABQ_ADS_BOT.name}: أعد المبلغ للمعلن`,
+    body: `رُفض إعلان «${ad.title.slice(0, 60)}» من ${ad.advertiserName} بعد الدفع. أعد ${fmtNum(amountSar)} ريال من لوحة Tap.`,
+    adId: ad.id,
+    collapse: `sabq-ads-refund-${ad.id}`,
+  });
+}
+
+/** رسالة المعلن بعد الدفع من «أعلن معنا»: استلمنا، ورابط التقرير. */
+export async function emailAdvertiserOrderPaid(
+  ad: { title: string; advertiserName: string; advertiserEmail: string | null; reportToken: string | null; status: string },
+  amountSar: number,
+): Promise<void> {
+  if (!ad.advertiserEmail) return;
+  const reviewing = ad.status === "pending_approval";
+  const lines = [
+    `مرحبًا ${ad.advertiserName}،`,
+    `استلمنا دفعتك (${fmtNum(amountSar)} ريال شامل الضريبة) لإعلان «${ad.title}».`,
+    reviewing
+      ? `يراجعه فريق سبق الآن، وعادة في اليوم نفسه. إن لم نعتمده نعيد المبلغ كاملًا.`
+      : `أضفنا ظهور الباقة إلى إعلانك.`,
+    ad.reportToken ? `رابط تقرير إعلانك (احتفظ به): ${reportUrl(ad.reportToken)}` : "",
+  ].filter(Boolean);
+  const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:15px;line-height:1.8;color:#1B2B3A">${lines
+    .map((l) => `<p>${escapeHtml(l)}</p>`)
+    .join("")}<p style="color:#6B7A89;font-size:13px">إعلانات سبق</p></div>`;
+  await sendEmailNotification({ to: ad.advertiserEmail, subject: `استلمنا طلب إعلانك «${ad.title}»`, text: lines.join("\n\n"), html }).catch((err) =>
+    console.error("[sabq-ads] paid email failed", err),
+  );
+}
+
 export async function emailAdvertiserDecision(ad: {
   title: string;
   advertiserName: string;
@@ -74,7 +108,7 @@ export async function emailAdvertiserDecision(ad: {
   status: string;
   rejectionReason: string | null;
   reportToken: string | null;
-}): Promise<void> {
+}, opts: { refundSar?: number } = {}): Promise<void> {
   if (!ad.advertiserEmail) return;
   const approved = ad.status === "active";
   const subject = approved ? `إعلانك «${ad.title}» يعمل الآن على سبق` : `إعلانك «${ad.title}» يحتاج تعديلًا`;
@@ -85,7 +119,14 @@ export async function emailAdvertiserDecision(ad: {
         ad.reportToken ? `تابع أرقامه في أي وقت من هذا الرابط: ${reportUrl(ad.reportToken)}` : "",
         `يصلك ملخص أسبوعي كل أحد.`,
       ]
-    : [`مرحبًا ${ad.advertiserName}،`, `لم نعتمد الإعلان بعد. السبب: ${ad.rejectionReason || "—"}`, `عدّل الإعلان وأرسله مرة أخرى، ونراجعه في اليوم نفسه.`];
+    : opts.refundSar
+      ? [
+          `مرحبًا ${ad.advertiserName}،`,
+          `لم نعتمد الإعلان. السبب: ${ad.rejectionReason || "—"}`,
+          `سنعيد لك المبلغ كاملًا (${fmtNum(opts.refundSar)} ريال) إلى وسيلة الدفع نفسها خلال أيام.`,
+          `يسعدنا استقبال إعلان معدّل من صفحة: ${SITE}/advertise`,
+        ]
+      : [`مرحبًا ${ad.advertiserName}،`, `لم نعتمد الإعلان بعد. السبب: ${ad.rejectionReason || "—"}`, `عدّل الإعلان وأرسله مرة أخرى، ونراجعه في اليوم نفسه.`];
   const text = lines.filter(Boolean).join("\n\n");
   const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:15px;line-height:1.8;color:#1B2B3A">${lines
     .filter(Boolean)

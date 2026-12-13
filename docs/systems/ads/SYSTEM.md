@@ -34,6 +34,13 @@
 - **تقرير المعلن:** رابط سري `/ads-report/:token` (noindex على الخادم والحافة، `private, no-store`)، وبريد كل أحد 9:00 الرياض على القائد فقط. قرار القبول/الرفض يرسل بريدًا للمعلن مع السبب أو رابط التقرير.
 - **SQL الإنتاج:** `migrations/20261213_sabq_ads_unified.sql` قبل الدمج (أعمدة + جدول + GRANT). الصفحات القديمة تبقى للرجوع تحت «الإعلانات القديمة».
 
+## «أعلن معنا» الجديدة — 2026-12-13
+النموذج المعتمد: https://claude.ai/artifact/Mwj2XxgXL9tGu5xyEPW8SR. صفحة واحدة بثلاث خطوات بلا حساب ولا كلمة مرور.
+- **الواجهة:** `client/src/pages/AdvertiserLanding.tsx` (`/advertise`، و`/advertise/create` تفتح على خطوة «جهّز إعلانك»)، و`AdvertiseDonePage.tsx` (`/advertise/done?order=<report_token>`، noindex)، والأنماط في `components/sabq-ads/AdvertiseUi.tsx`. حُذفت `AdvertiserCreate.tsx`؛ تسجيل الدخول ولوحة المعلن القديمة باقيتان.
+- **الخادم:** `server/routes/sabqAdsPublic.ts` + `server/services/sabqAdsOrders.ts`: `GET /api/sabq-ads/public/packages` (مع الضريبة)، `POST …/public/autofill` (20/15د لكل IP)، `POST …/public/order` (8/15د لكل IP، معفى من CSRF، حقل `website` مخفي للروبوتات)، `GET …/public/order/:token`.
+- **التدفق:** الطلب ينشئ (أو يربط بالبريد) `advertiser_profiles` بكلمة مرور عشوائية، وإعلانًا بحالة `pending_payment`، ومعاملة `pending` بسعر الباقة + 15%، ثم رابط Tap (`src_all`). `settleAdvertiserTransaction` (مُصدّرة) تنقل `pending_payment` → `pending_approval` وتضيف ظهور الباقة إلى الهدف وترسل للمعلن رابط التقرير. صفحة ما بعد الدفع تسأل Tap إن تأخر الإشعار.
+- **الرفض بعد الدفع:** الإعادة **يدوية** من لوحة Tap؛ `notifyRefundNeeded` ينبه الإدارة بالمبلغ، ورسالة الرفض للمعلن تذكر الإعادة. `pending_payment` لا يظهر للمحرر (`displayStatus` = draft) ولا للقراء.
+
 ## صحة وتشغيل
 - لوحات تحت `/dashboard/ads*`
 

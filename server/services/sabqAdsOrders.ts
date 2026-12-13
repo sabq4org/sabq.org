@@ -1,0 +1,237 @@
+/**
+ * «أعلن معنا» (/advertise): طلب إعلان ذاتي بلا حساب ولا كلمة مرور.
+ * المعلن يلصق رابطه، يختار المكان والباقة، يكتب اسمه وجواله وبريده، ثم يدفع عبر Tap.
+ * بعد الدفع ينتقل الإعلان من pending_payment إلى pending_approval (settleAdvertiserTransaction)،
+ * ويصل رابط التقرير إلى بريده. الرفض بعد الدفع = إعادة المبلغ يدويًا (sabqAdsNotify.notifyRefundNeeded).
+ * النموذج المعتمد: https://claude.ai/artifact/Mwj2XxgXL9tGu5xyEPW8SR
+ */
+import { randomBytes, randomUUID } from "node:crypto";
+import bcrypt from "bcrypt";
+import { and, asc, desc, eq } from "drizzle-orm";
+import { db } from "../db";
+import { advertiserPackages, advertiserProfiles, advertiserTransactions, advertiserWallets, nativeAds } from "@shared/schema";
+import {
+  kindForPlacement,
+  maskEmail,
+  normalizeAdImageUrl,
+  orderStatusOf,
+  priceWithVat,
+  type SabqAdOrderStatus,
+  type SabqAdPlacement,
+} from "@shared/sabqAds";
+import * as tapService from "./tapPaymentService";
+import { SabqAdsError } from "./sabqAdsService";
+
+export interface OrderPackage {
+  id: string;
+  nameAr: string;
+  priceHalalas: number;
+  vatHalalas: number;
+  totalHalalas: number;
+  impressions: number;
+  bonusImpressions: number;
+  featured: boolean;
+}
+
+let pkgCache: { at: number; rows: OrderPackage[] } | null = null;
+
+/** الباقات الفعالة مع الضريبة. لا تُنشئ باقات افتراضية (القراءة العامة لا تكتب). */
+export async function listOrderPackages(): Promise<OrderPackage[]> {
+  if (pkgCache && Date.now() - pkgCache.at < 60_000) return pkgCache.rows;
+  const rows = await db
+    .select()
+    .from(advertiserPackages)
+    .where(eq(advertiserPackages.isActive, true))
+    .orderBy(asc(advertiserPackages.sortOrder), asc(advertiserPackages.priceHalalas))
+    .limit(10);
+  const out = rows.map((p) => {
+    const v = priceWithVat(p.priceHalalas);
+    return {
+      id: p.id,
+      nameAr: p.nameAr,
+      priceHalalas: v.base,
+      vatHalalas: v.vat,
+      totalHalalas: v.total,
+      impressions: p.impressions + p.bonusImpressions,
+      bonusImpressions: p.bonusImpressions,
+      featured: p.isFeatured,
+    };
+  });
+  pkgCache = { at: Date.now(), rows: out };
+  return out;
+}
+
+export interface CreateOrderInput {
+  destinationUrl: string;
+  title: string;
+  description: string | null;
+  imageUrl: string;
+  callToAction: string | null;
+  placement: SabqAdPlacement;
+  packageId: string;
+  name: string;
+  mobile: string; // 5XXXXXXXX
+  email: string;
+  company: string | null;
+}
+
+async function findOrCreateAdvertiser(input: CreateOrderInput): Promise<string> {
+  const email = input.email.toLowerCase();
+  const [existing] = await db.select({ id: advertiserProfiles.id, isActive: advertiserProfiles.isActive }).from(advertiserProfiles).where(eq(advertiserProfiles.email, email)).limit(1);
+  if (existing) {
+    if (!existing.isActive) throw new SabqAdsError("هذا البريد موقوف عن الإعلان. تواصل معنا.", 403);
+    return existing.id;
+  }
+  // بلا كلمة مرور: نحفظ قيمة عشوائية مشفرة لأن العمود إلزامي. يستطيع المعلن لاحقًا استعادة كلمة المرور إن احتاج البوابة القديمة.
+  const password = await bcrypt.hash(randomBytes(24).toString("base64url"), 12);
+  const [row] = await db
+    .insert(advertiserProfiles)
+    .values({ email, password, name: input.name, phone: `+966${input.mobile}`, company: input.company })
+    .onConflictDoNothing({ target: advertiserProfiles.email })
+    .returning({ id: advertiserProfiles.id });
+  if (row) return row.id;
+  const [again] = await db.select({ id: advertiserProfiles.id }).from(advertiserProfiles).where(eq(advertiserProfiles.email, email)).limit(1);
+  if (!again) throw new SabqAdsError("تعذر حفظ بيانات المعلن", 500);
+  return again.id;
+}
+
+async function walletIdFor(advertiserId: string): Promise<string> {
+  const [w] = await db.select({ id: advertiserWallets.id }).from(advertiserWallets).where(eq(advertiserWallets.advertiserId, advertiserId)).limit(1);
+  if (w) return w.id;
+  const [created] = await db.insert(advertiserWallets).values({ advertiserId }).returning({ id: advertiserWallets.id });
+  return created.id;
+}
+
+/** ينشئ الإعلان (بانتظار الدفع) وعملية الدفع ورابط Tap. */
+export async function createOrder(input: CreateOrderInput, baseUrl: string): Promise<{ token: string; paymentUrl: string }> {
+  const pkg = (await listOrderPackages()).find((p) => p.id === input.packageId);
+  if (!pkg) throw new SabqAdsError("الباقة غير متاحة، حدّث الصفحة");
+  const advertiserId = await findOrCreateAdvertiser(input);
+  const walletId = await walletIdFor(advertiserId);
+  const token = randomBytes(18).toString("base64url");
+
+  const [ad] = await db
+    .insert(nativeAds)
+    .values({
+      title: input.title,
+      description: input.description,
+      imageUrl: input.imageUrl,
+      destinationUrl: input.destinationUrl,
+      callToAction: input.callToAction || "اعرف أكثر",
+      advertiserName: input.company || input.name,
+      advertiserEmail: input.email.toLowerCase(),
+      advertiserPhone: `+966${input.mobile}`,
+      advertiserCompany: input.company,
+      isSelfServe: true,
+      advertiserId,
+      adKind: kindForPlacement(input.placement),
+      placement: input.placement,
+      startDate: new Date(),
+      endDate: null,
+      status: "pending_payment",
+      reportToken: token,
+      targetDevices: "all",
+      priority: 5,
+    })
+    .returning({ id: nativeAds.id });
+
+  const transactionId = randomUUID();
+  await db.insert(advertiserTransactions).values({
+    id: transactionId,
+    advertiserId,
+    walletId,
+    packageId: pkg.id,
+    adId: ad.id,
+    type: "deposit",
+    amountHalalas: pkg.totalHalalas,
+    balanceBeforeHalalas: 0,
+    balanceAfterHalalas: 0,
+    description: `«أعلن معنا»: ${pkg.nameAr} (شامل ضريبة القيمة المضافة 15%)`,
+    status: "pending",
+    metadata: {
+      packageName: pkg.nameAr,
+      impressions: pkg.impressions,
+      baseAmount: pkg.priceHalalas,
+      vatAmount: pkg.vatHalalas,
+      vatRate: "15%",
+      source: "advertise_page",
+    },
+  });
+
+  let charge: Awaited<ReturnType<typeof tapService.createCharge>>;
+  try {
+    charge = await tapService.createCharge({
+      amountHalalas: pkg.totalHalalas,
+      currency: "SAR",
+      customer: { firstName: input.name, email: input.email.toLowerCase(), phone: { countryCode: "966", number: input.mobile } },
+      redirectUrl: `${baseUrl}/advertise/done?order=${encodeURIComponent(token)}`,
+      postUrl: `${baseUrl}/api/advertiser-payments/webhook`,
+      description: `إعلان على سبق: ${pkg.nameAr} (شامل ضريبة القيمة المضافة 15%)`,
+      metadata: { transactionId, advertiserId, packageId: pkg.id, adId: ad.id, source: "advertise_page" },
+    });
+  } catch (err) {
+    console.error("[sabq-ads] tap charge failed", err);
+    await db.update(advertiserTransactions).set({ status: "failed" }).where(eq(advertiserTransactions.id, transactionId));
+    throw new SabqAdsError("تعذر فتح صفحة الدفع، حاول بعد قليل", 502);
+  }
+  await db.update(advertiserTransactions).set({ chargeId: charge.id }).where(eq(advertiserTransactions.id, transactionId));
+  const paymentUrl = charge.transaction?.url;
+  if (!paymentUrl) throw new SabqAdsError("تعذر فتح صفحة الدفع، حاول بعد قليل", 502);
+  return { token, paymentUrl };
+}
+
+export interface OrderView {
+  status: SabqAdOrderStatus;
+  title: string;
+  imageUrl: string;
+  placement: string;
+  adKind: string;
+  maskedEmail: string;
+  totalHalalas: number;
+  impressions: number | null;
+  rejectionReason: string | null;
+  reportToken: string | null;
+  paymentFailed: boolean;
+}
+
+/** حالة الطلب لصفحة ما بعد الدفع. إن بقيت العملية معلقة نسأل Tap ونسوّيها (لا ننتظر الإشعار). */
+export async function getOrder(token: string): Promise<OrderView | null> {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
+  const load = async () => (await db.select().from(nativeAds).where(and(eq(nativeAds.reportToken, token), eq(nativeAds.isSelfServe, true))).limit(1))[0];
+  let ad = await load();
+  if (!ad) return null;
+  const [tx] = await db
+    .select()
+    .from(advertiserTransactions)
+    .where(and(eq(advertiserTransactions.adId, ad.id), eq(advertiserTransactions.type, "deposit")))
+    .orderBy(desc(advertiserTransactions.createdAt))
+    .limit(1);
+  let txStatus = tx?.status ?? null;
+  if (tx && tx.status === "pending" && tx.chargeId) {
+    try {
+      const charge = await tapService.retrieveCharge(tx.chargeId);
+      const { settleAdvertiserTransaction } = await import("../routes/advertiserPayments");
+      await settleAdvertiserTransaction(tx, tx.chargeId, charge.status);
+      if (tapService.isPaymentSuccessful(charge.status)) txStatus = "completed";
+      else if (tapService.isPaymentFailed(charge.status)) txStatus = "failed";
+      ad = (await load()) ?? ad;
+    } catch (err) {
+      console.error("[sabq-ads] order verify failed", err);
+    }
+  }
+  const meta = (tx?.metadata ?? null) as { impressions?: number } | null;
+  return {
+    status: orderStatusOf(ad),
+    title: ad.title,
+    imageUrl: normalizeAdImageUrl(ad.imageUrl),
+    placement: ad.placement,
+    adKind: ad.adKind,
+    maskedEmail: maskEmail(ad.advertiserEmail),
+    totalHalalas: tx?.amountHalalas ?? 0,
+    impressions: Number.isFinite(Number(meta?.impressions)) ? Number(meta?.impressions) : ad.goalImpressions,
+    rejectionReason: ad.status === "rejected" ? ad.rejectionReason : null,
+    // رابط التقرير يظهر بعد الدفع فقط.
+    reportToken: ad.status === "pending_payment" ? null : ad.reportToken,
+    paymentFailed: txStatus === "failed",
+  };
+}

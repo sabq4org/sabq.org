@@ -288,6 +288,11 @@ async function paidByAd(adIds: string[]): Promise<Map<string, number>> {
   return new Map(rows.map((r) => [r.adId ?? "", Number(r.total) || 0]));
 }
 
+/** ما دفعه المعلن لإعلان واحد (هللات، شامل الضريبة). */
+export async function paidHalalasForAd(adId: string): Promise<number> {
+  return (await paidByAd([adId])).get(adId) ?? 0;
+}
+
 function lastDays(n: number, now = new Date()): string[] {
   const out: string[] = [];
   for (let i = n - 1; i >= 0; i--) out.push(riyadhDay(new Date(now.getTime() - i * 86_400_000)));

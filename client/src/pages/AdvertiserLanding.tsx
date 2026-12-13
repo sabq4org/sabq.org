@@ -1,292 +1,673 @@
+/**
+ * «أعلن معنا» (/advertise): صفحة واحدة بثلاث خطوات (الصق رابطك ← اختر المكان والباقة ← ادفع).
+ * بلا حساب ولا كلمة مرور: البريد يكفي لإرسال رابط التقرير.
+ * النموذج المعتمد: https://claude.ai/artifact/Mwj2XxgXL9tGu5xyEPW8SR
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AD_DESCRIPTION, AD_TITLE, describeAdPackage, type PublicAdPackage } from "@shared/advertisingOffers";
+import { Link } from "wouter";
+import { AD_TITLE } from "@shared/advertisingOffers";
+import {
+  SABQ_AD_PLACEMENT_LABELS,
+  SELF_SERVE_PLACEMENTS,
+  checkAdContent,
+  fmtNum,
+  normalizeSaudiMobile,
+  type SabqAdPlacement,
+} from "@shared/sabqAds";
 import { useCanonical } from "@/hooks/useCanonical";
 import { trackEvent } from "@/lib/analytics";
-import { useEffect } from "react";
-import { Link } from "wouter";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { 
-  Users, 
-  Target, 
-  BarChart3, 
-  Banknote,
-  FileEdit,
-  CreditCard,
-  CheckCircle,
-  ArrowLeft,
-  Megaphone
-} from "lucide-react";
+import { apiUrl } from "@/lib/queryClient";
+import { AdvertiseShell, LafetBubble, MiniPage, fmtSar } from "@/components/sabq-ads/AdvertiseUi";
+import { LAFET_IMG } from "@/components/sabq-ads/SabqAdsUi";
 
-export default function AdvertiserLanding() {
-  useCanonical("https://sabq.org/advertise");
-  const packages = useQuery<{ data: PublicAdPackage[] }>({
-    queryKey: ["/api/advertiser-payments/public-packages"],
-    staleTime: 60_000,
-    retry: 1,
+interface OrderPackage {
+  id: string;
+  nameAr: string;
+  priceHalalas: number;
+  vatHalalas: number;
+  totalHalalas: number;
+  impressions: number;
+  bonusImpressions: number;
+  featured: boolean;
+}
+
+type Step = "land" | "build" | "pay";
+
+const PLACE_HINTS: Record<SabqAdPlacement, string> = {
+  home_top: "بنر عريض، أول ما يراه القارئ.",
+  home_feed: "يظهر كخبر، ومعلَّم «محتوى مدفوع».",
+  article_bottom: "بعد أن يُنهي القارئ القراءة.",
+  article_side: "",
+};
+
+const CTA_OPTIONS = ["اعرف أكثر", "تسوّق الآن", "احجز الآن", "سجّل الآن", "تواصل معنا"];
+
+/** مسودة المعلن في الجلسة: إن رجع من صفحة الدفع دون إكمال يجد بياناته كما هي. */
+const DRAFT_SLOT = "sabq-advertise-draft-v1";
+
+interface Draft {
+  url: string;
+  title: string;
+  imageUrl: string;
+  cta: string;
+  placement: SabqAdPlacement;
+  packageId: string;
+  name: string;
+  mobile: string;
+  email: string;
+  company: string;
+}
+
+const EMPTY: Draft = {
+  url: "",
+  title: "",
+  imageUrl: "",
+  cta: CTA_OPTIONS[0],
+  placement: "home_feed",
+  packageId: "",
+  name: "",
+  mobile: "",
+  email: "",
+  company: "",
+};
+
+function loadDraft(): Draft {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_SLOT);
+    return raw ? { ...EMPTY, ...(JSON.parse(raw) as Partial<Draft>) } : EMPTY;
+  } catch {
+    return EMPTY;
+  }
+}
+
+function withHttps(raw: string): string {
+  const v = raw.trim();
+  if (!v) return "";
+  return /^https?:\/\//i.test(v) ? v.replace(/^http:/i, "https:") : `https://${v}`;
+}
+
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(apiUrl(path), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "omit",
+    body: JSON.stringify(body),
   });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((data as { message?: string }).message || "تعذر إكمال الطلب");
+  return data as T;
+}
+
+type Fill = { state: "idle" } | { state: "loading" } | { state: "ok"; siteName: string | null; gotImage: boolean } | { state: "fail"; message: string };
+
+export default function AdvertiserLanding({ initialStep = "land" }: { initialStep?: Step }) {
+  useCanonical("https://sabq.org/advertise");
   useEffect(() => {
     document.title = AD_TITLE;
   }, []);
 
-  const benefits = [
-    {
-      icon: Users,
-      title: "الإعلان على سبق",
-      description: "أضف عنوان الإعلان وصورته ورابط الوجهة"
-    },
-    {
-      icon: Target,
-      title: "اختيار الفئة",
-      description: "حدّد الفئة المناسبة لموضوع إعلانك"
-    },
-    {
-      icon: BarChart3,
-      title: "تقارير مفصلة",
-      description: "تابع أداء إعلانك بتقارير تفصيلية عن المشاهدات والنقرات"
-    },
-    {
-      icon: Banknote,
-      title: "باقات ظهور",
-      description: "اختر عدد مرات الظهور المناسب لميزانيتك"
-    }
-  ];
+  const resume = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("resume") === "1";
+  const [step, setStep] = useState<Step>(resume ? "pay" : initialStep);
+  const [d, setD] = useState<Draft>(() => (typeof window === "undefined" ? EMPTY : loadDraft()));
+  const [fill, setFill] = useState<Fill>({ state: "idle" });
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [hp, setHp] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
 
-  const steps = [
-    {
-      icon: FileEdit,
-      number: 1,
-      title: "أنشئ إعلانك",
-      description: "صمم إعلانك بسهولة مع أدواتنا البسيطة والفعالة"
-    },
-    {
-      icon: CreditCard,
-      number: 2,
-      title: "ادفع إلكترونياً",
-      description: "اختر باقتك المفضلة وأكمل الدفع بأمان"
-    },
-    {
-      icon: CheckCircle,
-      number: 3,
-      title: "مراجعة الإعلان",
-      description: "يخضع الإعلان للمراجعة قبل النشر"
+  const set = (patch: Partial<Draft>) => setD((p) => ({ ...p, ...patch }));
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(DRAFT_SLOT, JSON.stringify(d));
+    } catch {
+      /* التخزين غير متاح: لا مشكلة */
     }
-  ];
+  }, [d]);
+
+  const packages = useQuery<{ data: OrderPackage[] }>({
+    queryKey: ["/api/sabq-ads/public/packages"],
+    queryFn: async () => {
+      const r = await fetch(apiUrl("/api/sabq-ads/public/packages"), { credentials: "omit" });
+      if (!r.ok) throw new Error(String(r.status));
+      return r.json();
+    },
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const pkgs = Array.isArray(packages.data?.data) ? packages.data!.data : [];
+  // الباقة الوسطى (بالسعر) هي المقترحة كما في النموذج المعتمد.
+  const featuredId = [...pkgs].sort((a, b) => a.priceHalalas - b.priceHalalas)[Math.floor((pkgs.length - 1) / 2)]?.id ?? "";
+  const pkg = pkgs.find((p) => p.id === d.packageId) ?? pkgs.find((p) => p.id === featuredId) ?? null;
+  useEffect(() => {
+    if (!d.packageId && featuredId) set({ packageId: featuredId });
+  }, [featuredId]);
+
+  const go = (s: Step) => {
+    setError(null);
+    setStep(s);
+    requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: "start" }));
+  };
+
+  async function autofill(rawUrl: string) {
+    const url = withHttps(rawUrl);
+    if (!url) return;
+    set({ url });
+    setFill({ state: "loading" });
+    try {
+      const r = await postJson<{ title: string | null; imageUrl: string | null; siteName: string | null; url: string }>("/api/sabq-ads/public/autofill", { url });
+      setD((p) => ({
+        ...p,
+        url: r.url || url,
+        title: r.title || p.title,
+        imageUrl: r.imageUrl || p.imageUrl,
+        company: p.company || r.siteName || "",
+      }));
+      setFill({ state: "ok", siteName: r.siteName, gotImage: Boolean(r.imageUrl) });
+    } catch (e) {
+      setFill({ state: "fail", message: e instanceof Error ? e.message : "تعذر قراءة الصفحة" });
+    }
+  }
+
+  function startFromHero() {
+    if (!d.url.trim()) {
+      go("build");
+      return;
+    }
+    trackEvent("advertiser_start", "advertising");
+    go("build");
+    void autofill(d.url);
+  }
+
+  async function onPickImage(file: File | undefined) {
+    if (!file) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const r = await fetch(apiUrl("/api/native-ads/upload"), { method: "POST", body: fd, credentials: "omit" });
+      const data = (await r.json().catch(() => ({}))) as { url?: string; message?: string };
+      if (!r.ok || !data.url) throw new Error(data.message || "تعذر رفع الصورة");
+      set({ imageUrl: data.url });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر رفع الصورة");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  const check = useMemo(() => checkAdContent({ title: d.title, imageUrl: d.imageUrl, destinationUrl: withHttps(d.url) }), [d.title, d.imageUrl, d.url]);
+  const buildReady = Boolean(withHttps(d.url) && d.title.trim().length >= 8 && d.imageUrl && pkg);
+  const mobileOk = normalizeSaudiMobile(d.mobile) != null;
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(d.email.trim());
+  const payReady = buildReady && d.name.trim().length >= 2 && mobileOk && emailOk;
+  const advertiserLabel = d.company.trim() || null;
+
+  async function pay() {
+    if (!payReady || !pkg || paying) return;
+    setPaying(true);
+    setError(null);
+    try {
+      const r = await postJson<{ token: string; paymentUrl: string }>("/api/sabq-ads/public/order", {
+        destinationUrl: withHttps(d.url),
+        title: d.title.trim(),
+        imageUrl: d.imageUrl,
+        callToAction: d.cta,
+        placement: d.placement,
+        packageId: pkg.id,
+        name: d.name.trim(),
+        mobile: d.mobile,
+        email: d.email.trim(),
+        company: d.company.trim() || null,
+        website: hp,
+      });
+      trackEvent("advertiser_pay_start", "advertising", d.placement, Math.round(pkg.totalHalalas / 100));
+      window.location.assign(r.paymentUrl);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر فتح صفحة الدفع");
+      setPaying(false);
+    }
+  }
+
+  const pkgChip = (p: OrderPackage) => (
+    <>
+      <span className="num">{fmtNum(p.impressions)}</span> ظهور · <span className="num">{fmtSar(p.priceHalalas)}</span> ر.س
+    </>
+  );
 
   return (
-    <div dir="rtl" className="min-h-screen bg-background">
-      <section className="relative overflow-hidden bg-gradient-to-br from-primary/10 via-background to-accent/10 py-20 lg:py-32">
-        <div className="container mx-auto px-4 relative z-10">
-          <div className="max-w-3xl mx-auto text-center">
-            <div className="inline-flex items-center gap-2 bg-primary/10 text-primary px-4 py-2 rounded-full mb-6">
-              <Megaphone className="h-5 w-5" />
-              <span className="text-sm font-medium">منصة الإعلانات الذاتية</span>
-            </div>
-            <h1 
-              className="text-4xl md:text-5xl lg:text-6xl font-bold text-foreground mb-6"
-              data-testid="text-hero-title"
-            >
-              {AD_TITLE}
-            </h1>
-            <p 
-              className="text-xl md:text-2xl text-muted-foreground mb-8 leading-relaxed"
-              data-testid="text-hero-subtitle"
-            >
-              {AD_DESCRIPTION}
-            </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Link href="/advertise/create" onClick={() => trackEvent("advertiser_start", "advertising")}>
-                <Button 
-                  size="lg" 
-                  className="gap-2 text-lg px-8"
-                  data-testid="button-start-advertising"
-                >
-                  ابدأ الإعلان الآن
-                  <ArrowLeft className="h-5 w-5" />
-                </Button>
-              </Link>
-              <Link href="/advertise/login">
-                <Button 
-                  size="lg" 
-                  variant="outline"
-                  className="gap-2 text-lg px-8"
-                  data-testid="button-advertiser-login"
-                >
-                  دخول المعلنين
-                </Button>
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="py-16 lg:py-24 bg-muted/30">
-        <div className="container mx-auto px-4">
-          <div className="text-center mb-12">
-            <h2 
-              className="text-3xl md:text-4xl font-bold text-foreground mb-4"
-              data-testid="text-benefits-title"
-            >
-              لماذا تعلن معنا؟
-            </h2>
-            <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-              نوفر لك كل ما تحتاجه للوصول إلى جمهورك المستهدف بكفاءة
-            </p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {benefits.map((benefit, index) => (
-              <Card 
-                key={index} 
-                className="hover-elevate transition-all"
-                data-testid={`card-benefit-${index}`}
+    <AdvertiseShell
+      right={
+        <Link href="/advertise/login" className="lk">
+          دخول المعلنين
+        </Link>
+      }
+    >
+      <div ref={topRef} />
+      {step === "land" && (
+        <section>
+          <div className="hero">
+            <div>
+              <div className="k">إعلانات سبق</div>
+              <h1>إعلانك أمام قرّاء سبق، جاهز في ٣ دقائق</h1>
+              <p className="lead">الصق رابط موقعك أو منتجك، ولافت يجهّز الإعلان من العنوان والصورة. تختار المكان والباقة وتدفع، بلا حساب ولا كلمة مرور.</p>
+              <form
+                className="paste"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  startFromHero();
+                }}
               >
-                <CardContent className="pt-6">
-                  <div className="rounded-full bg-primary/10 p-4 w-fit mb-4">
-                    <benefit.icon className="h-8 w-8 text-primary" />
-                  </div>
-                  <h3 className="text-xl font-semibold text-foreground mb-2">
-                    {benefit.title}
-                  </h3>
-                  <p className="text-muted-foreground">
-                    {benefit.description}
-                  </p>
-                </CardContent>
-              </Card>
+                <input
+                  type="text"
+                  inputMode="url"
+                  placeholder="https://example.sa/offer"
+                  aria-label="رابط موقعك"
+                  value={d.url}
+                  onChange={(e) => set({ url: e.target.value })}
+                />
+                <button className="btn" type="submit">
+                  جهّز إعلاني
+                </button>
+              </form>
+              <div className="trust">
+                <span>نحسب الظهور المرئي فقط</span>
+                <span>رابط تقرير يصلك على بريدك</span>
+                <span>إن رُفض إعلانك نعيد المبلغ كاملًا</span>
+              </div>
+            </div>
+            <LafetBubble>
+              أنا <b>لافت</b>. أعطني رابطك وأنا أكتب الإعلان وأختار الصورة.
+            </LafetBubble>
+          </div>
+
+          <h3>أين يظهر إعلانك</h3>
+          <div className="places">
+            {SELF_SERVE_PLACEMENTS.map((p) => (
+              <div className="place" key={p}>
+                <MiniPage
+                  placement={p}
+                  pulse
+                  title={p === "home_top" ? "عرضك هنا" : p === "home_feed" ? "عنوان إعلانك بين الأخبار" : "إعلانك بعد الخبر"}
+                />
+                <div className="t">{SABQ_AD_PLACEMENT_LABELS[p]}</div>
+                <div className="d">{PLACE_HINTS[p]}</div>
+              </div>
             ))}
           </div>
-        </div>
-      </section>
 
-      <section className="py-16 lg:py-24">
-        <div className="container mx-auto px-4">
-          <div className="text-center mb-12">
-            <h2 
-              className="text-3xl md:text-4xl font-bold text-foreground mb-4"
-              data-testid="text-steps-title"
-            >
-              كيف يعمل؟
-            </h2>
-            <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-              ثلاث خطوات بسيطة لنشر إعلانك والوصول لجمهورك
+          <h3>الباقات</h3>
+          {packages.isLoading ? (
+            <p className="d">تحميل الباقات…</p>
+          ) : pkgs.length === 0 ? (
+            <p className="d">
+              لا توجد باقات متاحة الآن. <Link href="/contact">تواصل معنا</Link>
             </p>
+          ) : (
+            <div className="pk">
+              {pkgs.map((p) => {
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`pkc${pkg?.id === p.id ? " on" : ""}`}
+                    aria-pressed={pkg?.id === p.id}
+                    onClick={() => set({ packageId: p.id })}
+                  >
+                    <div className="row">
+                      <span className="d grow">{p.nameAr.replace(/^باقة\s+/, "")}</span>
+                      {p.id === featuredId && <span className="pill blu">ننصح بها</span>}
+                    </div>
+                    <div className="p num">
+                      {fmtSar(p.priceHalalas)} <small>ر.س</small>
+                    </div>
+                    <div className="d">
+                      <span className="num">{fmtNum(p.impressions)}</span> ظهور مرئي
+                      {p.bonusImpressions > 0 && (
+                        <>
+                          {" "}(منها <span className="num">{fmtNum(p.bonusImpressions)}</span> هدية)
+                        </>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="note">«ظهور مرئي» = نصف الإعلان ظاهر على الشاشة ثانية كاملة، والبوتات لا تُحسب. الأسعار قبل ضريبة القيمة المضافة 15%.</p>
+
+          <h3>كيف يعمل</h3>
+          <div className="group steps3">
+            <div className="item">
+              <span className="n">1</span>
+              <span className="t">الصق رابطك</span>
+              <span className="d">لافت يعبّئ العنوان والصورة، وتعدّل ما تريد.</span>
+            </div>
+            <div className="item">
+              <span className="n">2</span>
+              <span className="t">اختر المكان والباقة</span>
+              <span className="d">ترى إعلانك داخل صفحة سبق قبل أن تدفع.</span>
+            </div>
+            <div className="item">
+              <span className="n">3</span>
+              <span className="t">ادفع ونراجعه</span>
+              <span className="d">مدى أو Apple Pay. نراجعه في ساعات العمل ويبدأ الظهور.</span>
+            </div>
           </div>
-          <div className="max-w-4xl mx-auto">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-              {steps.map((step, index) => (
-                <div 
-                  key={index} 
-                  className="relative text-center"
-                  data-testid={`step-${step.number}`}
+          <p className="note">
+            لنشر أخبار جهتك وبياناتها الصحفية، تعرّف على <Link href="/publishers">ناشرو سبق</Link>. باستخدامك الخدمة توافق على{" "}
+            <Link href="/terms">الشروط</Link> و<Link href="/privacy">سياسة الخصوصية</Link>.
+          </p>
+        </section>
+      )}
+
+      {step === "build" && (
+        <section>
+          <button type="button" className="back" onClick={() => go("land")}>
+            → الرجوع
+          </button>
+          <div className="form">
+            <div>
+              <div className="step">
+                <label htmlFor="adv-url">
+                  <span className="n">1</span>رابط موقعك
+                </label>
+                <form
+                  className="row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void autofill(d.url);
+                  }}
                 >
-                  {index < steps.length - 1 && (
-                    <div className="hidden md:block absolute top-12 left-0 w-full h-0.5 bg-border -translate-x-1/2" />
-                  )}
-                  <div className="relative z-10 flex flex-col items-center">
-                    <div className="rounded-full bg-primary text-primary-foreground w-24 h-24 flex items-center justify-center mb-4">
-                      <step.icon className="h-10 w-10" />
+                  <input
+                    id="adv-url"
+                    className="in ltr grow"
+                    type="text"
+                    inputMode="url"
+                    placeholder="https://example.sa/offer"
+                    value={d.url}
+                    onChange={(e) => set({ url: e.target.value })}
+                    onBlur={() => set({ url: withHttps(d.url) })}
+                  />
+                  <button className="btn sec" type="submit" style={{ marginTop: 10 }} disabled={!d.url.trim() || fill.state === "loading"}>
+                    جهّزه
+                  </button>
+                </form>
+                {fill.state !== "idle" && (
+                  <div className="filled" role="status" aria-live="polite">
+                    <img alt="" src={LAFET_IMG} />
+                    <div>
+                      {fill.state === "loading" && (
+                        <>
+                          <b>أقرأ صفحتك…</b>
+                          <div className="typing" aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                          </div>
+                        </>
+                      )}
+                      {fill.state === "ok" && (
+                        <>
+                          <b>جهّزته لك.</b> {fill.gotImage ? "أخذت العنوان والصورة من صفحتك." : "أخذت العنوان من صفحتك، أضف صورة."} عدّل ما تحب.
+                        </>
+                      )}
+                      {fill.state === "fail" && (
+                        <>
+                          <b>{fill.message}.</b> اكتب العنوان بنفسك وأضف صورة، والباقي عليّ.
+                        </>
+                      )}
                     </div>
-                    <span className="text-sm font-medium text-primary mb-2">
-                      الخطوة {step.number}
-                    </span>
-                    <h3 className="text-xl font-semibold text-foreground mb-2">
-                      {step.title}
-                    </h3>
-                    <p className="text-muted-foreground">
-                      {step.description}
-                    </p>
                   </div>
+                )}
+              </div>
+
+              <div className="step">
+                <label htmlFor="adv-title">
+                  <span className="n">2</span>نص الإعلان
+                </label>
+                <input
+                  id="adv-title"
+                  className="in"
+                  maxLength={120}
+                  placeholder="عنوان قصير يشد القارئ"
+                  value={d.title}
+                  onChange={(e) => set({ title: e.target.value })}
+                />
+                <div className="chips">
+                  <button type="button" className="chip" onClick={() => fileRef.current?.click()} disabled={uploading}>
+                    {uploading ? "يرفع الصورة…" : d.imageUrl ? "غيّر الصورة" : "أضف صورة"}
+                  </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => set({ cta: CTA_OPTIONS[(CTA_OPTIONS.indexOf(d.cta) + 1) % CTA_OPTIONS.length] })}
+                    aria-label={`نص الزر: ${d.cta}. اضغط للتغيير`}
+                  >
+                    نص الزر: {d.cta}
+                  </button>
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  hidden
+                  onChange={(e) => void onPickImage(e.target.files?.[0])}
+                />
+                {d.title.trim() || d.imageUrl ? (
+                  check.ok ? (
+                    <div className="check">✓ فحص لافت: لا وعود مضمونة ولا كلمات ممنوعة.</div>
+                  ) : (
+                    <div className="check warn">فحص لافت: {check.notes.join("، ")}.</div>
+                  )
+                ) : null}
+              </div>
 
-      <section className="py-16 lg:py-24 bg-muted/30">
-        <div className="container mx-auto px-4">
-          <div className="text-center mb-12">
-            <h2 
-              className="text-3xl md:text-4xl font-bold text-foreground mb-4"
-              data-testid="text-pricing-title"
-            >
-              باقات الإعلان
-            </h2>
-            <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-              اختر الباقة المناسبة لاحتياجاتك وميزانيتك
-            </p>
-          </div>
-          <div className="max-w-2xl mx-auto text-center">
-            {packages.isLoading ? (
-              <p role="status">جارٍ تحميل الباقات…</p>
-            ) : packages.isError ? (
-              <p role="alert">تعذّر تحميل الباقات. <Button variant="outline" onClick={() => packages.refetch()}>أعد المحاولة</Button></p>
-            ) : packages.data?.data?.length ? (
-              <Card>
-                <CardContent className="divide-y py-2">
-                  {packages.data.data.map((pkg, index) => (
-                    <div key={index} className="py-5">
-                      <h3 className="text-xl font-bold">{pkg.nameAr}</h3>
-                      <p className="mt-2">{describeAdPackage(pkg)}</p>
-                    </div>
+              <div className="step">
+                <span className="lbl">
+                  <span className="n">3</span>أين يظهر؟
+                </span>
+                <div className="chips" role="radiogroup" aria-label="مكان الإعلان">
+                  {SELF_SERVE_PLACEMENTS.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      role="radio"
+                      aria-checked={d.placement === p}
+                      className={`chip${d.placement === p ? " on" : ""}`}
+                      onClick={() => set({ placement: p })}
+                    >
+                      {SABQ_AD_PLACEMENT_LABELS[p]}
+                    </button>
                   ))}
-                </CardContent>
-              </Card>
-            ) : (
-              <p>لا توجد باقات متاحة حاليًا. <Link href="/contact" className="underline">تواصل معنا</Link></p>
-            )}
-            <p className="mt-6">لنشر أخبار جهتك وبياناتها الصحفية، تعرّف على <Link className="underline" href="/publishers">ناشرو سبق</Link>.</p>
-          </div>
-        </div>
-      </section>
+                </div>
+              </div>
 
-      <section className="py-16 lg:py-24 bg-primary text-primary-foreground">
-        <div className="container mx-auto px-4">
-          <div className="max-w-3xl mx-auto text-center">
-            <h2 
-              className="text-3xl md:text-4xl font-bold mb-4"
-              data-testid="text-cta-title"
-            >
-              جاهز للبدء؟
-            </h2>
-            <p className="text-xl opacity-90 mb-8">
-              أنشئ إعلانك وأرسله للمراجعة من منصة المعلنين
-            </p>
-            <Link href="/advertise/create" onClick={() => trackEvent("advertiser_start", "advertising")}>
-              <Button 
-                size="lg" 
-                variant="secondary"
-                className="gap-2 text-lg px-8"
-                data-testid="button-cta-start"
-              >
-                أنشئ إعلانك الآن
-                <ArrowLeft className="h-5 w-5" />
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </section>
+              <div className="step">
+                <span className="lbl">
+                  <span className="n">4</span>الباقة
+                </span>
+                <div className="chips" role="radiogroup" aria-label="الباقة">
+                  {pkgs.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={pkg?.id === p.id}
+                      className={`chip${pkg?.id === p.id ? " on" : ""}`}
+                      onClick={() => set({ packageId: p.id })}
+                    >
+                      {pkgChip(p)}
+                    </button>
+                  ))}
+                </div>
+                <p className="d" style={{ margin: "10px 2px 0" }}>
+                  يبدأ بعد المراجعة ويستمر حتى يكتمل عدد الظهور.
+                </p>
+              </div>
+            </div>
 
-      <footer className="py-8 border-t">
-        <div className="container mx-auto px-4">
-          <div className="flex flex-col md:flex-row items-center justify-between gap-4">
-            <p className="text-muted-foreground text-sm">
-              جميع الحقوق محفوظة لـ سبق {new Date().getFullYear()}
-            </p>
-            <div className="flex items-center gap-6">
-              <Link href="/terms">
-                <span className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  الشروط والأحكام
-                </span>
-              </Link>
-              <Link href="/privacy">
-                <span className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  سياسة الخصوصية
-                </span>
-              </Link>
+            <div className="preview">
+              <div className="pv">
+                <div className="row">
+                  <span className="t grow">هكذا يراه القارئ</span>
+                  {buildReady ? <span className="pill grn">جاهز</span> : <span className="pill amb">ينقصه {!d.imageUrl ? "صورة" : "عنوان"}</span>}
+                </div>
+                <div style={{ marginTop: 10 }}>
+                  <MiniPage
+                    placement={d.placement}
+                    title={d.title.trim() || "عنوان إعلانك هنا"}
+                    imageUrl={d.imageUrl || null}
+                    advertiser={advertiserLabel}
+                    cta={d.cta}
+                  />
+                </div>
+                <div className="sum">
+                  <span>
+                    المكان: <b>{SABQ_AD_PLACEMENT_LABELS[d.placement]}</b>
+                  </span>
+                  <span>
+                    الظهور: <b className="num">{pkg ? fmtNum(pkg.impressions) : "—"}</b>
+                  </span>
+                  <span>
+                    المبلغ:{" "}
+                    <b>
+                      <span className="num">{pkg ? fmtSar(pkg.priceHalalas) : "—"}</span> ر.س
+                    </b>
+                  </span>
+                </div>
+                <button type="button" className="btn" style={{ width: "100%" }} disabled={!buildReady} onClick={() => go("pay")}>
+                  التالي: الدفع
+                </button>
+                {error && <p className="err">{error}</p>}
+              </div>
             </div>
           </div>
-        </div>
-      </footer>
-    </div>
+        </section>
+      )}
+
+      {step === "pay" && (
+        <section>
+          <button type="button" className="back" onClick={() => go("build")}>
+            → عدّل الإعلان
+          </button>
+          <form
+            className="pay"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void pay();
+            }}
+          >
+            <div>
+              <div className="step">
+                <span className="lbl">بياناتك (مرة واحدة فقط)</span>
+                <input className="in" aria-label="الاسم" placeholder="الاسم" autoComplete="name" value={d.name} onChange={(e) => set({ name: e.target.value })} />
+                <input
+                  className="in ltr"
+                  aria-label="الجوال"
+                  placeholder="05xxxxxxxx"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  value={d.mobile}
+                  aria-invalid={d.mobile.trim() !== "" && !mobileOk}
+                  onChange={(e) => set({ mobile: e.target.value })}
+                />
+                <input
+                  className="in ltr"
+                  aria-label="البريد"
+                  placeholder="name@company.sa"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  value={d.email}
+                  aria-invalid={d.email.trim() !== "" && !emailOk}
+                  onChange={(e) => set({ email: e.target.value })}
+                />
+                <input
+                  className="in"
+                  aria-label="اسم الجهة كما يظهر على الإعلان"
+                  placeholder="اسم الجهة كما يظهر على الإعلان (اختياري)"
+                  autoComplete="organization"
+                  value={d.company}
+                  onChange={(e) => set({ company: e.target.value })}
+                />
+                <div className="hp" aria-hidden="true">
+                  <label>
+                    الموقع
+                    <input tabIndex={-1} autoComplete="off" value={hp} onChange={(e) => setHp(e.target.value)} />
+                  </label>
+                </div>
+                <p className="d" style={{ margin: "10px 2px 0" }}>
+                  على هذا البريد نرسل رابط تقرير إعلانك. لا حاجة لكلمة مرور.
+                </p>
+              </div>
+              <div className="step">
+                <span className="lbl">طريقة الدفع</span>
+                <div className="methods">
+                  <span className="method">مدى</span>
+                  <span className="method">Apple Pay</span>
+                  <span className="method">بطاقة ائتمانية</span>
+                </div>
+                <p className="small" style={{ margin: "10px 2px 0" }}>
+                  تختار طريقتك في صفحة الدفع الآمنة عبر Tap. لا نحفظ بيانات بطاقتك.
+                </p>
+              </div>
+            </div>
+            <div className="group">
+              <div className="item">
+                <span className="grow t">ملخص الطلب</span>
+              </div>
+              <div className="item">
+                <span className="grow d">المكان</span>
+                <span>{SABQ_AD_PLACEMENT_LABELS[d.placement]}</span>
+              </div>
+              <div className="item">
+                <span className="grow d">الباقة</span>
+                <span>
+                  {pkg?.nameAr.replace(/^باقة\s+/, "")} · <span className="num">{pkg ? fmtNum(pkg.impressions) : "—"}</span> ظهور
+                </span>
+              </div>
+              <div className="item">
+                <span className="grow d">ضريبة القيمة المضافة 15%</span>
+                <span>
+                  <span className="num">{pkg ? fmtSar(pkg.vatHalalas) : "—"}</span> ر.س
+                </span>
+              </div>
+              <div className="total">
+                <span className="t">الإجمالي</span>
+                <b>
+                  <span className="num">{pkg ? fmtSar(pkg.totalHalalas) : "—"}</span> <small style={{ fontSize: 14 }}>ر.س</small>
+                </b>
+              </div>
+              <div style={{ padding: "0 16px 16px" }}>
+                <button className="btn" type="submit" style={{ width: "100%" }} disabled={!payReady || paying}>
+                  {paying ? "يفتح صفحة الدفع…" : `ادفع ${pkg ? fmtSar(pkg.totalHalalas) : ""} ر.س`}
+                </button>
+                {!buildReady && (
+                  <p className="err">
+                    الإعلان ينقصه {!d.imageUrl ? "صورة" : "عنوان أو رابط"}. <button type="button" className="back" style={{ margin: 0 }} onClick={() => go("build")}>أكمله</button>
+                  </p>
+                )}
+                {error && <p className="err">{error}</p>}
+                <p className="small" style={{ margin: "10px 2px 0", textAlign: "center" }}>
+                  إن رفضت سبق الإعلان نعيد المبلغ كاملًا إلى بطاقتك.
+                </p>
+              </div>
+            </div>
+          </form>
+        </section>
+      )}
+    </AdvertiseShell>
   );
+}
+
+/** /advertise/create (روابط قديمة ولوحة المعلن): الصفحة نفسها مفتوحة على خطوة «جهّز إعلانك». */
+export function AdvertiseBuildStep() {
+  return <AdvertiserLanding initialStep="build" />;
 }
