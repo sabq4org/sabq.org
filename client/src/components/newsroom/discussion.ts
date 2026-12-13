@@ -22,17 +22,51 @@ export function usableStory(input: unknown): input is Story {
     Number.isFinite(Date.parse(item.updatedAt)) && Date.parse(item.publishedAt) <= Date.now();
 }
 
-export function suggestions(title: string, section?: string) {
-  const sports = section === "sports" || /مبارا[ةت]|الدوري|هدفين|الأهداف الرياضية|اللاعب|المنتخب|ديربي|بطولة|كأس|المدرب|تعادل|برباعية|بثلاثية/.test(title);
-  const business = section === "business" || /الأسهم|الموازنة|سوق المال|أرباح|الاقتصاد|أسعار النفط|التضخم|مليار|الميزانية|تداول السعودية/.test(title);
-  const roads = /إغلاق.*(طريق|شارع|جسر)|تحويلة|تحويلات مرورية/.test(title);
-  const services = /التسجيل|الأهلية|الاستحقاق|مستفيد|الضمان|حساب المواطن|التقديم|التأشيرات|التقاعد/.test(title);
-  const first = roads ? ["الطرق", "ما الذي تغيّر، ومن يتأثر بالإغلاق؟", "ما المسارات البديلة المذكورة في الخبر؟"]
-    : business ? ["الأعمال", "ما الأرقام الواردة، وإلى أي فترة تعود؟", "ما أثر هذا الخبر على الشركات أو المستهلكين وفق الموجز؟"]
-    : sports ? ["الرياضة", "ما أبرز ما حدث، وما أثره على الفريق؟", "ما الأرقام والأسماء التي تستحق الانتباه؟"]
-    : services ? ["الخدمات", "من يشمله الخبر، وما المطلوب منه؟", "رتّب الخطوات والمتطلبات المذكورة في الخبر."]
-    : ["الخبر", "لخّص الخبر في ثلاث نقاط قصيرة.", "من يتأثر بهذا الخبر، وكيف؟"];
-  return { topic: first[0], questions: [...first.slice(1), "ما التواريخ والمدد المهمة في الخبر؟", "ما الأسئلة التي لم يُجب عنها الخبر؟"] };
+export function suggestions(title: string, section?: string, summary = "") {
+  // Use the topic of the headline before money amounts (e.g. subsidy payments).
+  // Templates are local. The reader decides which, if any, to share.
+  const headline = title.normalize("NFC").replace(/[\u064B-\u065F\u0670]/g, "");
+  const context = headline + " " + summary;
+  const roads = /إغلاق.*(طريق|شارع|جسر)|تحويلة|تحويلات مرورية/.test(headline);
+  const services = /الأهلية|الاستحقاق|الضمان الاجتماعي|حساب المواطن|التأشيرات|المعاش التقاعدي|شروط القبول|منصة أبشر|الدعم السكني|تسجيل الطلاب/.test(headline);
+  const sports = section === "sports" || /مبارا[ةت]|الدوري|هدفين|اللاعب|المنتخب|ديربي|بطولة|كأس|المدرب|تعادل|برباعية|بثلاثية/.test(headline);
+  const business = section === "business" || /الأسهم|الموازنة|سوق المال|أرباح|الاقتصاد|أسعار النفط|التضخم|مليار|الميزانية|تداول السعودية/.test(headline);
+  const finalQuestion = "ما الأسئلة التي لم يُجب عنها الخبر؟";
+  if (roads) return { topic: "الطرق", questions: [
+    "ما الذي تغيّر، ومن يتأثر بالإغلاق؟", "ما المسارات البديلة المذكورة في الخبر؟",
+    "متى يبدأ الإغلاق ومتى ينتهي وفق الإعلان؟", finalQuestion,
+  ] };
+  if (services || (!sports && !business && /التسجيل|مستفيد|التقديم|التقاعد/.test(headline))) {
+    return { topic: "الخدمات", questions: [
+      "ما شروط انطباق القرار عليّ دون إدخال بيانات شخصية؟",
+      "هل يوجد مسار رسمي للاعتراض؟ كيف أقدّم الاعتراض إن كان متاحًا؟",
+      "ما الخطوات والمواعيد الرسمية؟ اذكر مصدر كل موعد.",
+      "أين أجد الخدمة لدى الجهة الرسمية؟",
+    ] };
+  }
+  if (sports) {
+    const match = /مبارا[ةت]|ديربي|تعادل|الفوز|انتصر|هزم|هدفين|برباعية|بثلاثية|قمة الجولة|صافرة النهاية/.test(context);
+    const club = headline.match(/(?:^|[\s«"“])(?:ال)?(أهلي|هلال|نصر|اتحاد|شباب|تعاون|اتفاق)(?=$|[\s»"”.،])/u)?.[1];
+    const team = club ? "ال" + club : "الفريق";
+    const league = /الدوري|دوري روشن|دوري المحترفين/.test(context);
+    return { topic: "الرياضة", questions: match ? [
+      "حلّل أداء " + team + " تكتيكيًا في حدود ما توثّقه المصادر.",
+      league ? "ماذا تغيّر في ترتيب الدوري بعد المباراة؟ تحقّق من الجدول الرسمي." : "ما أثر النتيجة على مشوار الفريقين في البطولة؟",
+      "قارن أداء الفريقين بالأرقام المتاحة، واذكر ما ينقص المقارنة.",
+      "ما اللحظات التي غيّرت مجرى المباراة؟",
+    ] : [
+      "ما أثر هذا الخبر على " + team + "؟", "ما الذي تأكّد رسميًا، وما الذي يبقى توقعًا؟",
+      "ما الموعد الرياضي المقبل المذكور في الخبر؟", finalQuestion,
+    ] };
+  }
+  if (business) return { topic: "الأعمال", questions: [
+    /قرار|اعتماد|يعتمد|إقرار/.test(headline) ? "ماذا يعني هذا القرار للمواطن؟" : "ما أثر هذا التطوّر على المواطن؟",
+    "من قد يستفيد ومن قد يتضرّر، ولماذا؟", "ما الانعكاسات المحتملة؟ فرّق بين الحقائق والتوقعات.",
+    "ما الأرقام الواردة، وإلى أي فترة تعود؟",
+  ] };
+  return { topic: "الخبر", questions: [
+    "لخّص الخبر في ثلاث نقاط قصيرة.", "من يتأثر بهذا الخبر، وكيف؟", "ما التواريخ والمدد المهمة في الخبر؟", finalQuestion,
+  ] };
 }
 
 export function riyadhDate(value: string) {
@@ -42,7 +76,7 @@ export function riyadhDate(value: string) {
   }).format(new Date(value));
 }
 
-export const instruction = "اعتمد على الموجز أدناه من صحيفة سبق. اذكر المصدر والرابط، وميّز أي معلومات خارجية بوضوح. إن لم تكفِ المعلومات فاذكر ذلك.";
+export const instruction = "ابدأ بموجز صحيفة سبق وأرفق رابط الخبر. افصل التحليل عن الوقائع، ووثّق أي إضافة بمصدرها. إن تعذّر التحقق فاذكر ما ينقصك ولا تخمّن.";
 export function discussionUrl(story: Story) {
   return story.url + "?utm_source=sabq_discussion&utm_medium=share&utm_campaign=news_ai";
 }

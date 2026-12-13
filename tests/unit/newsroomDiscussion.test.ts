@@ -50,6 +50,14 @@ describe("Sabq article discussion", () => {
     expect(assistantLink("Gemini", prompt, false)).toBeNull();
     expect(assistantLink("Grok", prompt, false)).toBeNull();
   });
+  it("matches the sports, economic and public-service editorial examples", () => {
+    const derby = suggestions("في قمة «ديربي البحر».. الأهلي والاتحاد", "sports", "تعادل في دوري روشن");
+    expect(derby.questions.join(" ")).toMatch(/الأهلي.*تكتيكي.*ترتيب الدوري.*قارن أداء الفريقين/);
+    expect(suggestions("الأهلي يعيّن مديرًا", "sports").questions.join(" ")).not.toContain("المباراة");
+    expect(suggestions("قرار اقتصادي جديد", "business").questions.join(" ")).toMatch(/للمواطن.*يستفيد.*يتضرّر.*الانعكاسات/);
+    const subsidy = suggestions("حساب المواطن يودع 3 مليارات ريال دعمًا للمستفيدين", "saudi");
+    expect(subsidy.questions.join(" ")).toMatch(/انطباق.*الاعتراض.*الخطوات والمواعيد الرسمية/);
+  });
   it("adapts to traffic, sport and services, and keeps neutral prompts for general news", () => {
     expect(suggestions("مشروع جديد", "business").topic).toBe("الأعمال");
     expect(suggestions("أرباح الشركة ترتفع خلال الجولة الأولى").topic).toBe("الأعمال");
