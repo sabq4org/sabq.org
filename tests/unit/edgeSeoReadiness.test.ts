@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ rows: [] as unknown[][], limits: [] as number[], offsets: [] as number[], author: vi.fn(), knownPath: vi.fn(), known: vi.fn() }));
-vi.mock('../../server/db', () => ({ db: { select: () => {
-  const result = f.rows.shift() || [];
-  const query: any = { then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) };
-  for (const method of ['from', 'leftJoin', 'innerJoin', 'where', 'orderBy', 'groupBy']) query[method] = () => query;
-  query.limit = (n: number) => { f.limits.push(n); return query; };
-  query.offset = (n: number) => { f.offsets.push(n); return query; };
-  return query;
-} } }));
+vi.mock('../../server/db', () => {
+  const select = () => {
+    const result = f.rows.shift() || [];
+    const query: any = { then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) };
+    for (const method of ['from', 'leftJoin', 'innerJoin', 'where', 'orderBy', 'groupBy']) query[method] = () => query;
+    query.limit = (n: number) => { f.limits.push(n); return query; };
+    query.offset = (n: number) => { f.offsets.push(n); return query; };
+    return query;
+  };
+  return { db: { select, selectDistinctOn: select } };
+});
 vi.mock('../../server/services/saudiLeagueService', () => ({ getTeamSeoMeta: vi.fn(), getMatchSeoMeta: vi.fn() }));
 vi.mock('../../server/services/asianCupService', () => ({ getAcMatchDetail: vi.fn(), getAcPlayerCard: vi.fn(), getAcTeamProfile: vi.fn() }));
 vi.mock('../../server/services/meetingsService', () => ({ getMeetingByInviteToken: vi.fn() }));
@@ -342,7 +345,10 @@ describe('commercial landing pages and home discovery', () => {
 });
 
 it("keeps only real guides indexable in the standalone SPA fallback", async () => {
-  for (const id of ["guide", "etimad-salary-inquiry", "unknown-page"]) {
+  const { GUIDE_ENTRIES } = await import("@shared/servicePages/guideEntries");
+  const published = { ...GUIDE_ENTRIES[0], slug: "published-guide", title: "دليل منشور من سجل الإصدارات" };
+  for (const id of ["guide", "etimad-salary-inquiry", published.slug, "unknown-page"]) {
+    f.rows = [[{ entry: published }]];
     let html = "";
     const res = { setHeader: vi.fn(), end: (body: string) => { html = body; } };
     await seoInjectorMiddleware({ method: "GET", headers: {}, query: {}, path: "/services/" + id } as never,
@@ -352,6 +358,7 @@ it("keeps only real guides indexable in the standalone SPA fallback", async () =
     } else {
       expect(html).toContain('content="index, follow, max-image-preview:large"');
       expect(html).toContain(`href="https://sabq.org/services/${id}"`);
+      if (id === published.slug) expect(html).toContain(published.title);
       expect(html).toContain("BreadcrumbList");
     }
   }
