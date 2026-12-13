@@ -241,7 +241,7 @@ export const MCP_READ_PRESETS: Record<string, { labelAr: string; domains: string
 /** مجالات قراءتها فيها بيانات شخصية أو سرية: لا تدخل أي حزمة، وتُمنح بمعرّف صريح فقط. */
 export const MCP_PRIVATE_READ_DOMAINS = new Set([
   "users", "readers", "staff", "members", "subscribers", "roles", "permissions", "activity-logs",
-  "bot-desk", "settings", "system-settings", "contact-messages", "comments", "payments", "invoices", "ai-hub", "email-templates",
+  "service-desk", "bot-desk", "settings", "system-settings", "contact-messages", "comments", "payments", "invoices", "ai-hub", "email-templates",
 ]);
 
 /** مسارات قراءة فيها بيانات شخصية داخل مجال عام (عناوين IP، بريد، هاتف…): بمعرّف صريح فقط. */

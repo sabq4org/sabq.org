@@ -117,3 +117,7 @@
 ### تعديل المنشور حساس (2026-12-06)
 
 `MCP_PUBLISHED_EDIT_OPERATIONS` في `shared/mcpDashboard.ts` (PATCH المقال في اللوحة والإنجليزية والأردو وbot-drafts) تُفحص قبل التنفيذ: إن كانت المادة `published` يُرفض التعديل (`published_edit`) ما لم تُمنح العملية نفسها في `sensitive` أو كان البوت `full`. المسودات والمجدولة تبقى «كتابة». تعذّر قراءة الحالة يوقف التعديل. `PATCH /api/internal/bot-drafts/opinion/published/:id` حساس دائمًا. تشمل القائمة أيضًا توليد الغلاف (`cover/generate`، يحفظ الصورة) وطلب التعديل (`request-revision`، ويُعامل المجدول فيه كمنشور لأنه يلغي الجدولة: `MCP_PUBLISHED_EDIT_EXTRA_STATUSES`). الترجمة إلى الإنجليزية (تنشر فورًا) والإنعاش حساسان دائمًا، والترجمة تتطلب `articles.publish` والغلاف `articles.edit_any` فوق صلاحيته.
+
+### مكتب مُعين · 13 ديسمبر 2026
+
+مجال `service-desk` مستقل عن عمليات النشر الخمس. الراصد يستخدم حصريًا `POST /api/service-desk/signals` و`POST /api/service-desk/runs` بدور `service_guide_scout`. يستلم مُعين عبر `GET /api/service-desk/queue` ويحرر عبر `POST /api/service-desk/work` بدور `service_guides_bot`. يحتاج كل مسار إلى منحه الخاص. القراءة مستبعدة من الحزم العامة. لا تُمنح هوية نشر إكس أو إدارة المصادر. يبقى `/api/admin/service-guides/desk` خارج الكتالوج. [مسار التحرير](../mawaeed/SYSTEM.md).
