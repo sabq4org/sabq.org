@@ -313,7 +313,7 @@ export async function listSections(input: { lang: Language }): Promise<{ slug: s
   if (lang !== "ar" && lang !== "en" && lang !== "ur") throw new RangeError("Unsupported language");
   if (lang === "ar") {
     const rows = await db.select({ slug: categories.slug, englishSlug: categories.englishSlug, name: categories.nameAr })
-      .from(categories).where(and(eq(categories.status, "active"), eq(categories.isIfoxCategory, false)))
+      .from(categories).where(and(inArray(categories.status, ["visible", "active"]), eq(categories.isIfoxCategory, false)))
       .orderBy(desc(categories.displayOrder), categories.slug).limit(MAX_LIMIT);
     return rows.flatMap((row) => row.name.trim() && (row.englishSlug || row.slug).trim() ? [{ slug: (row.englishSlug || row.slug).trim(), name: row.name.trim() }] : []);
   }

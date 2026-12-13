@@ -43,6 +43,15 @@ describe.skipIf(!local)("newsroom against isolated PostgreSQL", () => {
   });
   afterAll(async () => { await pool?.end(); });
 
+  it("lists visible Arabic sections alongside active sections without hidden or iFox entries", async () => {
+    await pool.query("INSERT INTO categories(slug, name_ar, status, is_ifox_category, display_order) VALUES " +
+      "('saudi','محليات','visible',false,4), ('sport','رياضة','active',false,3)," +
+      "('hidden','خاص','hidden',false,2), ('ifox','فوكس','visible',true,1)");
+    expect(await news.listSections({ lang: "ar" })).toEqual([
+      { slug: "saudi", name: "محليات" }, { slug: "sport", name: "رياضة" },
+    ]);
+  });
+
   it("checks the Arabic original for every translation at read time", async () => {
     const languages = ["ar", "en", "ur"] as const;
     for (const lang of languages) {

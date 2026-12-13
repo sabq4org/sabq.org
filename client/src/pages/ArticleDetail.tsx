@@ -13,6 +13,7 @@ import { INLINE_NEWSLETTER_SIGNUP_ENABLED } from "@/config/newsletter";
 import { SabqAdSlot } from "@/components/SabqAdSlot";
 import { DmsLeaderboardAd, DmsMpuAd, useAdTracking } from "@/components/DmsAdSlot";
 import { SocialShareBar } from "@/components/SocialShareBar";
+import { DiscussArticle, DiscussionShortcut } from "@/components/newsroom/DiscussArticle";
 import { DigitalPassportButton } from "@/components/passport/DigitalPassportButton";
 // PassportTrustBadge removed from this page on 2026-05-16 (user request).
 // Kept import out so esbuild doesn't pull the component into the bundle.
@@ -1078,6 +1079,12 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
 
   // إنفوجرافيك صوري: نفس قالب صفحة الخبر، مع الموجز قبل الإنفوجرافيك الكامل (بلا قص)
   const isImageInfographic = article.articleType === "infographic";
+  const canDiscuss = article.status === "published" && article.articleType === "news" && article.excerpt?.trim() &&
+    !article.isPaid && !article.isPublisherContent && !article.isPublisherNews && !article.publisherId &&
+    !["syndicated", "agency", "advertising", "sponsored"].includes(article.source) &&
+    !/(^|[^\p{L}])(واس|رويترز|reuters|agency|وكالة|أ ف ب|AFP)($|[^\p{L}])/iu.test(
+      [article.author?.firstName, article.author?.lastName, article.staff?.nameAr].join(" ")
+    );
   const summaryBlock = (summaryText || (shouldFetchBullets && isLoadingBullets)) ? (
     <ArticleSummary
       key={article.id}
@@ -1326,6 +1333,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                   <span className="article-share-label">شارك:</span>
                   <SocialShareBar title={article.title} url={`https://sabq.org/article/${slug}`} copyUrl={`https://sabq.org/article/${slug}`} description={article.excerpt || ""} articleId={article.id} className="article-social-links" />
                 </div>
+                {canDiscuss && <DiscussionShortcut />}
               </div>
             </div>
 
@@ -1365,6 +1373,8 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                 />
               )}
             </div>
+
+            {canDiscuss && <DiscussArticle key={article.id} slug={article.englishSlug || article.slug || slug || ""} />}
 
             {/* Weekly Photos Section */}
             {article.articleType === 'weekly_photos' && (article as any).weeklyPhotosData?.photos && (
