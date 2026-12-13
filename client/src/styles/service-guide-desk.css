@@ -1,0 +1,190 @@
+/* مكتب مُعين — قواعد محصورة بمساحة التحرير */
+
+.mueen-desk * { box-sizing: border-box; }
+.mueen-desk { margin: 0; background: #f2f6f9; color: #122b43; font: 16px/1.65 "IBM Plex Sans Arabic",Tahoma,sans-serif; }
+.mueen-desk button,.mueen-desk input,.mueen-desk textarea { font: inherit; color: inherit; }
+.mueen-desk button,.mueen-desk a { cursor: pointer; }
+.mueen-desk button { border: none; background: none; padding: 0; }
+.mueen-desk a { text-decoration: none; color: #076499; font-weight: 600; }
+.mueen-desk a:hover { text-decoration: underline; }
+.mueen-desk button:hover { color: #036599; }
+.mueen-desk button:focus-visible,.mueen-desk a:focus-visible,.mueen-desk input:focus-visible,.mueen-desk textarea:focus-visible { outline: 3px solid #2197c9; outline-offset: 3px; }
+.mueen-desk h1,.mueen-desk h2,.mueen-desk h3,.mueen-desk p { margin: 0; }
+.mueen-desk svg { width: 19px; height: 19px; vertical-align: middle; flex-shrink: 0; }
+.mueen-desk .bar,.mueen-desk .flex,.mueen-desk .btn,.mueen-desk .who,.mueen-desk .meta,.mueen-desk .tab,.mueen-desk .status,.mueen-desk .way,.mueen-desk .sub { display: flex; align-items: center; gap: 9px; }
+.mueen-desk .bar { justify-content: space-between; flex-wrap: wrap; }
+.mueen-desk .wrap { width: min(1350px,94%); margin: auto; }
+.mueen-desk .intro { padding: 25px 0 18px; }
+.mueen-desk .intro p,.mueen-desk .sub,.mueen-desk .meta,.mueen-desk .hint,.mueen-desk small { color: #536b7e; }
+.mueen-desk .intro p { font-size: 15px; }
+.mueen-desk .intro h1 { font-size: 33px; line-height: 1.4; letter-spacing: -.4px; }
+.mueen-desk .btn { font-size: 15px; font-weight: 600; border: 1px solid #c8d6e0; border-radius: 9px; padding: 9px 16px; background: white; justify-content: center; min-height: 43px; }
+.mueen-desk .btn.primary { color: white; background: #06679f; border-color: #06679f; }
+.mueen-desk .btn.primary:hover { background: #005684; }
+.mueen-desk .quiet { font-size: 14px; font-weight: 500; color: #52697b; }
+.mueen-desk .team { display: flex; align-items: center; flex-wrap: wrap; padding: 14px 21px; gap: 15px; background: #112e49; color: white; border-radius: 14px; margin-bottom: 22px; }
+.mueen-desk .team img { width: 51px; height: 51px; object-fit: contain; }
+.mueen-desk .team .who { gap: 12px; }
+.mueen-desk .team small { display: block; color: #bfd6e5; font-size: 13px; }
+.mueen-desk .team .pipe { width: 65px; border-top: 1px dashed #7fa1bc; position: relative; margin-inline: 6px; }
+.mueen-desk .team .pipe svg { position: absolute; left: -4px; top: -10px; color: #a0cde9; }
+.mueen-desk .team button { color: #fff; margin-inline-start: auto; font-size: 14px; padding: 7px 0; }
+.mueen-desk .team button:hover { text-decoration: underline; }
+.mueen-desk .tabs { display: flex; gap: 25px; overflow: auto; scrollbar-width: thin; }
+.mueen-desk .tab { flex: none; font-size: 15px; white-space: nowrap; border-bottom: 3px solid transparent; min-height: 50px; color: #52697b; font-weight: 500; }
+.mueen-desk .tab b { font: 600 13px Arial; color: #476175; background: #e3ebf2; padding: 3px 6px; border-radius: 5px; }
+.mueen-desk .tab[aria-pressed=true] { color: #075e95; border-color: #0784bf; font-weight: 700; }
+.mueen-desk .tab[aria-pressed=true] b { color: #075e95; background: #d9effc; }
+.mueen-desk .paper { border-radius: 0 0 15px 15px; border: 1px solid #dbe4eb; background: white; display: grid; grid-template-columns: 35% minmax(0,1fr); min-height: 565px; }
+.mueen-desk .queue { border-left: 1px solid #dbe4eb; min-width: 0; }
+.mueen-desk .search { display: flex; align-items: center; gap: 8px; color: #577084; padding: 14px 18px; border-bottom: 1px solid #e4eaf0; }
+.mueen-desk .search input { border: 0; min-width: 0; width: 100%; background: transparent; font-size: 15px; padding: 3px; }
+.mueen-desk .row { padding: 16px 21px 16px 17px; text-align: right; display: block; width: 100%; border-bottom: 1px solid #e9eef3; position: relative; }
+.mueen-desk .row:hover { background: #f7fafc; }
+.mueen-desk .row[aria-current=true] { background: #eaf6fd; box-shadow: inset -4px 0 #1686c0; }
+.mueen-desk .row strong { display: block; font-size: 17px; line-height: 1.55; margin: 6px 0; }
+.mueen-desk .row .sub,.mueen-desk .row .meta { font-size: 13px; }
+.mueen-desk .row .meta { gap: 7px; }
+.mueen-desk .row .meta svg { height: 15px; width: 15px; }
+.mueen-desk .status { display: inline-flex; gap: 6px; font-size: 13px; font-weight: 600; color: #07669b; }
+.mueen-desk .status:before { content: ''; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+.mueen-desk .s1 { color: #7151a2; }
+.mueen-desk .s2 { color: #976014; }
+.mueen-desk .s3 { color: #9b5305; }
+.mueen-desk .s4 { color: #107357; }
+.mueen-desk .s5 { color: #5d7082; }
+.mueen-desk .sheet { padding: 25px clamp(20px,3vw,44px); min-width: 0; }
+.mueen-desk .sheet h2 { font-size: clamp(22px,2vw,28px); line-height: 1.5; margin: 10px 0 20px; }
+.mueen-desk .sheet .sub { font-size: 14px; }
+.mueen-desk .who img { width: 37px; height: 37px; object-fit: contain; }
+.mueen-desk .who span { font-weight: 600; }
+.mueen-desk .stamp { font-size: 13px; color: #687c8a; }
+.mueen-desk .sheet h3 { font-size: 17px; }
+.mueen-desk .evidence { border-right: 3px solid #416987; margin: 12px 0 13px; background: #f5f8fb; padding: 12px 17px; border-radius: 8px 0 0 8px; }
+.mueen-desk .evidence .meta { font-size: 13px; margin-bottom: 6px; }
+.mueen-desk .evidence a { font-size: 14px; display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 15px; }
+.mueen-desk .evidence p { margin: 2px 0 8px; line-height: 1.8; }
+.mueen-desk .evidence svg { width: 16px; }
+.mueen-desk .info { padding: 12px 0; border-bottom: 1px solid #e4eaf0; display: grid; grid-template-columns: 118px minmax(0,1fr); gap: 8px; }
+.mueen-desk .info .meta { font-size: 14px; }
+.mueen-desk .info a { font-size: 15px; }
+.mueen-desk .info:last-child { border: 0; }
+.mueen-desk .way { font-size: 14px; font-weight: 600; color: #08699e; }
+.mueen-desk .decision { padding-top: 17px; }
+.mueen-desk .decision p { margin: 7px 0 10px; }
+.mueen-desk .note,.mueen-desk .alert { padding: 10px 13px; border-radius: 7px; font-size: 14px; background: #fff7e8; color: #885010; }
+.mueen-desk .note { color: #155a4a; background: #eaf7f1; }
+.mueen-desk .actions { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; }
+.mueen-desk .foot { padding: 14px 0 25px; font-size: 13px; color: #52697b; }
+.mueen-desk .back { display: none; }
+.mueen-desk .empty { text-align: center; padding: 45px 14px; color: #577084; }
+.mueen-desk .empty button { margin: 10px auto; }
+.mueen-desk .sheet textarea { display: block; width: 100%; border: 1px solid #a5c0d2; border-radius: 8px; margin: 10px 0; padding: 12px; resize: vertical; min-height: 122px; line-height: 1.7; }
+.mueen-desk .log { font-size: 14px; margin-top: 17px; padding-top: 10px; border-top: 1px solid #dde6ed; color: #445e74; }
+.mueen-desk .log summary { cursor: pointer; font-weight: 600; }
+.mueen-desk .log ol { padding-inline-start: 20px; }
+.mueen-desk .log li { margin-top: 8px; }
+.mueen-desk .sheet:focus { outline: none; }
+.mueen-desk dialog { width: min(610px,95%); color: inherit; padding: 23px; border: 0; border-radius: 16px; }
+.mueen-desk dialog::backdrop { background: #112e4966; }
+.mueen-desk dialog .info { grid-template-columns: 110px 1fr; }
+.mueen-desk dialog p { margin: 14px 0; }
+.mueen-desk bdi { font-family: Arial,sans-serif; }
+.mueen-desk button svg { pointer-events: none; }
+.mueen-desk .intro .flex { flex-wrap: wrap; }
+
+@media(max-width:870px){
+  .mueen-desk .wrap { width: 95%; }
+  .mueen-desk .paper { grid-template-columns: 39% minmax(0,1fr); }
+  .mueen-desk .tabs { gap: 17px; }
+  .mueen-desk .row { padding: 14px; }
+  .mueen-desk .info { grid-template-columns: 1fr; gap: 3px; }
+  .mueen-desk .team .pipe { width: 30px; }
+  .mueen-desk .team { padding: 11px 14px; gap: 10px; }
+  .mueen-desk .team .who { gap: 8px; }
+  .mueen-desk .team img { width: 39px; height: 39px; }
+}
+
+@media(max-width:730px){
+  .mueen-desk .wrap { width: 92%; }
+  .mueen-desk .intro { padding: 17px 0 13px; }
+  .mueen-desk .intro h1 { font-size: 26px; }
+  .mueen-desk .intro p { font-size: 14px; }
+  .mueen-desk .team { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 9px; }
+  .mueen-desk .team .pipe { display: none; }
+  .mueen-desk .team .who { align-items: flex-start; font-size: 14px; }
+  .mueen-desk .team small { font-size: 12px; }
+  .mueen-desk .team button { grid-column: span 2; justify-self: stretch; border-top: 1px solid #35536d; width: 100%; justify-content: space-between; padding: 8px 0 0; font-size: 13px; }
+  .mueen-desk .tabs { gap: 16px; }
+  .mueen-desk .paper { display: block; min-height: 380px; }
+  .mueen-desk .queue { border: 0; }
+  .mueen-desk .sheet { display: none; padding: 16px; }
+  .mueen-desk .reading .queue { display: none; }
+  .mueen-desk .reading .sheet { display: block; }
+  .mueen-desk .reading .back { display: flex; margin: 0 0 15px; }
+  .mueen-desk .sheet h2 { font-size: 22px; margin: 10px 0 14px; }
+  .mueen-desk .sheet .sub { font-size: 13px; }
+  .mueen-desk .btn { font-size: 14px; padding: 9px 11px; }
+  .mueen-desk .row strong { font-size: 16px; }
+  .mueen-desk .intro .flex .btn { padding: 7px 10px; min-height: 0; }
+  .mueen-desk .foot { gap: 10px; }
+  .mueen-desk .stamp { font-size: 12px; }
+  .mueen-desk .evidence { padding: 10px 12px; }
+  .mueen-desk .team img { width: 32px; height: 32px; }
+  .mueen-desk .bar { gap: 7px; }
+  .mueen-desk .sheet .info { display: block; }
+  .mueen-desk .sheet .info .meta { margin-bottom: 4px; }
+}
+
+.mueen-desk { min-width: 0; min-height: calc(100dvh - 90px); overflow-wrap: anywhere; }
+.mueen-desk .wrap { min-width: 0; max-width: 100%; }
+.mueen-desk :is(h1,h2,h3,strong) { font-weight: 700; }
+.mueen-desk .queue { max-height: 78vh; overflow-y: auto; }
+.mueen-desk .queue .search { position: sticky; top: 0; z-index: 1; background: white; }
+.mueen-desk :is(textarea, input, select) { color: inherit; background: transparent; }
+.mueen-desk .sheet :is(input,select) { min-width: 0; width: 100%; padding: 8px; border: 1px solid #a5c0d2; border-radius: 8px; }
+.mueen-desk .sheet p, .mueen-desk .log li { white-space: pre-wrap; }
+.mueen-desk dialog { margin: auto; max-height: 82dvh; overflow: auto; background: white; }
+.mueen-desk button:disabled { cursor: not-allowed; opacity: .58; }
+.mueen-desk .log ol { list-style: decimal; }
+.mueen-desk .btn.primary:hover { color: white; }
+.mueen-desk .team button:hover { color: white; }
+@media (max-width: 730px) {
+  .mueen-desk .queue { max-height: none; }
+  .mueen-desk .intro { align-items: start; }
+  .mueen-desk .actions .btn { flex-grow: 1; }
+}
+.dark .mueen-desk { color: #e5eff7; background: #0b1825; color-scheme: dark; }
+.dark .mueen-desk :is(.btn, .paper, .queue .search, dialog, select) { background: #12273a; border-color: #34516a; }
+.dark .mueen-desk :is(.row, .queue, .search, .log, .info, textarea) { border-color: #34516a; }
+.dark .mueen-desk :is(.row:hover, .evidence, .tab b) { background: #1a364b; }
+.dark .mueen-desk :is(.tab[aria-pressed=true] b,.row[aria-current=true]) { background: #184766; }
+.dark .mueen-desk .btn.primary { background: #086b9f; color: white; }
+.dark .mueen-desk :is(.tab, .tab b, .foot, .sub, .intro p, .meta, .hint, small, .stamp, .empty, .log, .quiet) { color: #bed2e3; }
+.dark .mueen-desk :is(.tab[aria-pressed=true], .way, a, .status, button:hover) { color: #80d2ff; }
+.dark .mueen-desk .s1 { color: #cdb4ff; }
+.dark .mueen-desk :is(.s2, .s3) { color: #fed181; }
+.dark .mueen-desk .s4 { color: #70e6bd; }
+.dark .mueen-desk .s5 { color: #b7cfe2; }
+.dark .mueen-desk .alert { color: #ffdc9e; background: #44351d; }
+.dark .mueen-desk .note { color: #93efd3; background: #183d39; }
+.mueen-desk .toast { position: fixed; bottom: 22px; inset-inline: 0; width: fit-content; max-width: 90vw; margin: auto; background: #112e49; color: white; font-size: 15px; padding: 12px 22px; border-radius: 10px; z-index: 60; }
+.mueen-desk .toast:empty { display: none; }
+.mueen-desk .signal + .signal { margin-top: 12px; border-top: 1px solid #71899c40; padding-top: 10px; }
+.mueen-desk .signal small { display: inline-block; }
+.mueen-desk .action-dialog :is(input, textarea) { display: block; width: 100%; border: 1px solid #a5c0d2; border-radius: 8px; margin: 8px 0; padding: 12px; }
+.mueen-desk .action-dialog textarea { min-height: 115px; }
+.mueen-desk .target-input { direction: ltr; text-align: left; }
+.mueen-desk .report .meta { align-items: flex-start; flex-direction: column; }
+.mueen-desk .reports { margin-bottom: 16px; }
+.mueen-desk .report p { margin: 3px 0; }
+.mueen-desk .empty > svg { display: block; width: 28px; height: 28px; margin: 0 auto 12px; }
+.mueen-desk .load-more { margin: 16px auto; }
+.mueen-desk .sheet .who small { display: block; }
+.mueen-desk .evidence ol { list-style: decimal; padding-inline-start: 22px; }
+.mueen-desk .back { display: none; }
+@media (max-width: 730px) {
+  .mueen-desk .reading .back { display: flex; }
+  .mueen-desk .report.info { grid-template-columns: 1fr; }
+  .mueen-desk .report .meta { flex-direction: row; }
+}

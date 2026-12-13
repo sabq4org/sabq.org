@@ -483,6 +483,15 @@ export const navConfig: NavItem[] = [
         permissions: ["calendar:view", "calendar:create", "calendar:edit"],
       },
       {
+        id: "service_desk",
+        labelKey: "nav.service_desk",
+        labelAr: "مكتب مُعين",
+        path: "/dashboard/service-desk",
+        icon: Inbox,
+        roles: ["admin"],
+        requireRoles: [...SUPERUSER_ROLE_NAMES],
+      },
+      {
         id: "service_guides",
         labelKey: "nav.service_guides",
         labelAr: "إدارة دليل سبق",
