@@ -8,10 +8,10 @@ const article: Story = {
   publishedAt: "2025-02-23T12:00:00Z", updatedAt: "2025-02-23T13:00:00Z",
 };
 describe("Sabq article discussion", () => {
-  it("keeps distinct React sibling keys when both summary and discussion render for the same article", () => {
+  it("keeps distinct React sibling keys when both summary and «اسأل سبق» render for the same article", () => {
     const page = readFileSync("client/src/pages/ArticleDetail.tsx", "utf8");
     const summaryKey = page.match(/<ArticleSummary\s+key=\{([^\n]+?)\}\s/)?.[1];
-    const discussionKey = page.match(/<DiscussArticle\s+key=\{([^\n]+?)\}\s/)?.[1];
+    const discussionKey = page.match(/<AskSabq\s+key=\{([^\n]+?)\}\s/)?.[1];
     expect(summaryKey).toContain("article.id");
     expect(discussionKey).toContain("article.id");
     expect(summaryKey).not.toBe(discussionKey);

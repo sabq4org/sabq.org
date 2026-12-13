@@ -1,0 +1,158 @@
+// «اسأل سبق عن الخبر» في صفحة الخبر: «سَنَد» يجيب من نص الخبر وتغطيات قصته وأدلة سبق فقط
+// عبر بوابة الذكاء الاصطناعي (Haiku 5.5)، وكل إجابة لها مصادر مرقمة من سبق.
+// التشغيل من system_settings «news_ask» (صف غائب = مفتوح بسقف يومي افتراضي).
+// الحماية: حد لكل IP في المسار، سقف يومي هنا، وحفظ الإجابة 24 ساعة لكل (خبر + نسخته + سؤال).
+
+import { createHash } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { systemSettings } from "@shared/schema";
+import {
+  NEWS_ASK_SYSTEM_PROMPT, buildNewsAskContext, hasPersonalData, parseNewsAskReply, questionKey, type NewsAskResult,
+} from "@shared/newsAsk";
+import { riyadhDateISO } from "@shared/mawaeed/dates";
+import { db } from "../../db";
+import { aiGateway } from "../../ai/gateway";
+import { getRedisClient } from "../../redis";
+import { memoryCache } from "../../memoryCache";
+import { loadArticleGuides, loadAskableArticle, loadStorySiblings } from "./newsAskData";
+
+export const NEWS_ASK_FEATURE = "news-ask";
+const SETTINGS_KEY = "news_ask";
+const PROMPT_VERSION = "v1";
+const CACHE_TTL_SECONDS = 24 * 3600;
+const TIMEOUT_MS = 12_000;
+const DEFAULT_SETTINGS: NewsAskSettings = { enabled: true, dailyLimit: 1500 };
+
+export type NewsAskSettings = { enabled: boolean; dailyLimit: number };
+
+const settingsSchema = z.strictObject({
+  enabled: z.boolean(),
+  dailyLimit: z.number().int().min(0).max(100_000),
+});
+
+export class NewsAskError extends Error {
+  constructor(readonly code: "ASK_DISABLED" | "ASK_DAILY_LIMIT" | "ASK_NOT_FOUND" | "ASK_FAILED", message: string) {
+    super(message);
+  }
+}
+
+export async function readNewsAskSettings(): Promise<NewsAskSettings> {
+  const cached = memoryCache.get<NewsAskSettings>(`${SETTINGS_KEY}:settings`);
+  if (cached) return cached;
+  let value = DEFAULT_SETTINGS;
+  try {
+    const rows = await db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SETTINGS_KEY)).limit(1);
+    if (rows[0]) {
+      const parsed = settingsSchema.safeParse(rows[0].value);
+      // صف تالف = مغلق، حتى لا يفتح خطأ في الإعداد الباب بلا سقف.
+      value = parsed.success ? parsed.data : { enabled: false, dailyLimit: 0 };
+    }
+  } catch {
+    value = DEFAULT_SETTINGS;
+  }
+  memoryCache.set(`${SETTINGS_KEY}:settings`, value, 30_000);
+  return value;
+}
+
+function cacheKey(articleId: string, version: string, key: string): string {
+  const hash = createHash("sha256").update(`${articleId}|${version}|${key}`).digest("hex").slice(0, 32);
+  return `news-ask:${PROMPT_VERSION}:${hash}`;
+}
+
+async function readCache(key: string): Promise<NewsAskResult | null> {
+  const local = memoryCache.get<NewsAskResult>(key);
+  if (local) return local;
+  const redis = getRedisClient();
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as NewsAskResult;
+    memoryCache.set(key, parsed, 10 * 60_000);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCache(key: string, value: NewsAskResult): Promise<void> {
+  memoryCache.set(key, value, 10 * 60_000);
+  const redis = getRedisClient();
+  if (!redis) return;
+  try {
+    await redis.set(key, JSON.stringify(value), { expiration: { type: "EX", value: CACHE_TTL_SECONDS } });
+  } catch {
+    // الكاش لتوفير التكلفة فقط.
+  }
+}
+
+/** يحجز مكانًا من السقف اليومي للأسئلة الجديدة (Redis عبر النسختين، وإلا ذاكرة النسخة). */
+async function takeDailySlot(limit: number, day: string): Promise<boolean> {
+  if (limit === 0) return false;
+  const key = `news-ask:count:${day}`;
+  const redis = getRedisClient();
+  if (redis) {
+    try {
+      return (await redis.incrWithTtl(key, 2 * 24 * 3600)) <= limit;
+    } catch {
+      // نسقط إلى عدّاد الذاكرة.
+    }
+  }
+  const current = memoryCache.get<number>(key) ?? 0;
+  if (current >= limit) return false;
+  memoryCache.set(key, current + 1, 26 * 3600_000);
+  return true;
+}
+
+const inflight = new Map<string, Promise<NewsAskResult>>();
+
+export async function askSanad(slug: string, question: string, now = new Date()): Promise<{ result: NewsAskResult; cached: boolean }> {
+  if (hasPersonalData(question)) return { result: { status: "personal" }, cached: false };
+  const settings = await readNewsAskSettings();
+  if (!settings.enabled) throw new NewsAskError("ASK_DISABLED", "سَنَد لا يجيب الآن.");
+  const article = await loadAskableArticle(slug, now);
+  if (!article) throw new NewsAskError("ASK_NOT_FOUND", "هذا الخبر لا يدعم الأسئلة.");
+
+  const cKey = cacheKey(article.id, article.updatedAt, questionKey(question));
+  const hit = await readCache(cKey);
+  if (hit) return { result: hit, cached: true };
+  const running = inflight.get(cKey);
+  if (running) return { result: await running, cached: false };
+
+  const job = (async (): Promise<NewsAskResult> => {
+    if (!(await takeDailySlot(settings.dailyLimit, riyadhDateISO(now)))) {
+      throw new NewsAskError("ASK_DAILY_LIMIT", "سَنَد أجاب عن أسئلة كثيرة اليوم. جرّب لاحقًا.");
+    }
+    const [siblings, guides] = await Promise.all([
+      loadStorySiblings(article.id, now).catch(() => []),
+      loadArticleGuides(article).catch(() => []),
+    ]);
+    const context = buildNewsAskContext(article, siblings, guides);
+    let content: string;
+    try {
+      const res = await aiGateway.complete({
+        feature: NEWS_ASK_FEATURE,
+        timeoutMs: TIMEOUT_MS,
+        messages: [
+          { role: "system", content: NEWS_ASK_SYSTEM_PROMPT },
+          { role: "user", content: `مصادر سبق:\n${context.text}\n\nسؤال القارئ: ${question}` },
+        ],
+        options: { jsonMode: true, maxTokens: 500, cacheSystemPrompt: true },
+      });
+      content = res.content;
+    } catch (error) {
+      console.error("[news-ask] model failed:", (error as Error).message);
+      throw new NewsAskError("ASK_FAILED", "تعذر على سَنَد الإجابة الآن.");
+    }
+    const result = parseNewsAskReply(content, context.refs);
+    await writeCache(cKey, result);
+    return result;
+  })();
+  inflight.set(cKey, job);
+  try {
+    return { result: await job, cached: false };
+  } finally {
+    inflight.delete(cKey);
+  }
+}

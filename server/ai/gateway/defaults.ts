@@ -145,6 +145,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "article-classification", displayName: "تصنيف المقالات", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA },
   // «اسأل مُعين» في دليل الخدمات العام: إجابة قصيرة من نص الدليل فقط (serviceGuideAsk).
   { featureKey: "service-guide-ask", displayName: "اسأل مُعين — دليل الخدمات", category: "analysis", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT, maxTokens: 400 },
+  // «اسأل سبق عن الخبر» في صفحة الخبر: إجابة قصيرة من نص الخبر وتغطيات قصته وأدلة سبق فقط (newsAsk).
+  { featureKey: "news-ask", displayName: "اسأل سبق — سَنَد في صفحة الخبر", category: "analysis", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT, maxTokens: 500 },
   { featureKey: "promise-tracker-extract", displayName: "سجل الوعود — قراءة الأخبار المنشورة («وفيّ»)", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 1500 },
   { featureKey: "en-auto-translate-select", displayName: "اختيار أخبار الترجمة الإنجليزية", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 3000 },
   { featureKey: "sentiment-analysis", displayName: "تحليل المشاعر", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
