@@ -247,3 +247,6 @@
 }
 .sg-page .sg-trail a { display: inline-flex; align-items: center; }
 @media (max-width: 760px) { .sg-page.is-directory { padding-inline: 2px; } }
+
+/* زر «ابحث» ينزل إلى النتائج؛ مسافة تحت شريط الموقع الثابت. */
+.sg-page.is-directory .sgd-results { scroll-margin-top: 88px; }

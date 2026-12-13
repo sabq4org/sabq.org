@@ -16,7 +16,7 @@ import type { MawaeedView } from "@shared/mawaeed/present";
 import type { GuidePage } from "@shared/servicePages/guides";
 import { normalizeArabicTitle } from "@shared/servicePages/articleLink";
 import {
-  answerLinks, directoryCount, filterGroups, linkKind, resultCount, topicTone, upcomingDates,
+  answerLinks, directoryCount, filterGroups, linkKind, resultCount, searchWords, topicTone, upcomingDates,
   type DirectoryLink, type GuideTone, type UpcomingDate,
 } from "@shared/servicePages/guideDirectory";
 
@@ -148,7 +148,9 @@ export function ServiceGuideDirectory({ model }: { model: GuidePage }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const input = useRef<HTMLInputElement>(null);
 
-  const words = useMemo(() => normalizeArabicTitle(query).split(" ").filter(Boolean), [query]);
+  const words = useMemo(() => (query.trim() ? searchWords(query) : []), [query]);
+  const results = useRef<HTMLElement>(null);
+  const showResults = () => results.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   const matches = useMemo(() => filterGroups(groups, query), [groups, query]);
   const hits = resultCount(matches);
   const total = useMemo(() => directoryCount(groups), [groups]);
@@ -164,7 +166,7 @@ export function ServiceGuideDirectory({ model }: { model: GuidePage }) {
 
   const line = !words.length ? (focused ? "تفضّل، اكتب سؤالك" : IDLE_LINES[idle])
     : !matches.length ? "ما وجدت شيئًا، جرّب كلمة أخرى"
-    : `وجدت لك ${arabicResults(hits)}`;
+    : `وجدت لك ${arabicResults(hits)}، تحت ↓`;
 
   const status = !words.length ? "" : matches.length ? `نتائج البحث عن ${query}: ${arabicResults(hits)}` : "لا توجد نتائج";
 
@@ -174,14 +176,14 @@ export function ServiceGuideDirectory({ model }: { model: GuidePage }) {
         <p className="sgd-eyebrow">دليل سبق للخدمات</p>
         <h1>{model.h1}</h1>
         <p className="sgd-intro">{model.description}</p>
-        <form className="sgd-search" role="search" onSubmit={(event) => { event.preventDefault(); setHop((h) => h + 1); }}>
+        <form className="sgd-search" role="search" onSubmit={(event) => { event.preventDefault(); setHop((h) => h + 1); input.current?.blur(); showResults(); }}>
           <Search aria-hidden="true" />
-          <input ref={input} type="search" value={query} placeholder="اسأل: متى ينزل حساب المواطن؟" aria-label="ابحث عن موعد أو خدمة"
+          <input ref={input} type="search" value={query} placeholder="ابحث عن خدمة أو موعد، مثل: حساب المواطن" aria-label="ابحث عن موعد أو خدمة"
             onChange={(event) => setQuery(event.currentTarget.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
           {query && <button type="button" className="sgd-clear" aria-label="مسح البحث" onClick={() => { setQuery(""); input.current?.focus(); }}><X aria-hidden="true" /></button>}
           <button type="submit" className="sgd-go">ابحث</button>
         </form>
-        <div className="sgd-chips">{CHIPS.map((chip) => <button key={chip} type="button" onClick={() => setQuery(chip)}>{chip}</button>)}</div>
+        <div className="sgd-chips">{CHIPS.map((chip) => <button key={chip} type="button" onClick={() => { setQuery(chip); window.setTimeout(showResults, 60); }}>{chip}</button>)}</div>
         <div className="sgd-stat">
           <span><b className="sgd-num">{total}</b> خدمة وإجابة</span>
           <span><b className="sgd-num">{groups.length}</b> موضوعات</span>
@@ -194,8 +196,8 @@ export function ServiceGuideDirectory({ model }: { model: GuidePage }) {
 
     <UpcomingStrip />
 
-    <section aria-labelledby="sgd-topics-h">
-      <div className="sgd-sh"><div><h2 id="sgd-topics-h">اختر موضوعك</h2><small>كل موضوع له دليل كامل بالأسئلة والأخبار</small></div></div>
+    <section aria-labelledby="sgd-topics-h" ref={results} className="sgd-results">
+      <div className="sgd-sh"><div><h2 id="sgd-topics-h">{words.length ? "نتائج البحث" : "اختر موضوعك"}</h2><small>{words.length ? (matches.length ? `${arabicResults(hits)} عن «${query.trim()}»` : `لا نتائج عن «${query.trim()}»`) : "كل موضوع له دليل كامل بالأسئلة والأخبار"}</small></div></div>
       {!matches.length && <div className="sgd-empty"><img src={MUEEN_IMG} alt="" width={60} height={60} /><span>لم أجد خدمة بهذا الاسم. جرّب كلمة أقصر.</span><button type="button" onClick={() => setQuery("")}>عرض كل الخدمات</button></div>}
       <div className="sgd-topics">
         {matches.map((group) => {
