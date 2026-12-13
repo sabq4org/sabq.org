@@ -3,6 +3,7 @@
  * العنوان والوصف والصورة والمخطط، ومتن مخفي يُستبدل عند إقلاع الواجهة.
  */
 import { withPublishedGuideLinks } from "./serviceGuideLinks";
+import { withGuideCoverage } from "./serviceGuideCoverage";
 import { presentGuide } from "@shared/servicePages/guides";
 import { getPublicPage } from "./mawaeedService";
 import { SERVICE_PAGE_ROBOTS, servicePageById } from "@shared/servicePages/catalog";
@@ -16,7 +17,7 @@ async function loadGuide(id: string) {
   // Dates have their own model.
   if (servicePageById(id)) return null;
   const { loadGuideEntries } = await import("./serviceGuideStore");
-  return presentGuide(id, await loadGuideEntries());
+  return withGuideCoverage(presentGuide(id, await loadGuideEntries()));
 }
 
 export async function buildServicePageEdgeMeta(id: string): Promise<Record<string, unknown> | null> {

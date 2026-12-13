@@ -2,10 +2,12 @@ import { formatRiyadhDayLabel } from "../mawaeed/dates";
 import { SERVICE_PAGES } from "./catalog";
 import { GUIDE_ENTRIES, type GuideEntry } from "./guideEntries";
 
+import { guideAnswers, type GuideAnswer, type GuideCase } from "./guideAnswers";
+
 const SITE = "https://sabq.org";
 const INDEX_TITLE = "دليل سبق للخدمات";
 type Link = { href: string; label: string };
-type Group = { title: string; summary: string; links: Link[] };
+type Group = { title: string; summary: string; links: Link[]; hub?: Link };
 type Topic = { key: GuideEntry["group"]; title: string; summary: string; dateId?: string };
 
 const topics: Topic[] = [
@@ -18,6 +20,10 @@ const topics: Topic[] = [
   { key: "government", summary: "متابعة طلب التأشيرة", title: "الخدمات الحكومية" },
   { key: "bills", summary: "حساب استهلاك الكهرباء والمياه", title: "فواتير الخدمات" },
 ];
+
+const hubId = (topic: Topic) => "guide-" + topic.key;
+const hubLink = (topic: Topic): Link => ({ href: "/services/" + hubId(topic), label: "دليل " + topic.title + " وأسئلته" });
+export const isGuideHub = (slug: string) => topics.some(topic => hubId(topic) === slug);
 
 const entryLink = (entry: GuideEntry): Link => ({ href: `/services/${entry.slug}`, label: entry.title });
 const indexLink = { href: "/services/guide", label: INDEX_TITLE };
@@ -47,7 +53,11 @@ export type GuidePage = {
   ogImage: string;
   jsonLd: Record<string, unknown>;
   links: Link[];
-  guide: { groups: Group[]; steps: string[]; sources: Link[] };
+  guide: {
+    groups: Group[]; steps: string[]; sources: Link[];
+    topic?: GuideEntry["group"]; hub?: boolean; cases?: GuideCase[]; faq?: GuideAnswer[];
+    news?: { href: string; label: string; date: string; archive: boolean }[];
+  };
 };
 
 function latestReview(entries: readonly GuideEntry[]): string {
@@ -56,18 +66,30 @@ function latestReview(entries: readonly GuideEntry[]): string {
 
 /** Standalone procedures share the service route, but never acquire a payment date or calendar. */
 export function presentGuide(id: string, entries: readonly GuideEntry[] = GUIDE_ENTRIES): GuidePage | null {
-  const entry = entries.find((item) => item.slug === id);
-  if (!entry && id !== "guide") return null;
-  const h1 = entry?.title ?? INDEX_TITLE;
-  const canonical = `${SITE}/services/${id}`;
-  const description = entry?.summary ?? "اختر خدمة لمعرفة موعدها وخطوات الاستعلام عنها والوصول إلى الجهة الرسمية.";
-  const dateModified = entry?.reviewedAt ?? latestReview(entries);
-  const groups = entry ? [] : topics.map((topic) => ({ title: topic.title, summary: topic.summary, links: topicLinks(topic, entries) }))
-    .filter((group) => group.links.length > 0);
-  const links = entry
-    ? [...topicLinks(topics.find((topic) => topic.key === entry.group)!, entries).filter((item) => item.href !== entryLink(entry).href), indexLink, datesLink]
-    : [datesLink, ...SERVICE_PAGES.map((page) => ({ href: page.path, label: page.navLabel }))];
-  const crumbs = [{ label: "سبق", href: "/" }, ...(entry ? [indexLink] : []), { label: h1, href: `/services/${id}` }];
+  const directory = id === "guide";
+  const hub = topics.find(topic => hubId(topic) === id);
+  const entry = !directory && !hub ? entries.find(item => item.slug === id) : undefined;
+  const topic = hub ?? topics.find(t => t.key === entry?.group);
+  if (!directory && !topic) return null;
+  const members = topic ? entries.filter(item => item.group === topic.key) : entries;
+  if (hub && !members.length) return null;
+  const h1 = hub ? "دليل " + hub.title : entry?.title ?? INDEX_TITLE;
+  const canonical = SITE + "/services/" + id;
+  const description = entry?.summary ?? (hub?.key === "citizen"
+    ? "ظهرت لك نتيجة «غير مؤهل» أو ما وصلتك الدفعة؟ اختر حالتك لمعرفة الإجراء المناسب، وتابع الأهلية ومبلغ الدعم وطلبات الاعتراض."
+    : hub ? hub.summary + ". استعرض إجابات الأسئلة وخطوات الخدمة وروابط الجهات الرسمية."
+    : "اختر خدمة لمعرفة موعدها وخطوات الاستعلام عنها والوصول إلى الجهة الرسمية.");
+  const dateModified = entry?.reviewedAt ?? latestReview(members);
+  const groups = directory ? topics.map(t => ({
+    title: t.title, summary: t.summary, links: topicLinks(t, entries),
+    hub: entries.some(item => item.group === t.key) ? hubLink(t) : undefined,
+  })).filter(group => group.links.length) : [];
+  const links = topic
+    ? [...(entry ? [hubLink(topic)] : []), ...topicLinks(topic, members).filter(link => SITE + link.href !== canonical), indexLink, datesLink]
+    : [datesLink, ...SERVICE_PAGES.map(page => ({ href: page.path, label: page.navLabel }))];
+  const crumbs = [{ label: "سبق", href: "/" }, ...(!directory ? [indexLink] : []),
+    ...(entry && topic ? [hubLink(topic)] : []), { label: h1, href: "/services/" + id }];
+  const answers = topic ? guideAnswers(topic.key, members, entry?.slug) : {};
   const jsonLd = {
     "@context": "https://schema.org",
     "@graph": [
@@ -78,16 +100,20 @@ export function presentGuide(id: string, entries: readonly GuideEntry[] = GUIDE_
     ],
   };
   return {
-    id, h1, title: entry ? `${h1} | دليل سبق` : "دليل سبق للخدمات الحكومية والمواعيد في السعودية",
+    id, h1, title: hub ? `${h1} | ${hub.summary} | سبق` : entry ? `${h1} | دليل سبق` : "دليل سبق للخدمات الحكومية والمواعيد في السعودية",
     canonical, description, dateModified, dateModifiedLabel: formatRiyadhDayLabel(dateModified),
     ogImage: SITE + "/branding/sabq-og-image.png", links, jsonLd,
-    guide: { groups, steps: entry?.steps ?? [], sources: entry?.sources ?? [] },
+    guide: { groups, ...answers, topic: topic?.key, hub: !!hub, steps: entry?.steps ?? [], sources: entry?.sources ?? [] },
   };
 }
 
 export function guideSitemapEntries(entries: readonly GuideEntry[] = GUIDE_ENTRIES) {
   return [
     { loc: SITE + indexLink.href, lastmod: latestReview(entries) },
+    ...topics.flatMap(t => {
+      const members = entries.filter(item => item.group === t.key);
+      return members.length ? [{ loc: SITE + hubLink(t).href, lastmod: latestReview(members) }] : [];
+    }),
     ...entries.map((entry) => ({ loc: SITE + entryLink(entry).href, lastmod: entry.reviewedAt })),
   ];
 }

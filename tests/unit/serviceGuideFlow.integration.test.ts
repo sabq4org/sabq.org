@@ -58,7 +58,7 @@ describe.skipIf(!local)("local PostgreSQL guide workflow", () => {
       (c.name === "id" ? "varchar primary key default gen_random_uuid()::text" :
         c.name === "source_metadata" ? "jsonb" : c.name === "published_at" ? "timestamp" : "text"));
     await owner.query("CREATE TABLE articles (" + columns.join(",") + ")");
-    await owner.query("CREATE TABLE categories (id varchar, status text, is_ifox_category boolean, name_ar text); INSERT INTO categories VALUES ('services','active',false,'الخدمات'); GRANT SELECT ON categories TO sabq_runtime; GRANT SELECT, INSERT ON articles TO sabq_runtime");
+    await owner.query("CREATE TABLE categories (id varchar, status text, is_ifox_category boolean, name_ar text, slug text); INSERT INTO categories VALUES ('services','active',false,'الخدمات','services'),('world','active',false,'العالم','world'); GRANT SELECT ON categories TO sabq_runtime; GRANT SELECT, INSERT ON articles TO sabq_runtime");
     for (const [id, slug] of [["new","new-guide"],["news","new-guide"],["off","off"],["static","citizen-account-eligibility"],["lock","lock"]]) {
       await owner.query(`INSERT INTO service_guide_sources(id,slug,group_key,title,label,url,kind,enabled,category_id,event_key,expires_at)
         VALUES ($1,$2,'citizen',$3,'الجهة الرسمية',$4,$5,$6,$7,$8, now() + interval '1 day')`,
@@ -125,11 +125,15 @@ describe.skipIf(!local)("local PostgreSQL guide workflow", () => {
     const [a,b] = await Promise.all([1,2].map(() => flow.prepareGuideDraft(actor, answer)));
     expect(a.draftId).toBe(b.draftId);
     expect((await loadGuideEntries()).some(g => g.slug === "new-guide")).toBe(false);
+    const { presentGuide } = await import("@shared/servicePages/guides");
+    const liveAnswers = async () => presentGuide("guide-citizen", await loadGuideEntries())!.guide.faq!.map(item => item.answer);
+    expect(await liveAnswers()).not.toContain(summary);
     await expect(flow.publishGuideDraft("other",a.draftId,"answer")).rejects.toThrow("draft_not_found");
     await expect(flow.publishGuideDraft(actor,a.draftId,"news")).rejects.toThrow("draft_not_found");
     const results = await Promise.all([1,2].map(() => flow.publishGuideDraft(actor,a.draftId,"answer")));
     expect(results[0]).toEqual(results[1]);
     expect(results[0].version).toBe(1);
+    expect(await liveAnswers()).toContain(summary);
     const revision = { ...answer, baseVersion: 1, kind: "revision" };
     await expect(flow.prepareGuideDraft(actor, revision)).rejects.toThrow("unchanged");
     await expect(flow.prepareGuideDraft(actor, { ...revision, summary: summary.slice(0, -1) })).rejects.toThrow("unchanged");
@@ -139,6 +143,8 @@ describe.skipIf(!local)("local PostgreSQL guide workflow", () => {
     expect((await flow.publishGuideDraft(actor,next.draftId,"revision","new-guide")).version).toBe(2);
     await expect(flow.publishGuideDraft(actor,stale.draftId,"revision","new-guide")).rejects.toThrow("stale_or_wrong_target");
     expect((await loadGuideEntries()).filter(g => g.slug === "new-guide").map(g => g.summary)).toEqual([updated]);
+    expect(await liveAnswers()).toContain(updated);
+    expect(await liveAnswers()).not.toContain(summary);
     expect((await flow.guideBrief("other", {})).recent).toHaveLength(0);
   });
 
@@ -255,5 +261,21 @@ it("excludes the human admin routes from the connector and refuses bridged reque
     expect((await read()).enabled).toBe(false);
     await expect(manage(await cmd("approve"))).rejects.toThrow("check_required");
     await expect(runtime.query("UPDATE service_guide_actions SET actor_id='new' WHERE actor_id='admin'")).rejects.toThrow(/permission denied/);
+  });
+
+  it("shows only live news matching the topic from the article table", async () => {
+    const { presentGuide } = await import("@shared/servicePages/guides");
+    const { withGuideCoverage } = await import("../../server/services/serviceGuideCoverage");
+    await owner.query(`INSERT INTO articles(title, english_slug, article_type, status, published_at) VALUES
+      ('نظام نور وتسجيل الطلاب المستجدين', 'noor-now', 'news', 'published', now()),
+      ('نظام نور غدًا', 'noor-soon', 'news', 'published', now() + interval '1 day'),
+      ('نظام نور', 'noor-draft', 'news', 'draft', now()),
+      ('نظام نور', 'noor-opinion', 'opinion', 'published', now()),
+      ('الطقس', 'weather', 'news', 'published', now())`);
+    await owner.query(`INSERT INTO articles(title, slug, category_id, article_type, status, published_at) VALUES
+      ('تسجيل الطلاب في نظام نور', 'noor-intl', 'world', 'news', 'published', now()),
+      ('تسجيل الطلاب في نظام نور', 'noor-local', 'services', 'news', 'published', now() - interval '1 hour')`);
+    const model = await withGuideCoverage(presentGuide("guide-education"));
+    expect(model?.guide.news?.map(item => item.href)).toEqual(["/article/noor-now", "/article/noor-local"]);
   });
 });

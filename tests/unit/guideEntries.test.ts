@@ -16,6 +16,7 @@ const OFFICIAL_HOSTS = new Set([
   'www.moe.gov.sa',
   'noor.moe.gov.sa',
   'sakani.sa',
+  'momah.gov.sa',
   'visa.mofa.gov.sa',
   'mofa.gov.sa',
   'www.mofa.gov.sa',

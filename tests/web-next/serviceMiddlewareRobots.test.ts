@@ -131,3 +131,12 @@ it("renders the service directory, procedure steps and official links in the ser
     expect(html).toContain(entry.sources[0].href);
   }
 });
+
+it("renders every case, answer and article on a topic without client JavaScript", () => {
+  const model = presentGuide("guide-citizen")!;
+  model.guide.news = [{ href: "/article/34zt2rp", label: "إيداع ديسمبر", date: "10 ديسمبر 2026", archive: false }];
+  const html = renderToStaticMarkup(createElement(ServiceGuideView, { model }));
+  expect(html).toContain("/article/34zt2rp");
+  for (const item of model.guide.cases!) expect(html).toContain(item.steps[0]);
+  for (const item of model.guide.faq!) expect(html).toContain(item.answer);
+});

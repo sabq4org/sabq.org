@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   articleMatchesService,
+  articleTopicHubForArticle,
   normalizeArabicTitle,
   serviceLinkForArticle,
   withServiceLinkHtml,
@@ -55,6 +56,17 @@ const NO_MATCH = [
   "",
 ];
 
+const TOPIC_HUB_MATCHES: [string, string][] = [
+  ["حساب المواطن يودع 3.1 مليارات ريال دعم ديسمبر للمستفيدين", "/services/guide-citizen"],
+  ["الإسكان تكشف شروط ومعايير آلية استحقاق الدعم", "/services/guide-housing"],
+  ["الضمان الاجتماعي المطور يوضح خطوات التحقق من الأهلية", "/services/guide-security"],
+  ["إطلاق خدمة الاستعلام عن المعاش التقاعدي", "/services/guide-pensions"],
+  ["اعتماد يتيح لموظفي الدولة الاستعلام عن الحقوق المالية", "/services/guide-salaries"],
+  ["وزارة التعليم تفتح التسجيل عبر نظام نور للطلاب المستجدين", "/services/guide-education"],
+  ["الكهرباء توضح طريقة حساب قيمة الفاتورة والاستهلاك", "/services/guide-bills"],
+  ["طريقة الاستعلام عن طلب تأشيرة مقدم لوزارة الخارجية", "/services/guide-government"],
+];
+
 describe("service page link inside an article", () => {
   it.each(MATCHES)("links «%s» to %s", (title, id) => {
     const link = serviceLinkForArticle({ title, categorySlug: "saudi", articleType: "news" });
@@ -83,6 +95,43 @@ describe("service page link inside an article", () => {
     expect(articleMatchesService({ title, categorySlug: "world" }, "government-salaries-date")).toBe(false);
   });
 
+  it.each(TOPIC_HUB_MATCHES)("adds a contextual question hub for «%s»", (title, href) => {
+    const hub = articleTopicHubForArticle({ title, categorySlug: "saudi", articleType: "news" });
+    expect(hub?.href).toBe(href);
+    const link = serviceLinkForArticle({ title, categorySlug: "saudi", articleType: "news" });
+    expect(link?.topicHub?.href ?? link?.path).toBe(href);
+  });
+
+  it("keeps guide-only stories linkable when no date rule matches", () => {
+    const link = serviceLinkForArticle({ title: "الإسكان تكشف شروط ومعايير آلية استحقاق الدعم", categorySlug: "saudi" });
+    expect(link).toMatchObject({ path: "/services/guide-housing", guideOnly: true });
+    expect(link?.seriesSlug).toBeUndefined();
+    expect(articleMatchesService({ title: "الإسكان تكشف شروط ومعايير آلية استحقاق الدعم", categorySlug: "saudi" }, "guide-housing")).toBe(false);
+  });
+
+  it("does not create topic links for unrelated institutional mentions", () => {
+    const unrelated = [
+      "الجوازات توضح طريقة الاستعلام عن تأشيرة الخروج والعودة",
+      "طريقة سداد فاتورة الهاتف",
+      "التأمينات الاجتماعية تطلق حملة توعوية لقطاع الحراسات الأمنية بمشاركة 3 جهات",
+      "الضمان الاجتماعي يجدد دعوته للاستفادة من خصم 50% على حليب الأطفال",
+      "وزير الإسكان يلتقي مسؤولي القطاع الخاص لبحث تطوير المدن",
+      "جامعة شقراء تعلن التقويم الأكاديمي للفصل الأول 1448",
+      "وزارة المالية تعلن نتائج الميزانية للربع الثالث",
+    ];
+    for (const title of unrelated) {
+      expect(articleTopicHubForArticle({ title, categorySlug: "saudi" })).toBeNull();
+    }
+  });
+
+  it("keeps topic hubs out of opinion, sports and world stories", () => {
+    const title = "حساب المواطن يودع 3.1 مليارات ريال دعم ديسمبر للمستفيدين";
+    for (const input of [{ articleType: "opinion" }, { categorySlug: "sports" }, { categorySlug: "world" }] as const) {
+      expect(articleTopicHubForArticle({ title, ...input })).toBeNull();
+      expect(serviceLinkForArticle({ title, ...input })).toBeNull();
+    }
+  });
+
   it("ignores diacritics, tatweel and hamza forms", () => {
     expect(normalizeArabicTitle("يُودِع  إيداع شـاملاً")).toBe("يودع ايداع شاملا");
   });
@@ -94,13 +143,23 @@ describe("service page link in the search engine copy", () => {
   it("appends one plain link paragraph after the article body", () => {
     const html = withServiceLinkHtml("<p>نص الخبر</p>", { title, categorySlug: "saudi", articleType: "news" });
     expect(html).toBe(
-      '<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a> · <a href="/services/citizen-account-eligibility">أهلية حساب المواطن</a> · <a href="/services/citizen-account-objection">تقديم اعتراض</a> · <a href="/services/citizen-account-calculator">حاسبة الدعم</a></p>',
+      '<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a> · <a href="/services/guide-citizen">دليل حساب المواطن وأسئلته</a> · <a href="/services/citizen-account-eligibility">أهلية حساب المواطن</a> · <a href="/services/citizen-account-objection">تقديم اعتراض</a> · <a href="/services/citizen-account-calculator">حاسبة الدعم</a></p>',
     );
   });
 
-  it("leaves the body alone when the title has no service or the link is already there", () => {
+  it("fills the missing topic link when the date link is already in the body", () => {
     const body = '<p>انظر <a href="/services/citizen-account-date">موعد الصرف</a></p>';
-    expect(withServiceLinkHtml(body, { title })).toBe(body);
+    expect(withServiceLinkHtml(body, { title })).toContain('<a href="/services/guide-citizen">دليل حساب المواطن وأسئلته</a>');
+    expect(withServiceLinkHtml(body, { title })).not.toContain('موعد صرف حساب المواطن القادم</a> · <a href="/services/citizen-account-date"');
+  });
+
+  it("adds a guide-only topic link to SEO HTML", () => {
+    expect(withServiceLinkHtml("<p>نص الخبر</p>", { title: "الإسكان تكشف شروط ومعايير آلية استحقاق الدعم" })).toBe(
+      '<p>نص الخبر</p>\n<p><a href="/services/guide-housing">دليل الإسكان وأسئلته</a></p>',
+    );
+  });
+
+  it("leaves the body alone when the title has no service", () => {
     expect(withServiceLinkHtml("<p>نص</p>", { title: "أمير منطقة الرياض يستقبل السفير" })).toBe("<p>نص</p>");
     expect(withServiceLinkHtml("<p>نص</p>", { title, articleType: "opinion" })).toBe("<p>نص</p>");
   });

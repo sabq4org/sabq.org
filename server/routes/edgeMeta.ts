@@ -842,8 +842,15 @@ async function buildArArticlePayload(
     : undefined;
   // موعد الخدمة (/services/*) للزاحف حين تُخدم قشرة SPA بدل web-next؛ متن seo-bundle يحمله فقرةً.
   const serviceLink = serviceLinkForArticle({ title: row.title, categorySlug: row.categorySlug, articleType: row.articleType });
+  const serviceLinks = serviceLink
+    ? [
+        { href: serviceLink.path, title: serviceLink.label },
+        ...(serviceLink.topicHub && serviceLink.topicHub.href !== serviceLink.path ? [serviceLink.topicHub] : []),
+        ...articleGuides(serviceLink.id),
+      ]
+    : [];
   const serviceDateLink = serviceLink
-    ? buildLinkListHtml("مواعيدك", [{ href: serviceLink.path, title: serviceLink.label }, ...articleGuides(serviceLink.id)])
+    ? buildLinkListHtml(serviceLink.guideOnly ? "دليل سبق" : "مواعيدك", serviceLinks)
     : undefined;
 
   const [siblingEnSlug, siblingUrSlug] = row.id

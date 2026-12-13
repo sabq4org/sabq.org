@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { servicePageById } from "@shared/servicePages/catalog";
+import { isGuideHub } from "@shared/servicePages/guides";
 import { GUIDE_ENTRIES, type GuideEntry } from "@shared/servicePages/guideEntries";
 import { guideDrafts as drafts, guideSources as sources, guidePublications as pub, type GuideKind } from "@shared/servicePages/guideSchema";
 import { GuideError } from "./serviceGuideError";
@@ -36,7 +37,7 @@ const publicResult = (row: typeof pub.$inferSelect) => ({
 
 async function getSource(conn: Tx | typeof db, sourceId: string) {
   const [source] = await conn.select().from(sources).where(and(eq(sources.id, sourceId), active()));
-  if (!source || servicePageById(source.slug) || source.slug === "guide") throw new GuideError(409, "source_unavailable");
+  if (!source || servicePageById(source.slug) || source.slug === "guide" || isGuideHub(source.slug)) throw new GuideError(409, "source_unavailable");
   const approval = await decisionFor(conn, sourceId);
   if (!approval || approval.details.url !== source.url || !approval.details.check?.passed)
     throw new GuideError(409, "source_unavailable");
@@ -71,7 +72,7 @@ export async function guideBrief(actor: string, query: unknown) {
     sourceId ? eq(sources.id, sourceId) : undefined)).orderBy(asc(sources.id)).limit(11);
   const items = [];
   for (const s of list.slice(0, 10)) {
-    if (servicePageById(s.slug)) continue;
+    if (s.slug === "guide" || isGuideHub(s.slug) || servicePageById(s.slug)) continue;
     const approval = await decisionFor(db, s.id);
     if (!approval?.details.check?.passed || approval.details.url !== s.url) continue;
     const { entry, version } = await current(db, s.slug);

@@ -1463,7 +1463,7 @@
       "nameEn": "Mawaeed",
       "status": "active",
       "category": "content",
-      "summary": "مواعيد الرواتب وحساب المواطن والضمان والتقاعد والإجازات، وصفحات خدمة مخفية تُفتح بالرابط المباشر وتقرأ السجل نفسه.",
+      "summary": "مواعيد الرواتب وحساب المواطن والضمان والتقاعد والإجازات، ودليل سبق للخدمات وأسئلة القراء وأخبار كل موضوع ومصادر مُعين.",
       "docPath": "docs/systems/mawaeed/SYSTEM.md",
       "relatedDocs": [
         "docs/systems/mawaeed/MUSE.md",
