@@ -7,8 +7,9 @@ import { GUIDE_ENTRIES } from "@shared/servicePages/guideEntries";
 import { guideActions as actions, guideSources as sources, guideDrafts as drafts, guidePublications as pub } from "@shared/servicePages/guideSchema";
 import type { GuideOverview } from "@shared/servicePages/guideAdmin";
 import { db } from "../db";
-import { controlState, lockControls, revisionOf, type Tx } from "./serviceGuideControls";
+import { controlState, lockControls, revisionOf, type Source, type Tx } from "./serviceGuideControls";
 import { GuideError } from "./serviceGuideError";
+import { registeredEdition, matchingEdition, checkEdition } from "./serviceGuideEdition";
 import { validateSource } from "./serviceGuideEvidence";
 import { reviewSource, safeLine, validateWordings } from "./serviceGuideReview";
 
@@ -78,7 +79,20 @@ export async function manageGuide(actorId: string, body: unknown) {
   if ("url" in input) {
     try { validateSource(input); } catch { throw new GuideError(400, "invalid_source"); }
   }
-  const result = input.action === "check" ? await reviewSource((await selected(db, input)).source) : null;
+  const check = async (source: Source) => {
+    if (!source.url.startsWith("https://x.com/")) return { check: await reviewSource(source) };
+    try {
+      const edition = matchingEdition(source, await registeredEdition(source));
+      const evidence = await checkEdition(edition);
+      return { edition, check: { passed: true, reason: "طابق النص الأصلي وبصمة الصياغة",
+        units: [...evidence.originals, edition.summary, ...edition.steps],
+        checkedAt: evidence.checkedAt.toISOString(), digest: evidence.digest } };
+    } catch {
+      return { check: { passed: false, reason: "تعذّرت مطابقة المنشور الرسمي أو تغيّر محتواه",
+        units: [], checkedAt: new Date().toISOString() } };
+    }
+  };
+  const result = input.action === "check" ? await check((await selected(db, input)).source) : null;
   await db.transaction(async tx => {
     await lockControls(tx);
     const action = input.action;
@@ -118,15 +132,16 @@ export async function manageGuide(actorId: string, body: unknown) {
       await tx.insert(actions).values({ ...audit, details: { label, url, before: { label: source.label, url: source.url } } });
     } else if (input.action === "check" && result) {
       if (source.enabled) await tx.update(sources).set({ enabled: false }).where(where);
-      await tx.insert(actions).values({ ...audit, details: { check: result, url: source.url } });
+      await tx.insert(actions).values({ ...audit, details: { ...result, url: source.url } });
     } else if (input.action === "approve") {
       const check = last?.details.check;
       if (last?.action !== "check" || !check?.passed || !check.digest || last.details.url !== source.url ||
         Date.now() - Date.parse(check.checkedAt) > 1800000) throw new GuideError(409, "check_required");
       if (source.expiresAt && source.expiresAt.getTime() <= Date.now()) throw new GuideError(409, "source_unavailable");
+      if (last.details.edition && input.wordings.length) throw new GuideError(400, "invalid_wording");
       validateWordings(check, input.wordings);
       await tx.update(sources).set({ enabled: true }).where(where);
-      await tx.insert(actions).values({ ...audit, details: { check, wordings: input.wordings, url: source.url } });
+      await tx.insert(actions).values({ ...audit, details: { check, edition: last.details.edition, wordings: input.wordings, url: source.url } });
     } else if (input.action === "disable") {
       await tx.update(sources).set({ enabled: false }).where(where);
       await tx.insert(actions).values(audit);

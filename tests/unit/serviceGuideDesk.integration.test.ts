@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
+import { createHash } from "node:crypto";
 import { Pool } from "pg";
 
 // This suite is deliberately opt-in.  GUIDE_TEST_SOCKET is a unix socket
@@ -24,6 +25,7 @@ let runtime: Pool;
 let intake: typeof import("../../server/services/serviceGuideDeskIntake");
 let desk: typeof import("../../server/services/serviceGuideDesk");
 
+vi.mock("../../server/services/serviceGuideNews", () => ({ publishServiceNews: vi.fn() }));
 vi.mock("../../server/db", async () => {
   const { drizzle } = await import("drizzle-orm/node-postgres");
   return { db: drizzle(runtime) };
@@ -41,8 +43,9 @@ describe.skipIf(!local)("local PostgreSQL service-guide desk", () => {
     await owner.query(`
       CREATE TABLE roles (
         id varchar PRIMARY KEY DEFAULT gen_random_uuid()::text, name text NOT NULL UNIQUE,
-        name_ar text NOT NULL, description text, is_system boolean NOT NULL DEFAULT false
+        name_ar text NOT NULL, description text, is_system boolean NOT NULL DEFAULT false, status text DEFAULT 'active'
       );
+      CREATE TABLE user_roles (role_id varchar, user_id varchar);
       CREATE TABLE permissions (
         id varchar PRIMARY KEY DEFAULT gen_random_uuid()::text, code text NOT NULL UNIQUE, label text NOT NULL,
         label_ar text NOT NULL, module text NOT NULL, description text
@@ -53,7 +56,9 @@ describe.skipIf(!local)("local PostgreSQL service-guide desk", () => {
     `);
 
     await owner.query(readFileSync("migrations/20261213_service_guides.sql", "utf8"));
-    await owner.query(readFileSync("migrations/20261213_service_guide_desk.sql", "utf8"));
+    for (const name of ["service_guides_management","service_guide_desk","service_desk_supervisor","service_desk_editions"]) {
+      await owner.query(readFileSync("migrations/20261213_" + name + ".sql", "utf8"));
+    }
     await owner.query(`
       INSERT INTO service_guide_sources(id,slug,group_key,title,label,url,kind,enabled)
       VALUES ('citizen-account','citizen-account','citizen','حساب المواطن','الجهة الرسمية',
@@ -169,5 +174,68 @@ describe.skipIf(!local)("local PostgreSQL service-guide desk", () => {
     expect((await desk.deskOverview()).runs).toEqual(expect.arrayContaining([
       expect.objectContaining({ runKey: "run-2466", handle: "citizen_care", count: 1 }),
     ]));
+  });
+
+  it("limits the human role and atomically publishes only a verified reviewed edition", async () => {
+    const { manageGuide } = await import("../../server/services/serviceGuideAdmin");
+    const { prepareGuideDraft, publishGuideDraft, guideBrief } = await import("../../server/services/serviceGuideWorkflow");
+    const { revisionOf } = await import("../../server/services/serviceGuideControls");
+    const { guideActions, guideSources } = await import("@shared/servicePages/guideSchema");
+    const { db } = await import("../../server/db");
+    const { eq, desc } = await import("drizzle-orm");
+    const { presentGuide } = await import("@shared/servicePages/guides");
+    const { loadGuideEntries } = await import("../../server/services/serviceGuideStore");
+    const roles = await owner.query(`select p.code from role_permissions rp join roles r on r.id=rp.role_id
+      join permissions p on p.id=rp.permission_id where r.name='service_desk_supervisor'`);
+    expect(roles.rows).toEqual([{ code: "service_desk.review" }]);
+    const sourceId = "citizen-add-all-dependents";
+    const raw = "نص رسمي كامل عن إضافة جميع التابعين في طلب حساب المواطن.";
+    const url = "https://x.com/Citizen_care/status/";
+    const data = (await owner.query("SELECT details FROM service_guide_actions WHERE source_id=$1", [sourceId])).rows[0].details;
+    for (const p of data.edition.posts) p.digest = createHash("sha256").update(raw).digest("hex");
+    await owner.query("UPDATE service_guide_actions SET details=$2 WHERE source_id=$1", [sourceId, data]);
+    const post = vi.spyOn(await import("../../server/services/serviceGuideXEvidence"),"readDeskPost");
+    post.mockImplementation(async (_, id) => ({text:raw, url:url+id}));
+    const revision = async () => revisionOf(
+      (await db.select().from(guideSources).where(eq(guideSources.id,sourceId)))[0],
+      (await db.select().from(guideActions).where(eq(guideActions.sourceId,sourceId)).orderBy(desc(guideActions.createdAt)))[0],
+    );
+    try {
+      expect((await guideBrief(muse,{sourceId})).items).toEqual([]);
+      await manageGuide(admin, { action:"check", sourceId, revision:await revision() });
+      await manageGuide(admin, { action:"approve", sourceId, revision:await revision() });
+      const [brief] = (await guideBrief(muse,{sourceId})).items;
+      expect(brief.deskIntent).toBe(sourceId);
+      const draft = { sourceId, kind: "answer", baseVersion:0, ...brief.approvedCopy };
+      await expect(prepareGuideDraft(muse,{...draft,summary:"صياغة مختلفة عن الكلام الذي وافقت عليه الإدارة."})).rejects.toThrow("approval_changed");
+      const {draftId} = await prepareGuideDraft(muse,{sourceId, kind:"answer", baseVersion:0, useApprovedCopy:true});
+      expect(await prepareGuideDraft(muse,draft)).toEqual({draftId});
+      for (const p of data.edition.posts) await intake.submitSignal(scout,{ topic, intent:sourceId, cycle, question:data.edition.title,
+        url:url+p.id,summary:raw,postedAt:new Date().toISOString() });
+      const item=(await desk.deskOverview(muse)).items.find(i=>i.intent===sourceId)!;
+      const id=item.id;
+      const claimed=await desk.actOnItem(muse,{id, version:item.version,action:"claim"},false);
+      const saved=await desk.actOnItem(muse,{id,version:claimed.version,action:"draft",proposal:raw},false);
+      const review=await desk.actOnItem(muse,{id,version:saved.version,action:"review"},false);
+      const publish = (version:number) => publishGuideDraft(muse,draftId,"answer",undefined,{id,version});
+      await expect(publishGuideDraft(muse,draftId,"answer")).rejects.toThrow("desk_required");
+      await expect(publish(review.version)).rejects.toThrow("review_required");
+      const raised=await desk.actOnItem("supervisor",{id,version:review.version,action:"escalate",reason:"تحتاج قرار الإدارة"},true);
+      await expect(desk.actOnItem("supervisor",{id,version:raised.version,action:"accept"},true)).rejects.toThrow("admin_decision_required");
+      const accepted=await desk.actOnItem(admin,{id,version:raised.version,action:"accept"},true,true);
+      await expect(desk.actOnItem(muse,{id,version:accepted.version,action:"link",draftId},false)).rejects.toThrow("draft_mismatch");
+      await expect(publish(review.version)).rejects.toThrow("stale_version");
+      post.mockImplementationOnce(async (_,pid)=>({text:"نص مختلف",url:url+pid}));
+      await expect(publish(accepted.version)).rejects.toThrow("evidence_unconfirmed");
+      expect((await desk.deskOverview()).items.find(i=>i.id===id)?.draftId).toBeNull();
+      const results=await Promise.all([publish(accepted.version),publish(accepted.version)]);
+      expect(results[0].path).toEqual("/services/"+sourceId);
+      expect(results[1].draftId).toBe(draftId);
+      const linked=(await desk.deskOverview()).items.find(i=>i.id===id)!;
+      expect(linked.path).toBe(results[0].path);
+      expect(linked.events.filter(e=>e.action==="published")).toHaveLength(1);
+      const hub=presentGuide("guide-citizen",await loadGuideEntries());
+      expect(hub?.guide.faq?.some(q=>q.question===data.edition.title)).toBe(true);
+    } finally { post.mockRestore(); }
   });
 });

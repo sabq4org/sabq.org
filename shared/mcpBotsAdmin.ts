@@ -71,7 +71,7 @@ export const mcpEnabledSchema = z.strictObject({ enabled: z.boolean() });
 /** أدوار الإدارة العليا: الموصل يرفض حساباتها، فلا تُسند لبوت. */
 export const MCP_BLOCKED_ROLE_NAMES = ["admin", "system_admin", "system.admin", "superadmin"];
 export function isRoleAllowedForBot(roleName: string): boolean {
-  return !MCP_BLOCKED_ROLE_NAMES.includes(roleName);
+  return roleName !== "service_desk_supervisor" && !MCP_BLOCKED_ROLE_NAMES.includes(roleName);
 }
 
 // ───────────────────────── تجميع الكتالوج للعرض ─────────────────────────

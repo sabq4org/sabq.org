@@ -98,6 +98,7 @@ describe("حفظ بوت", () => {
     expect(isRoleAllowedForBot("admin")).toBe(false);
     expect(isRoleAllowedForBot("system_admin")).toBe(false);
     expect(isRoleAllowedForBot("editor")).toBe(true);
+    expect(isRoleAllowedForBot("service_desk_supervisor")).toBe(false);
   });
 
   it("يقبل حزم preset القديمة في القراءة ويرفض الحقول المجهولة", () => {

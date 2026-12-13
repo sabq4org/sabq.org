@@ -1,12 +1,12 @@
 export type DeskState = "new" | "assigned" | "draft" | "review" | "covered" | "linked";
-export type DeskAction = "dispatch" | "claim" | "draft" | "review" | "accept" | "return" | "covered" | "link";
+export type DeskAction = "dispatch" | "claim" | "draft" | "review" | "accept" | "escalate" | "return" | "covered" | "link";
 export type DeskCommand = {
   id: string; version: number; action: DeskAction; proposal?: string;
   targetPath?: string; reason?: string; draftId?: string;
 };
 export type DeskItem = {
   id: string; version: number; question: string; topic: string; intent: string; cycle: string;
-  state: DeskState; owned: boolean; proposal: string | null; reason: string | null;
+  state: DeskState; escalated?: boolean; owned: boolean; proposal: string | null; reason: string | null;
   targetPath: string | null; draftId: string | null; path: string | null;
   createdAt: string; updatedAt: string; publishedAt: string | null;
   signals: { handle: string; postId: string; summary: string; postedAt: string }[];
