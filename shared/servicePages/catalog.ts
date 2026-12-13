@@ -21,6 +21,8 @@ export type ServicePageSpec = {
   title: string;
   /** العنوان مع موعد قادم: {month} يصبح شهره وسنته بالميلادي («نوفمبر 2026»). */
   datedTitle: string;
+  /** «المتوقع» بعد الشهر لا قبله، حين يأتي الشهر مضافًا إليه («موعد راتب يناير 2027 المتوقع»). */
+  expectedAfterMonth?: boolean;
   fallbackDescription: string;
   source: MawaeedServiceSource;
   navLabel: string;
@@ -68,7 +70,9 @@ export const SERVICE_PAGES: ServicePageSpec[] = [
     path: "/services/government-salaries-date",
     h1: "موعد صرف رواتب موظفي الدولة",
     title: "موعد صرف رواتب موظفي الدولة: الموعد القادم وكم باقي | سبق",
-    datedTitle: "موعد صرف رواتب موظفي الدولة {month}: الموعد القادم وكم باقي | سبق",
+    // بصيغة سؤال الناس («متى راتب ديسمبر»، «كم باقي على الراتب» أعلى طلبات الصفحة في Search Console).
+    datedTitle: "موعد راتب {month} لموظفي الدولة وكم باقي على الراتب | سبق",
+    expectedAfterMonth: true,
     fallbackDescription:
       "موعد صرف رواتب موظفي الدولة المدنيين والعسكريين حسب السجل المنشور في مواعيدك، بالتاريخين الهجري والميلادي. المحسوب يُعرض «متوقع».",
     source: { type: "mawaeed", seriesSlug: "salaries" },
