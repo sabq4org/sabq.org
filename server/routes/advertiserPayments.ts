@@ -289,8 +289,11 @@ async function settleAdvertiserTransaction(
   verifiedStatus: string,
 ): Promise<void> {
   if (tapService.isPaymentSuccessful(verifiedStatus)) {
-    const metadata = transaction.metadata as { baseAmount?: number; vatAmount?: number } | null;
+    const metadata = transaction.metadata as { baseAmount?: number; vatAmount?: number; impressions?: number } | null;
     const creditAmount = metadata?.baseAmount || transaction.amountHalalas;
+    // «إعلانات سبق»: ظهور الباقة يصبح هدف الإعلان (يتوقف العرض عند بلوغه).
+    const packageImpressions = Number.isFinite(Number(metadata?.impressions)) ? Math.max(0, Math.round(Number(metadata?.impressions))) : 0;
+    let settledAdId: string | null = null;
 
     await db.transaction(async (tx) => {
       const [claimed] = await tx
@@ -331,6 +334,9 @@ async function settleAdvertiserTransaction(
           .update(nativeAds)
           .set({
             totalBudget: sql`COALESCE(${nativeAds.totalBudget}, 0) + ${creditAmount}`,
+            ...(packageImpressions > 0
+              ? { goalImpressions: sql`COALESCE(${nativeAds.goalImpressions}, 0) + ${packageImpressions}` }
+              : {}),
             updatedAt: new Date(),
           })
           .where(
@@ -339,10 +345,24 @@ async function settleAdvertiserTransaction(
               eq(nativeAds.advertiserId, transaction.advertiserId),
             ),
           );
+        settledAdId = transaction.adId;
       }
 
       console.log(`[Advertiser Payments] Transaction ${transaction.id} completed, added ${creditAmount} halalas (base, VAT=${metadata?.vatAmount || 0}) to wallet`);
     });
+
+    if (settledAdId) {
+      const adId = settledAdId;
+      // تنبيه «لافت» للإدارة بعد الدفع (أفضل جهد، خارج المعاملة).
+      void import("../services/sabqAdsService")
+        .then(async ({ getAd }) => {
+          const ad = await getAd(adId);
+          if (!ad) return;
+          const { notifyAdvertiserPaid } = await import("../services/sabqAdsNotify");
+          notifyAdvertiserPaid(ad, Math.round(transaction.amountHalalas / 100));
+        })
+        .catch((err) => console.error("[Advertiser Payments] paid notify failed", err));
+    }
   } else if (tapService.isPaymentFailed(verifiedStatus)) {
     const [updated] = await db
       .update(advertiserTransactions)

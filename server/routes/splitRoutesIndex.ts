@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import { aiHubRouter } from "./aiHub";
+import sabqAdsRouter from "./sabqAds";
 import { editAndGenerateStreamRouter } from "./editAndGenerateStream";
 import { integrationsStatusRouter } from "./integrationsStatus";
 import systemSettingsRouter from "./systemSettings";
@@ -387,4 +388,6 @@ export function registerSplitRoutes(app: Express) {
   app.use(dutyChatRouter);
   // «أعرِب»: إعراب الجمل للعموم (docs/systems/irab/SYSTEM.md)
   app.use(irabRouter);
+  // «إعلانات سبق» الموحدة (docs/systems/ads/SYSTEM.md)
+  app.use(sabqAdsRouter);
 }

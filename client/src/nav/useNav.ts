@@ -164,7 +164,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
       { label: "المتجر الإعلامي", itemIds: ["media_store_orders", "native_ads", "payment-analytics"] },
       {
         label: "الإعلانات",
-        itemIds: ["ad_campaigns", "ad_creatives", "inventory_slots", "ad_account", "ad_analytics"],
+        itemIds: ["sabq_ads", "ad_campaigns"],
       },
       {
         label: "الناشرون والوكالات",

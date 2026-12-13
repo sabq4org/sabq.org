@@ -16,6 +16,7 @@ import { objectStorageClient } from "../objectStorage";
 import { setObjectAclPolicy } from "../objectAcl";
 import { paginationOrReject, parsePage, parseLimit } from "../utils/pagination";
 import { partialWithoutDefaults } from "@shared/zodPartial";
+import { notifyNewAdvertiserRequest } from "../services/sabqAdsNotify";
 
 const router = Router();
 
@@ -713,7 +714,9 @@ router.post("/submit", async (req: Request, res: Response) => {
       dailyBudget: normalizedDailyBudget,
     }).returning();
 
-    console.log(`[NativeAds] New self-serve ad submitted: ${newAd.id} by ${validatedData.advertiserEmail}`);
+    console.log(`[NativeAds] New self-serve ad submitted: ${newAd.id}`);
+    // «لافت» ينبّه الإدارة (الصندوق + الديسك) بدل أن يبقى الطلب بلا علم أحد.
+    notifyNewAdvertiserRequest(newAd);
 
     res.status(201).json({ 
       success: true, 

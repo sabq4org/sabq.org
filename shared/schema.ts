@@ -8663,6 +8663,16 @@ export const nativeAds = pgTable("native_ads", {
   // الحالة
   status: text("status").default("draft").notNull(), // draft, pending_approval, active, paused, expired, rejected
   rejectionReason: text("rejection_reason"),
+
+  // «إعلانات سبق» (2026-12-13، migrations/20261213_sabq_ads_unified.sql): النوع والمكان والهدف
+  // والظهور المرئي الفريد. impressions أعلاه = «حُمّل»، وviewableImpressions = «ظهر للقارئ».
+  adKind: text("ad_kind").default("native").notNull(), // native | banner
+  placement: text("placement").default("article_bottom").notNull(), // shared/sabqAds.ts SABQ_AD_PLACEMENTS
+  goalImpressions: integer("goal_impressions"),
+  viewableImpressions: integer("viewable_impressions").default(0).notNull(),
+  reportToken: text("report_token"),
+  reviewedBy: varchar("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at"),
   
   // الإنشاء والتعديل
   createdBy: varchar("created_by").references(() => users.id),
@@ -8709,6 +8719,26 @@ export const nativeAdClicks = pgTable("native_ad_clicks", {
   index("idx_native_clicks_impression").on(table.impressionId),
   index("idx_native_clicks_date").on(table.createdAt),
 ]);
+
+// أحداث «إعلانات سبق»: حدث واحد لكل (إعلان، نوع، زائر، يوم) — الفهرس الفريد يمنع التكرار.
+// visitorKey بصمة مجزأة من عنوان الشبكة والمتصفح واليوم (لا تخزّن العنوان نفسه).
+export const sabqAdEvents = pgTable("sabq_ad_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  adId: varchar("ad_id").references(() => nativeAds.id, { onDelete: "cascade" }).notNull(),
+  eventType: text("event_type").notNull(), // loaded | viewable | click | bot
+  visitorKey: text("visitor_key").notNull(),
+  day: date("day").notNull(),
+  placement: text("placement"),
+  device: text("device"),
+  categorySlug: text("category_slug"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("uq_sabq_ad_events_dedup").on(table.adId, table.eventType, table.visitorKey, table.day),
+  index("idx_sabq_ad_events_day").on(table.day),
+  index("idx_sabq_ad_events_ad_day").on(table.adId, table.day),
+]);
+
+export type SabqAdEvent = typeof sabqAdEvents.$inferSelect;
 
 // Daily spend tracking for budget enforcement
 export const nativeAdDailySpend = pgTable("native_ad_daily_spend", {

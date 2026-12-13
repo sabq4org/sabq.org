@@ -143,7 +143,7 @@ const STATIC_EXTENSIONS = [
 // them to discover the noindex. Now Google crawls, sees the header, and drops
 // them. KEEP IN SYNC with server/utils/noindexPaths.ts.
 const NOINDEX_PREFIXES = [
-  "/survey", "/meet", "/verify", "/en/settings", "/ur/settings",
+  "/survey", "/meet", "/ads-report", "/verify", "/en/settings", "/ur/settings",
   "/plus-preview", "/nd96-preview", "/v2", "/preferences", "/loyalty",
   "/loyalty-preview", "/prompt-studio", "/infographic-demo",
   "/sports2", "/sports3", "/sports4", "/sports5",
