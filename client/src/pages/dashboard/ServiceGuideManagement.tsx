@@ -451,7 +451,7 @@ export default function ServiceGuideManagement() {
               </div>
             </Card>
           ) : tab === "sources" ? (
-            <div className={cn("sg-board", reading && "is-reading")}>
+            <div className={cn("sg-board", reading && selected && "is-reading")}>
               <section className="sg-list" aria-label="المصادر">
                 <label className="sg-find">
                   <Search aria-hidden />
