@@ -92,15 +92,21 @@ export async function monitorPublishedServiceGuides(now = new Date()) {
 export function startServiceGuideMonitorJob(options: { isLeader: () => boolean }) {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout>;
-  const schedule = (initial: boolean) => {
+  const schedule = (catchUp: boolean) => {
     const now = new Date();
     const slot = Date.parse(dayOf(now) + "T04:30:00+03:00");
-    const delay = slot > now.getTime() ? slot - now.getTime() : initial ? 90_000 : slot + dayMs - now.getTime();
+    const delay = slot > now.getTime() ? slot - now.getTime() : catchUp ? 90_000 : slot + dayMs - now.getTime();
     timer = setTimeout(async () => {
+      // During a rolling deploy the old pod may hold leadership beyond
+      // startup. A follower checks only its local lease until elected.
+      let completed = false;
       try {
-        if (options.isLeader()) await monitorPublishedServiceGuides();
+        if (options.isLeader()) {
+          await monitorPublishedServiceGuides();
+          completed = true;
+        }
       } catch { console.error("[ServiceGuideMonitor] daily check failed"); }
-      if (!stopped) schedule(false);
+      if (!stopped) schedule(!completed);
     }, delay);
     timer.unref?.();
   };

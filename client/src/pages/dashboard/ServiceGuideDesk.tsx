@@ -21,6 +21,7 @@ import {
   ShieldAlert,
   X,
 } from "lucide-react";
+import { ServiceGuideDeskEdition } from "./ServiceGuideDeskEdition";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { apiRequest } from "@/lib/queryClient";
 import type {
@@ -36,7 +37,7 @@ import { useAuth, hasRole } from "@/hooks/useAuth";
 import "@/styles/service-guide-desk.css";
 
 type TabId = "all" | "opportunities" | "progress" | "drafts" | "decision" | "published" | "covered";
-type DialogId = "runs" | "escalate" | "return" | "covered" | null;
+type DialogId = "runs" | "edition" | "retain" | "escalate" | "return" | "covered" | null;
 type DeskRow = { key: string; kind: "item"; value: DeskItem } | { key: string; kind: "output"; value: DeskOutput };
 
 const TABS: { id: TabId; label: string }[] = [
@@ -175,7 +176,7 @@ function tabMatches(row: DeskRow, tab: TabId): boolean {
 
 function rowDate(row: DeskRow): string {
   if (row.kind === "output") return row.value.publishedAt ?? row.value.createdAt;
-  return row.value.publishedAt ?? row.value.updatedAt;
+  return row.value.state === "linked" && row.value.publishedAt ? row.value.publishedAt : row.value.updatedAt;
 }
 
 function rowSearchText(row: DeskRow): string {
@@ -207,6 +208,10 @@ const topics: Record<string, string> = {
 };
 const eventNames: Record<string, string> = {
   dispatch: "إحالة إلى مُعين",
+  monitor: "فحص المصدر",
+  reopened: "إعادة المراجعة",
+  edition_approved: "اعتماد النسخة لمُعين",
+  retain: "الإبقاء على التغطية",
   signal_submitted: "تسليم إشارة",
   claim: "استلام الفرصة",
   draft: "حفظ مقترح",
@@ -219,8 +224,12 @@ const eventNames: Record<string, string> = {
   link: "ربط مسودة",
 };
 function itemBadge(item: DeskItem) {
-  const published = Boolean(item.publishedAt && item.path);
-  const label = item.escalated ? "لدى الإدارة" : item.state === "assigned" && !item.owned ? "بانتظار الاستلام" : STATE_LABELS[item.state];
+  const published = Boolean(item.state === "linked" && item.publishedAt && item.path);
+  const label = item.escalated ? "لدى الإدارة"
+    : item.state === "review" && item.reason?.startsWith("رد جديد · ") ? "رد جديد"
+    : item.state === "review" && item.reason?.startsWith("مراجعة المصدر · ") ? "مراجعة المصدر"
+    : item.state === "review" && item.reason?.startsWith("مقترح تصحيح · ") ? "مقترح تصحيح"
+    : item.state === "assigned" && !item.owned ? "بانتظار الاستلام" : STATE_LABELS[item.state];
   return (
     <span className={`status ${published ? "s4" : STATE_CLASS[item.state]}`}>{published ? "منشور" : label}</span>
   );
@@ -429,7 +438,7 @@ export default function ServiceGuideDesk() {
   const submitReason = () => {
     const text = reason.trim();
     if (!text) return showToast("اكتب سبب القرار.");
-    send(dialog === "escalate" ? "escalate" : "return", { reason: text });
+    send(dialog === "retain" ? "retain" : dialog === "escalate" ? "escalate" : "return", { reason: text });
   };
 
   const submitCovered = () => {
@@ -693,6 +702,8 @@ export default function ServiceGuideDesk() {
                   onSave={saveProposal}
                   onReview={() => send("review")}
                   onAccept={() => send("accept")}
+                  onEdition={() => { setSelectedKey(selectedRow.key); setDialog("edition"); }}
+                  onRetain={() => { setReason(""); setDialog("retain"); }}
                   admin={admin}
                   onEscalate={() => {
                     setReason("");
@@ -725,6 +736,33 @@ export default function ServiceGuideDesk() {
           {toast}
         </div>
         {dialog === "runs" && <ReportsDialog reports={reports} onClose={() => setDialog(null)} />}
+        {dialog === "edition" && selectedItem && admin && (
+          <ServiceGuideDeskEdition
+            key={selectedItem.id + ":" + selectedItem.version}
+            item={selectedItem}
+            onClose={() => setDialog(null)}
+            onRetain={() => { setReason(""); setDialog("retain"); }}
+            onReturn={() => { setReason(""); setDialog("return"); }}
+            onApproved={() => {
+              setDialog(null);
+              showToast("اعتُمدت النسخة لمُعين، وتبقى قيد النشر حتى اكتمال التحقق.");
+              void queryClient.invalidateQueries({ queryKey: ["/api/admin/service-guides/desk"] });
+              void queryClient.invalidateQueries({ queryKey: ["/api/admin/service-guides"] });
+            }}
+          />
+        )}
+        {dialog === "retain" && (
+          <DecisionDialog
+            title="الإبقاء على التغطية الحالية"
+            description="وضّح لماذا لا يستدعي الرد تغييرًا. سيُحفظ القرار دون إصدار نسخة جديدة."
+            value={reason}
+            onChange={setReason}
+            actionLabel="تأكيد الإبقاء"
+            onSubmit={submitReason}
+            onClose={() => setDialog(null)}
+            pending={mutation.isPending}
+          />
+        )}
         {(dialog === "return" || dialog === "escalate") && (
           <DecisionDialog
             title={dialog === "escalate" ? "تصعيد للإدارة" : "إعادة إلى مُعين"}
@@ -816,6 +854,8 @@ function ItemSheet({
   onSave,
   onReview,
   onAccept,
+  onEdition,
+  onRetain,
   admin,
   onEscalate,
   onReturn,
@@ -832,6 +872,8 @@ function ItemSheet({
   onSave: () => void;
   onReview: () => void;
   onAccept: () => void;
+  onEdition: () => void;
+  onRetain: () => void;
   admin: boolean;
   onEscalate: () => void;
   onReturn: () => void;
@@ -839,6 +881,10 @@ function ItemSheet({
   isPending: boolean;
 }) {
   const locked = item.escalated && !admin;
+  const edition = admin && item.owned && item.proposal && item.cycle === "evergreen" &&
+    ["citizen", "security"].includes(item.topic) && item.signals.length > 0;
+  const correction = Boolean(item.publishedCopy || (item.targetPath &&
+    /^(رد جديد|مراجعة المصدر|مقترح تصحيح) · /.test(item.reason ?? "")));
   const canEdit = item.owned && (item.state === "assigned" || item.state === "draft");
   const canReview =
     item.state === "draft" &&
@@ -889,7 +935,7 @@ function ItemSheet({
           <BookOpen aria-hidden /> وجهة الدليل
         </div>
         <div>
-          {item.targetPath ? (
+          {item.path && item.publishedAt ? <ExternalSafeLink href={item.path}>الإجابة المنشورة في سبق</ExternalSafeLink> : item.targetPath ? (
             <ExternalSafeLink href={item.targetPath}>{item.targetPath}</ExternalSafeLink>
           ) : (
             <span className="sub">لم تُحدّد وجهة بعد</span>
@@ -951,6 +997,8 @@ function ItemSheet({
         {item.state === "review" && (
           <p className="alert">
             <ShieldAlert aria-hidden /> {locked ? "حسم هذا المقترح متاح للإدارة فقط بعد التصعيد." :
+              correction && !admin ? "يمكنك الإبقاء على التغطية أو إعادة المقترح أو تصعيده للإدارة لاعتماد التصحيح." :
+              edition ? "لمراجعة الردود واعتماد صياغة جديدة، افتح «مراجعة نسخة إكس». الاعتماد يخص الإدارة فقط." :
               "القبول يعيد المقترح إلى مُعين. ينشره في جولته بعد مطابقة المصدر المعتمد واجتياز الفحص."}
           </p>
         )}
@@ -972,15 +1020,28 @@ function ItemSheet({
           )}
           {item.state === "review" && !locked && (
             <>
-              <button type="button" className="btn primary" onClick={onAccept} disabled={isPending}>
-                <CheckCircle2 aria-hidden /> قبول المقترح
-              </button>
+              {edition && (
+                <button type="button" className="btn primary" onClick={onEdition} disabled={isPending}>
+                  <BookOpen aria-hidden /> مراجعة نسخة إكس
+                </button>
+              )}
+              {!correction && (
+                <button type="button" className={edition ? "btn" : "btn primary"} onClick={onAccept} disabled={isPending}>
+                  <CheckCircle2 aria-hidden /> قبول المقترح
+                </button>
+              )}
               <button type="button" className="btn" onClick={onReturn} disabled={isPending}>
                 <RotateCcw aria-hidden /> إعادة للتحرير
               </button>
-              <button type="button" className="btn" onClick={onCovered} disabled={isPending}>
-                <ShieldAlert aria-hidden /> مكتفٍ بالتغطية
-              </button>
+              {correction ? (
+                <button type="button" className="btn" onClick={onRetain} disabled={isPending}>
+                  <Check aria-hidden /> {item.publishedCopy ? "الإبقاء على المنشور" : "الإبقاء على التغطية"}
+                </button>
+              ) : (
+                <button type="button" className="btn" onClick={onCovered} disabled={isPending}>
+                  <ShieldAlert aria-hidden /> مكتفٍ بالتغطية
+                </button>
+              )}
               {!admin && (
                 <button type="button" className="btn" onClick={onEscalate} disabled={isPending}>
                   <ArrowUpLeft aria-hidden /> تصعيد للإدارة
