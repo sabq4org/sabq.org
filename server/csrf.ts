@@ -163,6 +163,8 @@ const EXEMPT_REGEX = [
   // «أعرِب»: إعراب جملة للعموم. لا يقرأ الجلسة ولا يغيّر بيانات مستخدم، والحماية
   // من الإسراف بحد لكل IP وسقف يومي في irabService.
   /^\/api\/irab$/,
+  // «اسأل مُعين» في دليل الخدمات: سؤال عام بلا جلسة، محمي بحد لكل IP وسقف يومي في serviceGuideAsk.
+  /^\/api\/service-guide\/ask(?:\/feedback)?$/,
 ];
 
 export function isCsrfExemptRequest(
