@@ -28,6 +28,8 @@ export function ServiceDateView({
   const jsonLd = JSON.stringify(model.jsonLd).replace(/</g, "\\u003c");
   const nextCertainty = model.next?.certainty ?? (model.next?.certaintyLabel === "متوقع" ? "expected" : "confirmed");
   const laterRows = model.rows.filter((row) => !row.isNext);
+  const upcomingRows = laterRows.filter((row) => !row.isPast);
+  const pastRows = laterRows.filter((row) => row.isPast);
   const displayTone = model.tone ?? "salary";
   const nextTitle = model.next ? compactServiceOccurrenceTitle(model.next.title ?? "", model.next.startsOn, displayTone) : "";
   const nextHeading = displayTone === "school"
@@ -43,6 +45,8 @@ export function ServiceDateView({
         <nav aria-label="مسار التنقل" className="mb-6 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <Link href="/" className="hover:text-primary">الرئيسية</Link>
           {/* «›» ينعكس في RTL فيُرسم متجهاً يساراً (إلى الأمام)؛ «‹» كان يشير إلى الخلف. */}
+          <span aria-hidden="true">›</span>
+          <a href="/services/guide" className="hover:text-primary">دليل سبق</a>
           <span aria-hidden="true">›</span>
           <a href="/mawaeed" className="hover:text-primary">مواعيدك</a>
         </nav>
@@ -60,7 +64,7 @@ export function ServiceDateView({
             </header>
 
             {model.next && (
-              <section aria-label="بطاقة الموعد القادم" className="overflow-hidden border-s-4 border-primary bg-muted/40">
+              <section aria-label="بطاقة الموعد القادم" className="service-payment-hero overflow-hidden border-s-4 border-primary bg-muted/40">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
                   <div className="min-w-0">
                     {displayTone === "school" ? (
@@ -102,7 +106,7 @@ export function ServiceDateView({
                     <p className="mt-1.5 text-xl font-extrabold tabular-nums">{model.next.hijriLabel}</p>
                   </div>
                 </div>
-                <div className="border-t border-border px-5 py-3 text-sm font-bold tabular-nums text-primary">
+                <div className="border-t border-border px-5 py-3 text-sm font-bold tabular-nums text-primary" role="status" aria-live="polite" aria-atomic="true">
                   {model.next.countdownText}
                 </div>
                 {model.calendarHref && (
@@ -120,6 +124,19 @@ export function ServiceDateView({
 
             <Answer model={model} />
 
+            {model.guideLinks && model.guideLinks.length > 0 ? (
+              <nav aria-label="أدلة مرتبطة" className="service-guide-links rounded-xl border border-border/60 p-4">
+                <h2 className="text-lg font-bold">دليل سبق للخدمة</h2>
+                <ul className="mt-2 divide-y divide-border">
+                  {model.guideLinks.map((item) => (
+                    <li key={item.href} className="py-2 first:pt-0 last:pb-0">
+                      <a href={item.href} className="font-semibold text-primary hover:underline">{item.label}</a>
+                    </li>
+                  ))}
+                </ul>
+              </nav>
+            ) : null}
+
             {model.tone === "school" && model.regions.length > 0 ? (
               <div className="rounded-lg border border-border/60 p-3">
                 <form method="get" className="flex flex-wrap items-end gap-2">
@@ -135,15 +152,11 @@ export function ServiceDateView({
               </div>
             ) : null}
 
-          {laterRows.length > 0 && <section>
-              <h2 className="text-2xl font-bold">بقية المواعيد</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {model.tone === "school"
-                  ? "المواعيد من السجل المنشور. ما مضى يظهر «انتهت»، وما لم تعلنه الجهة بعد يبقى «متوقعًا»."
-                  : "المواعيد من السجل المنشور. ما مضى يظهر «صُرفت»، وما لم تعلنه الجهة بعد يبقى «متوقعًا»."}
-              </p>
+          {upcomingRows.length > 0 && <section>
+              <h2 className="text-2xl font-bold">{displayTone === "salary" ? "الرواتب القادمة" : displayTone === "school" ? "الإجازات القادمة" : "المواعيد القادمة"}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">مواعيد منشورة أو متوقعة من السجل الرسمي.</p>
               <ol className="mt-4 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-muted/30">
-                {laterRows.map((row) => {
+                {upcomingRows.map((row) => {
                   const rowCertainty = row.certaintyLabel === "متوقع" ? "expected" : "confirmed";
                   const rowTitle = compactServiceOccurrenceTitle(row.title, row.startsOn, displayTone);
                   const showRowTitle = rowTitle && !(displayTone === "pension" && rowTitle === nextTitle);
@@ -166,15 +179,52 @@ export function ServiceDateView({
                         {!row.isPast && row.countdownText ? (
                           <span className="text-xs font-bold tabular-nums text-muted-foreground">{row.countdownText}</span>
                         ) : null}
-                        <span className={badgeClasses(rowCertainty, row.isPast)}>
-                          {row.isPast ? row.pastLabel || (model.tone === "school" ? "انتهت" : "صُرفت") : row.certaintyLabel}
-                        </span>
+                        <span className={badgeClasses(rowCertainty)}>{row.certaintyLabel}</span>
                       </div>
                     </li>
                   );
                 })}
               </ol>
             </section>}
+
+            {pastRows.length > 0 && <section>
+              <h2 className="text-2xl font-bold">المواعيد السابقة</h2>
+              <p className="mt-1 text-sm text-muted-foreground">مواعيد سابقة محفوظة في السجل المنشور.</p>
+              <ol className="mt-4 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-muted/30">
+                {pastRows.map((row) => {
+                  const rowTitle = compactServiceOccurrenceTitle(row.title, row.startsOn, displayTone);
+                  const showRowTitle = rowTitle && !(displayTone === "pension" && rowTitle === nextTitle);
+                  return (
+                    <li key={`${row.startsOn}-${row.title}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 opacity-75">
+                      <div className="min-w-0 flex-1">
+                        {showRowTitle ? <h3 className="text-base font-bold">{rowTitle}</h3> : null}
+                        <p className="mt-1 text-sm tabular-nums">
+                          <time dateTime={row.startsOn} className="font-semibold">{row.gregorianLabel}</time>
+                          <span aria-hidden="true" className="mx-1.5 text-muted-foreground">·</span>
+                          <span className="text-muted-foreground">{row.hijriLabel}</span>
+                        </p>
+                      </div>
+                      {row.pastLabel ? <span className={badgeClasses(undefined, true)}>{row.pastLabel}</span> : null}
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>}
+
+            {model.changes && model.changes.length > 0 ? (
+              <section className="service-payment-changes">
+                <h2 className="text-2xl font-bold">سجل تغييرات الصرف</h2>
+                <ol className="mt-4 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-muted/30">
+                  {model.changes.map((change) => (
+                    <li key={`${change.from}-${change.to}-${change.sourceUrl}`} className="space-y-1 px-5 py-4">
+                      <strong className="block">{change.from} ← {change.to}</strong>
+                      <p className="text-sm leading-7 text-muted-foreground">{change.reason}</p>
+                      <a href={change.sourceUrl} target="_blank" rel="noreferrer" className="text-sm font-semibold text-primary hover:underline">{change.sourceTitle}</a>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            ) : null}
 
             <section>
               <h2 className="text-2xl font-bold">كيف يُحدَّد الموعد</h2>

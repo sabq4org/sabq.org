@@ -1,3 +1,4 @@
+import { articleGuides } from "./articleGuides";
 /**
  * يربط الخبر بصفحة موعده في سبق: خبر عن حساب المواطن، أو صرف الضمان أو المعاشات،
  * أو رواتب موظفي الدولة، أو إجازات المدارس، يحمل سطرًا إلى صفحة الخدمة.
@@ -75,6 +76,14 @@ export type ArticleServiceLinkInput = {
   articleType?: string | null;
 };
 
+/**
+ * المطابقة العكسية لصفحات الخدمة: لا يكفي أن يحتوي الخبر كلمة عامة مثل
+ * «رواتب»؛ يجب أن يمر بالقاعدة نفسها التي تضيف رابط الخدمة داخل الخبر.
+ */
+export function articleMatchesService(input: ArticleServiceLinkInput, serviceId: string): boolean {
+  return serviceLinkForArticle(input)?.id === serviceId;
+}
+
 export function serviceLinkForArticle(input: ArticleServiceLinkInput): ArticleServiceLink | null {
   if (input.articleType && OPINION_TYPES.has(input.articleType)) return null;
   if (input.categorySlug && EXCLUDED_CATEGORIES.has(input.categorySlug)) return null;
@@ -93,5 +102,8 @@ export function serviceLinkForArticle(input: ArticleServiceLinkInput): ArticleSe
 export function withServiceLinkHtml(html: string, input: ArticleServiceLinkInput): string {
   const link = serviceLinkForArticle(input);
   if (!link || html.includes(`href="${link.path}"`)) return html;
-  return `${html}\n<p><a href="${link.path}">${link.label}</a></p>`;
+  const guides = articleGuides(link.id)
+    .filter(({ href }) => !html.includes(`href="${href}"`))
+    .map(({ href, title }) => ` · <a href="${href}">${title}</a>`).join("");
+  return `${html}\n<p><a href="${link.path}">${link.label}</a>${guides}</p>`;
 }

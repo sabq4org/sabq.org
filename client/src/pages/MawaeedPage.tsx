@@ -223,6 +223,8 @@ function MawaeedBody({
       <nav aria-label="مسار التنقل" className="article-breadcrumbs">
         <Link href="/">الرئيسية</Link>
         <ChevronRight aria-hidden="true" />
+        <Link href="/services/guide">دليل سبق</Link>
+        <ChevronRight aria-hidden="true" />
         <span aria-current="page">مواعيدك</span>
       </nav>
 

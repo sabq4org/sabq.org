@@ -156,8 +156,10 @@ describe("salary service page", () => {
     const webPage = json["@graph"].find((node: { "@type": string }) => node["@type"] === "WebPage");
     expect(webPage.dateModified).toBe(model.dateModified);
     const crumbs = json["@graph"].find((node: { "@type": string }) => node["@type"] === "BreadcrumbList");
-    expect(crumbs.itemListElement).toHaveLength(3);
-    expect(crumbs.itemListElement[2].item).toBe(model.canonical);
+    expect(crumbs.itemListElement).toHaveLength(4);
+    expect(crumbs.itemListElement[1].item).toBe("https://sabq.org/services/guide");
+    expect(crumbs.itemListElement[2].item).toBe("https://sabq.org/mawaeed");
+    expect(crumbs.itemListElement[3].item).toBe(model.canonical);
     const faq = json["@graph"].find((node: { "@type": string }) => node["@type"] === "FAQPage");
     expect(faq.mainEntity.length).toBeGreaterThanOrEqual(5);
     expect(faq.mainEntity.every((item: { acceptedAnswer: { text: string } }) => item.acceptedAnswer.text.length > 0)).toBe(true);

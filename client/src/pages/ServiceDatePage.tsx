@@ -1,35 +1,34 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
-  Calendar,
   CalendarPlus,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   GraduationCap,
-  HeartHandshake,
-  Home,
-  Landmark,
   MapPin,
   Newspaper,
   Share2,
-  ShieldCheck,
 } from "lucide-react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
+import { ServiceGuide } from "@/components/mawaeed/ServiceGuide";
+import type { GuidePage } from "@shared/servicePages/guides";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { useCanonical } from "@/hooks/useCanonical";
 import { apiUrl } from "@/lib/queryClient";
 import "@/styles/article-detail.css";
+import "@/styles/service-payment.css";
 import { regionSuffix, servicePageUsesRegion } from "@shared/servicePages/catalog";
-import { dayUnitWord } from "@shared/mawaeed/dates";
+import { dayUnitWord, formatGregorian } from "@shared/mawaeed/dates";
 import { compactServiceOccurrenceTitle, stripDisplayedSourceSentence } from "@shared/mawaeed/display";
 import { normalizeRegion, type RegionId } from "@shared/mawaeed/model";
 import type { ServicePageModel } from "@shared/servicePages/present";
 import {
   RELATED_FETCH_LIMIT,
+  relatedQueryForService,
   relatedArticlesFromKeyword,
   relatedArticleMeta,
   relatedArticlesFromSearch,
@@ -144,29 +143,30 @@ export default function ServiceDatePage() {
   const search = useSearch();
   const region = useMemo(() => readRegion(id, search), [id, search]);
   const pageUrl = `/api/service-pages/${encodeURIComponent(id || "")}${region === "riyadh" ? "" : `?region=${region}`}`;
-  const pageQuery = useQuery<ServicePageModel | null>({
+  const pageQuery = useQuery<ServicePageModel | GuidePage | null>({
     queryKey: ["/api/service-pages", id, { region: region === "riyadh" ? undefined : region }],
     enabled: Boolean(id),
     // 404 = لا صفحة بهذا العنوان (null). أي فشل آخر خطأ مؤقت يُعاد طلبه ويُعرض بزر «أعد المحاولة» لا كـ«غير موجودة».
     queryFn: async () => {
       const res = await fetch(apiUrl(pageUrl), { credentials: "include" });
       if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`تعذر تحميل الموعد (${res.status})`);
-      return (await res.json()) as ServicePageModel;
+      if (!res.ok) throw new Error(`تعذر تحميل الخدمة (${res.status})`);
+      return (await res.json()) as ServicePageModel | GuidePage;
     },
     retry: 2,
     // عند تبديل المنطقة تبقى الصفحة السابقة معروضة حتى تصل الجديدة بدل أن يُفرَّغ المحتوى.
     placeholderData: keepPreviousData,
   });
-  const model = pageQuery.data ?? undefined;
+  const page = pageQuery.data?.id === id ? pageQuery.data : undefined;
+  const model = page && !("guide" in page) ? page : undefined;
   const { refetch } = pageQuery;
   const refetchPage = useCallback(() => {
     void refetch();
   }, [refetch]);
-  useCanonical(model?.canonical ?? null);
+  useCanonical(page?.canonical ?? null);
   useEffect(() => {
-    if (model?.title) document.title = model.title;
-  }, [model?.title]);
+    if (page?.title) document.title = page.title;
+  }, [page?.title]);
 
   const relatedQuery = useQuery({
     queryKey: ["service-page-related", model?.id, model?.relatedSource, model?.relatedQuery],
@@ -174,9 +174,10 @@ export default function ServiceDatePage() {
     retry: false,
     queryFn: async () => {
       if (!model?.relatedQuery) return null;
+      const query = relatedQueryForService(model.id, model.relatedQuery);
       const endpoint = model.relatedSource === "keyword"
         ? `/api/keyword/${encodeURIComponent(model.relatedQuery)}`
-        : `/api/search?q=${encodeURIComponent(model.relatedQuery)}&limit=${RELATED_FETCH_LIMIT}`;
+        : `/api/search?q=${encodeURIComponent(query)}&limit=${RELATED_FETCH_LIMIT}`;
       const res = await fetch(apiUrl(endpoint), { credentials: "include" });
       if (!res.ok) return null;
       return res.json();
@@ -185,25 +186,25 @@ export default function ServiceDatePage() {
   const related = useMemo<RelatedArticleLink[]>(() => {
     if (!model || !relatedQuery.data) return [];
     return model.relatedSource === "keyword"
-      ? relatedArticlesFromKeyword(relatedQuery.data)
-      : relatedArticlesFromSearch(relatedQuery.data);
+      ? relatedArticlesFromKeyword(relatedQuery.data, model.id)
+      : relatedArticlesFromSearch(relatedQuery.data, model.id);
   }, [model, relatedQuery.data]);
 
   return (
     <div className="article-detail public-page min-h-screen bg-background relative z-10" dir="rtl">
       <Header user={user || undefined} />
       <main className="article-detail-main container mx-auto px-4 sm:px-6 lg:px-8 py-8 max-w-7xl">
-        {pageQuery.isLoading ? (
-          <div className="service-date-loading-shell" role="status" aria-live="polite" aria-label="جارٍ تحميل الموعد">
+        {pageQuery.isLoading || (pageQuery.isPlaceholderData && !page) ? (
+          <div className="service-date-loading-shell" role="status" aria-live="polite" aria-label="جارٍ تحميل الخدمة">
             <span className="service-loading-skeleton service-loading-breadcrumb" />
             <span className="service-loading-skeleton service-loading-title" />
             <span className="service-loading-skeleton service-loading-meta" />
             <span className="service-loading-skeleton service-loading-panel" />
           </div>
-        ) : pageQuery.isError && !model ? (
+        ) : pageQuery.isError && !page ? (
           <article className="article-detail-content">
-            <h1 className="article-detail-title">تعذر تحميل الموعد</h1>
-            <p className="article-detail-subtitle">الخدمة لم تستجب الآن. الصفحة موجودة، فأعد المحاولة بعد لحظات.</p>
+            <h1 className="article-detail-title">تعذر تحميل الخدمة</h1>
+            <p className="article-detail-subtitle">لم تستجب الخدمة الآن. أعد المحاولة بعد لحظات.</p>
             <p>
               <button type="button" className="service-retry" onClick={() => void refetch()} disabled={pageQuery.isFetching}>
                 {pageQuery.isFetching ? "جارٍ إعادة المحاولة…" : "أعد المحاولة"}
@@ -211,6 +212,8 @@ export default function ServiceDatePage() {
               {" "}<a href="/mawaeed">أو العودة إلى مواعيدك</a>
             </p>
           </article>
+        ) : page && "guide" in page ? (
+          <ServiceGuide key={page.id} model={page} />
         ) : !model ? (
           <article className="article-detail-content">
             <h1 className="article-detail-title">الصفحة غير موجودة</h1>
@@ -244,10 +247,11 @@ function ServiceDateBody({
   );
   const jsonLd = JSON.stringify(model.jsonLd).replace(/</g, "\\u003c");
   const laterRows = model.rows.filter((row) => !row.isNext);
+  const upcoming = laterRows.filter((row) => !row.isPast);
+  const previous = laterRows.filter((row) => row.isPast).reverse();
+  const payment = model.tone !== "school";
   const nextTitle = model.next ? compactServiceOccurrenceTitle(model.next.title, model.next.startsOn, model.tone) : "";
-  const nextHeading = model.tone === "school"
-    ? (model.next?.isOngoing ? "الإجازة الجارية" : "الإجازة القادمة")
-    : (model.next?.isOngoing ? "الصرف الجاري" : "الصرف القادم");
+  const nextHeading = model.next?.isOngoing ? "الإجازة الجارية" : "الإجازة القادمة";
   const activeRegionLabel = model.tone === "school"
     ? model.regions.find((item) => item.id === model.region)?.label ?? null
     : null;
@@ -257,35 +261,26 @@ function ServiceDateBody({
       <nav aria-label="مسار التنقل" className="article-breadcrumbs">
         <Link href="/">الرئيسية</Link>
         <ChevronRight aria-hidden="true" />
+        <a href="/services/guide">دليل سبق</a>
+        <ChevronRight aria-hidden="true" />
         <a href="/mawaeed">مواعيدك</a>
       </nav>
-      <div className="article-detail-layout service-date-page" data-tone={model.tone}>
+      <div className={`article-detail-layout service-date-page${payment ? " payment-page" : ""}`} data-tone={model.tone}>
         <article className="article-detail-content min-w-0">
-          <header className="article-detail-header">
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="article-detail-title !mt-0 min-w-0">{model.h1}</h1>
-            </div>
-            <div className="article-detail-byline">
-              <p className="article-detail-metadata">
-                آخر تحديث: <time dateTime={model.dateModified}>{model.dateModifiedLabel}</time>
-              </p>
-            </div>
-          </header>
+          <h1 className="payment-heading">{model.h1}</h1>
 
-          {model.next ? (
+          {model.next && payment ? (
+            <PaymentHero model={model} next={model.next} live={live} />
+          ) : model.next ? (
             <section className="service-next-panel" aria-label="بطاقة الموعد القادم">
-              <span className="service-next-mark" aria-hidden="true"><ToneIcon tone={model.tone} /></span>
+              <span className="service-next-mark" aria-hidden="true"><GraduationCap aria-hidden="true" /></span>
               <div className="service-next-header">
                 <div className="service-next-kicker">
-                  <span className="service-tone-chip"><ToneIcon tone={model.tone} /></span>
-                  {model.tone === "school" ? (
-                    <div className="service-next-heading-stack">
-                      <span className="service-next-eyebrow">{nextHeading}</span>
-                      {nextTitle ? <span className="service-next-title">{nextTitle}</span> : null}
-                    </div>
-                  ) : (
-                    <span>{`${nextHeading}${nextTitle ? ` · ${nextTitle}` : ""}`}</span>
-                  )}
+                  <span className="service-tone-chip"><GraduationCap aria-hidden="true" /></span>
+                  <div className="service-next-heading-stack">
+                    <span className="service-next-eyebrow">{nextHeading}</span>
+                    {nextTitle ? <span className="service-next-title">{nextTitle}</span> : null}
+                  </div>
                 </div>
                 <div className="service-next-badges">
                   {activeRegionLabel ? (
@@ -317,7 +312,14 @@ function ServiceDateBody({
                 </div>
               </div>
               {live.parts ? (
-                <div className="service-countdown-bar" aria-hidden="true">
+                <div
+                  className="service-countdown-bar"
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  data-live-countdown
+                  aria-label={`${model.tone === "school" ? "الوقت المتبقي على الإجازة" : "الوقت المتبقي على الصرف"}: ${live.text}`}
+                >
                   <p className="service-countdown-label">
                     <i className="service-live-dot" />
                     {model.tone === "school"
@@ -340,7 +342,7 @@ function ServiceDateBody({
                   </div>
                 </div>
               ) : model.next.countdownText ? (
-                <div className="service-countdown-bar service-countdown-status">
+                <div className="service-countdown-bar service-countdown-status" role="status" aria-live="polite" aria-atomic="true">
                   <p className="service-countdown-label">
                     <i className="service-live-dot" />
                     <span>{live.text || model.next.countdownText}</span>
@@ -367,50 +369,60 @@ function ServiceDateBody({
 
           <Answer model={model} />
 
+          {model.guideLinks && model.guideLinks.length > 0 ? (
+            <nav className="service-guide-links" aria-label="أدلة مرتبطة">
+              <ul>
+                {model.guideLinks.map((item) => (
+                  <li key={item.href}>
+                    <Link href={item.href}>
+                      {model.tone === "salary" ? "كيف أستعلم عن راتبي عبر اعتماد؟" : item.label}
+                      <ChevronLeft size={18} aria-hidden="true" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          ) : null}
+
           {model.tone === "school" ? (
             <RegionPicker current={model.region} regions={model.regions} notice={model.regionNotice} />
           ) : null}
 
-          {laterRows.length > 0 && <section>
-            <h2 className="public-section-title">بقية المواعيد</h2>
-            <p className="public-meta mt-1">
-              {model.tone === "school"
-                ? "المواعيد من السجل المنشور. ما مضى يظهر «انتهت»، وما لم تعلنه الجهة بعد يبقى «متوقعًا»."
-                : "المواعيد من السجل المنشور. ما مضى يظهر «صُرفت»، وما لم تعلنه الجهة بعد يبقى «متوقعًا»."}
-            </p>
-            <ol className="service-timeline">
-              {laterRows.map((row) => {
-                  const rowCertainty = row.certaintyLabel === "متوقع" ? "expected" : "confirmed";
-                  const rowTitle = compactServiceOccurrenceTitle(row.title, row.startsOn, model.tone);
-                  const showRowTitle = rowTitle && !(model.tone === "pension" && rowTitle === nextTitle);
-                  return (
-                    <li
-                      key={`${row.startsOn}-${row.title}`}
-                      className={`service-timeline-row${row.isPast ? " is-past" : ""}`}
-                    >
-                      <div className="service-timeline-main">
-                        <div className="service-timeline-head">
-                          {showRowTitle ? <h3 className="service-timeline-title">{rowTitle}</h3> : null}
-                        </div>
-                        <p className="service-timeline-dates">
-                          <time dateTime={row.startsOn}>{row.gregorianLabel}</time>
-                          <span aria-hidden="true">·</span>
-                          <span className="service-timeline-hijri">{row.hijriLabel}</span>
-                        </p>
-                      </div>
-                      <div className="service-timeline-meta">
-                        {!row.isPast && row.countdownText ? (
-                          <span className="service-timeline-countdown">{row.countdownText}</span>
-                        ) : null}
-                        <span className={statusBadgeClass(rowCertainty, row.isPast)}>
-                          {row.isPast ? row.pastLabel || (model.tone === "school" ? "انتهت" : "صُرفت") : row.certaintyLabel}
-                        </span>
-                      </div>
-                    </li>
-                  );
-              })}
-            </ol>
-          </section>}
+          {upcoming.length > 0 && (
+            <section>
+              <h2 className="payment-subtitle">
+                {model.tone === "salary" ? "الرواتب القادمة" : payment ? "المواعيد القادمة" : "الإجازات القادمة"}
+              </h2>
+              <DateRows rows={upcoming} tone={model.tone} />
+            </section>
+          )}
+
+          {model.changes && model.changes.length > 0 ? (
+            <section className="service-payment-changes">
+              <h2 className="payment-subtitle">سجل تغييرات الصرف</h2>
+              <ol>
+                {model.changes.map((change) => (
+                  <li key={`${change.from}-${change.to}-${change.sourceUrl}`}>
+                    <div>
+                      <strong>{change.from} ← {change.to}</strong>
+                      <p>{change.reason}</p>
+                    </div>
+                    <a href={change.sourceUrl} target="_blank" rel="noreferrer">
+                      {change.sourceTitle}
+                      <span className="sr-only"> (مصدر خارجي)</span>
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ) : null}
+
+          {previous.length > 0 && (
+            <details className="payment-history">
+              <summary>المواعيد السابقة</summary>
+              <DateRows rows={previous} tone={model.tone} />
+            </details>
+          )}
 
           <section>
             <h2 className="public-section-title">كيف يُحدَّد الموعد</h2>
@@ -434,6 +446,7 @@ function ServiceDateBody({
               </div>
             </section>
           )}
+          <p className="public-meta">آخر تحديث للمواعيد <time dateTime={model.dateModified}>{model.dateModifiedLabel}</time></p>
         </article>
 
         <aside className="article-detail-sidebar min-w-0">
@@ -576,21 +589,49 @@ function RegionPicker({
   );
 }
 
-function ToneIcon({ tone, className }: { tone: ServicePageModel["tone"]; className?: string }) {
-  switch (tone) {
-    case "school":
-      return <GraduationCap aria-hidden="true" className={className} />;
-    case "salary":
-      return <Landmark aria-hidden="true" className={className} />;
-    case "pension":
-      return <ShieldCheck aria-hidden="true" className={className} />;
-    case "social":
-      return <HeartHandshake aria-hidden="true" className={className} />;
-    case "citizen":
-      return <Home aria-hidden="true" className={className} />;
-    default:
-      return <Calendar aria-hidden="true" className={className} />;
-  }
+function PaymentHero({ model, next, live }: {
+  model: ServicePageModel;
+  next: NonNullable<ServicePageModel["next"]>;
+  live: ReturnType<typeof useLiveCountdown>;
+}) {
+  const { month, year } = formatGregorian(next.startsOn);
+  const remainingDays = live.parts?.days ?? 0;
+  return (
+    <section className="service-payment-hero" aria-label="بطاقة الموعد القادم">
+      <div className="payment-line">
+        <span>{model.tone === "salary" ? `راتب ${month} ${year}` : next.title}</span>
+        <span data-certainty={next.certainty}>{next.certaintyLabel}</span>
+      </div>
+      <div className="payment-line">
+        <div>
+          <time dateTime={next.startsOn}>{next.gregorianLabel}</time>
+          <p>الموافق {next.hijriLabel}</p>
+        </div>
+        <div className="payment-distance" role="status" title={live.text} data-live-countdown>
+          {remainingDays > 2 ? <>باقي<strong>{remainingDays}</strong>{dayUnitWord(remainingDays)}{live.parts?.hours ? <small>{hoursText(live.parts.hours)}</small> : null}</> : live.text}
+        </div>
+      </div>
+      <div className="service-actions-bar">
+        {model.calendarHref && <a href={apiUrl(model.calendarHref)} aria-label="أضف المواعيد القادمة إلى التقويم">
+          <CalendarPlus size={17} aria-hidden="true" /> أضف إلى التقويم
+        </a>}
+        <ShareButton title={model.title} url={model.canonical} />
+      </div>
+    </section>
+  );
+}
+
+function DateRows({ rows, tone }: Pick<ServicePageModel, "rows" | "tone">) {
+  return <ol className="payment-rows">{rows.map((row) => (
+    <li key={row.id ?? row.startsOn + row.title}>
+      <div>
+        {tone === "school" && <h3>{compactServiceOccurrenceTitle(row.title, row.startsOn, tone)}</h3>}
+        <time dateTime={row.startsOn}>{row.gregorianLabel}</time>
+      </div>
+      <span>{row.hijriLabel}</span>
+      <small>{row.pastLabel || row.certaintyLabel}</small>
+    </li>
+  ))}</ol>;
 }
 
 function Answer({ model }: { model: ServicePageModel }) {
@@ -600,13 +641,13 @@ function Answer({ model }: { model: ServicePageModel }) {
   const next = model.next;
   const hint = next.expectedHint?.replace(/^متوقع:\s*/, "");
   const source = next.sourceUrl && next.sourceTitle ? (
-    <p>المصدر: <a href={next.sourceUrl} target="_blank" rel="noreferrer">{next.sourceTitle}</a></p>
+    <p className="payment-source">المصدر <a href={next.sourceUrl} target="_blank" rel="noreferrer">{next.sourceTitle}</a></p>
   ) : null;
   if (!hint && !model.shiftRule && !source) return null;
-  return <div className="service-rule-notes" id="answer">
-    {hint ? <p>{hint}</p> : null}
-    {model.shiftRule ? <p>{model.shiftRule}</p> : null}
+  return <div className="payment-answer" id="answer">
     {source}
+    {hint ? <p>{hint}</p> : null}
+    {model.shiftRule ? <p>{model.tone === "salary" && "يشمل الموعد موظفي الدولة المدنيين والعسكريين. "}{model.shiftRule}</p> : null}
   </div>;
 }
 

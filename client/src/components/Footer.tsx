@@ -68,6 +68,7 @@ export function Footer() {
 
   const infoLinks = [
     { label: "النشرة البريدية", href: "/newsletter" },
+    { label: "دليل سبق للخدمات", href: "/services/guide" },
     { label: "مواعيدك: الرواتب والإجازات", href: "/mawaeed" },
     { label: "من نحن", href: "/about" },
     { label: "الإعلان في صحيفة سبق", href: "/advertise" },

@@ -11,6 +11,8 @@ export type FaqCard = {
   countdownText: string;
   sourceTitle: string;
   isPast: boolean;
+  certainty: "confirmed" | "expected";
+  certaintyLabel: string;
 };
 
 export type FaqSeries = {
@@ -25,18 +27,21 @@ export const METHODOLOGY = [
   "نأخذ كل موعد من صفحة الجهة أو حسابها الرسمي، ونذكر الرابط تحت البطاقة. التغطيات الإعلامية لا تكفي وحدها لنشر تاريخ.",
   "التاريخ الميلادي هو ما كتبه المحرر من الوثيقة. التاريخ الهجري يُحسب بتقويم أم القرى بتوقيت السعودية، وإذا طبعت الجهة صيغة مختلفة تُعرض كما هي.",
   "شارة «مؤكد» تعني أن الجهة نشرت هذا اليوم نصًا. شارة «متوقع» تعني أن التاريخ محسوب من قاعدة الجهة المعتادة ولم يصدر إعلان هذه الدفعة بعد. ما زال «يحتاج تحقق» لا يُعرض حتى يؤكده محرر ويربطه بمصدر.",
-  "بعد مرور اليوم تظهر كلمة «صُرفت» على مواعيد الرواتب والإيداع والمعاشات، و«انتهت» على الإجازة، ويبدأ العدّاد على الموعد التالي. العدّاد يتغير كل يوم، وتاريخ تعديل الصفحة لا يتغير إلا إذا تغيّر موعد أو مصدر أو حالة.",
+  "بعد مرور اليوم تظهر كلمة «صُرفت» على مواعيد الرواتب والإيداع والمعاشات المؤكدة، و«انتهت» على الإجازة المؤكدة. أما الموعد المتوقع فيظهر «انقضى الموعد المتوقع» حتى لا نثبت صرفًا لم تعلنه الجهة. يبدأ العدّاد على الموعد التالي. العدّاد يتغير كل يوم، وتاريخ تعديل الصفحة لا يتغير إلا إذا تغيّر موعد أو مصدر أو حالة.",
 ].join(" ");
 
 function cardLine(card: FaqCard | null, empty: string): string {
   if (!card || card.isPast) return empty;
-  return `${card.title}: ${card.dateLine}، ${card.countdownText}. المصدر: ${card.sourceTitle}.`;
+  const certainty = card.certainty === "expected" ? " (موعد متوقع)" : "";
+  return `${card.title}${certainty}، ${card.dateLine}، ${card.countdownText}. المصدر: ${card.sourceTitle}.`;
 }
 
 function listUpcoming(cards: FaqCard[]): string {
   const upcoming = cards.filter((card) => !card.isPast);
   if (upcoming.length === 0) return "لا توجد مواعيد قادمة معلنة في هذا القسم.";
-  return upcoming.map((card) => `${card.title} (${card.dateLine})`).join("، ");
+  return upcoming
+    .map((card) => `${card.title} (${card.dateLine}${card.certainty === "expected" ? `، ${card.certaintyLabel}` : ""})`)
+    .join("، ");
 }
 
 export function buildFaq(slug: string, series: FaqSeries | null, updatedLabel: string): FaqItem[] {
@@ -53,7 +58,7 @@ function schoolFaq(series: FaqSeries, updatedLabel: string): FaqItem[] {
   const next = series.next;
   const follow = series.following;
   const nearest = next
-    ? `أقرب إجازة معلنة: ${next.title}، ${next.dateLine}، ${next.countdownText}.${follow ? ` تليها ${follow.title}، ${follow.dateLine}.` : ""} آخر تحديث ${updatedLabel}.`
+    ? `أقرب إجازة معلنة: ${next.title}، ${next.dateLine}، ${next.countdownText}${next.certainty === "expected" ? ` ${next.certaintyLabel}` : ""}.${follow ? ` تليها ${follow.title}، ${follow.dateLine}.` : ""} آخر تحديث ${updatedLabel}.`
     : "لا توجد إجازة قادمة معلنة حاليًا.";
   const extras = series.upcoming.filter((card) => card.title.includes("إضافية") && !card.isPast);
   const extraAnswer = extras.length
@@ -129,8 +134,8 @@ function citizenFaq(series: FaqSeries): FaqItem[] {
     },
     {
       question: "ما رقم التواصل مع حساب المواطن؟",
-      answer: "يُستكمل من المصدر الرسمي. تعذّر فتح ca.gov.sa عند التحقق في 27 سبتمبر 2026.",
-      inSchema: false,
+      answer: "رقم التواصل الموحد لحساب المواطن هو 19912. ويمكن متابعة الدعم عبر بوابة البرنامج أو حسابه الرسمي.",
+      inSchema: true,
     },
     {
       question: "هل يتغير موعد الإيداع في رمضان أو العيد؟",
@@ -201,7 +206,7 @@ function socialFaq(series: FaqSeries): FaqItem[] {
     },
     {
       question: "ماذا لو وافق اليوم الأول عطلة؟",
-      answer: "لم نجد قاعدة رسمية معلنة لإزاحة العطلة. إن وافق اليوم الأول جمعة أو سبتًا يبقى الموعد بانتظار إعلان الوزارة ولا يُعرض عدّاد ليوم غير مؤكد.",
+      answer: "إذا وافق أول الشهر الجمعة أو السبت، يُعتمد تاريخ الصرف الذي تعلنه وزارة الموارد البشرية والتنمية الاجتماعية. يشير العدّاد إلى الموعد المتوقع حتى تأكيده.",
       inSchema: true,
     },
     {
@@ -247,7 +252,7 @@ function pensionFaq(series: FaqSeries): FaqItem[] {
     },
     {
       question: "متى معاش يناير 2027؟",
-      answer: "يُستكمل من المصدر الرسمي. يوافق 1 يناير 2027 الجمعة، ولم يُنشر جدول 2027، لذلك لا نعرض هذا اليوم للعموم حتى تؤكده التأمينات.",
+      answer: "يوافق الأول من يناير 2027 يوم الجمعة. يُعتمد تاريخ الصرف الذي تعلنه التأمينات الاجتماعية لهذه الدفعة.",
       inSchema: false,
     },
   ];

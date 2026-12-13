@@ -9,6 +9,8 @@ import { formatGregorian } from "../mawaeed/dates";
 import type { MawaeedCard, MawaeedView } from "../mawaeed/present";
 import { regionMeta, type RegionId } from "../mawaeed/model";
 import { SERVICE_PAGES, regionSuffix, servicePageById, servicePageUsesRegion, type ServicePageSpec, type ServicePageTone } from "./catalog";
+import { guidesForDate } from "./guides";
+import { salaryChanges, type PaymentChange } from "./paymentChanges";
 import { servicePageFaq } from "./copy";
 
 const SITE = "https://sabq.org";
@@ -69,6 +71,8 @@ export type ServicePageModel = {
   rows: ServicePageRow[];
   faq: FaqItem[];
   links: ServicePageLink[];
+  guideLinks?: ServicePageLink[];
+  changes?: PaymentChange[];
   relatedQuery: string | null;
   relatedSource: "keyword" | "search";
   tone: ServicePageTone;
@@ -124,6 +128,8 @@ export function presentServicePage(id: string, view: MawaeedView): ServicePageMo
     rows,
     faq,
     links,
+    guideLinks: guidesForDate(id),
+    changes: spec.tone === "salary" ? salaryChanges(block.upcoming) : [],
     relatedQuery: spec.relatedQuery,
     relatedSource: spec.relatedSource,
     tone: spec.tone,
@@ -275,8 +281,9 @@ function buildJsonLd(input: {
       "@id": breadcrumbId,
       itemListElement: [
         { "@type": "ListItem", position: 1, name: "سبق", item: `${SITE}/` },
-        { "@type": "ListItem", position: 2, name: "مواعيدك", item: `${SITE}/mawaeed` },
-        { "@type": "ListItem", position: 3, name: input.spec.h1, item: input.canonical },
+        { "@type": "ListItem", position: 2, name: "دليل سبق", item: `${SITE}/services/guide` },
+        { "@type": "ListItem", position: 3, name: "مواعيدك", item: `${SITE}/mawaeed` },
+        { "@type": "ListItem", position: 4, name: input.spec.h1, item: input.canonical },
       ],
     },
   ];

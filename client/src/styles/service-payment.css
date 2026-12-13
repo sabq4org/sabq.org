@@ -1,0 +1,122 @@
+.article-detail .service-date-page.payment-page[data-tone] {
+  --service-accent: #00699e;
+  --service-fill: #008ece;
+  --payment-surface: #eff8fe;
+  --payment-success: #087151;
+  --payment-pending: #935000;
+}
+.dark .article-detail .service-date-page.payment-page[data-tone] {
+  --service-accent: #82d0ff;
+  --payment-surface: #102b3b;
+  --payment-success: #6be5bd;
+  --payment-pending: #ffcc88;
+}
+.service-date-page .payment-heading {
+  margin: 0 0 18px;
+  font-size: clamp(24px, 5.8vw, 36px);
+  font-weight: 700;
+  line-height: 1.45;
+}
+.service-payment-hero {
+  padding: 20px 24px;
+  background: var(--payment-surface);
+  border-top: 3px solid var(--service-fill);
+  border-radius: 4px 4px 14px 14px;
+}
+.payment-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--article-muted);
+  line-height: 1.6;
+}
+.payment-line:first-child { margin-bottom: 6px; font-size: 15px; }
+.payment-line [data-certainty] { font-size: 14px; font-weight: 600; color: var(--payment-success); white-space: nowrap; }
+.payment-line [data-certainty="expected"] { color: var(--payment-pending); }
+.payment-line [data-certainty]::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.payment-line time { font-weight: 700; font-size: clamp(20px, 3vw, 29px); color: var(--article-ink); }
+.payment-distance {
+  text-align: center;
+  padding-inline-start: 24px;
+  max-width: 32%;
+  border-inline-start: 1px solid color-mix(in srgb, var(--service-fill) 30%, transparent);
+  color: var(--service-accent);
+  line-height: 1.3;
+}
+.payment-distance small { display: block; font-size: 13px; }
+.payment-distance strong { display: block; font-size: 40px; }
+.service-date-page .service-payment-hero .service-actions-bar {
+  display: flex;
+  padding: 0;
+  margin: 16px 0 0;
+  gap: 14px;
+  align-items: center;
+  justify-content: start;
+  flex-flow: row wrap;
+  background: transparent;
+  border: 0;
+}
+.service-payment-hero .service-actions-bar > :is(a,button) {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 42px;
+  padding: 6px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  border: none;
+  border-radius: 7px;
+  color: white;
+  background: #00699e;
+  width: auto;
+  box-shadow: none;
+}
+.service-date-page .service-payment-hero .service-actions-bar button { color: var(--service-accent); background: transparent; padding-inline: 3px; }
+.service-payment-hero .service-actions-bar button:hover, .payment-source a { text-decoration: underline; }
+.payment-answer { line-height: 1.85; font-size: 17px; }
+.payment-answer p { margin-top: 10px; }
+.payment-source { color: var(--article-muted); font-size: 14px; }
+.payment-source a, .service-payment-changes a, .service-guide-links a { color: var(--service-accent); }
+.payment-source a { margin-inline-start: 6px; text-underline-offset: 3px; }
+.service-guide-links { margin-top: 8px; }
+.service-guide-links a, .payment-rows li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block: 13px;
+  border-bottom: 1px solid var(--article-rule);
+}
+.service-guide-links svg { flex-shrink: 0; }
+.payment-subtitle, .payment-history summary { font-size: 22px; font-weight: 700; margin: 24px 0 7px; }
+.payment-history summary { font-size: 18px; cursor: pointer; }
+.payment-rows li { flex-wrap: wrap; font-size: 16px; }
+.payment-rows time { font-weight: 600; }
+.payment-rows span, .payment-rows small, .service-payment-changes p { color: var(--article-muted); }
+.service-payment-changes li { padding: 12px 0; line-height: 1.8; border-bottom: 1px solid var(--article-rule); }
+.service-payment-changes a { font-size: 14px; text-decoration: underline; }
+@media (max-width: 720px) {
+  .article-detail .article-detail-main:has(.service-date-page,.sg-page) { padding-top: 14px; }
+  .article-detail .article-breadcrumbs:has(+ .service-date-page) { margin: 0 0 14px; }
+  .service-payment-hero { padding: 14px; }
+  .service-date-page .payment-heading { font-size: clamp(21px, 6.4vw, 26px); }
+  .payment-distance { font-size: 14px; padding-inline-start: 12px; }
+  .payment-distance strong { font-size: 30px; }
+  .payment-rows li, .service-guide-links a { gap: 6px; font-size: 15px; }
+  .payment-rows span { font-size: 14px; }
+  .payment-answer { font-size: 16px; }
+  .service-payment-hero .service-actions-bar > :is(a,button) { font-size: 14px; }
+}
+@media (max-width: 375px) {
+  .article-detail:has(.service-date-page,.sg-page) .sabq-header-row { gap: 4px; }
+  .article-detail:has(.service-date-page,.sg-page) .sabq-adaptive-header > .container { padding-inline: 8px; }
+}

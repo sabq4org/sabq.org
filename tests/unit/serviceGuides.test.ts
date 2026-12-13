@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import { articleGuides } from "@shared/servicePages/articleGuides";
+import { SERVICE_PAGES } from "@shared/servicePages/catalog";
+import { GUIDE_ENTRIES } from "@shared/servicePages/guideEntries";
+import { guideSitemapEntries, guidesForDate, presentGuide } from "@shared/servicePages/guides";
+import { renderGuideSemanticHtml } from "@shared/servicePages/semanticHtml";
+import { salaryChanges } from "@shared/servicePages/paymentChanges";
+import type { MawaeedCard } from "@shared/mawaeed/present";
+import { CURRENT_SALARY_SOURCE_URL } from "@shared/mawaeed/publicEvidence";
+
+describe("service guides", () => {
+  it("connects every procedure, date and article with a unique canonical page", () => {
+    const index = presentGuide("guide")!;
+    const paths = index.guide.groups.flatMap((group) => group.links.map((link) => link.href));
+    expect(index.guide.groups).toHaveLength(8);
+    expect(paths.sort()).toEqual([...SERVICE_PAGES.map((page) => page.path), ...GUIDE_ENTRIES.map((item) => "/services/" + item.slug)].sort());
+    const sitemap = guideSitemapEntries();
+    expect(sitemap).toHaveLength(GUIDE_ENTRIES.length + 1);
+    for (const page of SERVICE_PAGES) {
+      expect(presentGuide(page.id)).toBeNull();
+      expect(articleGuides(page.id).map((item) => item.href).sort()).toEqual(guidesForDate(page.id).map((item) => item.href).sort());
+      for (const item of guidesForDate(page.id)) {
+        expect(presentGuide(item.href.split("/").pop()!)?.links.some((link) => link.href === page.path)).toBe(true);
+      }
+    }
+    for (const id of ["guide", ...GUIDE_ENTRIES.map((item) => item.slug)]) {
+      const model = presentGuide(id)!;
+      expect(model.canonical).toBe("https://sabq.org/services/" + id);
+      expect(sitemap).toContainEqual({ loc: model.canonical, lastmod: model.dateModified });
+      const html = renderGuideSemanticHtml(model);
+      expect(html).toContain("<h1>" + model.h1 + "</h1>");
+      expect(html).toContain("BreadcrumbList");
+      expect(html).not.toContain('"Event"');
+      for (const href of id === "guide" ? paths : model.guide.sources.map((source) => source.href)) {
+        expect(html).toContain(href);
+      }
+    }
+    expect(presentGuide("not-a-service")).toBeNull();
+  });
+
+  it("only labels evidenced weekend shifts, never estimates or other sources", () => {
+    const card = { kind: "salary", startsOn: "2026-11-26", certainty: "confirmed", gregorianLabel: "الخميس 26 نوفمبر 2026",
+      sourceTitle: "وزارة المالية", sourceUrl: CURRENT_SALARY_SOURCE_URL } as MawaeedCard;
+    const rows = salaryChanges([card, { ...card, certainty: "expected" }, { ...card, kind: "pension" },
+      { ...card, startsOn: "2026-12-27" }, { ...card, sourceUrl: "https://example.com/" }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].reason).toContain("الجمعة");
+    expect(rows[0].from).toContain("27 نوفمبر");
+    expect(rows[0].to).toBe(card.gregorianLabel);
+  });
+});

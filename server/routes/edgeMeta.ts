@@ -75,6 +75,7 @@ import { getAuthorPageByName } from "../services/authorProfileService";
 import { buildServicePageEdgeMeta } from "../services/servicePageEdgeMeta";
 import { isKnownSpaTopLevelPath } from "../utils/spaTopLevelRoutes";
 import { AI_POLICY_ALLOWED, AI_POLICY_FORBIDDEN, AI_POLICY_INTRO } from "@shared/aiPolicyContent";
+import { articleGuides } from "@shared/servicePages/articleGuides";
 import { serviceLinkForArticle, withServiceLinkHtml } from "@shared/servicePages/articleLink";
 import { SERVICE_PAGES } from "@shared/servicePages/catalog";
 import { getEnHeroImageText } from "@shared/enArticleImageText";
@@ -842,7 +843,7 @@ async function buildArArticlePayload(
   // موعد الخدمة (/services/*) للزاحف حين تُخدم قشرة SPA بدل web-next؛ متن seo-bundle يحمله فقرةً.
   const serviceLink = serviceLinkForArticle({ title: row.title, categorySlug: row.categorySlug, articleType: row.articleType });
   const serviceDateLink = serviceLink
-    ? buildLinkListHtml("مواعيدك", [{ href: serviceLink.path, title: serviceLink.label }])
+    ? buildLinkListHtml("مواعيدك", [{ href: serviceLink.path, title: serviceLink.label }, ...articleGuides(serviceLink.id)])
     : undefined;
 
   const [siblingEnSlug, siblingUrSlug] = row.id
@@ -1780,6 +1781,7 @@ const ROUTE_HANDLERS: RouteHandler[] = [
       const services = buildLinkListHtml(
         "مواعيدك والخدمات",
         [
+          { href: "/services/guide", title: "دليل سبق للخدمات" },
           { href: "/mawaeed", title: "مواعيدك: الرواتب والإجازات" },
           ...SERVICE_PAGES.map((service) => ({
             href: service.path,

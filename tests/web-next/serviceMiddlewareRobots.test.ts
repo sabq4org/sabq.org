@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../../web-next/components/SiteHeader", () => ({ SiteHeader: () => null }));
+
+vi.mock("../../web-next/components/SiteFooter", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../web-next/components/SiteFooter")>(),
+  SiteFooter: () => null,
+}));
+
 vi.mock("next/link", () => ({
   default: "a",
 }));
@@ -22,9 +29,16 @@ vi.mock("next/server", () => ({
 
 import { middleware } from "../../web-next/middleware";
 import { SERVICE_FOOTER_LINKS } from "../../web-next/components/SiteFooter";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ServiceGuideView } from "../../web-next/components/ServiceGuideView";
+import { GUIDE_ENTRIES } from "../../shared/servicePages/guideEntries";
+import { presentGuide } from "../../shared/servicePages/guides";
 import { SERVICE_PAGES } from "../../shared/servicePages/catalog";
 
 const SERVICE_PATHS = [
+  "/services/guide",
+  ...GUIDE_ENTRIES.map((entry) => "/services/" + entry.slug),
   "/services/school-calendar-date",
   "/services/citizen-account-date",
   "/services/government-salaries-date",
@@ -46,7 +60,7 @@ describe("web-next service crawl headers", () => {
     vi.stubEnv("STAGING_ACCESS_TOKEN", "");
   });
 
-  it("keeps the five public service routes indexable in production", () => {
+  it("keeps all public service routes indexable in production", () => {
     for (const pathname of SERVICE_PATHS) {
       const response = middleware(request(pathname));
       expect(response.status).toBe(200);
@@ -104,4 +118,16 @@ describe("web-next route headers", () => {
       SERVICE_PAGES.map((page) => ({ label: page.navLabel, href: page.path })),
     );
   });
+});
+
+it("renders the service directory, procedure steps and official links in the server response", () => {
+  const index = renderToStaticMarkup(createElement(ServiceGuideView, { model: presentGuide("guide")! }));
+  for (const entry of GUIDE_ENTRIES) {
+    expect(index).toContain(`href="/services/${entry.slug}"`);
+    const html = renderToStaticMarkup(createElement(ServiceGuideView, { model: presentGuide(entry.slug)! }));
+    expect(html).toContain("<h1");
+    expect(html).toContain("application/ld+json");
+    expect(html).toContain(entry.steps[0]);
+    expect(html).toContain(entry.sources[0].href);
+  }
 });

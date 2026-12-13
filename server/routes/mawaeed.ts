@@ -19,6 +19,7 @@ import {
 import { occurrenceWriteSchema } from "@shared/mawaeed/validate";
 import { OCCURRENCE_FIELD_LABELS } from "@shared/mawaeed/dashboard";
 import { SERIES_CATALOG } from "@shared/mawaeed/model";
+import { guideSitemapEntries } from "@shared/servicePages/guides";
 import { SERVICE_PAGES } from "@shared/servicePages/catalog";
 
 const router = Router();
@@ -147,7 +148,7 @@ router.get("/api/mawaeed/:slug", async (req, res) => {
 
 router.get("/sitemap-mawaeed.xml", async (_req, res) => {
   try {
-    const entries = await listSitemapEntries();
+    const entries = [...await listSitemapEntries(), ...guideSitemapEntries()];
     let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
     xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
     for (const entry of entries) {

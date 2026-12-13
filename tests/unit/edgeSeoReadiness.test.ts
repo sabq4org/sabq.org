@@ -20,6 +20,7 @@ vi.mock('../../server/services/archiveSeo', () => ({
 }));
 vi.mock('../../server/services/authorProfileService', () => ({ getAuthorPageByName: f.author }));
 import router from '../../server/routes/edgeMeta';
+import { seoInjectorMiddleware } from '../../server/seoInjector';
 import { bumpSeoCacheGeneration } from '../../server/services/seoCacheInvalidation';
 
 async function request(route: string, params: Record<string,string>, query: Record<string,string> = {}) {
@@ -94,7 +95,7 @@ describe('public SEO projections', () => {
     f.rows = [[row]];
     const bundle = await request('/api/articles/:slug/seo-bundle', {slug:'x1'});
     expect(bundle.status).toBe(200);
-    expect(bundle.body.contentHtml).toBe('<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a></p>');
+    expect(bundle.body.contentHtml).toBe('<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a> · <a href="/services/citizen-account-eligibility">أهلية حساب المواطن</a> · <a href="/services/citizen-account-objection">تقديم اعتراض</a> · <a href="/services/citizen-account-calculator">حاسبة الدعم</a></p>');
     f.rows = [[row]];
     const shell = await request('/api/edge/seo-meta', {}, {path:'/article/x1'});
     expect(shell.body.semanticHtml).toContain('<a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a>');
@@ -196,6 +197,7 @@ describe('public SEO projections', () => {
     f.rows = [[], [], []];
     const home = await request('/api/edge/seo-meta', {}, {path:'/'});
     expect(home.body.semanticHtml).toContain('href="/mawaeed"');
+    expect(home.body.semanticHtml).toContain('href="/services/guide"');
     expect(home.body.semanticHtml).toContain('href="/services/school-calendar-date"');
     expect(home.body.semanticHtml).toContain('href="/services/citizen-account-date"');
     expect(home.body.semanticHtml).toContain('href="/services/government-salaries-date"');
@@ -337,4 +339,20 @@ describe('commercial landing pages and home discovery', () => {
     expect(body.semanticHtml).toContain('href="/ur"');
     expect(body.semanticHtml).toContain('href="/en"');
   });
+});
+
+it("keeps only real guides indexable in the standalone SPA fallback", async () => {
+  for (const id of ["guide", "etimad-salary-inquiry", "unknown-page"]) {
+    let html = "";
+    const res = { setHeader: vi.fn(), end: (body: string) => { html = body; } };
+    await seoInjectorMiddleware({ method: "GET", headers: {}, query: {}, path: "/services/" + id } as never,
+      res as never, () => res.end('<html><head><title>سبق</title></head><body><div id="root"></div></body></html>'));
+    if (id === "unknown-page") {
+      expect(html).toContain('content="noindex, follow"');
+    } else {
+      expect(html).toContain('content="index, follow, max-image-preview:large"');
+      expect(html).toContain(`href="https://sabq.org/services/${id}"`);
+      expect(html).toContain("BreadcrumbList");
+    }
+  }
 });

@@ -493,6 +493,16 @@ export function Header({ user, onMenuClick, sticky = true }: HeaderProps) {
                     مواعيدك
                   </span>
                 </Link>
+                <Link href="/services/guide">
+                  <span
+                    className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium hover-elevate cursor-pointer"
+                    onClick={() => setMobileMenuOpen(false)}
+                    data-testid="link-mobile-services-guide"
+                  >
+                    <BookOpen className="h-5 w-5 text-primary" aria-hidden="true" />
+                    دليل سبق للخدمات
+                  </span>
+                </Link>
                 <Link href="/opinion">
                   <span
                     className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium hover-elevate active-elevate-2 cursor-pointer"

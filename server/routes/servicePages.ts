@@ -2,6 +2,7 @@
  * صفحات الخدمة — JSON وبطاقة المشاركة وملف التقويم.
  * التواريخ من مواعيدك فقط. المسار لا يستورد db.
  */
+import { presentGuide } from "@shared/servicePages/guides";
 import { Router } from "express";
 import { serviceRegion, servicePageById } from "@shared/servicePages/catalog";
 import { buildServiceCalendar } from "@shared/servicePages/calendar";
@@ -61,7 +62,7 @@ router.get("/api/service-pages/:id/calendar.ics", async (req, res) => {
 
 router.get("/api/service-pages/:id", async (req, res) => {
   try {
-    const model = await loadModel(req.params.id, queryRegion(req.query.region));
+    const model = presentGuide(req.params.id) ?? await loadModel(req.params.id, queryRegion(req.query.region));
     if (!model) return res.status(404).json({ message: "الصفحة غير موجودة" });
     res.setHeader("Cache-Control", PUBLIC_CACHE);
     res.json(model);
