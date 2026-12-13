@@ -505,9 +505,10 @@ const OpinionTicketsAdmin = lazy(() => retryImport(() => import("@/pages/dashboa
 const OpinionTicketAdminDetail = lazy(() => retryImport(() => import("@/pages/dashboard/OpinionTicketAdminDetail")));
 
 // === LAZY IMPORTS (AI/iFox) ===
-// عقل سبق — صفحة تعريفية عامة بمنظومة الذكاء الاصطناعي (غير /ai الخاص بأخبار آي سبق)
+// صفحات الذكاء الاصطناعي العامة: /sabq-ai للتعريف، و/ai/news لموصل الأخبار؛ تبقى iFox تحت /ai و/ai/category و/ai/article.
 const SabqAI = lazy(() => retryImport(() => import("@/pages/SabqAI")));
 const AIHomePage = lazy(() => retryImport(() => import("@/pages/ai/AIHomePage")));
+const NewsroomAIPage = lazy(() => retryImport(() => import("@/pages/NewsroomAI")));
 const AICategoryPage = lazy(() => retryImport(() => import("@/pages/ai/AICategoryPage")));
 const AIArticleDetail = lazy(() => retryImport(() => import("@/pages/ai/AIArticleDetail")));
 const IFoxArticlesPage = lazy(() => retryImport(() => import("@/pages/IFoxArticles")));
@@ -904,6 +905,7 @@ function Router() {
         
         {/* AI/iFox Routes */}
         <Route path="/ai">{() => <LazyRoute component={AIHomePage} />}</Route>
+        <Route path="/ai/news">{() => <LazyRoute component={NewsroomAIPage} />}</Route>
         <Route path="/ai/category/:category">{() => <LazyRoute component={AICategoryPage} />}</Route>
         <Route path="/ai/article/:slug">{() => <LazyRoute component={AIArticleDetail} />}</Route>
         <Route path="/ifox">{() => <LazyRoute component={IFoxArticlesPage} />}</Route>

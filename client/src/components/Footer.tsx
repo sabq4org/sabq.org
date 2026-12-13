@@ -30,6 +30,7 @@ const READ_LINKS: FooterLink[] = [
   { label: "عُمق", href: "/omq" },
   { label: "الموجز اليومي", href: "/daily-brief" },
   { label: "عقل سبق", href: "/sabq-ai" },
+  { label: "أخبار سبق للمساعدات", href: "/ai/news" },
   { label: "سبق لايت", href: "/lite" },
 ];
 
