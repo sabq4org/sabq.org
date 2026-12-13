@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -32,10 +32,11 @@ import type {
   DeskReport,
   DeskState,
 } from "@shared/servicePages/guideDesk";
+import { useAuth, hasRole } from "@/hooks/useAuth";
 import "@/styles/service-guide-desk.css";
 
 type TabId = "all" | "opportunities" | "progress" | "drafts" | "decision" | "published" | "covered";
-type DialogId = "runs" | "return" | "covered" | null;
+type DialogId = "runs" | "escalate" | "return" | "covered" | null;
 type DeskRow = { key: string; kind: "item"; value: DeskItem } | { key: string; kind: "output"; value: DeskOutput };
 
 const TABS: { id: TabId; label: string }[] = [
@@ -73,6 +74,7 @@ const EVENT_ACTOR: Record<DeskItem["events"][number]["by"], string> = {
 };
 
 const ERROR_LABELS: Record<string, string> = {
+  admin_decision_required: "حسم هذا المقترح متاح للإدارة فقط.",
   stale_version: "تغيّرت هذه الفرصة منذ فتحها. حدّث القائمة قبل حفظ قرار جديد.",
   invalid_transition: "لم تعد هذه العملية متاحة مع الحالة الحالية.",
   invalid_target: "رابط دليل الخدمة لا يطابق موضوع الفرصة أو لم يعد متاحًا.",
@@ -209,13 +211,15 @@ const eventNames: Record<string, string> = {
   draft: "حفظ مقترح",
   review: "إحالة للمراجعة",
   accept: "قبول الصياغة",
+  escalate: "تصعيد للإدارة",
+  published: "نشر بعد التحقق",
   return: "إعادة للتحرير",
   covered: "اكتفاء بالتغطية",
   link: "ربط مسودة",
 };
 function itemBadge(item: DeskItem) {
   const published = Boolean(item.publishedAt && item.path);
-  const label = item.state === "assigned" && !item.owned ? "بانتظار الاستلام" : STATE_LABELS[item.state];
+  const label = item.escalated ? "لدى الإدارة" : item.state === "assigned" && !item.owned ? "بانتظار الاستلام" : STATE_LABELS[item.state];
   return (
     <span className={`status ${published ? "s4" : STATE_CLASS[item.state]}`}>{published ? "منشور" : label}</span>
   );
@@ -291,6 +295,8 @@ function ReportsDialog({ reports, onClose }: { reports: DeskReport[]; onClose: (
 }
 
 export default function ServiceGuideDesk() {
+  const { user } = useAuth();
+  const admin = hasRole(user, "admin");
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<TabId>("all");
   const [query, setQuery] = useState("");
@@ -360,7 +366,8 @@ export default function ServiceGuideDesk() {
     toastTimer.current = setTimeout(() => setToast(""), 3600);
   };
 
-  useEffect(() => {
+  // Switch the editor text before the newly selected item becomes interactive.
+  useLayoutEffect(() => {
     setEditing(false);
     if (!selectedItem) {
       setProposal("");
@@ -418,10 +425,10 @@ export default function ServiceGuideDesk() {
     send("draft", { proposal: text, ...(target ? { targetPath: target } : {}) });
   };
 
-  const submitReturn = () => {
+  const submitReason = () => {
     const text = reason.trim();
-    if (!text) return showToast("اكتب سبب الإعادة إلى مُعين.");
-    send("return", { reason: text });
+    if (!text) return showToast("اكتب سبب القرار.");
+    send(dialog === "escalate" ? "escalate" : "return", { reason: text });
   };
 
   const submitCovered = () => {
@@ -475,9 +482,11 @@ export default function ServiceGuideDesk() {
               >
                 <RefreshCw aria-hidden /> تحديث الجولة
               </button>
-              <a className="btn quiet" href="/dashboard/service-guides">
-                إدارة الأدلة <ArrowLeft aria-hidden />
-              </a>
+              {admin && (
+                <a className="btn quiet" href="/dashboard/service-guides">
+                  إدارة الأدلة <ArrowLeft aria-hidden />
+                </a>
+              )}
             </div>
           </div>
 
@@ -683,6 +692,11 @@ export default function ServiceGuideDesk() {
                   onSave={saveProposal}
                   onReview={() => send("review")}
                   onAccept={() => send("accept")}
+                  admin={admin}
+                  onEscalate={() => {
+                    setReason("");
+                    setDialog("escalate");
+                  }}
                   onReturn={() => {
                     setReason("");
                     setDialog("return");
@@ -710,14 +724,14 @@ export default function ServiceGuideDesk() {
           {toast}
         </div>
         {dialog === "runs" && <ReportsDialog reports={reports} onClose={() => setDialog(null)} />}
-        {dialog === "return" && (
+        {(dialog === "return" || dialog === "escalate") && (
           <DecisionDialog
-            title="إعادة إلى مُعين"
-            description="اكتب السبب الذي سيظهر في سجل الفرصة ليصحح مُعين المقترح."
+            title={dialog === "escalate" ? "تصعيد للإدارة" : "إعادة إلى مُعين"}
+            description={dialog === "escalate" ? "وضّح سبب التصعيد. سيبقى القرار لدى الإدارة حتى تحسمه." : "اكتب السبب الذي سيظهر في سجل الفرصة ليصحح مُعين المقترح."}
             value={reason}
             onChange={setReason}
-            actionLabel="إعادة إلى مُعين"
-            onSubmit={submitReturn}
+            actionLabel={dialog === "escalate" ? "تأكيد التصعيد" : "إعادة إلى مُعين"}
+            onSubmit={submitReason}
             onClose={() => setDialog(null)}
             pending={mutation.isPending}
           />
@@ -801,6 +815,8 @@ function ItemSheet({
   onSave,
   onReview,
   onAccept,
+  admin,
+  onEscalate,
   onReturn,
   onCovered,
   isPending,
@@ -815,10 +831,13 @@ function ItemSheet({
   onSave: () => void;
   onReview: () => void;
   onAccept: () => void;
+  admin: boolean;
+  onEscalate: () => void;
   onReturn: () => void;
   onCovered: () => void;
   isPending: boolean;
 }) {
+  const locked = item.escalated && !admin;
   const canEdit = item.owned && (item.state === "assigned" || item.state === "draft");
   const canReview =
     item.state === "draft" &&
@@ -930,8 +949,8 @@ function ItemSheet({
         {item.state === "assigned" && !item.owned && <p>أُحيلت الفرصة إلى مُعين وينتظر المكتب تأكيد استلامه.</p>}
         {item.state === "review" && (
           <p className="alert">
-            <ShieldAlert aria-hidden /> يعود المقترح المقبول إلى مُعين لاستكمال التحقق والربط. النشر يخضع لاعتمادات
-            الدليل.
+            <ShieldAlert aria-hidden /> {locked ? "حسم هذا المقترح متاح للإدارة فقط بعد التصعيد." :
+              "القبول يعيد المقترح إلى مُعين. ينشره في جولته بعد مطابقة المصدر المعتمد واجتياز الفحص."}
           </p>
         )}
         <div className="actions">
@@ -950,7 +969,7 @@ function ItemSheet({
               <Send aria-hidden /> إرسال للمراجعة
             </button>
           )}
-          {item.state === "review" && (
+          {item.state === "review" && !locked && (
             <>
               <button type="button" className="btn primary" onClick={onAccept} disabled={isPending}>
                 <CheckCircle2 aria-hidden /> قبول المقترح
@@ -961,6 +980,11 @@ function ItemSheet({
               <button type="button" className="btn" onClick={onCovered} disabled={isPending}>
                 <ShieldAlert aria-hidden /> مكتفٍ بالتغطية
               </button>
+              {!admin && (
+                <button type="button" className="btn" onClick={onEscalate} disabled={isPending}>
+                  <ArrowUpLeft aria-hidden /> تصعيد للإدارة
+                </button>
+              )}
             </>
           )}
           {(item.state === "linked" || item.state === "covered") && item.path && (
