@@ -17,10 +17,11 @@ export function BriefHourStrip({ articles, lastVisit }: { articles: BriefArticle
     return out;
   }, [articles, lastVisit]);
   const max = Math.max(1, ...buckets.map((b) => b.items.length));
+  // ساعة أحدث خبر (قد يمتد يوم الرياض على تاريخين بتوقيت الجهاز).
   const latest = useMemo(() => {
-    for (let h = 23; h >= 0; h -= 1) if (buckets[h].items.length > 0) return h;
-    return 0;
-  }, [buckets]);
+    const newest = articles.reduce<BriefArticle | null>((best, a) => (!best || Date.parse(a.publishedAt) > Date.parse(best.publishedAt) ? a : best), null);
+    return newest ? briefHour(newest.publishedAt) : 0;
+  }, [articles]);
   const [picked, setPicked] = useState<number | null>(null);
   const hour = picked ?? latest;
   const selected = buckets[hour].items;

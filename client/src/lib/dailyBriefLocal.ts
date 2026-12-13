@@ -34,10 +34,15 @@ export function takePreviousVisit(now = Date.now()): number | null {
   if (typeof window === "undefined") return null;
   try {
     const session = window.sessionStorage.getItem(SESSION_PREV);
-    if (session !== null) return session === "" ? null : Number(session);
-    const prev = Number(window.localStorage.getItem(LAST_VISIT));
-    const value = Number.isFinite(prev) && prev > 0 && prev < now ? prev : null;
-    window.sessionStorage.setItem(SESSION_PREV, value === null ? "" : String(value));
+    let value: number | null;
+    if (session !== null) {
+      value = session === "" ? null : Number(session);
+    } else {
+      const prev = Number(window.localStorage.getItem(LAST_VISIT));
+      value = Number.isFinite(prev) && prev > 0 && prev < now ? prev : null;
+      window.sessionStorage.setItem(SESSION_PREV, value === null ? "" : String(value));
+    }
+    // آخر زيارة تُحدَّث في كل فتح، وخط أساس الجلسة يبقى ثابتًا.
     window.localStorage.setItem(LAST_VISIT, String(now));
     return value;
   } catch {
