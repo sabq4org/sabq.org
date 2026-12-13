@@ -50,6 +50,14 @@
 - الإيصالات (`/advertise/dashboard/receipts(/:id)`): من `advertiser_transactions` (deposit مكتمل)، المبلغ قبل الضريبة والضريبة من metadata وقت الدفع. إيصال دفع قابل للطباعة، ليس فاتورة ضريبية إلكترونية (تحتاج رقم سبق الضريبي والربط مع «فاتورة»). الإعلان المرفوض = «تُعاد» (الإعادة يدوية عبر Tap).
 - أُزيلت من اللوحة: المحفظة وشراء الباقة والميزانية اليومية (مسارات `advertiser-payments` القديمة باقية بلا واجهة).
 
+## الطلب بالتحويل البنكي (بدون دفع إلكتروني) — 2026-12-13
+- طريقة الدفع من `system_settings` المفتاح `sabq_ads_payment` ({tapEnabled, bank, alertEmail}). الطريقة الفعلية `tap` فقط إذا فُعّلت وكان `TAP_SECRET_KEY` مضبوطًا؛ غير ذلك `bank`. غياب الصف = تحويل بنكي.
+- طلب التحويل: الإعلان يبقى `pending_payment` وحركة الإيداع `pending` مع `metadata.method = "bank"`. المرحلة من الـmetadata: جديد / أُرسلت البيانات (`transferSentAt`) / وصل إيصال (`receiptAt`).
+- اللوحة: تبويب «بانتظار السداد» (`GET /api/sabq-ads/awaiting`) يجمع المحاولات المكررة لنفس المعلن والرابط والموضع، إرسال بيانات الحساب بالبريد أو نسخها لواتساب، تأكيد الدفع يدويًا (مبلغ/تاريخ/مرجع) ثم المراجعة أو الاعتماد مباشرة، إلغاء الطلب (`cancelled`). تبويب «إعدادات الدفع» للمدير فقط مع فحص IBAN السعودي.
+- تأكيد الدفع يغلق الطلبات المكررة (`cancelled`, reason `duplicate_attempt`) ويضيف الرصيد ويرفع الميزانية والهدف.
+- الإيصال: `POST /api/sabq-ads/public/order/:token/receipt` (معفى من CSRF، 10 كل 15 دقيقة، PDF أو صورة يعاد ترميزها) في التخزين الخاص `sabq-ads-receipts/`؛ الموظف يفتحه برابط موقّع 5 دقائق.
+- الكود: `shared/sabqAdsTransfer.ts`، `server/services/sabqAdsTransfer.ts`، `client/src/components/sabq-ads/TransferTabs.tsx`. لا يحتاج SQL.
+
 ## صحة وتشغيل
 - لوحات تحت `/dashboard/ads*`
 

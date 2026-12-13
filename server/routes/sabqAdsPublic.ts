@@ -4,6 +4,7 @@
  * - POST /api/sabq-ads/public/autofill     «لافت» يقرأ رابط المعلن (حد لكل IP)
  * - POST /api/sabq-ads/public/order        إنشاء الطلب ورابط الدفع (حد لكل IP)
  * - GET  /api/sabq-ads/public/order/:token حالة الطلب بعد الدفع
+ * - POST /api/sabq-ads/public/order/:token/receipt  إيصال التحويل البنكي (تخزين خاص، حد لكل IP)
  * لا استيراد لـ db هنا (ADR-001).
  */
 import { Router, type Response } from "express";
@@ -13,7 +14,19 @@ import { cfKeyGenerator, cfValidate } from "../utils/rateLimiting";
 import { SELF_SERVE_PLACEMENTS, normalizeSaudiMobile } from "@shared/sabqAds";
 import { SabqAdsError } from "../services/sabqAdsService";
 import { autofillFromUrl } from "../services/sabqAdsAutofill";
+import multer from "multer";
 import { createOrder, getOrder, listOrderPackages } from "../services/sabqAdsOrders";
+import {
+  RECEIPT_MAX_BYTES,
+  attachReceipt,
+  currentPaymentMethod,
+  findTransferOrderByToken,
+  getPaymentSettings,
+  orderPageUrl,
+  verifyReceiptFile,
+} from "../services/sabqAdsTransfer";
+import { emailAdvertiserOrderReceived, notifyNewTransferOrder, notifyReceiptUploaded } from "../services/sabqAdsNotify";
+import { ObjectStorageService, isPrivateObjectStorageConfigured } from "../objectStorage";
 
 const router = Router();
 
@@ -36,6 +49,8 @@ const limiter = (limit: number, message: string) =>
 const autofillLimiter = limiter(20, "محاولات كثيرة. اكتب بيانات إعلانك بنفسك أو حاول بعد قليل.");
 const orderLimiter = limiter(8, "طلبات كثيرة. حاول بعد قليل.");
 const statusLimiter = limiter(120, "محاولات كثيرة. حاول بعد قليل.");
+const receiptLimiter = limiter(10, "محاولات كثيرة. حاول بعد قليل.");
+const receiptUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: RECEIPT_MAX_BYTES, files: 1 } });
 
 function baseUrl(): string {
   return (process.env.FRONTEND_URL || "https://sabq.org").replace(/\/+$/, "");
@@ -43,9 +58,9 @@ function baseUrl(): string {
 
 router.get("/api/sabq-ads/public/packages", async (_req, res) => {
   try {
-    const data = await listOrderPackages();
+    const [data, paymentMethod] = await Promise.all([listOrderPackages(), currentPaymentMethod()]);
     res.set("Cache-Control", "public, max-age=60");
-    return res.json({ data });
+    return res.json({ data, paymentMethod });
   } catch (err) {
     console.error("[sabq-ads] packages failed", err);
     res.set("Cache-Control", "no-store");
@@ -115,7 +130,18 @@ router.post("/api/sabq-ads/public/order", orderLimiter, async (req, res) => {
       },
       baseUrl(),
     );
-    return res.status(201).json(order);
+    if (order.method === "bank") {
+      const ad = { id: order.adId, title: parsed.data.title, advertiserName: parsed.data.company || parsed.data.name };
+      const pkg = (await listOrderPackages().catch(() => [])).find((p) => p.id === parsed.data.packageId);
+      const amountSar = pkg ? pkg.totalHalalas / 100 : 0;
+      const alertEmail = (await getPaymentSettings().catch(() => null))?.alertEmail || null;
+      notifyNewTransferOrder(ad, { amountSar, orderNumber: order.orderNumber, alertEmail });
+      void emailAdvertiserOrderReceived(
+        { title: parsed.data.title, advertiserName: parsed.data.name, advertiserEmail: parsed.data.email },
+        { orderNumber: order.orderNumber, amountSar, orderUrl: orderPageUrl(order.token) },
+      );
+    }
+    return res.status(201).json({ token: order.token, paymentUrl: order.paymentUrl, method: order.method, orderNumber: order.orderNumber });
   } catch (err) {
     if (err instanceof SabqAdsError) return res.status(err.httpStatus).json({ message: err.message });
     console.error("[sabq-ads] public order failed", err);
@@ -133,6 +159,35 @@ router.get("/api/sabq-ads/public/order/:token", statusLimiter, async (req, res) 
     console.error("[sabq-ads] order status failed", err);
     return res.status(500).json({ message: "تعذر قراءة الطلب" });
   }
+});
+
+router.post("/api/sabq-ads/public/order/:token/receipt", receiptLimiter, (req, res) => {
+  noStore(res);
+  receiptUpload.single("file")(req, res, async (uploadErr: unknown) => {
+    if (uploadErr) {
+      const tooBig = (uploadErr as { code?: string }).code === "LIMIT_FILE_SIZE";
+      return res.status(400).json({ message: tooBig ? "الملف أكبر من 8 ميجا" : "تعذر قراءة الملف" });
+    }
+    if (!req.file) return res.status(400).json({ message: "اختر صورة الإيصال أو ملف PDF" });
+    try {
+      const found = await findTransferOrderByToken(String(req.params.token || ""));
+      if (!found) return res.status(404).json({ message: "الطلب غير موجود" });
+      if (found.ad.status !== "pending_payment" || !["pending", "failed"].includes(found.tx.status)) {
+        return res.status(409).json({ message: "هذا الطلب لا ينتظر سدادًا" });
+      }
+      const file = await verifyReceiptFile(req.file.buffer);
+      if (!isPrivateObjectStorageConfigured()) return res.status(503).json({ message: "رفع الملفات غير متاح الآن. أرسل الإيصال بالرد على بريد بيانات التحويل." });
+      const key = `sabq-ads-receipts/${found.ad.id}/${Date.now()}.${file.ext}`;
+      const stored = await new ObjectStorageService().uploadPrivateDocument(key, file.buffer, file.contentType);
+      await attachReceipt(found.tx.id, stored.path, file.contentType);
+      notifyReceiptUploaded({ id: found.ad.id, title: found.ad.title, advertiserName: found.ad.advertiserName });
+      return res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof SabqAdsError) return res.status(err.httpStatus).json({ message: err.message });
+      console.error("[sabq-ads] receipt upload failed", err);
+      return res.status(500).json({ message: "تعذر رفع الإيصال، حاول بعد قليل" });
+    }
+  });
 });
 
 export default router;

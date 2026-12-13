@@ -96,7 +96,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error((data as { message?: string }).message || "تعذر إكمال الطلب");
+  if (!r.ok) throw new Error((data as { message?: string }).message || (r.status === 429 ? "طلبات كثيرة. حاول بعد قليل." : "تعذر إكمال الطلب، حاول بعد قليل"));
   return data as T;
 }
 
@@ -129,7 +129,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     }
   }, [d]);
 
-  const packages = useQuery<{ data: OrderPackage[] }>({
+  const packages = useQuery<{ data: OrderPackage[]; paymentMethod?: "bank" | "tap" }>({
     queryKey: ["/api/sabq-ads/public/packages"],
     queryFn: async () => {
       const r = await fetch(apiUrl("/api/sabq-ads/public/packages"), { credentials: "omit" });
@@ -140,6 +140,8 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     retry: 1,
   });
   const pkgs = Array.isArray(packages.data?.data) ? packages.data!.data : [];
+  // بلا دفع إلكتروني: المعلن يرسل طلبه، والفريق يرسل بيانات التحويل (shared/sabqAdsTransfer.ts).
+  const bankMode = packages.data?.paymentMethod !== "tap";
   // الباقة الوسطى (بالسعر) هي المقترحة كما في النموذج المعتمد.
   const featuredId = [...pkgs].sort((a, b) => a.priceHalalas - b.priceHalalas)[Math.floor((pkgs.length - 1) / 2)]?.id ?? "";
   const pkg = pkgs.find((p) => p.id === d.packageId) ?? pkgs.find((p) => p.id === featuredId) ?? null;
@@ -222,7 +224,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     setPaying(true);
     setError(null);
     try {
-      const r = await postJson<{ token: string; paymentUrl: string }>("/api/sabq-ads/public/order", {
+      const r = await postJson<{ token: string; paymentUrl: string | null; method?: "bank" | "tap" }>("/api/sabq-ads/public/order", {
         destinationUrl: withHttps(d.url),
         title: d.title.trim(),
         imageUrl: d.imageUrl,
@@ -235,10 +237,20 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
         company: d.company.trim() || null,
         website: hp,
       });
+      if (!r.paymentUrl) {
+        trackEvent("advertiser_order_transfer", "advertising", d.placement, Math.round(pkg.totalHalalas / 100));
+        try {
+          sessionStorage.removeItem(DRAFT_SLOT);
+        } catch {
+          /* لا مشكلة */
+        }
+        window.location.assign(`/advertise/done?order=${encodeURIComponent(r.token)}&new=1`);
+        return;
+      }
       trackEvent("advertiser_pay_start", "advertising", d.placement, Math.round(pkg.totalHalalas / 100));
       window.location.assign(r.paymentUrl);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "تعذر فتح صفحة الدفع");
+      setError(e instanceof Error ? e.message : bankMode ? "تعذر إرسال الطلب" : "تعذر فتح صفحة الدفع");
       setPaying(false);
     }
   }
@@ -364,8 +376,10 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
             </div>
             <div className="item">
               <span className="n">3</span>
-              <span className="t">ادفع ونراجعه</span>
-              <span className="d">مدى أو Apple Pay. نراجعه في ساعات العمل ويبدأ الظهور.</span>
+              <span className="t">{bankMode ? "أرسل طلبك ونتواصل معك" : "ادفع ونراجعه"}</span>
+              <span className="d">
+                {bankMode ? "نرسل لك بيانات التحويل خلال يوم عمل، وبعد السداد نراجعه ويبدأ الظهور." : "مدى أو Apple Pay. نراجعه في ساعات العمل ويبدأ الظهور."}
+              </span>
             </div>
           </div>
           <p className="note">
@@ -613,19 +627,31 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                   </label>
                 </div>
                 <p className="d" style={{ margin: "10px 2px 0" }}>
-                  على هذا البريد نرسل رابط تقرير إعلانك. لا حاجة لكلمة مرور.
+                  {bankMode ? "على هذا البريد نرسل لك بيانات التحويل ورابط تقرير إعلانك." : "على هذا البريد نرسل رابط تقرير إعلانك. لا حاجة لكلمة مرور."}
                 </p>
               </div>
               <div className="step">
                 <span className="lbl">طريقة الدفع</span>
-                <div className="methods">
-                  <span className="method">مدى</span>
-                  <span className="method">Apple Pay</span>
-                  <span className="method">بطاقة ائتمانية</span>
-                </div>
-                <p className="small" style={{ margin: "10px 2px 0" }}>
-                  تختار طريقتك في صفحة الدفع الآمنة عبر Tap. لا نحفظ بيانات بطاقتك.
-                </p>
+                {bankMode ? (
+                  <div className="bankpay">
+                    <span className="ic" aria-hidden="true">🏦</span>
+                    <div>
+                      <b>تحويل بنكي بعد التواصل</b>
+                      <span className="d">لن تدفع الآن. يتواصل معك فريق سبق خلال يوم عمل ويرسل لك رقم الحساب والمبلغ. بعد التحويل نراجع الإعلان وننشره.</span>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="methods">
+                      <span className="method">مدى</span>
+                      <span className="method">Apple Pay</span>
+                      <span className="method">بطاقة ائتمانية</span>
+                    </div>
+                    <p className="small" style={{ margin: "10px 2px 0" }}>
+                      تختار طريقتك في صفحة الدفع الآمنة عبر Tap. لا نحفظ بيانات بطاقتك.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
             <div className="group">
@@ -656,7 +682,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
               </div>
               <div style={{ padding: "0 16px 16px" }}>
                 <button className="btn" type="submit" style={{ width: "100%" }} disabled={!payReady || paying}>
-                  {paying ? "يفتح صفحة الدفع…" : `ادفع ${pkg ? fmtSar(pkg.totalHalalas) : ""} ر.س`}
+                  {bankMode ? (paying ? "يرسل طلبك…" : "أرسل طلبي") : paying ? "يفتح صفحة الدفع…" : `ادفع ${pkg ? fmtSar(pkg.totalHalalas) : ""} ر.س`}
                 </button>
                 {!buildReady && (
                   <p className="err">
@@ -665,7 +691,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                 )}
                 {error && <p className="err">{error}</p>}
                 <p className="small" style={{ margin: "10px 2px 0", textAlign: "center" }}>
-                  إن رفضت سبق الإعلان نعيد المبلغ كاملًا إلى بطاقتك.
+                  {bankMode ? "لا يُنشر الإعلان قبل وصول التحويل ومراجعة الفريق." : "إن رفضت سبق الإعلان نعيد المبلغ كاملًا إلى بطاقتك."}
                 </p>
               </div>
             </div>

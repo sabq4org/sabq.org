@@ -28,11 +28,25 @@ import {
   paidHalalasForAd,
 } from "../services/sabqAdsService";
 import { autofillFromUrl } from "../services/sabqAdsAutofill";
-import { emailAdvertiserDecision, notifyRefundNeeded } from "../services/sabqAdsNotify";
+import { emailAdvertiserDecision, emailAdvertiserOrderPaid, emailTransferDetails, notifyRefundNeeded } from "../services/sabqAdsNotify";
+import {
+  cancelTransferOrder,
+  confirmTransferPayment,
+  getPaymentSettings,
+  listAwaitingPayment,
+  markTransferSent,
+  prepareTransferDetails,
+  receiptKeyForAd,
+  savePaymentSettings,
+  tapConfigured,
+} from "../services/sabqAdsTransfer";
+import { ObjectStorageService } from "../objectStorage";
 
 const router = Router();
 
 const staffOnly = [requireAuth, requireRole("admin", "editor", "superadmin", "chief_editor")];
+// بيانات الحساب البنكي وطرق الدفع: الإدارة فقط.
+const adminOnly = [requireAuth, requireRole("admin", "superadmin")];
 
 function noStore(res: Response) {
   res.set("Cache-Control", "private, no-store");
@@ -244,6 +258,139 @@ router.post("/api/sabq-ads/:id/decision", ...staffOnly, async (req, res) => {
     return res.json({ id: ad.id, status: ad.status });
   } catch (err) {
     return fail(res, err, "decision");
+  }
+});
+
+// ─── التحويل البنكي (shared/sabqAdsTransfer.ts) ───
+
+router.get("/api/sabq-ads/awaiting", ...staffOnly, async (_req, res) => {
+  noStore(res);
+  try {
+    const [orders, settings] = await Promise.all([listAwaitingPayment(), getPaymentSettings()]);
+    return res.json({ orders, bankReady: Boolean(settings.bank.iban && settings.bank.beneficiary && settings.bank.bankName) });
+  } catch (err) {
+    return fail(res, err, "awaiting");
+  }
+});
+
+const sendTransferSchema = z.object({ note: z.string().trim().max(300).optional().nullable() }).strict();
+
+router.post("/api/sabq-ads/awaiting/:id/send-transfer", ...staffOnly, async (req, res) => {
+  noStore(res);
+  const parsed = sendTransferSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ message: "بيانات غير صحيحة" });
+  try {
+    const p = await prepareTransferDetails(String(req.params.id), parsed.data.note || null);
+    // 422 لا 502: الواجهة تعرض رسالة الخادم كما هي بدل «الخادم غير متاح».
+    const sent = await emailTransferDetails(p.to, p.lines);
+    if (!sent) return res.status(422).json({ message: "تعذر إرسال البريد الآن. انسخ النص وأرسله بواتساب، أو حاول بعد قليل." });
+    const prev = Number((p.tx.metadata as { transferSentCount?: number } | null)?.transferSentCount) || 0;
+    await markTransferSent(p.tx.id, userIdOf(req), prev);
+    return res.json({ ok: true });
+  } catch (err) {
+    return fail(res, err, "send-transfer");
+  }
+});
+
+/** نسخ النص لواتساب يُسجَّل «أُرسلت البيانات» كذلك (الموظف أرسلها بنفسه). */
+router.post("/api/sabq-ads/awaiting/:id/mark-sent", ...staffOnly, async (req, res) => {
+  noStore(res);
+  try {
+    const p = await prepareTransferDetails(String(req.params.id), null).catch(async (err) => {
+      // بلا بريد للمعلن ما زال النسخ لواتساب ممكنًا.
+      if (err instanceof SabqAdsError && err.httpStatus === 409 && /بريد/.test(err.message)) return null;
+      throw err;
+    });
+    if (p) {
+      const prev = Number((p.tx.metadata as { transferSentCount?: number } | null)?.transferSentCount) || 0;
+      await markTransferSent(p.tx.id, userIdOf(req), prev);
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    return fail(res, err, "mark-sent");
+  }
+});
+
+router.get("/api/sabq-ads/awaiting/:id/receipt", ...staffOnly, async (req, res) => {
+  noStore(res);
+  try {
+    const key = await receiptKeyForAd(String(req.params.id));
+    if (!key) return res.status(404).json({ message: "لا يوجد إيصال" });
+    const url = await new ObjectStorageService().getPrivateFileDownloadURL(key, 300);
+    return res.redirect(302, url);
+  } catch (err) {
+    return fail(res, err, "receipt");
+  }
+});
+
+const confirmSchema = z
+  .object({
+    receivedSar: z.number().positive("اكتب المبلغ الواصل").max(1_000_000),
+    transferDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ التحويل غير صحيح"),
+    bankRef: z.string().trim().max(80).optional().nullable(),
+    approveNow: z.boolean().default(false),
+    acceptDifferentAmount: z.boolean().default(false),
+  })
+  .strict();
+
+router.post("/api/sabq-ads/awaiting/:id/confirm", ...staffOnly, async (req, res) => {
+  noStore(res);
+  const parsed = confirmSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "بيانات غير صحيحة" });
+  try {
+    const r = await confirmTransferPayment({
+      adId: String(req.params.id),
+      receivedHalalas: Math.round(parsed.data.receivedSar * 100),
+      transferDate: parsed.data.transferDate,
+      bankRef: parsed.data.bankRef || null,
+      approveNow: parsed.data.approveNow,
+      acceptDifferentAmount: parsed.data.acceptDifferentAmount,
+      userId: userIdOf(req),
+    });
+    clearServeCache();
+    if (r.approved) void emailAdvertiserDecision(r.ad);
+    else void emailAdvertiserOrderPaid(r.ad, Math.round(r.totalHalalas / 100));
+    return res.json({ id: r.ad.id, status: r.ad.status });
+  } catch (err) {
+    return fail(res, err, "confirm");
+  }
+});
+
+router.post("/api/sabq-ads/awaiting/:id/cancel", ...staffOnly, async (req, res) => {
+  noStore(res);
+  try {
+    const ad = await cancelTransferOrder(String(req.params.id), userIdOf(req));
+    return res.json({ id: ad.id, status: ad.status });
+  } catch (err) {
+    return fail(res, err, "cancel");
+  }
+});
+
+router.get("/api/sabq-ads/payment-settings", ...adminOnly, async (_req, res) => {
+  noStore(res);
+  try {
+    return res.json({ settings: await getPaymentSettings(), tapConfigured: tapConfigured() });
+  } catch (err) {
+    return fail(res, err, "payment-settings");
+  }
+});
+
+const settingsSchema = z
+  .object({
+    tapEnabled: z.boolean(),
+    bank: z.object({ beneficiary: z.string().max(160), bankName: z.string().max(120), iban: z.string().max(60) }).strict(),
+    alertEmail: z.union([z.literal(""), z.string().trim().email("البريد غير صحيح").max(200)]),
+  })
+  .strict();
+
+router.put("/api/sabq-ads/payment-settings", ...adminOnly, async (req, res) => {
+  noStore(res);
+  const parsed = settingsSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "بيانات غير صحيحة" });
+  try {
+    return res.json({ settings: await savePaymentSettings(parsed.data), tapConfigured: tapConfigured() });
+  } catch (err) {
+    return fail(res, err, "payment-settings save");
   }
 });
 

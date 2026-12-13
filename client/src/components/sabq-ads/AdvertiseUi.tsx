@@ -108,6 +108,14 @@ export const ADVERTISE_CSS = `
 @container (max-width:760px){.sabq-adv .pay{grid-template-columns:minmax(0,1fr)}}
 .sabq-adv .methods{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .sabq-adv .method{border-radius:14px;padding:10px 14px;min-height:46px;background:#fff;box-shadow:inset 0 0 0 1px #DCE4EC;font-weight:600;color:var(--ink);display:inline-flex;align-items:center}
+.sabq-adv .bankpay{display:flex;gap:14px;align-items:flex-start;margin-top:12px;background:linear-gradient(120deg,#E2F2FD,#EEF1FE);border-radius:18px;padding:16px}
+.sabq-adv .bankpay .ic{width:44px;height:44px;border-radius:14px;background:#fff;display:grid;place-items:center;font-size:22px;flex:none}
+.sabq-adv .bankpay b{display:block;margin-bottom:2px}
+.sabq-adv .bankpay .d{display:block}
+.sabq-adv .ordno{font-weight:700;direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+.sabq-adv .upl{display:block;border:1.5px dashed #B9D7EE;border-radius:18px;padding:16px;text-align:center;background:#F8FBFE;color:var(--link);font-weight:600;cursor:pointer;min-height:46px}
+.sabq-adv .upl input{position:absolute;width:1px;height:1px;opacity:0}
+.sabq-adv .upl.ok{border-style:solid;border-color:#BFE6D3;background:#E8F6EF;color:#13734E}
 .sabq-adv .total{display:flex;justify-content:space-between;align-items:baseline;padding:14px 16px;border-top:1px solid var(--line)}
 .sabq-adv .total b{font-size:26px}
 .sabq-adv .small{font-size:12px;color:var(--ink3)}

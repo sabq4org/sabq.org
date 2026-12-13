@@ -3,7 +3,7 @@
  * الأرقام من الظهور الفعلي على الشاشة (sabq_ad_events / viewable_impressions) لا من «التحميل».
  * النموذج المعتمد: https://claude.ai/artifact/5UC7wY18GGGWfXK5qzSxAU
  */
-import { and, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { advertiserProfiles, advertiserTransactions, nativeAds, sabqAdEvents } from "@shared/schema";
 import { ctr, estimateGoalDay, normalizeAdImageUrl, normalizePlacement, orderStatusOf, percentOfGoal, type SabqAdKind } from "@shared/sabqAds";
@@ -33,7 +33,7 @@ export async function getPortal(advertiserId: string, now = new Date()): Promise
   const rows = await db
     .select()
     .from(nativeAds)
-    .where(and(eq(nativeAds.advertiserId, advertiserId), ne(nativeAds.status, "pending_payment")))
+    .where(and(eq(nativeAds.advertiserId, advertiserId), notInArray(nativeAds.status, ["pending_payment", "cancelled"])))
     .orderBy(desc(nativeAds.createdAt))
     .limit(100);
   const ids = rows.map((r) => r.id);

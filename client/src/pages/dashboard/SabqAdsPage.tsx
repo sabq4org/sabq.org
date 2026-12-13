@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { LAFET_IMG, LafetBot, LafetSays, Num, SabqAdsStyle } from "@/components/sabq-ads/SabqAdsUi";
 import { ReportView, type SabqAdReport } from "@/components/sabq-ads/ReportView";
+import { AwaitingTab, PaymentSettingsTab, useAwaiting } from "@/components/sabq-ads/TransferTabs";
 import {
   SABQ_AD_DISPLAY_LABELS,
   SABQ_AD_DURATIONS,
@@ -64,9 +65,11 @@ type Stats = {
 const TABS = [
   ["home", "نظرة عامة"],
   ["new", "إعلان جديد"],
+  ["awaiting", "بانتظار السداد"],
   ["queue", "طلبات المعلنين"],
   ["stats", "الإحصائيات"],
   ["report", "تقرير المعلن"],
+  ["payment", "إعدادات الدفع"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -885,6 +888,8 @@ export default function SabqAdsPage() {
   }, []);
 
   const { data, isLoading, isError } = useQuery<Overview | null>({ queryKey: ["/api/sabq-ads/overview"], refetchInterval: 60_000 });
+  const awaiting = useAwaiting();
+  const awaitingCount = Array.isArray(awaiting.data?.orders) ? awaiting.data!.orders.length : 0;
   const overview: Overview = data && Array.isArray(data.pending) ? data : { kpis: { viewable: 0, clicks: 0, ctr: 0, bots: 0 }, pending: [], running: [] };
 
   return (
@@ -901,6 +906,7 @@ export default function SabqAdsPage() {
               <button key={t} className="tab" role="tab" aria-selected={t === tab} onClick={() => go(t)}>
                 {label}
                 {t === "queue" && overview.pending.length > 0 ? <span className="cnt num">{overview.pending.length}</span> : null}
+                {t === "awaiting" && awaitingCount > 0 ? <span className="cnt num">{awaitingCount}</span> : null}
               </button>
             ))}
           </div>
@@ -913,6 +919,10 @@ export default function SabqAdsPage() {
           <HomeTab data={overview} go={go} />
         ) : tab === "new" ? (
           <NewTab go={go} />
+        ) : tab === "awaiting" ? (
+          <AwaitingTab go={go} />
+        ) : tab === "payment" ? (
+          <PaymentSettingsTab />
         ) : tab === "queue" ? (
           <QueueTab data={overview} />
         ) : tab === "stats" ? (

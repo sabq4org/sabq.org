@@ -21,6 +21,9 @@ import {
 } from "@shared/sabqAds";
 import * as tapService from "./tapPaymentService";
 import { SabqAdsError } from "./sabqAdsService";
+import { currentPaymentMethod } from "./sabqAdsTransfer";
+import { receiptNumber } from "@shared/advertiserPortal";
+import { transferStageOf, type SabqAdsPaymentMethod, type TransferMeta, type TransferStage } from "@shared/sabqAdsTransfer";
 
 export interface OrderPackage {
   id: string;
@@ -102,8 +105,18 @@ async function walletIdFor(advertiserId: string): Promise<string> {
   return created.id;
 }
 
-/** ينشئ الإعلان (بانتظار الدفع) وعملية الدفع ورابط Tap. */
-export async function createOrder(input: CreateOrderInput, baseUrl: string): Promise<{ token: string; paymentUrl: string }> {
+export interface CreatedOrder {
+  token: string;
+  /** null = تحويل بنكي: لا دفع الآن، الفريق يتواصل مع المعلن. */
+  paymentUrl: string | null;
+  method: SabqAdsPaymentMethod;
+  orderNumber: string;
+  adId: string;
+}
+
+/** ينشئ الإعلان (بانتظار الدفع) وعملية الدفع، ثم رابط Tap أو (بلا دفع إلكتروني) طلب تحويل بنكي. */
+export async function createOrder(input: CreateOrderInput, baseUrl: string): Promise<CreatedOrder> {
+  const method = await currentPaymentMethod();
   const pkg = (await listOrderPackages()).find((p) => p.id === input.packageId);
   if (!pkg) throw new SabqAdsError("الباقة غير متاحة، حدّث الصفحة");
   const advertiserId = await findOrCreateAdvertiser(input);
@@ -155,8 +168,11 @@ export async function createOrder(input: CreateOrderInput, baseUrl: string): Pro
       vatAmount: pkg.vatHalalas,
       vatRate: "15%",
       source: "advertise_page",
+      method,
     },
   });
+  const orderNumber = receiptNumber(transactionId, new Date());
+  if (method === "bank") return { token, paymentUrl: null, method, orderNumber, adId: ad.id };
 
   let charge: Awaited<ReturnType<typeof tapService.createCharge>>;
   try {
@@ -177,7 +193,7 @@ export async function createOrder(input: CreateOrderInput, baseUrl: string): Pro
   await db.update(advertiserTransactions).set({ chargeId: charge.id }).where(eq(advertiserTransactions.id, transactionId));
   const paymentUrl = charge.transaction?.url;
   if (!paymentUrl) throw new SabqAdsError("تعذر فتح صفحة الدفع، حاول بعد قليل", 502);
-  return { token, paymentUrl };
+  return { token, paymentUrl, method, orderNumber, adId: ad.id };
 }
 
 export interface OrderView {
@@ -192,6 +208,9 @@ export interface OrderView {
   rejectionReason: string | null;
   reportToken: string | null;
   paymentFailed: boolean;
+  method: SabqAdsPaymentMethod;
+  orderNumber: string | null;
+  transferStage: TransferStage | null;
 }
 
 // سؤال Tap عن معاملة واحدة مرة كل 4 ثوانٍ على الأكثر، وبلا طلبين متزامنين، وبحد عام للاتصالات المتزامنة.
@@ -242,7 +261,8 @@ export async function getOrder(token: string): Promise<OrderView | null> {
       verifying.delete(tx.id);
     }
   }
-  const meta = (tx?.metadata ?? null) as { impressions?: number } | null;
+  const meta = (tx?.metadata ?? null) as ({ impressions?: number } & TransferMeta) | null;
+  const method: SabqAdsPaymentMethod = meta?.method === "bank" ? "bank" : "tap";
   return {
     status: orderStatusOf(ad),
     title: ad.title,
@@ -255,6 +275,10 @@ export async function getOrder(token: string): Promise<OrderView | null> {
     rejectionReason: ad.status === "rejected" ? ad.rejectionReason : null,
     // رابط التقرير يظهر بعد الدفع فقط.
     reportToken: ad.status === "pending_payment" ? null : ad.reportToken,
-    paymentFailed: txStatus === "failed",
+    // طلب تحويل لا «يفشل»: ينتظر الفريق.
+    paymentFailed: method === "tap" && txStatus === "failed",
+    method,
+    orderNumber: tx ? receiptNumber(tx.id, tx.createdAt) : null,
+    transferStage: method === "bank" && ad.status === "pending_payment" ? transferStageOf(meta) : null,
   };
 }
