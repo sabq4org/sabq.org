@@ -55,4 +55,24 @@ describe("linkLeaderMentions", () => {
     const html = "<p>للملك سلمانيات</p>";
     expect(linkLeaderMentions(html)).toBe(html);
   });
+
+  it("ignores names inside quoted attributes that contain >", () => {
+    const html = '<p><img src="a.jpg" alt="مقارنة > الملك سلمان"> ثم قال الملك سلمان</p>';
+    expect(linkLeaderMentions(html)).toBe(`<p><img src="a.jpg" alt="مقارنة > الملك سلمان"> ثم قال ${K}الملك سلمان</a></p>`);
+  });
+
+  it("keeps entity context across inline formatting", () => {
+    const html = "<p>زار مركز <strong>الملك سلمان</strong> للإغاثة.</p><p>ثم استقبله الملك سلمان</p>";
+    expect(linkLeaderMentions(html)).toBe(`<p>زار مركز <strong>الملك سلمان</strong> للإغاثة.</p><p>ثم استقبله ${K}الملك سلمان</a></p>`);
+  });
+
+  it("does not carry entity context into the next paragraph", () => {
+    const html = "<p>افتتح مركز</p><p>الملك سلمان يستقبل الضيوف</p>";
+    expect(linkLeaderMentions(html)).toBe(`<p>افتتح مركز</p><p>${K}الملك سلمان</a> يستقبل الضيوف</p>`);
+  });
+
+  it("skips HTML comments", () => {
+    const html = "<p><!-- الملك سلمان --> قال الملك سلمان</p>";
+    expect(linkLeaderMentions(html)).toBe(`<p><!-- الملك سلمان --> قال ${K}الملك سلمان</a></p>`);
+  });
 });

@@ -54,13 +54,15 @@ function isEntityName(before: string): boolean {
   return word.length > 0 && ENTITY_WORDS.some((w) => word === w || (word.endsWith(w) && word.length <= w.length + 3));
 }
 
-function findMention(text: string, rule: Rule): { index: number; length: number } | null {
+// context = آخر نص ظاهر قبل هذا المقطع داخل الفقرة نفسها، حتى لا يضيع
+// «مركز» في «مركز <strong>الملك سلمان</strong>».
+function findMention(text: string, rule: Rule, context: string): { index: number; length: number } | null {
   let best: { index: number; length: number } | null = null;
   for (const pattern of rule.patterns) {
     const re = new RegExp(pattern.source, "gu");
     let m: RegExpExecArray | null;
     while ((m = re.exec(text))) {
-      if (!isEntityName(text.slice(0, m.index))) {
+      if (!isEntityName(context + text.slice(0, m.index))) {
         if (!best || m.index < best.index) best = { index: m.index, length: m[0].length };
         break;
       }
@@ -74,13 +76,20 @@ const SKIP_TAGS = new Set([
   "a", "script", "style", "iframe", "blockquote", "code", "pre", "button", "textarea",
   "svg", "h1", "h2", "h3", "h4", "h5", "h6", "select", "option", "noscript", "figcaption",
 ]);
+// وسوم تنهي الجملة: بعدها لا يُحمل سياق «مركز …» إلى ما يليها.
+const BLOCK_TAGS = new Set([
+  "p", "div", "li", "ul", "ol", "br", "td", "th", "tr", "table", "section", "article",
+  "figure", "hr", "dd", "dt", "header", "footer", "aside", "main", "img",
+]);
+// وسم كامل مع احترام القيم بين علامات التنصيص (قد تحوي «>»)، أو تعليق HTML.
+const TAG_RE = /(<!--[\s\S]*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>)/;
 const VOID_TAGS = new Set(["br", "img", "hr", "input", "source", "meta", "link", "wbr", "col", "area", "embed", "param", "track"]);
 
-function linkText(text: string, pending: Rule[], done: Set<string>): string {
+function linkText(text: string, pending: Rule[], done: Set<string>, context: string): string {
   let hit: { rule: Rule; index: number; length: number } | null = null;
   for (const rule of pending) {
     if (done.has(rule.href)) continue;
-    const m = findMention(text, rule);
+    const m = findMention(text, rule, context);
     if (m && (!hit || m.index < hit.index)) hit = { rule, ...m };
   }
   if (!hit) return text;
@@ -89,9 +98,9 @@ function linkText(text: string, pending: Rule[], done: Set<string>): string {
   const name = text.slice(hit.index, hit.index + hit.length);
   const after = text.slice(hit.index + hit.length);
   return (
-    linkText(before, pending, done) +
+    linkText(before, pending, done, context) +
     `<a href="${hit.rule.href}" class="leader-link">${name}</a>` +
-    linkText(after, pending, done)
+    linkText(after, pending, done, context + before + name)
   );
 }
 
@@ -101,15 +110,17 @@ export function linkLeaderMentions(html: string): string {
   const pending = RULES.filter((r) => !html.includes(`href="${r.href}"`));
   if (!pending.length) return html;
   const done = new Set<string>();
-  const parts = html.split(/(<[^>]+>)/);
+  const parts = html.split(TAG_RE);
   const stack: string[] = [];
+  let context = "";
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     if (!part) continue;
-    if (part.startsWith("<")) {
+    if (i % 2 === 1) {
       const m = /^<\s*(\/)?\s*([a-zA-Z0-9-]+)/.exec(part);
       if (!m) continue;
       const tag = m[2].toLowerCase();
+      if (BLOCK_TAGS.has(tag)) context = "";
       if (!SKIP_TAGS.has(tag) || VOID_TAGS.has(tag) || part.endsWith("/>")) continue;
       if (m[1]) {
         const at = stack.lastIndexOf(tag);
@@ -120,7 +131,8 @@ export function linkLeaderMentions(html: string): string {
       continue;
     }
     if (stack.length) continue;
-    parts[i] = linkText(part, pending, done);
+    parts[i] = linkText(part, pending, done, context);
+    context = (context + part).slice(-40);
     if (done.size === pending.length) break;
   }
   return parts.join("");
