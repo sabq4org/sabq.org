@@ -14,6 +14,7 @@ import {
   displayStatus,
   estimateGoalDay,
   isLikelyBot,
+  normalizeAdImageUrl,
   normalizePlacement,
   percentOfGoal,
   riyadhDay,
@@ -148,9 +149,11 @@ export async function serveAds(input: { placement: SabqAdPlacement; category?: s
     const cats = Array.isArray(r.targetCategories) ? r.targetCategories.filter(Boolean) : [];
     return cats.length === 0 || cats.some((c) => catKeys.has(c));
   });
-  return weightedPick(fit, input.limit).map(
-    ({ targetCategories: _c, targetDevices: _d, priority: _p, dailyBudgetExhaustedAt: _x, ...ad }) => ad,
-  );
+  return weightedPick(fit, input.limit).map(({ targetCategories: _c, targetDevices: _d, priority: _p, dailyBudgetExhaustedAt: _x, ...ad }) => ({
+    ...ad,
+    imageUrl: normalizeAdImageUrl(ad.imageUrl),
+    advertiserLogo: ad.advertiserLogo ? normalizeAdImageUrl(ad.advertiserLogo) : ad.advertiserLogo,
+  }));
 }
 
 // ─── الأحداث ───
@@ -251,7 +254,7 @@ function toAdmin(r: AdRow, paid = 0): AdminAd {
     id: r.id,
     title: r.title,
     description: r.description,
-    imageUrl: r.imageUrl,
+    imageUrl: normalizeAdImageUrl(r.imageUrl),
     destinationUrl: r.destinationUrl,
     advertiserName: r.advertiserName,
     advertiserEmail: r.advertiserEmail,
@@ -314,6 +317,8 @@ export async function getOverview() {
     pending: ads.filter((a) => a.display === "pending"),
     running: ads.filter((a) => ["running", "near_goal", "scheduled", "paused"].includes(a.display)),
     drafts: ads.filter((a) => a.display === "draft"),
+    // مفعّلة لكن مدتها أو هدفها انتهى: لا تُعرض للقراء، وتبقى ظاهرة هنا حتى لا «تختفي».
+    ended: ads.filter((a) => a.status === "active" && a.display === "done"),
   };
 }
 

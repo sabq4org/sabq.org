@@ -43,6 +43,7 @@ type AdminAd = {
   endDate: string | null;
   goalImpressions: number | null;
   viewableImpressions: number;
+  impressions: number;
   clicks: number;
   percent: number;
   createdAt: string;
@@ -50,7 +51,7 @@ type AdminAd = {
   check: { ok: boolean; notes: string[] };
   paidHalalas: number;
 };
-type Overview = { kpis: { viewable: number; clicks: number; ctr: number; bots: number }; pending: AdminAd[]; running: AdminAd[]; drafts?: AdminAd[] };
+type Overview = { kpis: { viewable: number; clicks: number; ctr: number; bots: number }; pending: AdminAd[]; running: AdminAd[]; drafts?: AdminAd[]; ended?: AdminAd[] };
 type Stats = {
   days: { day: string; viewable: number }[];
   funnel: { loaded: number; viewable: number; clicks: number };
@@ -170,7 +171,7 @@ function DecisionCard({ ad, full, onDecide, busy }: { ad: AdminAd; full?: boolea
   else meta.push(ad.isSelfServe ? "طلب معلن" : "إعلان داخلي");
   return (
     <div className="card" data-testid={`sabq-ad-card-${ad.id}`}>
-      <div className="thumb">{ad.imageUrl ? <img src={ad.imageUrl} alt="" loading="lazy" /> : ad.advertiserName}</div>
+      <div className="thumb">{ad.imageUrl ? <AdImg src={ad.imageUrl} fallback={ad.advertiserName} /> : ad.advertiserName}</div>
       <div>
         <div className="t">{ad.advertiserName}</div>
         <div className="d">{meta.join(" · ")}</div>
@@ -221,6 +222,19 @@ function DecisionCard({ ad, full, onDecide, busy }: { ad: AdminAd; full?: boolea
       )}
     </div>
   );
+}
+
+/** صورة إعلان تعود لاسم المعلن إذا تعذّر تحميلها بدل أيقونة صورة مكسورة. */
+function AdImg({ src, fallback }: { src: string; fallback: string }) {
+  const [broken, setBroken] = useState(false);
+  const ref = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    // الخطأ قد يقع قبل ربط المعالج؛ نتحقق من الحالة بعد التركيب.
+    const img = ref.current;
+    if (img && img.complete && img.naturalWidth === 0) setBroken(true);
+  }, [src]);
+  if (broken) return <>{fallback}</>;
+  return <img ref={ref} src={src} alt="" onError={() => setBroken(true)} />;
 }
 
 function useDecide() {
@@ -289,7 +303,7 @@ function HomeTab({ data, go }: { data: Overview; go: (t: Tab) => void }) {
           <div className="group">
             {data.drafts.map((ad) => (
               <div className="item" key={ad.id}>
-                <div className="ico blu">{ad.imageUrl ? <img src={ad.imageUrl} alt="" loading="lazy" /> : ad.advertiserName.slice(0, 1)}</div>
+                <div className="ico blu">{ad.imageUrl ? <AdImg src={ad.imageUrl} fallback={ad.advertiserName.slice(0, 1)} /> : ad.advertiserName.slice(0, 1)}</div>
                 <div className="grow">
                   <div className="row">
                     <span className="t grow">{ad.advertiserName}</span>
@@ -316,7 +330,7 @@ function HomeTab({ data, go }: { data: Overview; go: (t: Tab) => void }) {
         <div className="group">
           {data.running.map((ad) => (
             <div className="item" key={ad.id}>
-              <div className="ico blu">{ad.imageUrl ? <img src={ad.imageUrl} alt="" loading="lazy" /> : ad.advertiserName.slice(0, 1)}</div>
+              <div className="ico blu">{ad.imageUrl ? <AdImg src={ad.imageUrl} fallback={ad.advertiserName.slice(0, 1)} /> : ad.advertiserName.slice(0, 1)}</div>
               <div className="grow">
                 <div className="row">
                   <span className="t grow">{ad.advertiserName}</span>
@@ -346,6 +360,40 @@ function HomeTab({ data, go }: { data: Overview; go: (t: Tab) => void }) {
           ))}
         </div>
       )}
+      {data.ended && data.ended.length > 0 ? (
+        <>
+          <h3>مفعّلة لكن انتهت مدتها</h3>
+          <div className="group">
+            {data.ended.map((ad) => (
+              <div className="item" key={ad.id}>
+                <div className="ico blu">{ad.imageUrl ? <AdImg src={ad.imageUrl} fallback={ad.advertiserName.slice(0, 1)} /> : ad.advertiserName.slice(0, 1)}</div>
+                <div className="grow">
+                  <div className="row">
+                    <span className="t grow">{ad.advertiserName}</span>
+                    <span className={`pill ${PILL[ad.display]}`}>{SABQ_AD_DISPLAY_LABELS[ad.display]}</span>
+                  </div>
+                  <div className="d">
+                    {ad.title} · {SABQ_AD_PLACEMENT_LABELS[ad.placement]}
+                  </div>
+                  <div className="d">
+                    {ad.goalImpressions && ad.viewableImpressions >= ad.goalImpressions
+                      ? `لا يظهر للقراء: بلغ هدفه ${fmtNum(ad.goalImpressions)} ظهور.`
+                      : ad.endDate
+                        ? `لا يظهر للقراء: انتهت مدته في ${riyadhDay(new Date(ad.endDate))}.`
+                        : "لا يظهر للقراء."}{" "}
+                    ظهر {fmtNum(ad.impressions)} مرة و{fmtNum(ad.clicks)} نقرة.
+                  </div>
+                  <div className="row" style={{ marginTop: 6 }}>
+                    <button className="btn sec" disabled={decide.isPending} onClick={() => decide.mutate({ id: ad.id, decision: "pause" })}>
+                      أوقفه
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
       <div className="row" style={{ marginTop: 16, flexWrap: "wrap" }}>
         <button className="btn" onClick={() => go("new")}>
           + إعلان جديد
