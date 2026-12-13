@@ -68,6 +68,7 @@ import { ArticleMobileDock } from "@/components/public/ArticleMobileDock";
 import { readArticleTextScale, writeArticleTextScale } from "@/lib/articleTextScale";
 import { displayTimeZone } from "@/lib/displayTimeZone";
 import { isInstitutionalByline, isValidPublicAuthorName, normalizeBylineName } from "@shared/publicByline";
+import { linkLeaderMentions } from "@shared/leaderLinks";
 
 // الإعلان البارز أعلى صفحة المقال (تحت الهيدر). أُعيد إظهاره 2026-07-09 (بعد إخفاء المونديال). للإخفاء: بدّل إلى false.
 const SHOW_TOP_AD = true;
@@ -191,7 +192,8 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
       ],
       ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     });
-    return transformArticleHtml(sanitized);
+    // أول ذكر لخادم الحرمين الشريفين أو ولي العهد يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
+    return linkLeaderMentions(transformArticleHtml(sanitized));
   }, [article?.content]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);

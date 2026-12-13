@@ -174,6 +174,7 @@ const PublishersLanding = lazy(() => retryImport(() => import("@/pages/Publisher
 const AccessibilityStatement = lazy(() => retryImport(() => import("@/pages/AccessibilityStatement")));
 const DevelopersPage = lazy(() => retryImport(() => import("@/pages/DevelopersPage")));
 const AIPolicy = lazy(() => retryImport(() => import("@/pages/AIPolicy")));
+const LeaderProfilePage = lazy(() => retryImport(() => import("@/pages/leaders/LeaderProfilePage")));
 
 // === LAZY IMPORTS (Auth) ===
 const VerifyEmail = lazy(() => retryImport(() => import("@/pages/VerifyEmail")));
@@ -854,6 +855,8 @@ function Router() {
         <Route path="/developers">{() => <LazyRoute component={DevelopersPage} />}</Route>
         <Route path="/ai-policy">{() => <LazyRoute component={AIPolicy} />}</Route>
         <Route path="/rss">{() => <LazyRoute component={DevelopersPage} />}</Route>
+        {/* صفحتا خادم الحرمين الشريفين وولي العهد (الربط التلقائي من نص الخبر: shared/leaderLinks.ts) */}
+        <Route path="/leaders/:slug">{() => <LazyRoute component={LeaderProfilePage} />}</Route>
         
         {/* Arabic Version Routes - LAZY */}
         <Route path="/ai-publisher">{() => <LazyRoute component={AIPublisher} />}</Route>

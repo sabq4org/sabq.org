@@ -68,6 +68,7 @@ import { displayTimeZone } from "@/lib/displayTimeZone";
 import { OpinionQuoteCard } from "@/components/opinion/OpinionQuoteCard";
 import { OpinionAgreeVote } from "@/components/opinion/OpinionAgreeVote";
 import { useOpinionExtras } from "@/components/opinion/opinionExtrasApi";
+import { linkLeaderMentions } from "@shared/leaderLinks";
 
 type FontSizeOption = "small" | "medium" | "large" | "xlarge";
 type ReadingSurfaceOption = "default" | "paper" | "calm";
@@ -332,7 +333,8 @@ export default function OpinionDetailPage() {
       ],
       ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     });
-    return transformArticleHtml(sanitized);
+    // أول ذكر لخادم الحرمين الشريفين أو ولي العهد يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
+    return linkLeaderMentions(transformArticleHtml(sanitized));
   }, [article?.content]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
