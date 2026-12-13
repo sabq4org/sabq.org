@@ -24,7 +24,7 @@ import {
   type TransferStage,
 } from "@shared/sabqAdsTransfer";
 import { normalizeAdImageUrl, normalizePlacement, type SabqAdPlacement } from "@shared/sabqAds";
-import { receiptNumber } from "@shared/advertiserPortal";
+import { receiptNumber, splitReceiptAmounts } from "@shared/advertiserPortal";
 import { SabqAdsError, decideAd, getAd } from "./sabqAdsService";
 
 type AdRow = typeof nativeAds.$inferSelect;
@@ -327,15 +327,20 @@ export async function confirmTransferPayment(input: ConfirmInput): Promise<{ ad:
     throw new SabqAdsError(`المبلغ يختلف عن المطلوب (${(tx.amountHalalas / 100).toFixed(2)} ر.س). أكّد أنك تقصده.`, 409);
   }
   const m = metaOf(tx) as TransferMeta & { baseAmount?: number; impressions?: number };
-  const credit = m.baseAmount || tx.amountHalalas;
+  // المبلغ المحاسبي = ما وصل فعلًا. عند اختلافه عن سعر الباقة نعيد حساب الأساس والضريبة منه،
+  // فيطابق الإيصالُ والرصيدُ التحويلَ الحقيقي. مرات الظهور تبقى كما اختارها الموظف بقبوله المبلغ.
+  const amountChanged = input.receivedHalalas !== tx.amountHalalas;
+  const split = splitReceiptAmounts(input.receivedHalalas, amountChanged ? null : (m as Record<string, unknown>));
+  const credit = amountChanged ? split.base : m.baseAmount || tx.amountHalalas;
   const impressions = Number.isFinite(Number(m.impressions)) ? Math.max(0, Math.round(Number(m.impressions))) : 0;
-  const patch: TransferMeta = {
+  const patch: TransferMeta & Record<string, unknown> = {
     method: "bank",
     confirmedAt: new Date().toISOString(),
     confirmedBy: input.userId,
     receivedHalalas: input.receivedHalalas,
     transferDate: input.transferDate,
     bankRef: input.bankRef,
+    ...(amountChanged ? { packageAmountHalalas: tx.amountHalalas, baseAmount: split.base, vatAmount: split.vat } : {}),
   };
 
   await db.transaction(async (t) => {
@@ -345,6 +350,7 @@ export async function confirmTransferPayment(input: ConfirmInput): Promise<{ ad:
       .set({
         status: "completed",
         chargeId: `manual:${randomUUID()}`,
+        amountHalalas: input.receivedHalalas,
         metadata: sql`COALESCE(${advertiserTransactions.metadata}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
       })
       .where(and(eq(advertiserTransactions.id, tx.id), inArray(advertiserTransactions.status, ["pending", "failed"])))
@@ -382,7 +388,7 @@ export async function confirmTransferPayment(input: ConfirmInput): Promise<{ ad:
     row = await decideAd({ id: ad.id, decision: "approve", userId: input.userId });
     approved = true;
   }
-  return { ad: row, approved, totalHalalas: tx.amountHalalas };
+  return { ad: row, approved, totalHalalas: input.receivedHalalas };
 }
 
 export async function cancelTransferOrder(adId: string, userId: string): Promise<AdRow> {

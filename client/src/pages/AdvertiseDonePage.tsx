@@ -184,6 +184,21 @@ export default function AdvertiseDonePage() {
     );
   }
 
+  if (o.status === "cancelled") {
+    return (
+      <AdvertiseShell>
+        <div className="done">
+          <div className="bot">
+            <img alt="لافت" src={LAFET_IMG} />
+            <div className="bubble" style={{ borderRadius: 18 }}>
+              أُغلق هذا الطلب ولن يُنشر، ولم يُخصم منك شيء. إن كان لك طلب آخر فتابعه من رابطه، أو <Link href="/contact">تواصل معنا</Link>.
+            </div>
+          </div>
+        </div>
+      </AdvertiseShell>
+    );
+  }
+
   if (o.method === "bank" && o.status === "pending_payment") {
     return (
       <AdvertiseShell>

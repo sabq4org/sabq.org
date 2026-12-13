@@ -64,3 +64,10 @@ describe("sabq ads bank transfer", () => {
     expect(text).toContain("ملاحظة");
   });
 });
+
+describe("orderStatusOf cancelled", () => {
+  it("shows a cancelled order as cancelled, not live", async () => {
+    const { orderStatusOf } = await import("@shared/sabqAds");
+    expect(orderStatusOf({ status: "cancelled", isActive: false, startDate: null, endDate: null } as never)).toBe("cancelled");
+  });
+});

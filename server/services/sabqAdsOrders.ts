@@ -274,7 +274,7 @@ export async function getOrder(token: string): Promise<OrderView | null> {
     impressions: Number.isFinite(Number(meta?.impressions)) ? Number(meta?.impressions) : ad.goalImpressions,
     rejectionReason: ad.status === "rejected" ? ad.rejectionReason : null,
     // رابط التقرير يظهر بعد الدفع فقط.
-    reportToken: ad.status === "pending_payment" ? null : ad.reportToken,
+    reportToken: ad.status === "pending_payment" || ad.status === "cancelled" ? null : ad.reportToken,
     // طلب تحويل لا «يفشل»: ينتظر الفريق.
     paymentFailed: method === "tap" && txStatus === "failed",
     method,
