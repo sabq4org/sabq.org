@@ -234,14 +234,17 @@ export function kindForPlacement(p: SabqAdPlacement): SabqAdKind {
   return SABQ_AD_PLACEMENTS_BY_KIND.banner.includes(p) ? "banner" : "native";
 }
 
-export type SabqAdOrderStatus = "pending_payment" | "reviewing" | "live" | "rejected" | "done";
+export type SabqAdOrderStatus = "pending_payment" | "reviewing" | "live" | "paused" | "rejected" | "done";
 
 /** حالة الطلب كما تظهر للمعلن في صفحة ما بعد الدفع. */
 export function orderStatusOf(ad: SabqAdStatusInput, now: Date = new Date()): SabqAdOrderStatus {
   if (ad.status === "pending_payment") return "pending_payment";
   if (ad.status === "rejected") return "rejected";
   if (ad.status === "pending_approval" || ad.status === "pending" || ad.status === "draft") return "reviewing";
-  return displayStatus(ad, now) === "done" ? "done" : "live";
+  const shown = displayStatus(ad, now);
+  if (shown === "done") return "done";
+  if (shown === "paused") return "paused";
+  return "live";
 }
 
 /** يخفي معظم البريد: ab•••@domain.com */

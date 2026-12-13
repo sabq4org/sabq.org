@@ -159,6 +159,7 @@ describe("«أعلن معنا»: الطلب الذاتي", () => {
     expect(orderStatusOf({ ...base }, NOW)).toBe("live");
     expect(orderStatusOf({ ...base, viewableImpressions: 50_000 }, NOW)).toBe("done");
     expect(orderStatusOf({ ...base, status: "rejected" }, NOW)).toBe("rejected");
+    expect(orderStatusOf({ ...base, status: "paused" }, NOW)).toBe("paused");
   });
 
   it("النوع من المكان، وإخفاء البريد", () => {

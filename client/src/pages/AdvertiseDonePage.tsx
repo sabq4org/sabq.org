@@ -90,12 +90,14 @@ export default function AdvertiseDonePage() {
         ? "وصلنا دفعك. فريق سبق يراجع إعلانك الآن."
         : o.status === "live"
           ? "اعتمدنا إعلانك، وهو يظهر الآن للقرّاء."
-          : o.status === "done"
+          : o.status === "paused"
+            ? "إعلانك متوقف مؤقتًا. تواصل مع فريق إعلانات سبق لمعرفة السبب."
+            : o.status === "done"
             ? "اكتمل ظهور إعلانك. التقرير فيه كل الأرقام."
             : "لم نعتمد الإعلان، وسنعيد لك المبلغ كاملًا.";
 
   const reviewDot = o.status === "reviewing" ? "now" : o.status === "rejected" ? "no" : paid ? "ok" : "wait";
-  const liveDot = o.status === "live" || o.status === "done" ? "ok" : "wait";
+  const liveDot = o.status === "live" || o.status === "done" || o.status === "paused" ? "ok" : "wait";
 
   return (
     <AdvertiseShell>
@@ -148,6 +150,7 @@ export default function AdvertiseDonePage() {
                   </div>
                 </div>
                 {o.status === "live" && <span className="pill grn">يعمل</span>}
+                {o.status === "paused" && <span className="pill amb">متوقف</span>}
               </div>
             )}
           </div>

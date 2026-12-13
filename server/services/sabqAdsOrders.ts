@@ -194,6 +194,20 @@ export interface OrderView {
   paymentFailed: boolean;
 }
 
+// سؤال Tap عن معاملة واحدة مرة كل 4 ثوانٍ على الأكثر، وبلا طلبين متزامنين، وبحد عام للاتصالات المتزامنة.
+const verifying = new Set<string>();
+const lastVerify = new Map<string, number>();
+const MAX_CONCURRENT_VERIFY = 10;
+function shouldVerify(txId: string): boolean {
+  const now = Date.now();
+  if (verifying.has(txId) || verifying.size >= MAX_CONCURRENT_VERIFY) return false;
+  if (now - (lastVerify.get(txId) ?? 0) < 4000) return false;
+  if (lastVerify.size > 5000) lastVerify.clear();
+  lastVerify.set(txId, now);
+  verifying.add(txId);
+  return true;
+}
+
 /** حالة الطلب لصفحة ما بعد الدفع. إن بقيت العملية معلقة نسأل Tap ونسوّيها (لا ننتظر الإشعار). */
 export async function getOrder(token: string): Promise<OrderView | null> {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
@@ -207,16 +221,25 @@ export async function getOrder(token: string): Promise<OrderView | null> {
     .orderBy(desc(advertiserTransactions.createdAt))
     .limit(1);
   let txStatus = tx?.status ?? null;
-  if (tx && tx.status === "pending" && tx.chargeId) {
+  if (tx && tx.status === "pending" && tx.chargeId && shouldVerify(tx.id)) {
+    const chargeId = tx.chargeId;
     try {
-      const charge = await tapService.retrieveCharge(tx.chargeId);
-      const { settleAdvertiserTransaction } = await import("../routes/advertiserPayments");
-      await settleAdvertiserTransaction(tx, tx.chargeId, charge.status);
-      if (tapService.isPaymentSuccessful(charge.status)) txStatus = "completed";
-      else if (tapService.isPaymentFailed(charge.status)) txStatus = "failed";
-      ad = (await load()) ?? ad;
+      const charge = await tapService.retrieveCharge(chargeId);
+      // المطابقة نفسها في /verify و/webhook: لا تسوية لعملية لا يطابق معرّفها أو عملتها أو مبلغها المعاملة.
+      if (charge.id !== chargeId || charge.currency !== "SAR" || Math.round(charge.amount * 100) !== tx.amountHalalas) {
+        console.error("[sabq-ads] order charge mismatch", { transactionId: tx.id });
+      } else {
+        const { settleAdvertiserTransaction } = await import("../routes/advertiserPayments");
+        await settleAdvertiserTransaction(tx, chargeId, charge.status);
+        if (tapService.isPaymentSuccessful(charge.status)) txStatus = "completed";
+        else if (tapService.isPaymentFailed(charge.status)) txStatus = "failed";
+        ad = (await load()) ?? ad;
+      }
     } catch (err) {
+      // Tap بطيئة أو متعطلة: نعيد الحالة المحفوظة، والإشعار يسوّي لاحقًا.
       console.error("[sabq-ads] order verify failed", err);
+    } finally {
+      verifying.delete(tx.id);
     }
   }
   const meta = (tx?.metadata ?? null) as { impressions?: number } | null;
