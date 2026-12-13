@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../server/services/mawaeedService", () => ({ getPublicPage: mocks.getPublicPage }));
 vi.mock("../../server/services/servicePageOgImage", () => ({ renderServiceOgPng: mocks.renderServiceOgPng }));
 
+import { GUIDE_ENTRIES } from "@shared/servicePages/guideEntries";
+import { buildServicePageEdgeMeta } from "../../server/services/servicePageEdgeMeta";
 import router from "../../server/routes/servicePages";
 
 const NOW = new Date("2026-10-15T12:00:00+03:00");
@@ -111,5 +113,24 @@ describe("service pages API region", () => {
       expect(json.region).toBe(region);
       expect(json.next.startsOn).toBe("2026-10-25");
     }
+  });
+});
+
+describe("guide API and edge metadata", () => {
+  it("serves the directory and procedures without a dates database request", async () => {
+    for (const id of ["guide", ...GUIDE_ENTRIES.map((entry) => entry.slug)]) {
+      const response = await fetch(`${base}/api/service-pages/${id}`);
+      expect(response.status).toBe(200);
+      const page = await response.json();
+      expect(page.id).toBe(id);
+      expect(page.guide).toBeDefined();
+      const edge = await buildServicePageEdgeMeta(id);
+      expect(edge?.canonical).toBe(page.canonical);
+      expect(edge?.semanticHtml).toContain(page.h1);
+      expect(edge?.robots).not.toContain("noindex");
+    }
+    expect((await fetch(`${base}/api/service-pages/guide/calendar.ics`)).status).toBe(404);
+    expect((await fetch(`${base}/api/service-pages/not-a-service`)).status).toBe(404);
+    expect(mocks.getPublicPage).not.toHaveBeenCalled();
   });
 });

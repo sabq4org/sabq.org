@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { normalizeArabicTitle, serviceLinkForArticle, withServiceLinkHtml } from "@shared/servicePages/articleLink";
+import {
+  articleMatchesService,
+  normalizeArabicTitle,
+  serviceLinkForArticle,
+  withServiceLinkHtml,
+} from "@shared/servicePages/articleLink";
 
 // عناوين حقيقية من أرشيف سبق (بحث 2026-10-22).
 const MATCHES: [string, string][] = [
@@ -20,6 +25,8 @@ const MATCHES: [string, string][] = [
   ["23 يومًا إجازة عيد الفطر للطلاب والمعلمين وفق تقويم 1447هـ", "school-calendar-date"],
   ["عودة أكثر من ربع مليون طالب وطالبة إلى 1700 مدرسة بالطائف بعد إجازة عيد الأضحى", "school-calendar-date"],
   ["جدل واسع بعد مقترح «إخراج رمضان من التقويم الدراسي» للمسند", "school-calendar-date"],
+  ["حساب المواطن يودع 3.1 مليارات ريال دعم ديسمبر للمستفيدين", "citizen-account-date"],
+  ["التأمينات الاجتماعية تؤكد صرف معاشات التقاعد في موعدها المحدد", "pensions-date"],
 ];
 
 const NO_MATCH = [
@@ -33,6 +40,10 @@ const NO_MATCH = [
   "تعليم الرياض توضح مواعيد وإجراءات التقاعد المبكر للمعلمين والمعلمات",
   "ابتدائية الإمام البخاري تحتفي بتقاعد معلمين بعد مسيرة عطاء في تعليم الطائف",
   // رواتب غير رواتب موظفي الدولة
+  "تصل إلى 3 ملايين ريال.. الاتحاد السعودي يحدد سقف رواتب اللاعبين تحت 23 عامًا اعتبارًا من موسم 2027-2028",
+  "بعد قفزة الرواتب.. مدفوعات نقاط البيع تتراجع 18% إلى 13.5 مليار ريال وتبقى أعلى من مستواها قبل الصرف",
+  "السعودية تضخ 224 مليون ريال لدعم الموازنة اليمنية ورواتب الموظفين",
+  "وزارة المالية: 84 مليار ريال عجز الميزانية السعودية في الربع الثالث.. 259 مليارًا إيرادات و343 مليارًا نفقات",
   "السعودية تعلن دعماً مالياً جديداً لليمن يشمل تعزيز الميزانية وصرف رواتب الموظفين لتخفيف الأعباء المعيشية",
   "بعد قفزة الرواتب.. مدفوعات نقاط البيع تتراجع 18% إلى 13.5 مليار ريال وتبقى أعلى من مستواها قبل الصرف",
   "حماية الأجور يوثّق رواتب 10 ملايين عامل بـ17 مليون ملف في 2025",
@@ -65,6 +76,13 @@ describe("service page link inside an article", () => {
     expect(serviceLinkForArticle({ title, categorySlug: null })?.seriesSlug).toBe("citizen-account");
   });
 
+  it("uses the same title rule for reverse service matching", () => {
+    const title = "تقديم موعد صرف رواتب موظفي الدولة إلى الخميس القادم بدلاً من الجمعة";
+    expect(articleMatchesService({ title, categorySlug: "saudi" }, "government-salaries-date")).toBe(true);
+    expect(articleMatchesService({ title: "بعد قفزة الرواتب.. مدفوعات نقاط البيع تتراجع", categorySlug: "business" }, "government-salaries-date")).toBe(false);
+    expect(articleMatchesService({ title, categorySlug: "world" }, "government-salaries-date")).toBe(false);
+  });
+
   it("ignores diacritics, tatweel and hamza forms", () => {
     expect(normalizeArabicTitle("يُودِع  إيداع شـاملاً")).toBe("يودع ايداع شاملا");
   });
@@ -76,7 +94,7 @@ describe("service page link in the search engine copy", () => {
   it("appends one plain link paragraph after the article body", () => {
     const html = withServiceLinkHtml("<p>نص الخبر</p>", { title, categorySlug: "saudi", articleType: "news" });
     expect(html).toBe(
-      '<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a></p>',
+      '<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a> · <a href="/services/citizen-account-eligibility">أهلية حساب المواطن</a> · <a href="/services/citizen-account-objection">تقديم اعتراض</a> · <a href="/services/citizen-account-calculator">حاسبة الدعم</a></p>',
     );
   });
 

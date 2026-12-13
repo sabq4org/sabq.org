@@ -18,6 +18,7 @@ import path from "path";
 import { withCache, CACHE_TTL } from "./memoryCache";
 import { VALID_PREFIXES } from "./utils/spaRouteMatcher";
 import { isNoindexPath } from "./utils/noindexPaths";
+import { presentGuide } from "@shared/servicePages/guides";
 import { SERVICE_PAGE_ROBOTS, servicePageById } from "@shared/servicePages/catalog";
 import { buildNewsArticleSchemaExtras, getArticleSchemaType } from "./utils/newsArticleSchema";
 import { getPublicEditorialModifiedAt } from "./utils/editorialDates";
@@ -1567,10 +1568,10 @@ async function resolveSeoData(route: { type: string; slug?: string; angleSlug?: 
         INDEXABLE_SECTION_PREFIXES.has(segments[0].toLowerCase());
       const sectionMeta = isSectionRoot ? INDEXABLE_SECTION_PREFIXES.get(segments[0].toLowerCase())! : null;
       // صفحة خدمة معروفة في الكتالوج فقط تُفهرس من القشرة؛ أي /services/* آخر يبقى noindex.
-      const servicePage =
-        route.type === 'spa-fallback' && segments.length === 2 && segments[0] === 'services'
-          ? servicePageById(segments[1]) ?? null
-          : null;
+      const serviceId = route.type === 'spa-fallback' && segments.length === 2 && segments[0] === 'services'
+        ? segments[1] : null;
+      const guide = serviceId ? presentGuide(serviceId) : null;
+      const servicePage = guide ?? (serviceId ? servicePageById(serviceId) : null);
       return {
         title: servicePage
           ? servicePage.title
@@ -1578,7 +1579,7 @@ async function resolveSeoData(route: { type: string; slug?: string; angleSlug?: 
           ? sectionMeta.title
           : isEn ? 'Sabq News' : isUr ? 'سبق نیوز' : 'صحيفة سبق الإلكترونية',
         description: servicePage
-          ? servicePage.fallbackDescription
+          ? "guide" in servicePage ? servicePage.description : servicePage.fallbackDescription
           : sectionMeta
           ? sectionMeta.desc
           : isEn
@@ -1592,6 +1593,7 @@ async function resolveSeoData(route: { type: string; slug?: string; angleSlug?: 
         ogLocale: isEn ? 'en_US' : isUr ? 'ur_PK' : 'ar_SA',
         ogSiteName: isEn ? 'Sabq News' : isUr ? 'سبق نیوز' : 'صحيفة سبق الإلكترونية',
         twitterSite: '@sabq',
+        jsonLd: guide?.jsonLd,
         robots: servicePage
           ? SERVICE_PAGE_ROBOTS
           : isSectionRoot ? 'index, follow, max-image-preview:large' : 'noindex, follow',

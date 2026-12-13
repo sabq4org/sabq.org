@@ -33,6 +33,7 @@ export function buildServiceCalendar(
       `DTSTART;VALUE=DATE:${start}`,
       // DTEND حصري في RFC 5545: اليوم التالي لآخر يوم شامل.
       `DTEND;VALUE=DATE:${nextDate(row.endsOn ?? row.startsOn)}`,
+      ...(row.certaintyLabel === "متوقع" ? ["STATUS:TENTATIVE"] : []),
       fold(`SUMMARY:${icsText(`${model.h1} — ${row.title}`)}`),
       fold(`DESCRIPTION:${icsText(`${row.certaintyLabel}. ${row.hijriLabel}. ${model.canonical}`)}`),
       fold(`URL:${model.canonical}`),

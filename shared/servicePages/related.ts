@@ -1,6 +1,7 @@
 /** روابط أخبار سبق ذات الصلة. الـ slug اللاتيني فقط، حتى لا يُبنى رابط عربي مرمّز. */
 
 import { formatRiyadhDayLabel } from "@shared/mawaeed/dates";
+import { articleMatchesService, type ArticleServiceLinkInput } from "./articleLink";
 
 export type RelatedArticleLink = { title: string; href: string; publishedAt: string | null };
 
@@ -9,6 +10,19 @@ export const RELATED_ARCHIVE_DAYS = 45;
 const RELATED_LIMIT = 4;
 /** نطلب أكثر من أربعة لأن البحث يرتب بالصلة لا بالتاريخ، ثم نأخذ الأحدث بعد إزالة التكرار. */
 export const RELATED_FETCH_LIMIT = 12;
+
+/**
+ * استعلامات البحث الواسعة التي تحتاجها المطابقة الصارمة لاحقًا.
+ * العبارة الدقيقة «رواتب موظفي الدولة» لم تعد تُرجع أخبارًا حديثة؛ توسيعها
+ * إلى «رواتب» لا يوسّع العرض لأن articleMatchesService يستبعد العناوين العامة.
+ */
+const RELATED_QUERY_OVERRIDES: Record<string, string> = {
+  "government-salaries-date": "رواتب",
+};
+
+export function relatedQueryForService(serviceId: string, configuredQuery: string): string {
+  return RELATED_QUERY_OVERRIDES[serviceId] || configuredQuery;
+}
 
 function publishedMs(value: string | null): number {
   if (!value) return Number.NEGATIVE_INFINITY;
@@ -34,16 +48,21 @@ function asciiSlug(row: { englishSlug?: string | null; slug?: string | null } | 
 }
 
 /** الأحدث أولًا، بحد أقصى أربعة. */
-function collectArticles(rows: unknown[]): RelatedArticleLink[] {
+function collectArticles(rows: unknown[], serviceId?: string): RelatedArticleLink[] {
   const links: RelatedArticleLink[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
     const record = row && typeof row === "object"
-      ? (row as { title?: string; englishSlug?: string; slug?: string; publishedAt?: string | null })
+      ? (row as ArticleServiceLinkInput & {
+          englishSlug?: string;
+          slug?: string;
+          publishedAt?: string | null;
+        })
       : null;
     const slug = asciiSlug(record);
     const title = String(record?.title || "").trim();
-    if (!title || !slug) continue;
+    if (!record || !title || !slug) continue;
+    if (serviceId && !articleMatchesService(record, serviceId)) continue;
     // التكرار بالعنوان أو بالرابط: البحث يعيد أحياناً الخبر نفسه مرتين بعنوانين متقاربين.
     const key = title.replace(/\s+/g, " ");
     if (seen.has(key) || seen.has(`/${slug}`)) continue;
@@ -59,16 +78,16 @@ function collectArticles(rows: unknown[]): RelatedArticleLink[] {
     .map(({ link }) => link);
 }
 
-export function relatedArticlesFromSearch(payload: unknown): RelatedArticleLink[] {
+export function relatedArticlesFromSearch(payload: unknown, serviceId?: string): RelatedArticleLink[] {
   const rows = payload && typeof payload === "object" && Array.isArray((payload as { results?: unknown }).results)
     ? (payload as { results: unknown[] }).results
     : [];
-  return collectArticles(rows);
+  return collectArticles(rows, serviceId);
 }
 
-export function relatedArticlesFromKeyword(payload: unknown): RelatedArticleLink[] {
+export function relatedArticlesFromKeyword(payload: unknown, serviceId?: string): RelatedArticleLink[] {
   const rows = payload && typeof payload === "object" && Array.isArray((payload as { articles?: unknown }).articles)
     ? (payload as { articles: unknown[] }).articles
     : [];
-  return collectArticles(rows);
+  return collectArticles(rows, serviceId);
 }

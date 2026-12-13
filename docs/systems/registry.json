@@ -1368,7 +1368,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-12-12"
+      "lastReviewed": "2026-12-13"
     },
     {
       "id": "comments",
@@ -1482,6 +1482,14 @@
         "client/src/components/mawaeed/**",
         "client/src/lib/mawaeedRegion.ts",
         "client/src/styles/mawaeed-page.css",
+        "client/src/styles/service-guide.css",
+        "client/src/styles/service-payment.css",
+        "web-next/components/ServiceGuideView.tsx",
+        "web-next/lib/servicePage.ts",
+        "tests/unit/guideEntries.test.ts",
+        "tests/unit/mawaeedEvidence.test.ts",
+        "tests/unit/serviceGuides.test.ts",
+        "tests/unit/serviceRelated.test.ts",
         "client/src/pages/ServiceDatePage.tsx",
         "web-next/app/services/**",
         "web-next/components/ServiceDateView.tsx",
@@ -1510,7 +1518,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-12"
+      "lastReviewed": "2026-12-13"
     },
     {
       "id": "infath",
