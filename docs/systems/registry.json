@@ -1,7 +1,7 @@
 {
   "$schemaNote": "Machine-readable catalog of Sabq product systems. Consumed by scripts/systems-inventory.mjs and /api/admin/systems-catalog. aiFeatureKeys must be exclusive (one system owner) to avoid double-counting.",
   "version": 2,
-  "updatedAt": "2026-12-12",
+  "updatedAt": "2026-12-13",
   "systems": [
     {
       "id": "account-center",
@@ -711,7 +711,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-12"
+      "lastReviewed": "2026-12-13"
     },
     {
       "id": "ifox",
@@ -1466,12 +1466,17 @@
       "summary": "مواعيد الرواتب وحساب المواطن والضمان والتقاعد والإجازات، وصفحات خدمة مخفية تُفتح بالرابط المباشر وتقرأ السجل نفسه.",
       "docPath": "docs/systems/mawaeed/SYSTEM.md",
       "relatedDocs": [
+        "docs/systems/mawaeed/MUSE.md",
         "docs/systems/seo-ssr/SYSTEM.md",
         "docs/systems/auth-rbac/SYSTEM.md"
       ],
       "pathGlobs": [
         "shared/mawaeed/**",
         "shared/servicePages/**",
+        "server/routes/serviceGuides.ts",
+        "server/services/serviceGuide*.ts",
+        "migrations/20261213_service_guides*.sql",
+        "tests/unit/serviceGuide*.test.ts",
         "server/services/mawaeedService.ts",
         "server/services/servicePageOgImage.ts",
         "server/services/servicePageEdgeMeta.ts",
@@ -1488,7 +1493,6 @@
         "web-next/lib/servicePage.ts",
         "tests/unit/guideEntries.test.ts",
         "tests/unit/mawaeedEvidence.test.ts",
-        "tests/unit/serviceGuides.test.ts",
         "tests/unit/serviceRelated.test.ts",
         "client/src/pages/ServiceDatePage.tsx",
         "web-next/app/services/**",
@@ -1853,7 +1857,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-12-12"
+      "lastReviewed": "2026-12-13"
     },
     {
       "id": "mobile-analytics",
@@ -1962,7 +1966,7 @@
         "tests/unit/mcpDashboard.test.ts",
         "tests/unit/mcpBotsAdmin.test.ts"
       ],
-      "lastReviewed": "2026-12-06"
+      "lastReviewed": "2026-12-13"
     }
   ]
 }

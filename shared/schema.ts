@@ -16884,3 +16884,5 @@ export const newsRadarDaily = pgTable("news_radar_daily", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 export type NewsRadarDailyRow = typeof newsRadarDaily.$inferSelect;
+
+export { guideSources, guideDrafts, guidePublications } from "./servicePages/guideSchema";

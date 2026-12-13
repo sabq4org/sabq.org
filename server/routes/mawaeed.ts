@@ -148,7 +148,8 @@ router.get("/api/mawaeed/:slug", async (req, res) => {
 
 router.get("/sitemap-mawaeed.xml", async (_req, res) => {
   try {
-    const entries = [...await listSitemapEntries(), ...guideSitemapEntries()];
+    const { loadGuideEntries } = await import("../services/serviceGuideStore");
+    const entries = [...await listSitemapEntries(), ...guideSitemapEntries(await loadGuideEntries())];
     let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
     xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
     for (const entry of entries) {

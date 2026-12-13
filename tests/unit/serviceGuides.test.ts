@@ -48,4 +48,24 @@ describe("service guides", () => {
     expect(rows[0].from).toContain("27 نوفمبر");
     expect(rows[0].to).toBe(card.gregorianLabel);
   });
+
+  it("accepts dynamically supplied guide slugs without changing the template contract", () => {
+    const dynamic = {
+      slug: "dynamic-service-guide",
+      group: "government" as const,
+      title: "دليل خدمة ديناميكي",
+      summary: "خطوات خدمة أضيفت من التخزين.",
+      steps: ["افتح الجهة الرسمية.", "اتبع التعليمات."],
+      sources: [{ label: "الجهة الرسمية", href: "https://example.gov.sa/service" }],
+      reviewedAt: "2026-12-13",
+    };
+    const entries = [...GUIDE_ENTRIES, dynamic];
+    const model = presentGuide(dynamic.slug, entries);
+    expect(model?.h1).toBe(dynamic.title);
+    expect(model?.guide.steps).toEqual(dynamic.steps);
+    expect(guideSitemapEntries(entries)).toContainEqual({
+      loc: "https://sabq.org/services/dynamic-service-guide",
+      lastmod: dynamic.reviewedAt,
+    });
+  });
 });

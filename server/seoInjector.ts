@@ -1570,7 +1570,9 @@ async function resolveSeoData(route: { type: string; slug?: string; angleSlug?: 
       // صفحة خدمة معروفة في الكتالوج فقط تُفهرس من القشرة؛ أي /services/* آخر يبقى noindex.
       const serviceId = route.type === 'spa-fallback' && segments.length === 2 && segments[0] === 'services'
         ? segments[1] : null;
-      const guide = serviceId ? presentGuide(serviceId) : null;
+      const guide = serviceId && !servicePageById(serviceId)
+        ? presentGuide(serviceId, await (await import("./services/serviceGuideStore")).loadGuideEntries())
+        : null;
       const servicePage = guide ?? (serviceId ? servicePageById(serviceId) : null);
       return {
         title: servicePage

@@ -120,6 +120,8 @@ export function decidePublish(input: {
   deniedPermissionCodes?: string[];
   /** مسؤول النظام (SUPERUSER_ROLE_NAMES) — لا يقيّده وضع «بموافقة» لوكالة مرتبط بها. */
   isSuperuser?: boolean;
+  /** Only for the dedicated, server-verified service news writer. Never taken from an HTTP body. */
+  serviceGuideNews?: true;
 }): PublishDenial | null {
   const { nextStatus, gate, permissions } = input;
 
@@ -129,6 +131,15 @@ export function decidePublish(input: {
   // Superuser permission data deliberately supplies no personal denies.
   if (input.deniedPermissionCodes?.includes("articles.publish")) {
     return { httpStatus: 403, message: "ليس لديك صلاحية نشر المقالات. يرجى الحفظ كمسودة.", code: "NO_PUBLISH_PERMISSION" };
+  }
+
+  if (input.serviceGuideNews) {
+    if (nextStatus !== "published" || !gate.allowed || gate.publisher ||
+        !permissions.includes("service_guides.publish_news") ||
+        input.deniedPermissionCodes?.includes("service_guides.publish_news")) {
+      return { httpStatus: 403, code: "GUIDE_NEWS_DENIED", message: "لا يُسمح بنشر الخبر الخدمي" };
+    }
+    return null;
   }
 
   // Publisher-agency accounts have a contractual publishing window
