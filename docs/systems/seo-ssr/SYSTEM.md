@@ -11,6 +11,16 @@
 - `list_sections` للعربية يقتصر على الأقسام ذات الحالة `visible` أو `active`، ويستبعد أقسام iFox، ويعيد الاسم العربي والـslug المقروء (مع تفضيل `englishSlug`). لا تعرض واجهة الموصل أقسامًا مخفية أو غير نشطة.
 - صفحة `/ai/news` وروابط التذييل وملفات `llms.txt` و`.well-known/agent-index.json` هي طبقات الاكتشاف العامة؛ OpenAPI وMCP وموارد Markdown تبقى على `api.sabq.org`.
 
+## خلاصات RSS وصفحة المطورين · 2026-12-13
+
+- **روابط المنصة القديمة:** `cloudflare-worker/legacy-rss-redirect.js` (يستدعيه `functions/_middleware.js` قبل البروكسي) يحوّل `/rss/<قسم عربي قديم>` بـ301 إلى `/api/rss/articles/category/<slug>` (و«مقالات» إلى `/api/rss/opinion`، وغير المعروف إلى `/api/rss/articles`). `/rss` نفسه يبقى صفحة للمتصفح، ويُحوَّل فقط إذا لم يطلب `text/html` (كاش private + `Vary: Accept`).
+- **الخلاصات العربية:** الاستعلامات في `server/services/rssFeedService.ts`. العامة (`/articles`، `/breaking`، `/most-read` آخر 24 ساعة، والأقسام) تطبّق `arabicEligibility` من newsroom: أخبار فقط، بلا رأي ولا وكالات ولا مدفوع. `/opinion` خلاصة رأي مستقلة. لكل خلاصة نسخة `.json` (JSON Feed 1.1). كل خبر يحمل `dc:creator` و`<source>` «المصدر: سبق»، والقناة تعلن WebSub hub.
+- **الأقسام:** حالة القسم المنشور في الإنتاج `visible` (القديمة `active`)؛ الفلتر يقبل الاثنتين. كان الفلتر على `active` وحدها فخرجت `/api/rss/feeds` وOPML بلا أقسام.
+- **WebSub:** `server/services/websubPing.ts` يُستدعى من `notifySearchEngines` للعربي فقط، بعد 5.5 دقيقة (بعد انتهاء كاش الحافة) ومجمّعًا، في الإنتاج فقط. `WEBSUB_DISABLED=1` يوقفه.
+- **كاش:** وسيط Pages يكاش `/api/rss/*` المجهول من s-maxage الأصل (300ث)؛ لا حاجة لإضافة المسار لقائمة.
+- **الصفحة:** `/developers` و`/rss` صفحة واحدة `DevelopersPage.tsx` (بوت «ساعي» = Pip)، بياناتها من `/api/rss/feeds` و`/api/rss/articles.json`. لا توثّق نقاط كتابة أو مفاتيح.
+- **بطاقة MCP:** `/.well-known/mcp/server-card.json` لا تكشف مضيف onrender (`publicApiOrigin` في `agentReady.ts`).
+
 ## دليل سبق ومُعين
 
 تقرأ واجهة الخدمة وميتا الحافة وحقن SEO وخريطة المواعيد أحدث نسخة منشورة من `loadGuideEntries`. يظل رابط كل دليل ثابتًا عند التحديث، وتستمر التواريخ بالاعتماد على مواعيدك. [عقد النشر](../mawaeed/MUSE.md).

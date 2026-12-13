@@ -5,6 +5,8 @@ import { audioNewsletters, audioNewsletterArticles, articles, categories, enArti
 import { cacheControl, CACHE_DURATIONS } from '../cacheMiddleware';
 import { paginationOrReject } from '../utils/pagination';
 import { articleCanonicalUrl, cdata, escapeXmlAttribute, escapeXmlText } from '../utils/rssXml';
+import { findFeedCategory, listArabicFeedItems, listFeedCategories, type ArabicFeedItem, type ArabicFeedKind } from '../services/rssFeedService';
+import { WEBSUB_HUB_URL } from '../services/websubPing';
 
 const router = express.Router();
 
@@ -330,277 +332,248 @@ router.get('/en/articles', cacheControl({ maxAge: 300, staleWhileRevalidate: 600
   }
 });
 
-// Main articles RSS feed
-router.get('/articles', cacheControl({ maxAge: 300, staleWhileRevalidate: 600 }), async (req, res) => {
-  try {
-    const pg = paginationOrReject({ query: req.query as Record<string, unknown>, path: req.path }, res, { defaultLimit: 50, maxLimit: 100 });
-    if (!pg) return;
-    const limit = pg.limit;
-    const baseUrl = process.env.APP_URL || 'https://sabq.org';
-    const currentDate = new Date().toUTCString();
+// ── Public Arabic feeds ───────────────────────────────────────────────────
+// Sabq's own news only (same rule as /ai/news): no opinion, agency, paid or
+// publisher items. Opinion has its own feed. Excerpt only, never full text.
 
-    const publishedArticles = await db
-      .select({
-        id: articles.id,
-        title: articles.title,
-        slug: articles.slug,
-        englishSlug: articles.englishSlug,
-        excerpt: articles.excerpt,
-        imageUrl: articles.imageUrl,
-        publishedAt: articles.publishedAt,
-        categoryId: articles.categoryId,
-      })
-      .from(articles)
-      .where(eq(articles.status, 'published'))
-      .orderBy(desc(articles.publishedAt))
-      .limit(limit);
+const FEED_CACHE = cacheControl({ maxAge: 300, sMaxAge: 300, staleWhileRevalidate: 600 });
+const FEED_CREDIT = 'المصدر: سبق';
 
-    const rssItems = publishedArticles.map(article => {
-      const pubDate = article.publishedAt 
-        ? new Date(article.publishedAt).toUTCString()
-        : currentDate;
-      const description = article.excerpt || '';
-      const imageUrl = article.imageUrl || '';
-      const canonicalUrl = articleCanonicalUrl(baseUrl, article);
-      
-      return `
+type ArabicFeedSpec = {
+  kind: ArabicFeedKind;
+  path: string;
+  title: string;
+  description: string;
+  homePath: string;
+  defaultLimit: number;
+};
+
+const ARABIC_FEEDS: ArabicFeedSpec[] = [
+  { kind: 'latest', path: '/articles', title: 'سبق - آخر الأخبار', description: 'آخر أخبار صحيفة سبق الإلكترونية', homePath: '', defaultLimit: 50 },
+  { kind: 'breaking', path: '/breaking', title: 'سبق - عاجل', description: 'الأخبار العاجلة من صحيفة سبق فور نشرها', homePath: '/news', defaultLimit: 30 },
+  { kind: 'mostRead', path: '/most-read', title: 'سبق - الأكثر قراءة', description: 'أكثر أخبار سبق قراءة خلال آخر 24 ساعة', homePath: '/news', defaultLimit: 20 },
+  { kind: 'opinion', path: '/opinion', title: 'سبق - مقالات الرأي', description: 'أحدث مقالات كتّاب الرأي في سبق', homePath: '/opinion', defaultLimit: 30 },
+];
+
+function feedBaseUrl(): string {
+  return process.env.APP_URL || 'https://sabq.org';
+}
+
+function rssDate(value: Date | string | null | undefined, fallback: string): string {
+  if (!value) return fallback;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? fallback : date.toUTCString();
+}
+
+function isoDate(value: Date | string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+export function renderArabicRss(input: {
+  baseUrl: string;
+  title: string;
+  description: string;
+  link: string;
+  selfUrl: string;
+  items: ArabicFeedItem[];
+  now?: Date;
+}): string {
+  const now = (input.now ?? new Date()).toUTCString();
+  const items = input.items.map((article) => {
+    const imageUrl = article.imageUrl || '';
+    return `
     <item>
       <title>${cdata(article.title)}</title>
-      <description>${cdata(description)}</description>
-      <link>${escapeXmlText(canonicalUrl)}</link>
-      <guid isPermaLink="true">${escapeXmlText(baseUrl)}/article/${escapeXmlText(article.slug)}</guid>
-      <pubDate>${pubDate}</pubDate>
-      <author>سبق</author>
-      ${imageUrl ? `<enclosure url="${escapeXmlAttribute(imageUrl)}" type="image/jpeg"/>` : ''}
+      <description>${cdata(article.excerpt || '')}</description>
+      <link>${escapeXmlText(articleCanonicalUrl(input.baseUrl, article))}</link>
+      <guid isPermaLink="true">${escapeXmlText(input.baseUrl)}/article/${escapeXmlText(article.slug)}</guid>
+      <pubDate>${rssDate(article.publishedAt, now)}</pubDate>
+      ${article.updatedAt ? `<atom:updated>${escapeXmlText(isoDate(article.updatedAt) || '')}</atom:updated>` : ''}
+      <dc:creator>${cdata(article.byline || 'سبق')}</dc:creator>
+      ${article.categoryName ? `<category>${cdata(article.categoryName)}</category>` : ''}
+      <source url="${escapeXmlAttribute(input.selfUrl)}">${escapeXmlText(FEED_CREDIT)}</source>
+      ${imageUrl ? `<enclosure url="${escapeXmlAttribute(imageUrl)}" type="image/jpeg" length="0"/>` : ''}
       ${imageUrl ? `<media:content url="${escapeXmlAttribute(imageUrl)}" medium="image"/>` : ''}
     </item>`;
-    }).join('\n');
+  }).join('\n');
 
-    const rssFeed = `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" 
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
      xmlns:atom="http://www.w3.org/2005/Atom"
-     xmlns:media="http://search.yahoo.com/mrss/"
-     xmlns:content="http://purl.org/rss/1.0/modules/content/">
-  <channel>
-    <title>سبق الذكية - آخر الأخبار</title>
-    <link>${escapeXmlText(baseUrl)}</link>
-    <atom:link href="${escapeXmlAttribute(baseUrl)}/api/rss/articles" rel="self" type="application/rss+xml"/>
-    <description>آخر الأخبار والتحليلات من منصة سبق الذكية - المنصة الإخبارية العربية المدعومة بالذكاء الاصطناعي</description>
-    <language>ar-SA</language>
-    <copyright>© ${new Date().getFullYear()} سبق الذكية</copyright>
-    <lastBuildDate>${currentDate}</lastBuildDate>
-    <pubDate>${currentDate}</pubDate>
-    <managingEditor>newsroom@sabq.org (فريق التحرير)</managingEditor>
-    <webMaster>support@sabq.org (الدعم التقني)</webMaster>
-    <category>News</category>
-    <category>Arabic</category>
-    <category>Saudi Arabia</category>
-    <ttl>15</ttl>
-    <image>
-      <url>${escapeXmlText(baseUrl)}/logo.png</url>
-      <title>سبق الذكية</title>
-      <link>${escapeXmlText(baseUrl)}</link>
-    </image>
-    ${rssItems}
-  </channel>
-</rss>`;
-
-    res.set('Content-Type', 'application/rss+xml; charset=utf-8');
-    res.set('Cache-Control', 'public, max-age=300'); // Cache for 5 minutes
-    res.send(rssFeed);
-  } catch (error) {
-    console.error('Error generating articles RSS feed:', error);
-    res.status(500).send('Error generating RSS feed');
-  }
-});
-
-// Category-specific RSS feed
-router.get('/articles/category/:slug', cacheControl({ maxAge: 300, staleWhileRevalidate: 600 }), async (req, res) => {
-  try {
-    const { slug } = req.params;
-    const pg = paginationOrReject({ query: req.query as Record<string, unknown>, path: req.path }, res, { defaultLimit: 50, maxLimit: 100 });
-    if (!pg) return;
-    const limit = pg.limit;
-    const baseUrl = process.env.APP_URL || 'https://sabq.org';
-    const currentDate = new Date().toUTCString();
-
-    // Get category
-    const category = await db.query.categories.findFirst({
-      where: eq(categories.slug, slug)
-    });
-
-    if (!category) {
-      return res.status(404).send('Category not found');
-    }
-
-    const publishedArticles = await db
-      .select({
-        id: articles.id,
-        title: articles.title,
-        slug: articles.slug,
-        englishSlug: articles.englishSlug,
-        excerpt: articles.excerpt,
-        imageUrl: articles.imageUrl,
-        publishedAt: articles.publishedAt,
-      })
-      .from(articles)
-      .where(and(
-        eq(articles.status, 'published'),
-        eq(articles.categoryId, category.id)
-      ))
-      .orderBy(desc(articles.publishedAt))
-      .limit(limit);
-
-    const rssItems = publishedArticles.map(article => {
-      const pubDate = article.publishedAt 
-        ? new Date(article.publishedAt).toUTCString()
-        : currentDate;
-      const description = article.excerpt || '';
-      const imageUrl = article.imageUrl || '';
-      const canonicalUrl = articleCanonicalUrl(baseUrl, article);
-      
-      return `
-    <item>
-      <title>${cdata(article.title)}</title>
-      <description>${cdata(description)}</description>
-      <link>${escapeXmlText(canonicalUrl)}</link>
-      <guid isPermaLink="true">${escapeXmlText(baseUrl)}/article/${escapeXmlText(article.slug)}</guid>
-      <pubDate>${pubDate}</pubDate>
-      <author>سبق</author>
-      ${imageUrl ? `<enclosure url="${escapeXmlAttribute(imageUrl)}" type="image/jpeg"/>` : ''}
-    </item>`;
-    }).join('\n');
-
-    const rssFeed = `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" 
-     xmlns:atom="http://www.w3.org/2005/Atom"
+     xmlns:dc="http://purl.org/dc/elements/1.1/"
      xmlns:media="http://search.yahoo.com/mrss/">
   <channel>
-      <title>${escapeXmlText(`سبق الذكية - ${category.nameAr}`)}</title>
-    <link>${escapeXmlText(baseUrl)}/category/${escapeXmlText(category.slug)}</link>
-    <atom:link href="${escapeXmlAttribute(baseUrl)}/api/rss/articles/category/${escapeXmlAttribute(category.slug)}" rel="self" type="application/rss+xml"/>
-    <description>${escapeXmlText(`آخر أخبار ${category.nameAr} من منصة سبق الذكية`)}</description>
+    <title>${escapeXmlText(input.title)}</title>
+    <link>${escapeXmlText(input.link)}</link>
+    <atom:link href="${escapeXmlAttribute(input.selfUrl)}" rel="self" type="application/rss+xml"/>
+    <atom:link href="${escapeXmlAttribute(WEBSUB_HUB_URL)}" rel="hub"/>
+    <description>${escapeXmlText(input.description)}</description>
     <language>ar-SA</language>
-    <copyright>© ${new Date().getFullYear()} سبق الذكية</copyright>
-    <lastBuildDate>${currentDate}</lastBuildDate>
-    <ttl>15</ttl>
+    <copyright>${escapeXmlText(`© ${new Date().getFullYear()} سبق. يُسمح بعرض العنوان والمقتطف مع رابط الخبر وذكر «${FEED_CREDIT}».`)}</copyright>
+    <lastBuildDate>${now}</lastBuildDate>
+    <ttl>5</ttl>
     <image>
-      <url>${escapeXmlText(baseUrl)}/logo.png</url>
-      <title>${escapeXmlText(`سبق الذكية - ${category.nameAr}`)}</title>
-      <link>${escapeXmlText(baseUrl)}</link>
+      <url>${escapeXmlText(input.baseUrl)}/logo.png</url>
+      <title>${escapeXmlText(input.title)}</title>
+      <link>${escapeXmlText(input.link)}</link>
     </image>
-    ${rssItems}
+    ${items}
   </channel>
 </rss>`;
+}
 
-    res.set('Content-Type', 'application/rss+xml; charset=utf-8');
-    res.set('Cache-Control', 'public, max-age=300');
-    res.send(rssFeed);
-  } catch (error) {
-    console.error('Error generating category RSS feed:', error);
-    res.status(500).send('Error generating RSS feed');
-  }
-});
+export function renderArabicJsonFeed(input: {
+  baseUrl: string;
+  title: string;
+  description: string;
+  homeUrl: string;
+  feedUrl: string;
+  items: ArabicFeedItem[];
+}) {
+  return {
+    version: 'https://jsonfeed.org/version/1.1',
+    title: input.title,
+    home_page_url: input.homeUrl,
+    feed_url: input.feedUrl,
+    description: input.description,
+    icon: `${input.baseUrl}/logo.png`,
+    favicon: `${input.baseUrl}/favicon.ico`,
+    language: 'ar-SA',
+    hubs: [{ type: 'WebSub', url: WEBSUB_HUB_URL }],
+    authors: [{ name: 'سبق', url: input.baseUrl }],
+    _sabq: { credit: FEED_CREDIT, usage: `${input.baseUrl}/developers` },
+    items: input.items.map((article) => ({
+      id: article.id.toString(),
+      url: articleCanonicalUrl(input.baseUrl, article),
+      title: article.title,
+      summary: article.excerpt || '',
+      // Excerpt feed: the public excerpt, with the title as fallback.
+      content_text: article.excerpt || article.title,
+      image: article.imageUrl || undefined,
+      date_published: isoDate(article.publishedAt),
+      date_modified: isoDate(article.updatedAt),
+      tags: article.categoryName ? [article.categoryName] : undefined,
+      authors: [{ name: article.byline || 'سبق' }],
+    })),
+  };
+}
 
-// JSON Feed for articles (modern alternative to RSS)
-router.get('/articles.json', cacheControl({ maxAge: 300, staleWhileRevalidate: 600 }), async (req, res) => {
+function sendFeedError(res: express.Response, json: boolean, label: string, error: unknown) {
+  console.error(`Error generating ${label} feed:`, error);
+  if (json) res.status(500).json({ error: 'Error generating JSON feed' });
+  else res.status(500).send('Error generating RSS feed');
+}
+
+for (const spec of ARABIC_FEEDS) {
+  router.get(spec.path, FEED_CACHE, async (req, res) => {
+    try {
+      const pg = paginationOrReject({ query: req.query as Record<string, unknown>, path: req.path }, res, { defaultLimit: spec.defaultLimit, maxLimit: 100 });
+      if (!pg) return;
+      const baseUrl = feedBaseUrl();
+      const items = await listArabicFeedItems({ kind: spec.kind, limit: pg.limit });
+      res.set('Content-Type', 'application/rss+xml; charset=utf-8');
+      res.send(renderArabicRss({
+        baseUrl,
+        title: spec.title,
+        description: spec.description,
+        link: `${baseUrl}${spec.homePath}`,
+        selfUrl: `${baseUrl}/api/rss${spec.path}`,
+        items,
+      }));
+    } catch (error) {
+      sendFeedError(res, false, spec.path, error);
+    }
+  });
+
+  router.get(`${spec.path}.json`, FEED_CACHE, async (req, res) => {
+    try {
+      const pg = paginationOrReject({ query: req.query as Record<string, unknown>, path: req.path }, res, { defaultLimit: spec.defaultLimit, maxLimit: 100 });
+      if (!pg) return;
+      const baseUrl = feedBaseUrl();
+      const items = await listArabicFeedItems({ kind: spec.kind, limit: pg.limit });
+      res.json(renderArabicJsonFeed({
+        baseUrl,
+        title: spec.title,
+        description: spec.description,
+        homeUrl: `${baseUrl}${spec.homePath}`,
+        feedUrl: `${baseUrl}/api/rss${spec.path}.json`,
+        items,
+      }));
+    } catch (error) {
+      sendFeedError(res, true, `${spec.path}.json`, error);
+    }
+  });
+}
+
+// Category feeds (RSS and JSON). Accepts the slug or the English slug.
+router.get('/articles/category/:slug', FEED_CACHE, async (req, res) => {
+  const wantsJson = req.params.slug.endsWith('.json');
+  const slug = wantsJson ? req.params.slug.slice(0, -'.json'.length) : req.params.slug;
   try {
     const pg = paginationOrReject({ query: req.query as Record<string, unknown>, path: req.path }, res, { defaultLimit: 50, maxLimit: 100 });
     if (!pg) return;
-    const limit = pg.limit;
-    const baseUrl = process.env.APP_URL || 'https://sabq.org';
-
-    const publishedArticles = await db
-      .select({
-        id: articles.id,
-        title: articles.title,
-        slug: articles.slug,
-        englishSlug: articles.englishSlug,
-        excerpt: articles.excerpt,
-        imageUrl: articles.imageUrl,
-        publishedAt: articles.publishedAt,
-      })
-      .from(articles)
-      .where(eq(articles.status, 'published'))
-      .orderBy(desc(articles.publishedAt))
-      .limit(limit);
-
-    const jsonFeed = {
-      version: 'https://jsonfeed.org/version/1.1',
-      title: 'سبق الذكية - آخر الأخبار',
-      home_page_url: baseUrl,
-      feed_url: `${baseUrl}/api/rss/articles.json`,
-      description: 'آخر الأخبار والتحليلات من منصة سبق الذكية',
-      icon: `${baseUrl}/logo.png`,
-      favicon: `${baseUrl}/favicon.ico`,
-      language: 'ar-SA',
-      authors: [{
-        name: 'سبق الذكية',
-        url: baseUrl
-      }],
-      items: publishedArticles.map(article => ({
-        id: article.id.toString(),
-        url: articleCanonicalUrl(baseUrl, article),
-        title: article.title,
-        summary: article.excerpt || '',
-        // JSON Feed 1.1 excerpt feed: keep the public excerpt, with a useful title fallback.
-        content_text: article.excerpt || article.title,
-        image: article.imageUrl || undefined,
-        date_published: article.publishedAt,
-        authors: [{
-          name: 'سبق'
-        }]
-      }))
-    };
-
-    res.set('Cache-Control', 'public, max-age=300');
-    res.json(jsonFeed);
+    const baseUrl = feedBaseUrl();
+    const category = await findFeedCategory(slug);
+    if (!category) {
+      if (wantsJson) return res.status(404).json({ error: 'Category not found' });
+      return res.status(404).send('Category not found');
+    }
+    const items = await listArabicFeedItems({ kind: 'latest', categoryId: category.id, limit: pg.limit });
+    const title = `سبق - ${category.nameAr}`;
+    const description = `آخر أخبار ${category.nameAr} من صحيفة سبق`;
+    const homeUrl = `${baseUrl}/category/${category.slug}`;
+    if (wantsJson) {
+      return res.json(renderArabicJsonFeed({
+        baseUrl, title, description, homeUrl,
+        feedUrl: `${baseUrl}/api/rss/articles/category/${category.slug}.json`,
+        items,
+      }));
+    }
+    res.set('Content-Type', 'application/rss+xml; charset=utf-8');
+    res.send(renderArabicRss({
+      baseUrl, title, description, link: homeUrl,
+      selfUrl: `${baseUrl}/api/rss/articles/category/${category.slug}`,
+      items,
+    }));
   } catch (error) {
-    console.error('Error generating JSON feed:', error);
-    res.status(500).json({ error: 'Error generating JSON feed' });
+    sendFeedError(res, wantsJson, 'category', error);
   }
 });
 
-// Get available RSS feeds metadata
-router.get('/feeds', cacheControl({ maxAge: 300, staleWhileRevalidate: 600 }), async (req, res) => {
+// Feed catalogue used by the /developers page.
+router.get('/feeds', FEED_CACHE, async (_req, res) => {
   try {
-    const baseUrl = process.env.APP_URL || 'https://sabq.org';
-    
-    // Get all active categories
-    const activeCategories = await db.query.categories.findMany({
-      where: eq(categories.status, 'active'),
-      orderBy: [desc(categories.displayOrder)]
-    });
-
-    const feeds = {
-      main: {
-        title: 'جميع الأخبار',
-        description: 'آخر الأخبار والتحليلات من سبق الذكية',
-        rss: `${baseUrl}/api/rss/articles`,
-        json: `${baseUrl}/api/rss/articles.json`,
-        icon: 'newspaper'
-      },
-      audio: {
-        title: 'النشرات الصوتية',
-        description: 'النشرات الإخبارية الصوتية اليومية',
-        rss: `${baseUrl}/api/rss/audio-newsletters`,
-        json: `${baseUrl}/api/rss/audio-newsletters.json`,
-        icon: 'headphones'
-      },
-      categories: activeCategories.map(cat => ({
+    const baseUrl = feedBaseUrl();
+    const feedCategories = await listFeedCategories();
+    const feed = (path: string) => ({ rss: `${baseUrl}/api/rss${path}`, json: `${baseUrl}/api/rss${path}.json` });
+    res.json({
+      main: { title: 'كل الأخبار', description: 'آخر 50 خبرًا من كل الأقسام', ...feed('/articles'), icon: 'newspaper' },
+      audio: { title: 'النشرات الصوتية', description: 'نشرة سبق الصوتية للبودكاست', ...feed('/audio-newsletters'), icon: 'headphones' },
+      featured: [
+        { id: 'breaking', title: 'العاجل', description: 'الأخبار العاجلة فور نشرها', ...feed('/breaking') },
+        { id: 'most-read', title: 'الأكثر قراءة', description: 'أكثر 20 خبرًا قراءة اليوم', ...feed('/most-read') },
+        { id: 'opinion', title: 'مقالات الرأي', description: 'خلاصة مستقلة لكتّاب الرأي', ...feed('/opinion') },
+      ],
+      languages: [
+        { id: 'en', title: 'English', description: 'Sabq News in English', ...feed('/en/articles') },
+        { id: 'ur', title: 'اردو', description: 'سبق نیوز اردو', ...feed('/ur/articles') },
+      ],
+      categories: feedCategories.map((cat) => ({
         id: cat.id,
         title: cat.nameAr,
         titleEn: cat.nameEn,
         description: cat.description || `أخبار ${cat.nameAr}`,
         slug: cat.slug,
         rss: `${baseUrl}/api/rss/articles/category/${cat.slug}`,
+        json: `${baseUrl}/api/rss/articles/category/${cat.slug}.json`,
         icon: cat.icon || 'folder',
-        color: cat.color
-      }))
-    };
-
-    res.set('Cache-Control', 'public, max-age=600');
-    res.json(feeds);
+        color: cat.color,
+      })),
+      limits: { refreshMinutes: 5, maxItems: 100, excerptOnly: true },
+      credit: FEED_CREDIT,
+    });
   } catch (error) {
     console.error('Error fetching feeds metadata:', error);
     res.status(500).json({ error: 'Error fetching feeds' });
@@ -608,40 +581,42 @@ router.get('/feeds', cacheControl({ maxAge: 300, staleWhileRevalidate: 600 }), a
 });
 
 // OPML export for all feeds
-router.get('/feeds.opml', cacheControl({ maxAge: 300, staleWhileRevalidate: 600 }), async (req, res) => {
+router.get('/feeds.opml', FEED_CACHE, async (_req, res) => {
   try {
-    const baseUrl = process.env.APP_URL || 'https://sabq.org';
+    const baseUrl = feedBaseUrl();
     const currentDate = new Date().toISOString();
-    
-    const activeCategories = await db.query.categories.findMany({
-      where: eq(categories.status, 'active'),
-      orderBy: [desc(categories.displayOrder)]
-    });
-
-    const categoryOutlines = activeCategories.map(cat => 
-      `    <outline text="${cat.nameAr}" title="${cat.nameAr}" type="rss" xmlUrl="${baseUrl}/api/rss/articles/category/${cat.slug}" htmlUrl="${baseUrl}/category/${cat.slug}"/>`
-    ).join('\n');
-
-    const opml = `<?xml version="1.0" encoding="UTF-8"?>
-<opml version="2.0">
-  <head>
-    <title>خلاصات سبق الذكية RSS</title>
-    <dateCreated>${currentDate}</dateCreated>
-    <dateModified>${currentDate}</dateModified>
-    <ownerName>سبق الذكية</ownerName>
-    <ownerEmail>newsroom@sabq.org</ownerEmail>
-  </head>
-  <body>
-    <outline text="سبق الذكية" title="سبق الذكية">
-      <outline text="جميع الأخبار" title="جميع الأخبار" type="rss" xmlUrl="${baseUrl}/api/rss/articles" htmlUrl="${baseUrl}"/>
-      <outline text="النشرات الصوتية" title="النشرات الصوتية" type="rss" xmlUrl="${baseUrl}/api/rss/audio-newsletters" htmlUrl="${baseUrl}/audio"/>
-${categoryOutlines}
-    </outline>
-  </body>
-</opml>`;
+    const feedCategories = await listFeedCategories();
+    const outline = (text: string, xmlUrl: string, htmlUrl: string) =>
+      `      <outline text="${escapeXmlAttribute(text)}" title="${escapeXmlAttribute(text)}" type="rss" xmlUrl="${escapeXmlAttribute(xmlUrl)}" htmlUrl="${escapeXmlAttribute(htmlUrl)}"/>`;
+    const main = [
+      outline('كل الأخبار', `${baseUrl}/api/rss/articles`, baseUrl),
+      outline('العاجل', `${baseUrl}/api/rss/breaking`, `${baseUrl}/news`),
+      outline('الأكثر قراءة', `${baseUrl}/api/rss/most-read`, `${baseUrl}/news`),
+      outline('مقالات الرأي', `${baseUrl}/api/rss/opinion`, `${baseUrl}/opinion`),
+      outline('النشرات الصوتية', `${baseUrl}/api/rss/audio-newsletters`, `${baseUrl}/audio`),
+    ].join('\n');
+    const cats = feedCategories
+      .map((cat) => outline(cat.nameAr, `${baseUrl}/api/rss/articles/category/${cat.slug}`, `${baseUrl}/category/${cat.slug}`))
+      .join('\n');
 
     res.set('Content-Type', 'text/x-opml; charset=utf-8');
-    res.send(opml);
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>خلاصات سبق</title>
+    <dateCreated>${currentDate}</dateCreated>
+    <dateModified>${currentDate}</dateModified>
+    <ownerName>سبق</ownerName>
+  </head>
+  <body>
+    <outline text="سبق" title="سبق">
+${main}
+    </outline>
+    <outline text="أقسام سبق" title="أقسام سبق">
+${cats}
+    </outline>
+  </body>
+</opml>`);
   } catch (error) {
     console.error('Error generating OPML file:', error);
     res.status(500).send('Error generating OPML file');

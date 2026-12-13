@@ -174,7 +174,6 @@ const PublishersLanding = lazy(() => retryImport(() => import("@/pages/Publisher
 const AccessibilityStatement = lazy(() => retryImport(() => import("@/pages/AccessibilityStatement")));
 const DevelopersPage = lazy(() => retryImport(() => import("@/pages/DevelopersPage")));
 const AIPolicy = lazy(() => retryImport(() => import("@/pages/AIPolicy")));
-const RssPage = lazy(() => retryImport(() => import("@/pages/RssPage")));
 
 // === LAZY IMPORTS (Auth) ===
 const VerifyEmail = lazy(() => retryImport(() => import("@/pages/VerifyEmail")));
@@ -199,7 +198,7 @@ const ShortsPage = lazy(() => retryImport(() => import("@/pages/ShortsPage")));
 const ReporterProfile = lazy(() => retryImport(() => import("@/pages/ReporterProfile")));
 const DailyBrief = lazy(() => retryImport(() => import("@/pages/DailyBrief")));
 const MomentByMoment = lazy(() => retryImport(() => import("@/pages/MomentByMoment")));
-// RssPage - moved to eager imports above
+// /rss shares DevelopersPage (feeds + developers in one page)
 const NotFound = lazy(() => retryImport(() => import("@/pages/not-found")));
 const ArchivePage = lazy(() => retryImport(() => import("@/pages/ArchivePage")));
 
@@ -854,7 +853,7 @@ function Router() {
         <Route path="/en/accessibility-statement">{() => <LazyRoute component={AccessibilityStatement} />}</Route>
         <Route path="/developers">{() => <LazyRoute component={DevelopersPage} />}</Route>
         <Route path="/ai-policy">{() => <LazyRoute component={AIPolicy} />}</Route>
-        <Route path="/rss">{() => <LazyRoute component={RssPage} />}</Route>
+        <Route path="/rss">{() => <LazyRoute component={DevelopersPage} />}</Route>
         
         {/* Arabic Version Routes - LAZY */}
         <Route path="/ai-publisher">{() => <LazyRoute component={AIPublisher} />}</Route>
