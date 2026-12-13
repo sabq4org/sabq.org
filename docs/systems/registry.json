@@ -1397,14 +1397,20 @@
         "docs/ai-readiness-acceptance-ar.md",
         "client/public/.well-known/agent-index.json",
         "client/public/llms.txt",
-        "docs/agent-discovery-dns-ops-ar.md"
+        "docs/agent-discovery-dns-ops-ar.md",
+        "shared/entityPages.ts",
+        "shared/leaderLinks.ts",
+        "server/services/entityPagesService.ts",
+        "server/routes/entityPages.ts",
+        "client/src/pages/entity/**",
+        "tests/unit/entityPages.test.ts"
       ],
       "aiFeatureKeys": [],
       "dashboardPath": null,
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-12-13"
+      "lastReviewed": "2026-12-14"
     },
     {
       "id": "comments",

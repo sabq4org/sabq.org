@@ -78,6 +78,8 @@ import { AI_POLICY_ALLOWED, AI_POLICY_FORBIDDEN, AI_POLICY_INTRO } from "@shared
 import { articleGuides } from "@shared/servicePages/articleGuides";
 import { serviceLinkForArticle, withServiceLinkHtml } from "@shared/servicePages/articleLink";
 import { linkLeaderMentions } from "@shared/leaderLinks";
+import { ENTITY_KIND_LABELS, entityPath } from "@shared/entityPages";
+import { getEntityIndex, getEntityLinkRules, getEntityPage } from "../services/entityPagesService";
 import { SERVICE_PAGES } from "@shared/servicePages/catalog";
 import { getEnHeroImageText } from "@shared/enArticleImageText";
 import { archivePage, archiveHref, normalizeSeoPath, SEO_ARCHIVE_PAGE_SIZE } from "../utils/seoArchive";
@@ -1606,6 +1608,54 @@ async function localizedMeta(lang: "en" | "ur", category?: string, page?: string
 }
 
 const ROUTE_HANDLERS: RouteHandler[] = [
+  // صفحات الشخصيات والمدن والجهات (server/services/entityPagesService.ts).
+  // كيان بلا أخبار في سبق: noindex (لا صفحة رقيقة في فهرس قوقل).
+  {
+    pattern: /^\/entity\/([^/?#]+)\/?$/,
+    handle: async (m) => {
+      const view = await getEntityPage(safeDecode(m[1])).catch(() => null);
+      if (!view) return null;
+      const { entity, articles: list, related, articleCount } = view;
+      const p = entity.page;
+      const path = entityPath(entity.slug);
+      const heading = p.fullTitle || entity.name;
+      const description = trunc(
+        [p.role, p.lead].filter(Boolean).join(". ") || `آخر أخبار ${entity.name} على صحيفة سبق الإلكترونية.`,
+        220,
+      );
+      const sameAs = p.sourceUrl ? [p.sourceUrl] : undefined;
+      const jsonLd = p.kind === "person"
+        ? { "@context": "https://schema.org", "@type": "Person", name: entity.name, alternateName: p.fullTitle, jobTitle: p.role, description, url: SITE_URL + path, sameAs }
+        : p.kind === "body"
+          ? { "@context": "https://schema.org", "@type": "Organization", name: entity.name, description, url: SITE_URL + path, sameAs }
+          : { "@context": "https://schema.org", "@type": p.kind === "region" ? "AdministrativeArea" : "City", name: entity.name, description, url: SITE_URL + path, sameAs };
+      return {
+        title: `${entity.name}${p.role ? " — " + p.role : ""} | سبق`,
+        description,
+        image: entity.imageUrl ? abs(entity.imageUrl) : BRAND_OG_IMAGE,
+        canonical: SITE_URL + path,
+        robots: articleCount > 0 ? "index,follow" : "noindex, follow",
+        type: p.kind === "person" ? "profile" : "website",
+        locale: "ar_SA",
+        siteName: ARTICLE_BRAND.ar.name,
+        jsonLd,
+        semanticHtml: hiddenIntroHtml(heading, [p.role || "", p.lead || ""])
+          + (buildLinkListHtml(`آخر أخبار ${entity.name} على سبق`, list.map((a) => ({ href: a.href, title: a.title }))) || "")
+          + (buildLinkListHtml("صفحات مرتبطة", [...related.map((r) => ({ href: r.href, title: r.name })), { href: "/entities", title: "دليل الشخصيات والجهات" }]) || ""),
+      };
+    },
+  },
+  {
+    pattern: /^\/entities\/?$/,
+    handle: async () => {
+      const { items } = await getEntityIndex().catch(() => ({ items: [] as Awaited<ReturnType<typeof getEntityIndex>>["items"] }));
+      const title = "دليل سبق للشخصيات والمدن والجهات";
+      const description = "صفحات الأمراء والوزراء والمناطق والمدن والجهات السعودية، تجمع كل صفحة أخبار سبق عن صاحبها وتتحدث تلقائيًا.";
+      return arabicHubMeta("/entities", `${title} | سبق`, description,
+        hiddenIntroHtml(title, [description])
+        + (buildLinkListHtml(title, items.map((i) => ({ href: entityPath(i.slug), title: `${i.name} — ${i.role || ENTITY_KIND_LABELS[i.kind as keyof typeof ENTITY_KIND_LABELS] || ""}` }))) || ""));
+    },
+  },
   {
     pattern: /^\/publishers$/,
     handle: async () => ({
@@ -3288,6 +3338,7 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
     }
 
     const seoData = (row.seo as any) || {};
+    const entityRules = lang === "ar" ? await getEntityLinkRules().catch(() => []) : [];
 
     return res.json({
       lang,
@@ -3301,7 +3352,7 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
               title: row.title,
               categorySlug: "categorySlug" in row ? row.categorySlug : null,
               articleType: "articleType" in row ? row.articleType : null,
-            }))
+            }), entityRules)
           : stripUnsafeHtml(row.content || ""),
       imageUrl: abs(row.imageUrl),
       ...("articleType" in row ? { articleType: row.articleType, imageAlt: row.imageAlt,

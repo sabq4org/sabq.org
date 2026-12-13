@@ -2,6 +2,13 @@
 
 > آخر مراجعة 2026-12-13 (دليل الخدمات وصفحات المواعيد) | المالك: platform
 
+## صفحات الشخصيات والكيانات · 2026-12-14
+- صفحة عامة `/entity/:slug` (`client/src/pages/entity/EntityPage.tsx`) وفهرس `/entities` لكل صف في `smart_entities` حالته `active` وفيه `metadata.page` صالح وفق `entityPageMetaSchema` (`shared/entityPages.ts`). بلا أعمدة جديدة. الكيان بلا `metadata.page` يبقى على الصفحة القديمة `EntityDetail.tsx`.
+- الأخبار: عناوين منشورة تطابق `newsTerms` (ILIKE) وتستبعد `excludeWords` (`server/services/entityPagesService.ts`، ذاكرة لكل نسخة 10–60 دقيقة). API: `/api/entity-pages`، `/:slug`، `/:slug/articles`، `/link-rules`؛ خريطة `/sitemap-entities.xml` في فهرس الخرائط.
+- الحافة: `edgeMeta` يعطي العنوان والوصف وJSON-LD (`Person`/`Organization`/`City`/`AdministrativeArea` مع `sameAs`)، و`noindex` لكيان بلا أخبار.
+- الربط التلقائي: `linkLeaderMentions(html, entityRules)` يربط أول ذكر لكل كيان له أخبار، بحد 5 روابط للخبر، بعد صفحتي القيادة. لا ربط داخل عنوان أو رابط أو اقتباس، ولا عند «نائب» قبل «أمير…»، ولا قرب `linkSkipWords` (مثل الدوري لنادي نيوم أو «الأمريكية» للوزارات). بطاقة تعريف عند المرور على الرابط في الويب. التطبيقات لم تُشمل.
+- البيانات تُدخل بملف SQL يشغّله المالك (upsert على slug)، والحالة `draft` تخفي الصفحة.
+
 ## أخبار سبق للمساعدات · 2026-12-13
 
 واجهة قراءة عامة مستقلة أصلها `https://api.sabq.org/api/newsroom`. صفحة التعريف العامة لها `/ai/news`، ولا يغيّر ذلك صفحة iFox القائمة على `/ai` ومساراتها الفرعية. عقد `GET /openapi.json` يصف سبعة موارد JSON تحت `/v1` ونسختي `article.md` و`guide.md`. تعمل أدوات القراءة السبعة على `POST /mcp` عبر Streamable HTTP من دون جلسة أو حساب. الأدوات والموارد تستخدم الكتالوج نفسه. حد القراءة 60 طلبًا في الدقيقة لكل عنوان على كل نسخة خادم و20 نتيجة للقائمة، والعربية افتراضية. توجد طبقات ضبط عامة إضافية على الخادم.

@@ -276,7 +276,8 @@ const MuqtarabReview = lazy(() => retryImport(() => import("@/pages/dashboard/Mu
 // === LAZY IMPORTS (Smart Features) ===
 const SmartLinksManagement = lazy(() => retryImport(() => import("@/pages/dashboard/SmartLinksManagement")));
 const TermDetail = lazy(() => retryImport(() => import("@/pages/TermDetail")));
-const EntityDetail = lazy(() => retryImport(() => import("@/pages/EntityDetail")));
+const EntityPage = lazy(() => retryImport(() => import("@/pages/entity/EntityPage")));
+const EntitiesIndexPage = lazy(() => retryImport(() => import("@/pages/entity/EntitiesIndexPage")));
 const SmartBlocksPage = lazy(() => retryImport(() => import("@/pages/dashboard/SmartBlocksPage")));
 const QuadCategoriesBlockSettings = lazy(() => retryImport(() => import("@/pages/QuadCategoriesBlockSettings")));
 const SmartCategoriesManagement = lazy(() => retryImport(() => import("@/pages/SmartCategoriesManagement")));
@@ -940,7 +941,8 @@ function Router() {
         
         {/* Smart Links pages */}
         <Route path="/term/:identifier">{() => <LazyRoute component={TermDetail} />}</Route>
-        <Route path="/entity/:slug">{() => <LazyRoute component={EntityDetail} />}</Route>
+        <Route path="/entity/:slug">{() => <LazyRoute component={EntityPage} />}</Route>
+        <Route path="/entities">{() => <LazyRoute component={EntitiesIndexPage} />}</Route>
         
         {/* Audio Newsletters public pages */}
         

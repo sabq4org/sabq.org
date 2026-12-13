@@ -13,7 +13,7 @@ const START = `(?<!${L})`;
 const END = `(?!${L})`;
 const ABDULAZIZ = "عبد ?العزيز";
 
-type Rule = { href: string; patterns: RegExp[] };
+type Rule = { href: string; patterns: RegExp[]; skipWords?: string[]; className?: string; prefixWords?: readonly string[] };
 
 // الأطول أولًا: الاسم الكامل قبل المختصر.
 const RULES: Rule[] = [
@@ -48,21 +48,33 @@ const ENTITY_WORDS = [
   "متنزه", "نادي", "مختبر", "واجهة", "ممشى", "منصة", "قاعة", "مقر", "سد",
 ];
 
-function isEntityName(before: string): boolean {
+// صفحات الكيانات: «مدينة أبها» و«مشروع ذا لاين» هي الكيان نفسه، فلا تمنع هذه الكلمات الربط.
+const PAGE_ENTITY_WORDS = ENTITY_WORDS.filter(
+  (w) => !["مدينة", "مشروع", "برنامج", "مبادرة", "مقر", "توسعة"].includes(w),
+);
+
+function isEntityName(before: string, words: readonly string[] = ENTITY_WORDS): boolean {
   const prev = before.trimEnd().split(/\s+/).pop() ?? "";
   const word = prev.replace(/[^\p{L}\p{M}]/gu, "");
-  return word.length > 0 && ENTITY_WORDS.some((w) => word === w || (word.endsWith(w) && word.length <= w.length + 3));
+  return word.length > 0 && words.some((w) => word === w || (word.endsWith(w) && word.length <= w.length + 3));
 }
 
 // context = آخر نص ظاهر قبل هذا المقطع داخل الفقرة نفسها، حتى لا يضيع
 // «مركز» في «مركز <strong>الملك سلمان</strong>».
+// كلمة قريبة من الذكر تجعله غير المقصود: «أبها» في خبر مباراة هو النادي لا المدينة.
+function nearSkipWord(rule: Rule, context: string, text: string, index: number, length: number): boolean {
+  if (!rule.skipWords?.length) return false;
+  const around = (context + text.slice(0, index)).slice(-60) + " " + text.slice(index + length, index + length + 60);
+  return rule.skipWords.some((w) => around.includes(w));
+}
+
 function findMention(text: string, rule: Rule, context: string): { index: number; length: number } | null {
   let best: { index: number; length: number } | null = null;
   for (const pattern of rule.patterns) {
     const re = new RegExp(pattern.source, "gu");
     let m: RegExpExecArray | null;
     while ((m = re.exec(text))) {
-      if (!isEntityName(context + text.slice(0, m.index))) {
+      if (!isEntityName(context + text.slice(0, m.index), rule.prefixWords) && !nearSkipWord(rule, context, text, m.index, m[0].length)) {
         if (!best || m.index < best.index) best = { index: m.index, length: m[0].length };
         break;
       }
@@ -85,7 +97,8 @@ const BLOCK_TAGS = new Set([
 const TAG_RE = /(<!--[\s\S]*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>)/;
 const VOID_TAGS = new Set(["br", "img", "hr", "input", "source", "meta", "link", "wbr", "col", "area", "embed", "param", "track"]);
 
-function linkText(text: string, pending: Rule[], done: Set<string>, context: string): string {
+function linkText(text: string, pending: Rule[], done: Set<string>, context: string, max: number): string {
+  if (done.size >= max) return text;
   let hit: { rule: Rule; index: number; length: number } | null = null;
   for (const rule of pending) {
     if (done.has(rule.href)) continue;
@@ -98,17 +111,32 @@ function linkText(text: string, pending: Rule[], done: Set<string>, context: str
   const name = text.slice(hit.index, hit.index + hit.length);
   const after = text.slice(hit.index + hit.length);
   return (
-    linkText(before, pending, done, context) +
-    `<a href="${hit.rule.href}" class="leader-link">${name}</a>` +
-    linkText(after, pending, done, context + before + name)
+    linkText(before, pending, done, context, max) +
+    `<a href="${hit.rule.href}" class="${hit.rule.className ?? "leader-link"}">${name}</a>` +
+    linkText(after, pending, done, context + before + name, max)
   );
 }
 
-/** يحوّل أول ذكر لخادم الحرمين الشريفين ولولي العهد في متن خبر عربي إلى رابط لصفحته. */
-export function linkLeaderMentions(html: string): string {
+/** أقصى عدد لروابط صفحات الكيانات في الخبر الواحد (غير صفحتي القيادة). */
+export const MAX_ENTITY_LINKS_PER_ARTICLE = 5;
+
+/**
+ * يحوّل أول ذكر لخادم الحرمين الشريفين ولولي العهد في متن خبر عربي إلى رابط لصفحته،
+ * ومعهما أول ذكر لكل كيان من entityRules (صفحات /entity، من shared/entityPages.ts)
+ * بحد أقصى MAX_ENTITY_LINKS_PER_ARTICLE.
+ */
+export function linkLeaderMentions(html: string, entityRules: readonly Rule[] = []): string {
   if (!html) return html;
-  const pending = RULES.filter((r) => !html.includes(`href="${r.href}"`));
-  if (!pending.length) return html;
+  const leaders = RULES.filter((r) => !html.includes(`href="${r.href}"`));
+  const entities = entityRules
+    .filter((r) => !html.includes(`href="${r.href}"`))
+    .map((r) => ({ ...r, className: "entity-link", prefixWords: PAGE_ENTITY_WORDS }));
+  if (leaders.length) html = linkPass(html, leaders, leaders.length);
+  if (entities.length) html = linkPass(html, entities, MAX_ENTITY_LINKS_PER_ARTICLE);
+  return html;
+}
+
+function linkPass(html: string, pending: Rule[], max: number): string {
   const done = new Set<string>();
   const parts = html.split(TAG_RE);
   const stack: string[] = [];
@@ -131,9 +159,9 @@ export function linkLeaderMentions(html: string): string {
       continue;
     }
     if (stack.length) continue;
-    parts[i] = linkText(part, pending, done, context);
-    context = (context + part).slice(-40);
-    if (done.size === pending.length) break;
+    parts[i] = linkText(part, pending, done, context, max);
+    context = (context + part).slice(-60);
+    if (done.size >= Math.min(max, pending.length)) break;
   }
   return parts.join("");
 }
