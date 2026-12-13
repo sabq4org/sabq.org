@@ -51,6 +51,9 @@ describe("Sabq article discussion", () => {
     expect(assistantLink("Grok", prompt, false)).toBeNull();
   });
   it("adapts to traffic, sport and services, and keeps neutral prompts for general news", () => {
+    expect(suggestions("مشروع جديد", "business").topic).toBe("الأعمال");
+    expect(suggestions("أرباح الشركة ترتفع خلال الجولة الأولى").topic).toBe("الأعمال");
+    expect(suggestions("انتقال لاعب", "sports").topic).toBe("الرياضة");
     expect(suggestions(article.title).topic).toBe("الرياضة");
     expect(suggestions("إغلاق طريق الساحل").topic).toBe("الطرق");
     expect(suggestions("صدور نتائج الأهلية").topic).toBe("الخدمات");

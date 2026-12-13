@@ -1374,7 +1374,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
               )}
             </div>
 
-            {canDiscuss && <DiscussArticle key={`discussion-${article.id}`} slug={article.englishSlug || article.slug || slug || ""} />}
+            {canDiscuss && <DiscussArticle key={`discussion-${article.id}`} section={article.category?.slug} slug={article.englishSlug || article.slug || slug || ""} />}
 
             {/* Weekly Photos Section */}
             {article.articleType === 'weekly_photos' && (article as any).weeklyPhotosData?.photos && (

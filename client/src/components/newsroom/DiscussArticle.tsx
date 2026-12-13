@@ -22,11 +22,25 @@ const loadStory = async (slug: string, signal?: AbortSignal) => {
   return story;
 };
 
-type PanelProps = { story: Story; source?: "center" | "article" };
-export function DiscussionPanel({ story, source = "center" }: PanelProps) {
+type PanelProps = { story: Story; section?: string; source?: "center" | "article" };
+export function DiscussionPanel({ story, section, source = "center" }: PanelProps) {
   const mobile = useIsMobile();
   const group = useId();
-  const { topic, questions } = suggestions(story.title);
+  const { topic, questions } = suggestions(story.title, section);
+  const panelRef = useRef<HTMLElement>(null);
+  const seen = useRef(false);
+  useEffect(() => {
+    const element = panelRef.current;
+    if (!element || !window.IntersectionObserver || seen.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting || entry.intersectionRatio < 0.2 || seen.current) return;
+      seen.current = true;
+      trackEvent("news_ai_view", source, topic);
+      observer.disconnect();
+    }, { threshold: 0.2 });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [source, topic]);
   const [selected, select] = useState(0);
   const [custom, edit] = useState("");
   const [manualProvider, setManualProvider] = useState<Provider | null>(null);
@@ -101,7 +115,7 @@ export function DiscussionPanel({ story, source = "center" }: PanelProps) {
   }
 
   const title = "ناقش الخبر مع مساعدك";
-  return <section className="nd nd-panel" dir="rtl" aria-label="ناقش الخبر">
+  return <section ref={panelRef} className="nd nd-panel" dir="rtl" aria-label="ناقش الخبر">
     <div className="nd-heading">
       <img src={sanad} alt="سَنَد" width="46" height="46" />
       <div><h2>{title}</h2>
@@ -170,7 +184,7 @@ export function DiscussionShortcut() {
   </button>;
 }
 
-export function DiscussArticle({ slug }: { slug: string }) {
+export function DiscussArticle({ slug, section }: { slug: string; section?: string }) {
   const [active, activate] = useState(false);
   const target = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -188,7 +202,7 @@ export function DiscussArticle({ slug }: { slug: string }) {
   });
   return <div className="nd nd-article" id="news-discussion" dir="rtl" ref={target} tabIndex={-1}
     onFocus={() => activate(true)}>
-    {data && !isError ? <DiscussionPanel story={data} source="article" /> :
+    {data && !isError ? <DiscussionPanel story={data} section={section} source="article" /> :
       <div className="nd-wait" role="status">
         {isFetching || !active ? "نجهّز موجز الخبر للنقاش…" : isError ?
           <>تعذّر تحميل الموجز. <button type="button" onClick={() => void refetch()}>حاول مجددًا</button></> :
