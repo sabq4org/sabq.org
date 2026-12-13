@@ -102,3 +102,13 @@ describe("توزيع القائمة الجانبية حسب المجال", () =>
     expect(analytics?.children?.every((c) => !c.sectionLabel)).toBe(true);
   });
 });
+
+describe("إدارة دليل سبق", () => {
+  it("shows the guide in publishing for both admin and system-admin-only accounts", () => {
+    for (const raw of ["system_admin", "admin", "superadmin", "system.admin"]) {
+      const section = staffTree("admin", ["*"], [raw]).find(item => item.labelAr === "التحرير والنشر");
+      expect(leaves(section?.children ?? []).map(item => item.path), raw).toContain("/dashboard/service-guides");
+    }
+    expect(leaves(staffTree("editor", ["*"], ["editor"])).map(item => item.path)).not.toContain("/dashboard/service-guides");
+  });
+});

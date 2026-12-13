@@ -77,6 +77,7 @@ import {
   PenTool,
   MessageSquareHeart,
 } from "lucide-react";
+import { SUPERUSER_ROLE_NAMES } from "@shared/rbac-constants";
 import type { NavItem } from "./types";
 
 /**
@@ -488,7 +489,7 @@ export const navConfig: NavItem[] = [
         path: "/dashboard/service-guides",
         icon: BookOpen,
         roles: ["admin"],
-        requireRoles: ["admin"],
+        requireRoles: [...SUPERUSER_ROLE_NAMES],
       },
       {
         id: "world_days",
