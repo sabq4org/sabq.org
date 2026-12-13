@@ -51,11 +51,11 @@ export const SABQ_ADS_CSS = `
 @keyframes sabqAdsPulse{0%,100%{opacity:1}50%{opacity:.55}}
 @media(prefers-reduced-motion:reduce){.sabq-ads .bot img,.sabq-ads .blink,.sabq-ads .typing span,.sabq-ads .slot.show{animation:none}}
 @container (max-width:560px){.sabq-ads .hero{grid-template-columns:minmax(0,1fr)}.sabq-ads .big{font-size:34px}.sabq-ads .bot img{width:72px;height:72px}.sabq-ads h2{font-size:24px}}
-.sabq-ads .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
-.sabq-ads .card{background:#fff;border-radius:18px;box-shadow:0 1px 3px rgba(27,43,58,.06);padding:14px;display:grid;grid-template-columns:84px minmax(0,1fr);gap:12px}
+.sabq-ads .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;align-items:start}
+.sabq-ads .card{background:#fff;border-radius:18px;box-shadow:0 1px 3px rgba(27,43,58,.06);padding:14px;display:grid;grid-template-columns:84px minmax(0,1fr);gap:12px;align-content:start}
 .sabq-ads .thumb{border-radius:12px;aspect-ratio:1;background:linear-gradient(135deg,#FFE7D6,#FFD2B3);display:grid;place-items:center;color:#B24A0E;font-weight:700;font-size:12px;text-align:center;padding:6px;overflow:hidden}
 .sabq-ads .thumb img{width:100%;height:100%;object-fit:cover;border-radius:8px}
-.sabq-ads .card .acts{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+.sabq-ads .card .acts{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .sabq-ads .check{font-size:12px;color:var(--green);display:flex;gap:6px;align-items:center;margin-top:4px}
 .sabq-ads .check.warn{color:var(--amber)}
 .sabq-ads .reasons{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}

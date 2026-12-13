@@ -63,6 +63,14 @@ export function placementFitsKind(kind: SabqAdKind, placement: SabqAdPlacement):
 }
 
 /** إعلانات قديمة قبل الأعمدة الجديدة: محتوى مدفوع أسفل الخبر. */
+/** صور المعلنين القديمة محفوظة بمسار /uploads/ المحلي؛ تعمل عبر /public-objects/. */
+export function normalizeAdImageUrl(url: string | null | undefined): string {
+  if (!url) return "";
+  if (url.startsWith("/public-objects/") || url.startsWith("/api/media/proxy/") || /^https?:\/\//.test(url)) return url;
+  if (url.startsWith("/uploads/")) return `/public-objects/${url.slice("/uploads/".length)}`;
+  return url;
+}
+
 export function normalizePlacement(raw: unknown): SabqAdPlacement {
   return isSabqAdPlacement(raw) ? raw : "article_bottom";
 }
