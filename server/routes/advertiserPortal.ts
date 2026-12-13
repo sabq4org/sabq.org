@@ -127,7 +127,7 @@ router.get("/api/advertiser/portal/receipts/:id", requireAdvertiserAuth, async (
 const profileSchema = z.object({
   name: z.string().trim().min(2, "الاسم قصير").max(120).optional(),
   company: z.string().trim().max(160).nullable().optional(),
-});
+}).strict().refine((v) => v.name !== undefined || v.company !== undefined, "لا شيء للحفظ");
 
 router.patch("/api/advertiser/portal/profile", requireAdvertiserAuth, async (req, res) => {
   noStore(res);

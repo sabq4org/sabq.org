@@ -90,6 +90,28 @@ function safeEqual(a: string, b: string): boolean {
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
 }
 
+export const ADV_CODE_SEND_TIMEOUT_MS = 15_000;
+export const ADV_CODE_MAX_IN_FLIGHT = 20;
+let inFlight = 0;
+
+/** مهلة وحد تزامن حول مزوّد البريد: مزوّد معلّق لا يحبس الطلبات والاتصالات. */
+async function sendWithLimits(o: { to: string; subject: string; text: string; html: string }): Promise<{ success: boolean }> {
+  if (inFlight >= ADV_CODE_MAX_IN_FLIGHT) return { success: false };
+  inFlight++;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      sendEmailNotification(o),
+      new Promise<{ success: boolean }>((resolve) => {
+        timer = setTimeout(() => resolve({ success: false }), ADV_CODE_SEND_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    inFlight--;
+  }
+}
+
 export interface SendCodeResult {
   ok: boolean;
   message: string;
@@ -136,7 +158,8 @@ export async function sendAdvertiserLoginCode(email: string): Promise<SendCodeRe
 <p>مرحبًا،</p><p>رمز دخولك إلى حساب المعلن في سبق:</p>
 <p style="font-size:30px;font-weight:700;letter-spacing:6px;direction:ltr;text-align:right">${code}</p>
 <p>صالح 10 دقائق. لا تشاركه مع أحد.</p><p style="color:#6B7A89;font-size:13px">إن لم تطلبه فتجاهل هذه الرسالة. إعلانات سبق</p></div>`;
-  const sent = await sendEmailNotification({ to: email, subject: `رمز الدخول إلى سبق: ${code}`, text, html });
+  // العنوان بلا الرمز: sendEmailNotification يسجّل العنوان في سجلات الإنتاج.
+  const sent = await sendWithLimits({ to: email, subject: "رمز الدخول إلى حساب المعلن في سبق", text, html });
   if (!sent.success) {
     console.error("[advertiser-code] email send failed");
     return { ok: false, message: "تعذر إرسال الرمز الآن. حاول بعد قليل." };
@@ -173,7 +196,10 @@ export async function verifyAdvertiserLoginCode(email: string, rawCode: string):
     return { ok: false, message: "محاولات كثيرة. اطلب رمزًا جديدًا." };
   }
   if (code.length === 6 && safeEqual(hashCode(code, record.salt), record.hash)) {
+    // استهلاك ذرّي: طلبان متزامنان بالرمز الصحيح، أولهما فقط يحجز «used» (SET NX).
+    const first = await claimSlot(`${key}:used:${record.salt}`, ttl);
     await kvDel(key);
+    if (!first) return { ok: false, message: "استُخدم هذا الرمز. اطلب رمزًا جديدًا." };
     const [profile] = await db
       .select({ id: advertiserProfiles.id, isActive: advertiserProfiles.isActive })
       .from(advertiserProfiles)

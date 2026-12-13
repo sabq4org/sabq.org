@@ -50,6 +50,14 @@ describe("advertiser login code", () => {
     expect((await verifyAdvertiserLoginCode(EMAIL, code)).ok).toBe(false);
   });
 
+  it("keeps the code in the body, never in the subject, and lets only one of two parallel verifies in", async () => {
+    await sendAdvertiserLoginCode(EMAIL);
+    const code = lastCode();
+    expect(emails.at(-1)!.subject).not.toContain(code);
+    const both = await Promise.all([verifyAdvertiserLoginCode(EMAIL, code), verifyAdvertiserLoginCode(EMAIL, code)]);
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+  });
+
   it("accepts Arabic-Indic digits", async () => {
     await sendAdvertiserLoginCode(EMAIL);
     const ar = lastCode().replace(/\d/g, (d) => String.fromCharCode(0x0660 + Number(d)));
