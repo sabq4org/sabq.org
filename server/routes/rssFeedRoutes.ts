@@ -6,7 +6,7 @@ import { cacheControl, CACHE_DURATIONS } from '../cacheMiddleware';
 import { paginationOrReject } from '../utils/pagination';
 import { articleCanonicalUrl, cdata, escapeXmlAttribute, escapeXmlText } from '../utils/rssXml';
 import { findFeedCategory, listArabicFeedItems, listFeedCategories, type ArabicFeedItem, type ArabicFeedKind } from '../services/rssFeedService';
-import { WEBSUB_HUB_URL } from '../services/websubPing';
+import { WEBSUB_HUB_URL, websubAdvertised } from '../services/websubPing';
 
 const router = express.Router();
 
@@ -408,7 +408,7 @@ export function renderArabicRss(input: {
     <title>${escapeXmlText(input.title)}</title>
     <link>${escapeXmlText(input.link)}</link>
     <atom:link href="${escapeXmlAttribute(input.selfUrl)}" rel="self" type="application/rss+xml"/>
-    <atom:link href="${escapeXmlAttribute(WEBSUB_HUB_URL)}" rel="hub"/>
+    ${websubAdvertised(input.selfUrl) ? `<atom:link href="${escapeXmlAttribute(WEBSUB_HUB_URL)}" rel="hub"/>` : ''}
     <description>${escapeXmlText(input.description)}</description>
     <language>ar-SA</language>
     <copyright>${escapeXmlText(`© ${new Date().getFullYear()} سبق. يُسمح بعرض العنوان والمقتطف مع رابط الخبر وذكر «${FEED_CREDIT}».`)}</copyright>
@@ -441,7 +441,7 @@ export function renderArabicJsonFeed(input: {
     icon: `${input.baseUrl}/logo.png`,
     favicon: `${input.baseUrl}/favicon.ico`,
     language: 'ar-SA',
-    hubs: [{ type: 'WebSub', url: WEBSUB_HUB_URL }],
+    hubs: websubAdvertised(input.feedUrl) ? [{ type: 'WebSub', url: WEBSUB_HUB_URL }] : undefined,
     authors: [{ name: 'سبق', url: input.baseUrl }],
     _sabq: { credit: FEED_CREDIT, usage: `${input.baseUrl}/developers` },
     items: input.items.map((article) => ({

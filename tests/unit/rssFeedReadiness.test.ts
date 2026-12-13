@@ -199,6 +199,10 @@ describe("RSS AI readiness", () => {
       expect(feed._sabq.credit).toBe("المصدر: سبق");
       expect(feed.items[0]).toMatchObject({ authors: [{ name: "مراسل سبق" }], tags: ["تقنية"] });
 
+      // Only pinged feeds announce the hub.
+      expect(await (await fetch(`${base}/opinion`)).text()).not.toContain('rel="hub"');
+      expect((await (await fetch(`${base}/articles/category/tech.json`)).json() as { hubs?: unknown }).hubs).toBeUndefined();
+
       expect((await fetch(`${base}/articles/category/missing`)).status).toBe(404);
       expect((await fetch(`${base}/articles/category/tech.json`)).headers.get("content-type")).toContain("json");
     } finally {

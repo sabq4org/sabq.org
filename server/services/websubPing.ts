@@ -8,7 +8,21 @@
 
 export const WEBSUB_HUB_URL = "https://pubsubhubbub.appspot.com/";
 const FEED_BASE = "https://sabq.org/api/rss";
-export const WEBSUB_FEED_URLS = [`${FEED_BASE}/articles`, `${FEED_BASE}/breaking`];
+// Only these feeds announce the hub, because only these are pinged. A hub
+// subscription is tied to the exact feed URL, so announcing it on a feed we
+// never ping would leave its subscribers waiting for nothing.
+const WEBSUB_FEED_PATHS = ["/articles", "/articles.json", "/breaking", "/breaking.json"];
+export const WEBSUB_FEED_URLS = WEBSUB_FEED_PATHS.map((path) => `${FEED_BASE}${path}`);
+
+/** True when the feed at this URL is pinged, so it may announce the hub. */
+export function websubAdvertised(feedUrl: string): boolean {
+  try {
+    const { pathname } = new URL(feedUrl);
+    return WEBSUB_FEED_PATHS.some((path) => pathname === `/api/rss${path}`);
+  } catch {
+    return false;
+  }
+}
 const PING_DELAY_MS = 5 * 60 * 1000 + 30 * 1000;
 
 let pending: ReturnType<typeof setTimeout> | null = null;
