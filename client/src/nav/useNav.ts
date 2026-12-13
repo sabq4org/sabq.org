@@ -359,6 +359,8 @@ function itemPassesAccessCheck(
   // with "*" cannot see system_admin-only items.
   if (item.requireRoles && item.requireRoles.length > 0) {
     const roles = allRoles && allRoles.length > 0 ? allRoles : [role];
+    if (item.id === "service_desk" && !userPermissions?.includes("*") &&
+        !item.permissions?.some(code => userPermissions?.includes(code))) return false;
     return item.requireRoles.some((r) => roles.includes(r));
   }
 

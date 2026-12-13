@@ -489,7 +489,8 @@ export const navConfig: NavItem[] = [
         path: "/dashboard/service-desk",
         icon: Inbox,
         roles: ["admin"],
-        requireRoles: [...SUPERUSER_ROLE_NAMES],
+        requireRoles: [...SUPERUSER_ROLE_NAMES, "service_desk_supervisor"],
+        permissions: ["service_desk.review"],
       },
       {
         id: "service_guides",

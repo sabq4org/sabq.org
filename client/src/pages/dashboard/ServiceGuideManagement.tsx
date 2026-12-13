@@ -264,6 +264,7 @@ export default function ServiceGuideManagement() {
     filteredSources[0] ??
     null;
 
+  const fixedCopy = sources.find(s => s.id === approvalTarget?.sourceId)?.url.startsWith("https://x.com/");
   const chooseSource = (id: string) => {
     setSelectedId(id);
     if (window.innerWidth < 1024) requestAnimationFrame(() =>
@@ -722,8 +723,9 @@ export default function ServiceGuideManagement() {
           <DialogHeader>
             <DialogTitle>اعتماد التحديث</DialogTitle>
             <DialogDescription>
-              راجع نتيجة الفحص. الصياغة البديلة اختيارية، ولا تغيّر أرقام أو
-              وقائع الجمل الأصلية.
+              {fixedCopy
+                ? "راجع الردود الرسمية ثم نص الإجابة وخطواتها. سيستخدم مُعين الصياغة المعروضة كما هي."
+                : "راجع نتيجة الفحص. الصياغة البديلة اختيارية، ولا تغيّر أرقام أو وقائع الجمل الأصلية."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -740,7 +742,7 @@ export default function ServiceGuideManagement() {
                   <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm leading-6 text-slate-600 dark:bg-slate-900 dark:text-slate-300">
                     {wording.original}
                   </p>
-                  <Textarea
+                  {!fixedCopy && <Textarea
                     value={wording.text}
                     onChange={(event) =>
                       setWordingDraft((current) =>
@@ -753,7 +755,7 @@ export default function ServiceGuideManagement() {
                     }
                     placeholder="صياغة بشرية اختيارية"
                     className="min-h-20"
-                  />
+                  />}
                 </div>
               ))
             )}
@@ -766,7 +768,7 @@ export default function ServiceGuideManagement() {
               disabled={
                 commandMutation.isPending ||
                 !approvalTarget ||
-                !selected?.check?.passed
+                selected?.id !== approvalTarget.sourceId || selected?.revision !== approvalTarget.revision || !selected?.check?.passed
               }
               onClick={() =>
                 approvalTarget &&

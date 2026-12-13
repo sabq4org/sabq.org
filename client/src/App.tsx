@@ -1011,7 +1011,7 @@ function Router() {
 
         <Route path="/dashboard/service-desk">
           {() => (
-            <ProtectedRoute requireRoles={["admin"]}>
+            <ProtectedRoute requireRoles={["admin", "service_desk_supervisor"]} requireAnyPermission={["service_desk.review"]}>
               <Suspense fallback={<PageLoader />}>
                 <ServiceGuideDesk />
               </Suspense>
