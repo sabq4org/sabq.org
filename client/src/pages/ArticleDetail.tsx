@@ -10,7 +10,7 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import SmartNewsletterForm from "@/components/SmartNewsletterForm";
 import { INLINE_NEWSLETTER_SIGNUP_ENABLED } from "@/config/newsletter";
-import { AdSlot } from "@/components/AdSlot";
+import { SabqAdSlot } from "@/components/SabqAdSlot";
 import { DmsLeaderboardAd, DmsMpuAd, useAdTracking } from "@/components/DmsAdSlot";
 import { SocialShareBar } from "@/components/SocialShareBar";
 import { DigitalPassportButton } from "@/components/passport/DigitalPassportButton";
@@ -1633,8 +1633,8 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
               </DeferredArticleSection>
             </div>
 
-            {/* Advertisement Slot - Article Sidebar */}
-            <AdSlot slotId="sidebar" className="my-6" />
+            {/* «إعلانات سبق»: بنر جانب الخبر */}
+            <SabqAdSlot placement="article_side" category={article.category?.slug} className="my-6" />
 
             {/* Related Opinion Articles */}
             {article?.category && (

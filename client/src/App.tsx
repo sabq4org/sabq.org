@@ -446,7 +446,6 @@ const StaffCommunicationsPage = lazy(() => retryImport(() => import("@/pages/das
 const StaffProductivity = lazy(() => retryImport(() => import("@/pages/dashboard/StaffProductivity")));
 
 // === LAZY IMPORTS (Advertising) ===
-const AdvertiserDashboard = lazy(() => retryImport(() => import("@/pages/dashboard/AdvertiserDashboard")));
 const CampaignsList = lazy(() => retryImport(() => import("@/pages/dashboard/ads/CampaignsList")));
 const CampaignDetail = lazy(() => retryImport(() => import("@/pages/dashboard/ads/CampaignDetail")));
 const CampaignEditor = lazy(() => retryImport(() => import("@/pages/dashboard/ads/CampaignEditor")));
@@ -457,6 +456,8 @@ const PlacementsManagement = lazy(() => retryImport(() => import("@/pages/dashbo
 const AdAnalyticsPage = lazy(() => retryImport(() => import("@/pages/dashboard/ads/AdAnalyticsPage")));
 const NativeAdsManagement = lazy(() => retryImport(() => import("@/pages/dashboard/NativeAdsManagement")));
 const AdvertiserLanding = lazy(() => retryImport(() => import("@/pages/AdvertiserLanding")));
+const SabqAdsPage = lazy(() => retryImport(() => import("@/pages/dashboard/SabqAdsPage")));
+const AdsReportPage = lazy(() => retryImport(() => import("@/pages/AdsReportPage")));
 const AdvertiserCreate = lazy(() => retryImport(() => import("@/pages/AdvertiserCreate")));
 const AdvertiserLogin = lazy(() => retryImport(() => import("@/pages/AdvertiserLogin")));
 const AdvertiserRegister = lazy(() => retryImport(() => import("@/pages/AdvertiserRegister")));
@@ -891,6 +892,7 @@ function Router() {
         <Route path="/advertise/register">{() => <LazyRoute component={AdvertiserRegister} />}</Route>
         <Route path="/advertise/create">{() => <LazyRoute component={AdvertiserCreate} />}</Route>
         <Route path="/advertise">{() => <LazyRoute component={AdvertiserLanding} />}</Route>
+        <Route path="/ads-report/:token">{() => <LazyRoute component={AdsReportPage} />}</Route>
         
         {/* Media Store */}
         <Route path="/media-store">{() => <LazyRoute component={MediaStore} />}</Route>
@@ -1165,7 +1167,8 @@ function Router() {
         <Route path="/dashboard/push-notifications">{() => <LazyRoute component={PushNotifications} />}</Route>
         
         {/* Advertising Dashboard - Arabic only */}
-        <Route path="/dashboard/ads">{() => <LazyRoute component={AdvertiserDashboard} />}</Route>
+        {/* «إعلانات سبق» الموحدة؛ صفحات الحملات القديمة تبقى تحتها للرجوع */}
+        <Route path="/dashboard/ads">{() => <LazyRoute component={SabqAdsPage} />}</Route>
         <Route path="/dashboard/ads/campaigns">{() => <LazyRoute component={CampaignsList} />}</Route>
         <Route path="/dashboard/ads/campaigns/new">{() => <LazyRoute component={CampaignEditor} />}</Route>
         <Route path="/dashboard/ads/campaigns/:id/edit">{() => <LazyRoute component={CampaignEditor} />}</Route>

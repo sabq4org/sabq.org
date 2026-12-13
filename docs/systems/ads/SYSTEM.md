@@ -1,6 +1,6 @@
 # نظام الإعلانات (`ads`)
 
-> آخر مراجعة: 2026-12-12 | المالك: monetization
+> آخر مراجعة: 2026-12-13 | المالك: monetization
 
 ## الغرض
 إعلانات عادية ومدمجة، بوابة معلنين، مدفوعات، وتحليلات حملات.
@@ -13,7 +13,8 @@
 | الطبقة | المسار |
 |--------|--------|
 | Backend | `server/ads-routes.ts`, `server/routes/nativeAds.ts`, `advertiser*` |
-| Web | `client/src/pages/dashboard/ads/`, `NativeAdsManagement`, `AdvertiserDashboard` |
+| Backend («إعلانات سبق») | `server/routes/sabqAds.ts`, `server/services/sabqAdsService.ts`, `sabqAdsAutofill.ts`, `sabqAdsNotify.ts`, `server/jobs/sabqAdsWeeklyReportJob.ts`, منطق مشترك `shared/sabqAds.ts` |
+| Web | `/dashboard/ads` = `client/src/pages/dashboard/SabqAdsPage.tsx` (الجديدة)، `/ads-report/:token` = `AdsReportPage.tsx`، أماكن العرض `components/SabqAdSlot.tsx` + `NativeAdsSection.tsx`، قياس `lib/sabqAdsTracking.ts`. القديمة: `client/src/pages/dashboard/ads/`, `NativeAdsManagement` |
 
 ## عقود مهمة / Gotchas
 - **DMS العلوي وCLS:** `useDmsTopAdsEnabled` يعكس حالة الإطفاء على `html[data-sabq-top-ads-disabled]` قبل الرسم. `dms-top-ads.css` يخفي `#Leaderboard` وحاويته المعروفة حتى لو أعاد GTM إنشاءها خارج React وحقن `display:block!important`. الحذف الدوري وحده كان يترك 100px+ ظاهرة مؤقتاً ثم يسحبها (نزول/صعود المحتوى). القاعدة لا تشمل MPU، ولا تمنع الإعلان العلوي عند تفعيله؛ يبقى سلوك تفعيل الاحتياط عند فشل جلب الإعداد كما هو. حالة الجذر تبقى بين انتقالات الصفحات حتى يحسم المستهلك التالي الإعداد.
@@ -22,6 +23,16 @@
 - حارسا لوحة الإعلانات `requireAdvertiser` و`requireAdmin` يعيدان `401` إذا لم يثبت Passport الدالة `req.isAuthenticated` على الطلب. هذا متوقع للقراءات المجهولة التي يتجاوز فيها `setupAuth` تحميل الجلسة؛ لا يجوز استدعاء الدالة بلا تحقق، ولا إضافة كلفة جلسة إلى مسارات الإعلانات العامة لمعالجة ذلك.
 - إعادة ضبط يومية للـ native ads عبر job مخصّص.
 - **`GET /api/ads/slots/active`:** يعتمد على placements النشطة + (اختياري) مشاهدات `impressions` لآخر 24 ساعة. جدول `impressions` يجب أن يطابق `schema.ts` (`slot_id varchar` → `inventory_slots.id`). إن أُعيد إنشاؤه بـ `INTEGER` يفشل الـ join (`integer = character varying`) ويملأ لوق Railway. المسار يتخطى `recentlyFilled` عند فشل المخطط ويخدم من placements فقط. إصلاح DB: [`scripts/sql/fix-impressions-schema-2026-07-25.sql`](../../../scripts/sql/fix-impressions-schema-2026-07-25.sql).
+
+## «إعلانات سبق» الموحدة — 2026-12-13
+النموذج المعتمد: https://claude.ai/artifact/8Rc7w4GAdfzCZBtphdkWxm. البوت «لافت» (Zest، `SABQ_ADS_BOT`).
+- **مصدر واحد:** الإعلانات في `native_ads` (أعمدة جديدة: `ad_kind` native|banner، `placement`، `goal_impressions`، `viewable_impressions`، `report_token`، `reviewed_by/at`). طلبات `/advertise` (`POST /api/native-ads/submit`) تدخل طابور «طلبات المعلنين» نفسه وتنبّه الإدارة (الصندوق + دفع الديسك `adminAlerts`). الدفع المكتمل يضيف ظهور الباقة إلى `goal_impressions` وينبّه الإدارة.
+- **الأماكن:** محتوى مدفوع = `article_bottom` | `home_feed`؛ بنر = `article_side` | `home_top`. الويب العربي فقط (لا تطبيقات ولا EN/UR في هذه المرحلة).
+- **العدّ الحقيقي:** `sabq_ad_events` بفهرس فريد (إعلان، نوع، بصمة زائر يومية، يوم الرياض). البصمة = sha256(SESSION_SECRET|IP|UA|يوم)، ولا يُخزَّن IP. `viewable` = نصف الإعلان ثانية متصلة (IntersectionObserver). العداد في `native_ads` يزيد فقط عند أول تسجيل. البوتات تُسجَّل `bot` ولا تُعدّ. «قرّاء مختلفون» في التقرير = بصمات يومية مختلفة (تقدير متحفظ).
+- **العرض:** `GET /api/sabq-ads/serve` يختار بالأولوية الموزونة من الإعلانات العاملة (بدأ، لم ينتهِ، لم يبلغ هدفه، غير موقوف)، `public, s-maxage=60`.
+- **الأمان:** `POST /api/sabq-ads/event` معفى من CSRF (anchored regex) ومن حدود الكتابة العامة، وله حدّ 900/15 دقيقة لكل IP. «املأ من الرابط» يقرأ og فقط (بلا ذكاء اصطناعي)، http/https على 80/443، يرفض العناوين الداخلية عند الاتصال نفسه (lookup مخصص ضد إعادة ربط DNS)، 5 ثوانٍ، 1MB، 3 تحويلات. لوحة `/api/sabq-ads/*` لأدوار admin/editor/superadmin/chief_editor (نفس صلاحية المحتوى المدفوع القديم).
+- **تقرير المعلن:** رابط سري `/ads-report/:token` (noindex على الخادم والحافة، `private, no-store`)، وبريد كل أحد 9:00 الرياض على القائد فقط. قرار القبول/الرفض يرسل بريدًا للمعلن مع السبب أو رابط التقرير.
+- **SQL الإنتاج:** `migrations/20261213_sabq_ads_unified.sql` قبل الدمج (أعمدة + جدول + GRANT). الصفحات القديمة تبقى للرجوع تحت «الإعلانات القديمة».
 
 ## صحة وتشغيل
 - لوحات تحت `/dashboard/ads*`

@@ -1151,7 +1151,7 @@
       "nameEn": "Ads",
       "status": "active",
       "category": "monetization",
-      "summary": "إعلانات عادية ومدمجة، بوابة المعلنين، وتحليلات الحملات.",
+      "summary": "«إعلانات سبق» الموحدة (2026-12-13): البنرات والمحتوى المدفوع وطلبات المعلنين وعدّ الظهور الحقيقي وتقرير المعلن في /dashboard/ads مع البوت «لافت». النظام القديم للحملات يبقى للرجوع.",
       "docPath": "docs/systems/ads/SYSTEM.md",
       "relatedDocs": [],
       "pathGlobs": [
@@ -1169,14 +1169,26 @@
         "client/src/hooks/useDmsTopAdsVisibility.ts",
         "client/src/styles/dms-top-ads.css",
         "tests/unit/routeAccessAndPaymentSettlement.test.ts",
-        "tests/unit/adsAuthGuards.test.ts"
+        "tests/unit/adsAuthGuards.test.ts",
+        "shared/sabqAds.ts",
+        "server/routes/sabqAds.ts",
+        "server/services/sabqAds*.ts",
+        "server/jobs/sabqAdsWeeklyReportJob.ts",
+        "client/src/pages/dashboard/SabqAdsPage.tsx",
+        "client/src/pages/AdsReportPage.tsx",
+        "client/src/components/sabq-ads/**",
+        "client/src/components/SabqAdSlot.tsx",
+        "client/src/components/NativeAdsSection.tsx",
+        "client/src/lib/sabqAdsTracking.ts",
+        "migrations/20261213_sabq_ads_unified.sql",
+        "tests/unit/sabqAds.test.ts"
       ],
       "aiFeatureKeys": [],
       "dashboardPath": "/dashboard/ads",
       "owners": [
         "monetization"
       ],
-      "lastReviewed": "2026-12-12"
+      "lastReviewed": "2026-12-13"
     },
     {
       "id": "auth-rbac",

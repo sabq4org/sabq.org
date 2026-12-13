@@ -26,7 +26,7 @@ import { INLINE_NEWSLETTER_SIGNUP_ENABLED } from "@/config/newsletter";
 import { HeroCarousel } from "@/components/HeroCarousel";
 import { getArticleDisplayImageUrl } from "@shared/articleHeroPreload";
 import { useHeroPreload } from "@/hooks/useHeroPreload";
-import { AdSlot } from "@/components/AdSlot";
+import { SabqAdSlot } from "@/components/SabqAdSlot";
 import { DmsLeaderboardAd, useAdTracking } from "@/components/DmsAdSlot";
 
 // الإعلان البارز أعلى الصفحة الرئيسية (تحت الهيدر). أُعيد إظهاره 2026-07-09 (بعد إخفاء المونديال). للإخفاء: بدّل إلى false.
@@ -484,8 +484,8 @@ export default function Home({ feed, showInfathCard = false }: {
                   من رئيسية الجوال بطلب التحرير (2026-11-07)؛ بقية الصفحات كما هي. */}
               <DmsLeaderboardAd />
 
-              {/* Ad Banner Slot - Below Featured News */}
-              <AdSlot slotId="header-banner" className="w-full" />
+              {/* «إعلانات سبق»: بنر أعلى الرئيسية (لا يظهر شيء إن لم يوجد إعلان عامل) */}
+              <SabqAdSlot placement="home_top" className="w-full" />
             </>
           )}
         </div>
@@ -562,6 +562,9 @@ export default function Home({ feed, showInfathCard = false }: {
         </LazySection>
 
         <div className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 py-8">
+          {/* «إعلانات سبق»: محتوى مدفوع بين أخبار الرئيسية */}
+          <SabqAdSlot placement="home_feed" />
+
           {/* All News Section */}
           {homepage.forYou && homepage.forYou.length > 0 && (
             <div className="scroll-fade-in">

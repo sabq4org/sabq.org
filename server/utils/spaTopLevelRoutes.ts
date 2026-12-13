@@ -6,7 +6,7 @@
 // المزامنة مع App.tsx يفرضها tests/unit/spaTopLevelRoutes.test.ts.
 export const SPA_TOP_LEVEL_SEGMENTS: ReadonlySet<string> = new Set([
   "2fa-verify", "about", "about-ai", "accessibility-statement", "accidents",
-  "admin", "advertise", "ai", "ai-policy", "ai-publisher", "ar", "arab",
+  "admin", "ads-report", "advertise", "ai", "ai-policy", "ai-publisher", "ar", "arab",
   "article", "articles", "asian-cup", "author", "breaking", "business", "cars",
   "categories", "category", "complete-name", "contact", "correspondent",
   "culture", "daily-brief", "dashboard", "dashboard2", "delete-account", "desk", "developers", "economy",

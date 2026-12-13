@@ -695,7 +695,8 @@ function isTelemetryWrite(req: Request): boolean {
   return (
     /^\/api\/articles\/[^/]+\/view$/.test(p) || // article view counter
     p === "/api/behavior/log" ||                // behavior beacon
-    p === "/api/accessibility/track"            // accessibility beacon
+    p === "/api/accessibility/track" ||         // accessibility beacon
+    (req.originalUrl || "").split("?")[0] === "/api/sabq-ads/event" // «إعلانات سبق» (له حدّه الخاص)؛ الحد مركّب على /api فـreq.path بلا البادئة
   );
 }
 
@@ -1733,6 +1734,17 @@ if (!(globalThis as any).__sabqServer) {
             console.error("[Server] Error starting dynamic categories job:", error);
           }
         }, BACKGROUND_JOB_DELAY + 5000);
+      }
+
+      if (shouldRunBackgroundJobs) {
+        setTimeout(async () => {
+          try {
+            const { startSabqAdsWeeklyReportJob } = await import("./jobs/sabqAdsWeeklyReportJob");
+            startSabqAdsWeeklyReportJob();
+          } catch (error) {
+            console.error("[Server] Error starting Sabq ads weekly report job:", error);
+          }
+        }, BACKGROUND_JOB_DELAY + 11000);
       }
 
       if (shouldRunBackgroundJobs) {

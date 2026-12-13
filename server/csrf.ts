@@ -154,6 +154,8 @@ const EXEMPT_REGEX = [
   // create an active ad as a signed-in editor.
   /^\/api\/native-ads\/[^/]+\/(impression|click)$/,
   /^\/api\/native-ads\/(submit|upload)$/,
+  // «إعلانات سبق»: حدث الظهور/النقر المجهول فقط (لوحة التحكم تبقى محمية).
+  /^\/api\/sabq-ads\/event$/,
   /^\/api\/native-ads\/my-ads\/[^/]+\/budget$/,
   // Muqtarab public topic view counter only; the signed-in topic comment POST
   // under the same /topics/:id/ prefix stays protected.
