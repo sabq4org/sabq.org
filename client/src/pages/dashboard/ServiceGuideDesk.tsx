@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { ServiceGuideDeskEdition } from "./ServiceGuideDeskEdition";
+import { VisitorQuestionsPanel } from "./VisitorQuestionsPanel";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { apiRequest } from "@/lib/queryClient";
 import type {
@@ -309,6 +310,7 @@ export default function ServiceGuideDesk() {
   const admin = hasRole(user, "admin");
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<TabId>("all");
+  const [visitors, setVisitors] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
@@ -464,6 +466,7 @@ export default function ServiceGuideDesk() {
   const changeTab = (next: TabId) => {
     if (!mayLeave()) return;
     setTab(next);
+    setVisitors(false);
     setReading(false);
     setSelectedKey(null);
   };
@@ -529,16 +532,21 @@ export default function ServiceGuideDesk() {
                 key={entry.id}
                 type="button"
                 className="tab"
-                aria-pressed={tab === entry.id}
+                aria-pressed={!visitors && tab === entry.id}
                 onClick={() => changeTab(entry.id)}
               >
                 {entry.label}
                 <b>{rows.filter((row) => tabMatches(row, entry.id)).length}</b>
               </button>
             ))}
+            {admin && (
+              <button type="button" className="tab" aria-pressed={visitors} onClick={() => { if (mayLeave()) setVisitors(true); }}>
+                أسئلة الزوار
+              </button>
+            )}
           </nav>
 
-          <section className={`paper${reading && selectedRow ? " reading" : ""}`}>
+          {visitors && admin ? <VisitorQuestionsPanel onToast={showToast} /> : <section className={`paper${reading && selectedRow ? " reading" : ""}`}>
             <aside className="queue">
               <label className="search">
                 <Search aria-hidden />
@@ -721,7 +729,7 @@ export default function ServiceGuideDesk() {
                 />
               )}
             </article>
-          </section>
+          </section>}
 
           <footer className="bar foot">
             <span>

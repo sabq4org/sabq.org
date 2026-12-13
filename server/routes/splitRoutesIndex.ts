@@ -176,6 +176,7 @@ import contentDutyRouter from "./contentDuty";
 import contentDutyMonthlyReportsRouter from "./contentDutyMonthlyReports";
 import dutyChatRouter from "./dutyChat";
 import irabRouter from "./irab";
+import serviceGuideAskRouter from "./serviceGuideAsk";
 import { botAiContextMiddleware } from "../ai/gateway/botAiContext";
 
 /**
@@ -389,6 +390,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(dutyChatRouter);
   // «أعرِب»: إعراب الجمل للعموم (docs/systems/irab/SYSTEM.md)
   app.use(irabRouter);
+  // «اسأل مُعين» في دليل الخدمات (docs/systems/mawaeed/SYSTEM.md)
+  app.use(serviceGuideAskRouter);
   // «إعلانات سبق» الموحدة (docs/systems/ads/SYSTEM.md)
   app.use(sabqAdsPublicRouter);
   app.use(sabqAdsRouter);

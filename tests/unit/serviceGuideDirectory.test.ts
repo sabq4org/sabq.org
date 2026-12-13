@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { presentGuide } from "@shared/servicePages/guides";
 import {
-  answerLinks, directoryCount, filterGroups, linkKind, resultCount, topicTone, upcomingDates,
+  answerLinks, directoryCount, filterGroups, searchWords, linkKind, resultCount, topicTone, upcomingDates,
 } from "@shared/servicePages/guideDirectory";
 import type { MawaeedSeriesBlock } from "@shared/mawaeed/present";
 
@@ -36,6 +36,15 @@ describe("guide directory", () => {
     expect(filterGroups(groups, "كلمة لا توجد")).toEqual([]);
     expect(filterGroups(groups, "  ").every((g) => !g.matched)).toBe(true);
     expect(resultCount(hits)).toBe(hits.reduce((n, g) => n + g.links.length, 0));
+  });
+
+  it("answers a full question by its meaningful words", () => {
+    expect(searchWords("متى ينزل حساب المواطن؟")).toEqual(["ينزل", "حساب", "المواطن"]);
+    const hits = filterGroups(groups, "متى ينزل حساب المواطن؟");
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0].links.some((link) => link.href.includes("citizen"))).toBe(true);
+    expect(filterGroups(groups, "كيف اعترض على الضمان")[0]?.links.length ?? 0).toBeGreaterThan(0);
+    expect(filterGroups(groups, "زززز")).toEqual([]);
   });
 
   it("lists only question links as Mueen answers", () => {

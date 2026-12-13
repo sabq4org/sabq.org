@@ -209,3 +209,31 @@
   .mueen-desk .edition-columns { grid-template-columns: minmax(0,1fr); gap: 12px; }
   .mueen-desk .edition h2 { font-size: 20px; }
 }
+
+/* تبويب «أسئلة الزوار» (اسأل مُعين) — 2026-12-13 */
+.mueen-desk .vq { margin-top: 14px; padding: 18px 20px; border: 1px solid #dfe8ef; border-radius: 16px; background: #fff; }
+.mueen-desk .vq-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.mueen-desk .vq-head h2 { margin: 0; font-size: 18px; color: #1b2b3a; }
+.mueen-desk .vq-head p { margin: 2px 0 0; color: #5d6b7a; font-size: 13px; }
+.mueen-desk .vq-jojo { width: 56px; height: 56px; animation: vq-bob 3.2s ease-in-out infinite; }
+@keyframes vq-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.mueen-desk .vq-settings { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-start; margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; background: #f4f8fb; }
+.mueen-desk .vq-switch { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.mueen-desk .vq-switch input { width: 20px; height: 20px; accent-color: #1e9be6; }
+.mueen-desk .vq-switch b { display: block; font-size: 14px; } .mueen-desk .vq-switch small { color: #5d6b7a; font-size: 12.5px; }
+.mueen-desk .vq-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: #1b2b3a; }
+.mueen-desk .vq-limit input { width: 90px; min-height: 38px; padding: 4px 10px; border: 1px solid #c8d6e0; border-radius: 9px; font: inherit; }
+.mueen-desk .vq-limit .btn { min-height: 38px; padding: 6px 14px; font-size: 14px; }
+.mueen-desk .vq-limit small { flex-basis: 100%; color: #5d6b7a; font-size: 12px; }
+.mueen-desk .vq-table-wrap { overflow-x: auto; }
+.mueen-desk .vq-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.mueen-desk .vq-table th, .mueen-desk .vq-table td { padding: 10px 12px; border-top: 1px solid #e3e9f0; text-align: right; vertical-align: middle; }
+.mueen-desk .vq-table th { border-top: 0; color: #5d6b7a; font-size: 12px; font-weight: 700; }
+.mueen-desk .vq-table td.n { color: #0b6fa8; font-weight: 700; }
+.mueen-desk .vq-table select { min-height: 36px; padding: 4px 8px; border: 1px solid #c8d6e0; border-radius: 9px; background: #fff; font: inherit; font-size: 13px; }
+.mueen-desk .vq-act { display: flex; gap: 6px; white-space: nowrap; }
+.mueen-desk .vq .act { padding: 6px 11px; border: 0; border-radius: 10px; background: #e6f4fd; color: #0b6fa8; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.mueen-desk .vq .act.ghost { background: transparent; color: #5d6b7a; }
+.mueen-desk .vq .act:disabled { opacity: .5; cursor: not-allowed; }
+.mueen-desk .vq-note { margin: 12px 0 0; color: #5d6b7a; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .mueen-desk .vq-jojo { animation: none; } }

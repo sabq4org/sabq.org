@@ -15,13 +15,15 @@ import { dayUnitWord, riyadhDateISO } from "@shared/mawaeed/dates";
 import type { MawaeedView } from "@shared/mawaeed/present";
 import type { GuidePage } from "@shared/servicePages/guides";
 import { normalizeArabicTitle } from "@shared/servicePages/articleLink";
+import { AskCard, MUEEN_IMG, askMood, useAskEnabled, useGuideAsk, type MueenMood } from "./ServiceGuideAsk";
 import {
-  answerLinks, directoryCount, filterGroups, linkKind, resultCount, topicTone, upcomingDates,
+  answerLinks, directoryCount, filterGroups, linkKind, resultCount, searchWords, topicTone, upcomingDates,
   type DirectoryLink, type GuideTone, type UpcomingDate,
 } from "@shared/servicePages/guideDirectory";
 
-const MUEEN_IMG = "/desk-assets/mascots/jojo.webp";
 const CHIPS = ["حساب المواطن", "الراتب", "اعتراض الضمان", "حاسبة الكهرباء", "التقويم الدراسي"];
+/** حين يعمل «اسأل مُعين»: أول اقتراح سؤال كامل يُرسل لمُعين، والبقية كلمات بحث كما كانت. */
+const ASK_CHIPS = ["متى ينزل حساب المواطن؟", "موعد الراتب", "اعتراض الضمان", "حاسبة الكهرباء"];
 const IDLE_LINES = [
   "اكتب سؤالك وأنا أدلك على الخطوات",
   "متى ينزل حساب المواطن؟ عندي الجواب",
@@ -130,10 +132,10 @@ function UpcomingStrip() {
   </section>;
 }
 
-function Mueen({ line, hop, looking }: { line: string; hop: number; looking: boolean }) {
+function Mueen({ line, hop, mood }: { line: string; hop: number; mood: MueenMood }) {
   return <div className="sgd-mueen" aria-hidden="true">
-    <div key={line} className="sgd-bubble">{line}</div>
-    <div key={hop} className={`sgd-jojo ${hop ? "is-hop" : ""} ${looking ? "is-look" : ""}`}><img src={MUEEN_IMG} alt="" width={150} height={150} /></div>
+    <div key={line} className="sgd-bubble">{line}{mood === "think" && <span className="sgd-dots"><i /><i /><i /></span>}</div>
+    <div key={`${hop}:${mood}`} className={`sgd-jojo ${hop || mood === "yay" ? "is-hop" : ""} ${mood === "look" ? "is-look" : ""} ${mood === "think" ? "is-think" : ""} ${mood === "tilt" ? "is-tilt" : ""}`}><img src={MUEEN_IMG} alt="" width={150} height={150} /></div>
     <div className="sgd-shadow" />
     <span className="sgd-tag"><b>مُعين</b> · دليلك في الخدمات</span>
   </div>;
@@ -147,8 +149,13 @@ export function ServiceGuideDirectory({ model }: { model: GuidePage }) {
   const [hop, setHop] = useState(0);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const input = useRef<HTMLInputElement>(null);
+  const askOn = useAskEnabled();
+  const { state: askState, ask, reset: resetAsk } = useGuideAsk();
+  const asking = askState.phase !== "idle";
 
-  const words = useMemo(() => normalizeArabicTitle(query).split(" ").filter(Boolean), [query]);
+  const words = useMemo(() => (query.trim() ? searchWords(query) : []), [query]);
+  const results = useRef<HTMLElement>(null);
+  const showResults = () => results.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   const matches = useMemo(() => filterGroups(groups, query), [groups, query]);
   const hits = resultCount(matches);
   const total = useMemo(() => directoryCount(groups), [groups]);
@@ -162,41 +169,66 @@ export function ServiceGuideDirectory({ model }: { model: GuidePage }) {
 
   useEffect(() => { if (words.length && matches.length) setHop((h) => h + 1); }, [words.length, matches.length, hits]);
 
-  const line = !words.length ? (focused ? "تفضّل، اكتب سؤالك" : IDLE_LINES[idle])
+  const mood = askMood(askState);
+  const line = mood ? mood.line : !words.length ? (focused ? "تفضّل، اكتب سؤالك" : IDLE_LINES[idle])
     : !matches.length ? "ما وجدت شيئًا، جرّب كلمة أخرى"
-    : `وجدت لك ${arabicResults(hits)}`;
+    : `وجدت لك ${arabicResults(hits)}، تحت ↓`;
 
-  const status = !words.length ? "" : matches.length ? `نتائج البحث عن ${query}: ${arabicResults(hits)}` : "لا توجد نتائج";
+  const status = askState.phase === "thinking" ? "مُعين يبحث في الدليل"
+    : askState.phase === "done" && askState.result.status === "answered" ? `إجابة مُعين: ${askState.result.answer}`
+    : askState.phase === "done" ? "لم يجد مُعين إجابة، وهذه أقرب الخدمات"
+    : askState.phase === "limit" || askState.phase === "failed" ? askState.message
+    : !words.length ? "" : matches.length ? `نتائج البحث عن ${query}: ${arabicResults(hits)}` : "لا توجد نتائج";
 
   return <div className="sgd">
-    <section className="sgd-hero">
+    <section className={`sgd-hero ${askOn ? "is-ask" : ""}`}>
       <div>
         <p className="sgd-eyebrow">دليل سبق للخدمات</p>
         <h1>{model.h1}</h1>
         <p className="sgd-intro">{model.description}</p>
-        <form className="sgd-search" role="search" onSubmit={(event) => { event.preventDefault(); setHop((h) => h + 1); }}>
-          <Search aria-hidden="true" />
-          <input ref={input} type="search" value={query} placeholder="اسأل: متى ينزل حساب المواطن؟" aria-label="ابحث عن موعد أو خدمة"
-            onChange={(event) => setQuery(event.currentTarget.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
-          {query && <button type="button" className="sgd-clear" aria-label="مسح البحث" onClick={() => { setQuery(""); input.current?.focus(); }}><X aria-hidden="true" /></button>}
-          <button type="submit" className="sgd-go">ابحث</button>
+        <form className={`sgd-search ${askOn ? "is-ask" : ""}`} role="search" onSubmit={(event) => {
+          event.preventDefault();
+          input.current?.blur();
+          if (askOn && askState.phase !== "thinking") {
+            void ask(query).then((started) => { if (!started) { setHop((h) => h + 1); showResults(); } });
+          } else {
+            setHop((h) => h + 1);
+            showResults();
+          }
+        }}>
+          {askOn ? <span className="sgd-askic" aria-hidden="true"><img src={MUEEN_IMG} alt="" width={30} height={30} /></span> : <Search aria-hidden="true" />}
+          <input ref={input} type="search" value={query} maxLength={askOn ? 200 : undefined}
+            placeholder={askOn ? "اكتب سؤالك، مثل: متى ينزل حساب المواطن؟" : "ابحث عن خدمة أو موعد، مثل: حساب المواطن"}
+            aria-label={askOn ? "اسأل مُعين عن خدمة أو موعد" : "ابحث عن موعد أو خدمة"}
+            onChange={(event) => { setQuery(event.currentTarget.value); if (asking) resetAsk(); }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
+          {query && <button type="button" className="sgd-clear" aria-label="مسح البحث" onClick={() => { setQuery(""); resetAsk(); input.current?.focus(); }}><X aria-hidden="true" /></button>}
+          {askOn ? <button type="submit" className="sgd-go" disabled={askState.phase === "thinking"}>
+            {askState.phase === "thinking" ? "يفكّر…" : <><span className="is-wide">اسأل مُعين</span><span className="is-narrow">اسأل</span></>}
+          </button> : <button type="submit" className="sgd-go">ابحث</button>}
         </form>
-        <div className="sgd-chips">{CHIPS.map((chip) => <button key={chip} type="button" onClick={() => setQuery(chip)}>{chip}</button>)}</div>
+        {askOn && <p className="sgd-hint">يجيب مُعين من دليل سبق فقط، مع رابط المصدر.</p>}
+        <div className="sgd-chips">{(askOn ? ASK_CHIPS : CHIPS).map((chip) => <button key={chip} type="button" onClick={() => {
+          setQuery(chip);
+          if (askOn && chip.endsWith("؟")) void ask(chip);
+          else { resetAsk(); window.setTimeout(showResults, 60); }
+        }}>{chip}</button>)}</div>
         <div className="sgd-stat">
           <span><b className="sgd-num">{total}</b> خدمة وإجابة</span>
           <span><b className="sgd-num">{groups.length}</b> موضوعات</span>
           <span>آخر مراجعة <b><time dateTime={model.dateModified}>{model.dateModifiedLabel}</time></b></span>
         </div>
       </div>
-      <Mueen line={line} hop={hop} looking={focused && !query} />
+      <Mueen line={line} hop={hop} mood={mood ? mood.mood : focused && !query ? "look" : "idle"} />
     </section>
     <p className="sr-only" role="status" aria-live="polite">{status}</p>
 
-    <UpcomingStrip />
+    {asking && <div className="sga"><AskCard state={askState} reviewed={model.dateModifiedLabel} /></div>}
 
-    <section aria-labelledby="sgd-topics-h">
-      <div className="sgd-sh"><div><h2 id="sgd-topics-h">اختر موضوعك</h2><small>كل موضوع له دليل كامل بالأسئلة والأخبار</small></div></div>
-      {!matches.length && <div className="sgd-empty"><img src={MUEEN_IMG} alt="" width={60} height={60} /><span>لم أجد خدمة بهذا الاسم. جرّب كلمة أقصر.</span><button type="button" onClick={() => setQuery("")}>عرض كل الخدمات</button></div>}
+    {!words.length && <UpcomingStrip />}
+
+    <section aria-labelledby="sgd-topics-h" ref={results} className="sgd-results">
+      <div className="sgd-sh"><div><h2 id="sgd-topics-h">{!words.length ? "اختر موضوعك" : asking ? (askState.phase === "done" && askState.result.status === "miss" ? "أقرب ما عندنا" : "خدمات قريبة من سؤالك") : "نتائج البحث"}</h2><small>{!words.length ? "كل موضوع له دليل كامل بالأسئلة والأخبار" : askState.phase === "thinking" && matches.length ? "تظهر فورًا بلا انتظار" : matches.length ? `${arabicResults(hits)} عن «${query.trim()}»` : `لا نتائج عن «${query.trim()}»`}</small></div></div>
+      {!matches.length && askState.phase !== "thinking" && <div className="sgd-empty"><img src={MUEEN_IMG} alt="" width={60} height={60} /><span>لم أجد خدمة بهذا الاسم. جرّب كلمة أقصر.</span><button type="button" onClick={() => setQuery("")}>عرض كل الخدمات</button></div>}
       <div className="sgd-topics">
         {matches.map((group) => {
           const tone = topicTone(group);
@@ -220,6 +252,8 @@ export function ServiceGuideDirectory({ model }: { model: GuidePage }) {
         })}
       </div>
     </section>
+
+    {words.length > 0 && <UpcomingStrip />}
 
     {answers.length > 0 && !words.length && <section aria-labelledby="sgd-ans-h">
       <div className="sgd-sh"><div><h2 id="sgd-ans-h">من إجابات مُعين</h2><small>أسئلة القراء بعد التحقق من الجهة الرسمية</small></div></div>
