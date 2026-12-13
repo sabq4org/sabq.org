@@ -25,6 +25,7 @@ import {
 } from "@shared/sabqAdsTransfer";
 import { normalizeAdImageUrl, normalizePlacement, type SabqAdPlacement } from "@shared/sabqAds";
 import { receiptNumber, splitReceiptAmounts } from "@shared/advertiserPortal";
+import { summarizeInvoice, type InvoiceSnapshot, type InvoiceSummary } from "@shared/sabqAdsInvoice";
 import { SabqAdsError, decideAd, getAd } from "./sabqAdsService";
 
 type AdRow = typeof nativeAds.$inferSelect;
@@ -105,6 +106,8 @@ export interface AwaitingOrder {
   receiptAt: string | null;
   hasReceipt: boolean;
   transferText: string;
+  /** بيانات الفاتورة كما أرسلها المعلن (بلا مفاتيح الملفات). */
+  invoice: InvoiceSummary;
 }
 
 const iso = (d: Date | string | null | undefined) => (d == null ? null : new Date(d).toISOString());
@@ -186,6 +189,7 @@ export async function listAwaitingPayment(): Promise<AwaitingOrder[]> {
       transferSentCount: m.transferSentCount ?? 0,
       receiptAt: m.receiptAt ?? null,
       hasReceipt: Boolean(m.receiptKey),
+      invoice: summarizeInvoice(((tx?.metadata ?? {}) as { invoice?: InvoiceSnapshot }).invoice ?? null),
       transferText: bankDetailsComplete(settings.bank)
         ? transferMessageLines({
             advertiserName: (primary.advertiserId && names.get(primary.advertiserId)) || primary.advertiserName,
@@ -297,6 +301,49 @@ export async function findTransferOrderByToken(token: string): Promise<{ ad: AdR
 
 export async function attachReceipt(txId: string, key: string, contentType: string): Promise<void> {
   await mergeMeta(txId, { receiptKey: key, receiptType: contentType, receiptAt: new Date().toISOString() });
+}
+
+async function latestDepositOf(adId: string): Promise<TxRow | undefined> {
+  const [tx] = await db
+    .select()
+    .from(advertiserTransactions)
+    .where(and(eq(advertiserTransactions.adId, adId), eq(advertiserTransactions.type, "deposit")))
+    .orderBy(desc(advertiserTransactions.createdAt))
+    .limit(1);
+  return tx;
+}
+
+const snapshotOf = (tx: TxRow | undefined) => ((tx?.metadata ?? {}) as { invoice?: InvoiceSnapshot }).invoice ?? null;
+
+export interface AdInvoiceView {
+  invoice: InvoiceSummary;
+  orderNumber: string | null;
+  totalHalalas: number;
+  baseHalalas: number;
+  vatHalalas: number;
+  paid: boolean;
+}
+
+/** بيانات فاتورة طلب إعلان (أي حالة)، للفريق. */
+export async function invoiceForAd(adId: string): Promise<AdInvoiceView | null> {
+  const tx = await latestDepositOf(adId);
+  if (!tx) return null;
+  const split = splitReceiptAmounts(tx.amountHalalas, (tx.metadata ?? {}) as Record<string, unknown>);
+  return {
+    invoice: summarizeInvoice(snapshotOf(tx)),
+    orderNumber: receiptNumber(tx.id, tx.createdAt),
+    totalHalalas: split.total,
+    baseHalalas: split.base,
+    vatHalalas: split.vat,
+    paid: tx.status === "completed",
+  };
+}
+
+/** مفتاح الشهادة الضريبية أو وثيقة العنوان الوطني لطلب، من نسخة الطلب نفسه. */
+export async function invoiceDocKeyForAd(adId: string, kind: "vat" | "address"): Promise<string | null> {
+  const snap = snapshotOf(await latestDepositOf(adId));
+  if (!snap || snap.type !== "tax") return null;
+  return (kind === "vat" ? snap.vatCertificateKey : snap.nationalAddressKey) ?? null;
 }
 
 export async function receiptKeyForAd(adId: string): Promise<string | null> {

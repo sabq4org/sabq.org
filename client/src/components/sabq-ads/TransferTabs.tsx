@@ -10,6 +10,8 @@ import { apiRequest, apiUrl } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { LAFET_IMG } from "@/components/sabq-ads/SabqAdsUi";
 import { SABQ_AD_PLACEMENT_LABELS, type SabqAdPlacement } from "@shared/sabqAds";
+import type { InvoiceSummary } from "@shared/sabqAdsInvoice";
+import { InvoiceChip, InvoiceSheet } from "@/components/sabq-ads/InvoiceSheet";
 import {
   TRANSFER_STAGE_LABELS,
   formatIban,
@@ -43,6 +45,7 @@ export interface AwaitingOrder {
   receiptAt: string | null;
   hasReceipt: boolean;
   transferText: string;
+  invoice?: InvoiceSummary;
 }
 
 type AwaitingResponse = { orders: AwaitingOrder[]; bankReady: boolean };
@@ -295,6 +298,7 @@ function ConfirmSheet({ order, onClose }: { order: AwaitingOrder; onClose: () =>
 function OrderCard({ o, bankReady, onSend, onConfirm }: { o: AwaitingOrder; bankReady: boolean; onSend: () => void; onConfirm: () => void }) {
   const act = useTransferAction();
   const [cancelling, setCancelling] = useState(false);
+  const [showInvoice, setShowInvoice] = useState(false);
   const pill = o.stage === "receipt" ? "grn" : o.stage === "sent" ? "blu" : "zst";
   const wa = whatsappHref(o.advertiserPhone, o.transferText);
   return (
@@ -306,6 +310,7 @@ function OrderCard({ o, bankReady, onSend, onConfirm }: { o: AwaitingOrder; bank
         <div className="tr-head">
           <span className="t">{o.title}</span>
           <span className={`pill ${pill}`}>{TRANSFER_STAGE_LABELS[o.stage]}</span>
+          <InvoiceChip invoice={o.invoice} />
         </div>
         <div className="tr-meta">
           <span>
@@ -383,12 +388,16 @@ function OrderCard({ o, bankReady, onSend, onConfirm }: { o: AwaitingOrder; bank
                 وصل التحويل
               </button>
             )}
+            <button className="btn sm ghost" onClick={() => setShowInvoice(true)}>
+              بيانات الفاتورة
+            </button>
             <button className="btn sm ghost" onClick={() => setCancelling(true)}>
               إلغاء
             </button>
           </>
         )}
       </div>
+      {showInvoice && <InvoiceSheet adId={o.id} title={o.title} onClose={() => setShowInvoice(false)} />}
     </div>
   );
 }

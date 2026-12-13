@@ -58,6 +58,14 @@
 - الإيصال: `POST /api/sabq-ads/public/order/:token/receipt` (معفى من CSRF، 10 كل 15 دقيقة، PDF أو صورة يعاد ترميزها) في التخزين الخاص `sabq-ads-receipts/`؛ الموظف يفتحه برابط موقّع 5 دقائق.
 - الكود: `shared/sabqAdsTransfer.ts`، `server/services/sabqAdsTransfer.ts`، `client/src/components/sabq-ads/TransferTabs.tsx`. لا يحتاج SQL.
 
+## بيانات الفاتورة الضريبية في الطلب — 2026-12-13
+- خطوة «لمن الفاتورة؟» في `/advertise`: منشأة مسجلة في الضريبة (الاسم النظامي، رقم ضريبي 15 رقمًا يبدأ وينتهي بـ 3، العنوان الوطني 6 حقول، ومرفقان إلزاميان: الشهادة الضريبية ووثيقة العنوان الوطني) أو فرد/غير مسجلة (فاتورة مبسطة، لا شيء مطلوب). النسخ القديمة من الصفحة بلا الحقل = مبسطة.
+- الرفع: `POST /api/sabq-ads/public/invoice-doc` (معفى من CSRF، 20 كل 15 دقيقة، PDF أو صورة يعاد ترميزها) في التخزين الخاص `sabq-ads-invoice-docs/`. كل معرّف مرفوع يُسجل في Redis يومين، والطلب يرفض معرّفًا لم يُرفع فعلًا.
+- الحفظ: نسخة في `metadata.invoice` لحركة الإيداع (`InvoiceSnapshot`)، وآخر بيانات في أعمدة `advertiser_profiles` (`invoice_type`, `invoice_legal_name`, `vat_number`, `national_address`, `vat_certificate_key`, `national_address_doc_key`, `invoice_info_updated_at`) عبر `migrations/20261213_advertiser_invoice_info.sql`.
+- المعلن المسجل دخوله: `GET /api/sabq-ads/public/invoice-saved` يملأ الخطوة، ويُعاد استخدام ملفاته المحفوظة فقط إن جاء الطلب من صفحة سبق (Origin) وبالجلسة نفسها. في حسابه بطاقة «بيانات الفاتورة» (`GET/PUT /api/advertiser/portal/invoice`).
+- الفريق: شارة نوع الفاتورة في «بانتظار السداد»، ونافذة «بيانات الفاتورة» (أيضًا في «طلبات المعلنين») من `GET /api/sabq-ads/ads/:id/invoice`، والملفات برابط موقّع 5 دقائق من `GET /api/sabq-ads/ads/:id/invoice-doc/vat|address`.
+- إصدار الفاتورة الضريبية نفسها (ZATCA) خارج النظام بعد؛ الإيصال في حساب المعلن ما زال إيصال دفع.
+
 ## صحة وتشغيل
 - لوحات تحت `/dashboard/ads*`
 

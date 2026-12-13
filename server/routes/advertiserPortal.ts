@@ -11,6 +11,8 @@
 import { Router, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
+import { invoiceInputSchema } from "@shared/sabqAdsInvoice";
+import { getSavedInvoice, resolveInvoice, saveProfileInvoice } from "../services/sabqAdsInvoice";
 import { cfKeyGenerator, cfValidate } from "../utils/rateLimiting";
 import { requireAdvertiserAuth } from "./advertiserAuth";
 import { normalizeAdvertiserEmail, sendAdvertiserLoginCode, verifyAdvertiserLoginCode } from "../services/advertiserLoginCode";
@@ -138,6 +140,32 @@ router.patch("/api/advertiser/portal/profile", requireAdvertiserAuth, async (req
     return res.json({ ok: true });
   } catch (err) {
     return fail(res, err, "profile");
+  }
+});
+
+router.get("/api/advertiser/portal/invoice", requireAdvertiserAuth, async (req, res) => {
+  noStore(res);
+  try {
+    const saved = await getSavedInvoice(advertiserIdOf(req));
+    if (!saved) return res.status(401).json({ message: "الحساب غير موجود" });
+    const { email: _email, ...rest } = saved;
+    return res.json(rest);
+  } catch (err) {
+    return fail(res, err, "invoice");
+  }
+});
+
+router.put("/api/advertiser/portal/invoice", requireAdvertiserAuth, async (req, res) => {
+  noStore(res);
+  const parsed = invoiceInputSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "بيانات غير صحيحة" });
+  try {
+    const id = advertiserIdOf(req);
+    const snap = await resolveInvoice(parsed.data, id, id);
+    await saveProfileInvoice(id, snap, { explicit: true });
+    return res.json({ ok: true });
+  } catch (err) {
+    return fail(res, err, "invoice save");
   }
 });
 

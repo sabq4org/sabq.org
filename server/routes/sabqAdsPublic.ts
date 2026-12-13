@@ -5,9 +5,11 @@
  * - POST /api/sabq-ads/public/order        إنشاء الطلب ورابط الدفع (حد لكل IP)
  * - GET  /api/sabq-ads/public/order/:token حالة الطلب بعد الدفع
  * - POST /api/sabq-ads/public/order/:token/receipt  إيصال التحويل البنكي (تخزين خاص، حد لكل IP)
+ * - POST /api/sabq-ads/public/invoice-doc  الشهادة الضريبية أو العنوان الوطني (تخزين خاص، حد لكل IP)
+ * - GET  /api/sabq-ads/public/invoice-saved  بيانات الفاتورة المحفوظة للمعلن المسجل دخوله فقط
  * لا استيراد لـ db هنا (ADR-001).
  */
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { cfKeyGenerator, cfValidate } from "../utils/rateLimiting";
@@ -27,6 +29,8 @@ import {
 } from "../services/sabqAdsTransfer";
 import { emailAdvertiserOrderReceived, notifyNewTransferOrder, notifyReceiptUploaded } from "../services/sabqAdsNotify";
 import { ObjectStorageService, isPrivateObjectStorageConfigured } from "../objectStorage";
+import { invoiceInputSchema } from "@shared/sabqAdsInvoice";
+import { getSavedInvoice, storeInvoiceDoc } from "../services/sabqAdsInvoice";
 
 const router = Router();
 
@@ -50,6 +54,7 @@ const autofillLimiter = limiter(20, "محاولات كثيرة. اكتب بيا�
 const orderLimiter = limiter(8, "طلبات كثيرة. حاول بعد قليل.");
 const statusLimiter = limiter(120, "محاولات كثيرة. حاول بعد قليل.");
 const receiptLimiter = limiter(10, "محاولات كثيرة. حاول بعد قليل.");
+const invoiceDocLimiter = limiter(20, "محاولات رفع كثيرة. حاول بعد قليل.");
 const receiptUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: RECEIPT_MAX_BYTES, files: 1 } });
 
 function baseUrl(): string {
@@ -103,9 +108,35 @@ const orderSchema = z.object({
   mobile: z.string().trim().max(20),
   email: z.string().trim().toLowerCase().email("البريد غير صحيح").max(200),
   company: z.string().trim().max(120).optional().nullable(),
+  // نسخ الصفحة القديمة المخزنة في المتصفح لا ترسله: فاتورة مبسطة.
+  invoice: invoiceInputSchema.optional().default({ type: "simplified" }),
   // حقل مخفي: يملؤه الروبوت فقط.
   website: z.string().max(0).optional(),
 });
+
+/**
+ * المعلن المسجل دخوله. مسار الطلب معفى من CSRF، فلا نثق بالجلسة إلا إن جاء الطلب من صفحة سبق نفسها
+ * (Origin مطابق)، حتى لا يستعمل موقع آخر ملفات معلن محفوظة باسمه.
+ */
+function sessionId(req: Request): string | null {
+  const id = (req.session as { advertiserId?: string } | undefined)?.advertiserId;
+  return typeof id === "string" && id ? id : null;
+}
+
+function sessionAdvertiserId(req: Request): string | null {
+  const id = sessionId(req);
+  if (!id) return null;
+  const origin = req.get("origin");
+  if (!origin) return null;
+  try {
+    const host = new URL(origin).host;
+    const allowed = new Set([new URL(baseUrl()).host, "sabq.org", "www.sabq.org"]);
+    if (process.env.NODE_ENV !== "production") allowed.add(req.get("host") || "");
+    return allowed.has(host) ? id : null;
+  } catch {
+    return null;
+  }
+}
 
 router.post("/api/sabq-ads/public/order", orderLimiter, async (req, res) => {
   noStore(res);
@@ -127,6 +158,8 @@ router.post("/api/sabq-ads/public/order", orderLimiter, async (req, res) => {
         mobile,
         email: parsed.data.email,
         company: parsed.data.company || null,
+        invoice: parsed.data.invoice,
+        sessionAdvertiserId: sessionAdvertiserId(req),
       },
       baseUrl(),
     );
@@ -188,6 +221,39 @@ router.post("/api/sabq-ads/public/order/:token/receipt", receiptLimiter, (req, r
       return res.status(500).json({ message: "تعذر رفع الإيصال، حاول بعد قليل" });
     }
   });
+});
+
+router.post("/api/sabq-ads/public/invoice-doc", invoiceDocLimiter, (req, res) => {
+  noStore(res);
+  receiptUpload.single("file")(req, res, async (uploadErr: unknown) => {
+    if (uploadErr) {
+      const tooBig = (uploadErr as { code?: string }).code === "LIMIT_FILE_SIZE";
+      return res.status(400).json({ message: tooBig ? "الملف أكبر من 8 ميجا" : "تعذر قراءة الملف" });
+    }
+    if (!req.file) return res.status(400).json({ message: "اختر صورة أو ملف PDF" });
+    try {
+      const doc = await storeInvoiceDoc(req.file.buffer);
+      return res.status(201).json({ docId: doc.docId, kind: doc.contentType === "application/pdf" ? "pdf" : "image", size: req.file.size });
+    } catch (err) {
+      if (err instanceof SabqAdsError) return res.status(err.httpStatus).json({ message: err.message });
+      console.error("[sabq-ads] invoice doc upload failed", err);
+      return res.status(500).json({ message: "تعذر رفع الملف، حاول بعد قليل" });
+    }
+  });
+});
+
+router.get("/api/sabq-ads/public/invoice-saved", statusLimiter, async (req, res) => {
+  noStore(res);
+  // قراءة GET بالجلسة فقط: المتصفح لا يرسل Origin هنا، ومواقع أخرى لا تقرأ الرد (CORS).
+  const id = sessionId(req);
+  if (!id) return res.json({ saved: null });
+  try {
+    const saved = await getSavedInvoice(id);
+    return res.json({ saved });
+  } catch (err) {
+    console.error("[sabq-ads] invoice saved read failed", err);
+    return res.json({ saved: null });
+  }
 });
 
 export default router;

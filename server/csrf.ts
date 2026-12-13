@@ -158,7 +158,7 @@ const EXEMPT_REGEX = [
   /^\/api\/sabq-ads\/event$/,
   // «أعلن معنا»: نموذج عام بلا جلسة (قراءة الرابط وإنشاء الطلب). محميان بحد لكل IP،
   // ولا يقرآن الجلسة ولا يغيّران حساب مستخدم مسجّل.
-  /^\/api\/sabq-ads\/public\/(autofill|order)$/,
+  /^\/api\/sabq-ads\/public\/(autofill|order|invoice-doc)$/,
   // إيصال التحويل البنكي: يُعرَّف الطلب برمزه السري في المسار (لا بالجلسة)، وبحد لكل IP.
   /^\/api\/sabq-ads\/public\/order\/[A-Za-z0-9_-]{16,64}\/receipt$/,
   /^\/api\/native-ads\/my-ads\/[^/]+\/budget$/,

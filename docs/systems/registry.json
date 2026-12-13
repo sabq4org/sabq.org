@@ -1192,7 +1192,11 @@
         "migrations/20261213_sabq_ads_unified.sql",
         "tests/unit/sabqAds.test.ts",
         "shared/sabqAdsTransfer.ts",
-        "tests/unit/sabqAdsTransfer.test.ts"
+        "tests/unit/sabqAdsTransfer.test.ts",
+        "shared/sabqAdsInvoice.ts",
+        "server/services/sabqAdsInvoice.ts",
+        "migrations/20261213_advertiser_invoice_info.sql",
+        "tests/unit/sabqAdsInvoice.test.ts"
       ],
       "aiFeatureKeys": [],
       "dashboardPath": "/dashboard/ads",
