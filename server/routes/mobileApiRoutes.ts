@@ -20,6 +20,7 @@ import { recordFailure, isLockedOut, clearFailures } from "../services/authAttem
 import { createWebResetLink, sendPasswordResetCodeEmail } from "../services/passwordResetService";
 import { normalizePhone } from "../services/phoneAuth";
 import { isUniqueViolation } from "../utils/pgError";
+import { registerNewDeviceAtomically } from "../services/deviceRegistrationPersistence";
 import { parseLimit, paginationOrReject, boundedLimit } from "../utils/pagination";
 import { EMAIL_FORMAT_REGEX } from "../services/phoneRegistrationService";
 import { logArchiveEvents } from "../services/articleArchiverService";
@@ -575,38 +576,12 @@ router.post("/devices/register", async (req: Request, res: Response) => {
       });
     }
 
-    // Create new device
-    const insertPayload = {
-        deviceToken: finalToken,
-        tokenProvider,
-        userId: effectiveUserId,
-        platform,
-        deviceName,
-        osVersion,
-        appVersion,
-        locale: deviceLocale,
-        timezone,
-        ...(safeBundleId ? { bundleId: safeBundleId } : {}),
-    };
-    let newDevice: { id: string };
-    try {
-      const [row] = await db
-        .insert(pushDevices)
-        .values({
-          ...insertPayload,
-          ...(safeInstallationId ? { installationId: safeInstallationId } : {}),
-        } as any)
-        .returning({ id: pushDevices.id });
-      newDevice = row;
-    } catch (err: any) {
-      if (!/installation_id/i.test(String(err?.message ?? err))) throw err;
-      console.warn("[Mobile API] devices/register: installation_id missing — inserting without it");
-      const [row] = await db
-        .insert(pushDevices)
-        .values(insertPayload as any)
-        .returning({ id: pushDevices.id });
-      newDevice = row;
-    }
+    const newDevice = await registerNewDeviceAtomically({
+      finalToken, tokenProvider, effectiveUserId, sessionUserId: session?.userId,
+      untrustedBodyUserId: req.body?.userId, platform, deviceName, osVersion,
+      appVersion, locale: deviceLocale, timezone, bundleId, safeBundleId,
+      installationId: safeInstallationId,
+    });
 
     console.log(`[Mobile API] New device registered: ${platform} (${tokenProvider}) ${newDevice.id}`);
 

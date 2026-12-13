@@ -11589,7 +11589,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (cached) return res.json(cached);
 
       const myArticles = await db
-        .select()
+        .select({ id: articles.id, title: articles.title, status: articles.status, reviewStatus: articles.reviewStatus, reviewNotes: articles.reviewNotes, reviewedAt: articles.reviewedAt, scheduledAt: articles.scheduledAt, views: articles.views, publishedAt: articles.publishedAt, createdAt: articles.createdAt, updatedAt: articles.updatedAt })
         .from(articles)
         .where(
           and(

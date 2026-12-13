@@ -62,6 +62,43 @@ export const GOOGLE_ARABIC_VOICES: Voice[] = [
 
 type TTSClient = InstanceType<typeof textToSpeech.TextToSpeechClient>;
 
+const GOOGLE_MAX_INPUT_BYTES = 5000;
+
+function utf8Bytes(value: string): number {
+  return Buffer.byteLength(value, 'utf8');
+}
+
+/** Split on complete Unicode code points, preferring sentence/word boundaries. */
+export function splitGoogleTtsText(text: string, maxBytes = GOOGLE_MAX_INPUT_BYTES): string[] {
+  if (utf8Bytes(text) <= maxBytes) return [text];
+  const chunks: string[] = [];
+  let remaining = text;
+
+  while (remaining) {
+    let bytes = 0;
+    let end = 0;
+    for (const character of remaining) {
+      const characterBytes = utf8Bytes(character);
+      if (bytes + characterBytes > maxBytes) break;
+      bytes += characterBytes;
+      end += character.length;
+    }
+    if (end === 0) throw new Error('Google TTS chunk limit is too small for input');
+    if (end < remaining.length) {
+      const candidate = remaining.slice(0, end);
+      const sentenceBoundary = [...candidate.matchAll(/[.!؟؛\n]/gu)].at(-1)?.index;
+      const whitespaceBoundary = [...candidate.matchAll(/\s/gu)].at(-1)?.index;
+      const boundary = sentenceBoundary !== undefined
+        ? sentenceBoundary + 1
+        : whitespaceBoundary !== undefined ? whitespaceBoundary + 1 : end;
+      if (boundary > 0) end = boundary;
+    }
+    chunks.push(remaining.slice(0, end));
+    remaining = remaining.slice(end);
+  }
+  return chunks;
+}
+
 export class GoogleTTSService {
   private client: TTSClient;
   private defaultVoiceId = 'ar-XA-Wavenet-C';
@@ -79,42 +116,50 @@ export class GoogleTTSService {
   }
 
   async textToSpeech(options: TTSOptions, timeoutMs: number = 30000, retry = true): Promise<Buffer> {
-    if (!retry) return this._synthesize(options, timeoutMs);
+    const deadlineAt = Date.now() + timeoutMs;
+    if (!retry) return this._synthesize(options, deadlineAt);
     return retryWithBackoff(
-      () => this._synthesize(options, timeoutMs),
+      () => this._synthesize(options, deadlineAt),
       'Google TTS',
-      { maxRetries: 3, baseDelay: 2000 }
+      { maxRetries: 3, baseDelay: 2000, deadlineAt }
     );
   }
 
-  private async _synthesize(options: TTSOptions, timeoutMs: number): Promise<Buffer> {
+  private async _synthesize(options: TTSOptions, deadlineAt: number): Promise<Buffer> {
     const voiceId = options.voiceId || this.defaultVoiceId;
     const speakingRate = options.voiceSettings?.speed ?? 1.0;
     const stability = options.voiceSettings?.stability ?? 0.75;
     const pitch = (stability - 0.5) * 4;
     const text = normalizeTextForTts(options.text, { language: options.language ?? 'auto' });
 
-    const request = {
-      input: { text },
-      voice: {
-        languageCode: this.languageCode,
-        name: voiceId,
-      },
-      audioConfig: {
-        audioEncoding: 'MP3' as const,
-        speakingRate,
-        pitch,
-        sampleRateHertz: 24000,
-      },
-    };
+    const chunks = splitGoogleTtsText(text);
+    const audio: Buffer[] = [];
+    for (const chunk of chunks) {
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) throw new Error('Google TTS request timeout');
+      const request = {
+        input: { text: chunk },
+        voice: {
+          languageCode: this.languageCode,
+          name: voiceId,
+        },
+        audioConfig: {
+          audioEncoding: 'MP3' as const,
+          speakingRate,
+          pitch,
+          sampleRateHertz: 24000,
+        },
+      };
 
-    // gRPC deadline covers the response and cancels the request on timeout.
-    const [response] = await this.client.synthesizeSpeech(request, { timeout: timeoutMs, retry: null });
+      // One absolute deadline covers every chunk; gRPC cancels the active call.
+      const [response] = await this.client.synthesizeSpeech(request, { timeout: remainingMs, retry: null });
 
-    if (!response.audioContent) {
-      throw new Error('Google TTS returned empty audio');
+      if (!response.audioContent) {
+        throw new Error('Google TTS returned empty audio');
+      }
+      audio.push(Buffer.from(response.audioContent as Uint8Array));
     }
-    return Buffer.from(response.audioContent as Uint8Array);
+    return Buffer.concat(audio);
   }
 
   async getVoices(): Promise<Voice[]> {
