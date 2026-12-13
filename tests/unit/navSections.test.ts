@@ -108,7 +108,10 @@ describe("إدارة دليل سبق", () => {
     for (const raw of ["system_admin", "admin", "superadmin", "system.admin"]) {
       const section = staffTree("admin", ["*"], [raw]).find(item => item.labelAr === "التحرير والنشر");
       expect(leaves(section?.children ?? []).map(item => item.path), raw).toContain("/dashboard/service-guides");
+      expect(leaves(section?.children ?? []).map(item => item.path), raw).toContain("/dashboard/service-desk");
     }
-    expect(leaves(staffTree("editor", ["*"], ["editor"])).map(item => item.path)).not.toContain("/dashboard/service-guides");
+    const editorPaths = leaves(staffTree("editor", ["*"], ["editor"])).map(item => item.path);
+    expect(editorPaths).not.toContain("/dashboard/service-guides");
+    expect(editorPaths).not.toContain("/dashboard/service-desk");
   });
 });
