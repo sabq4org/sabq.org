@@ -23,6 +23,10 @@ const DEFAULT_RETRY_PAUSE_MS = 3_000;
 export const SPORTS_BOOT_WARMUP_PATHS: readonly string[] = [
   "/api/sports/summary?lang=ar",
   "/api/sports/today?lang=ar",
+  // رأس الصفحة الرئيسية يطلب نسختي resilient، ولهما لقطة مستقلة في الذاكرة
+  // (todayHomeSnapshot/homeSnapshot). بعد نشر 13 ديسمبر كانتا الأخطاء الستة الوحيدة.
+  "/api/sports/today?resilient=1&lang=ar",
+  "/api/kings-cup/overview?resilient=1&lang=ar",
   "/api/sports/live?lang=ar",
   "/api/sports/pro-league/standings?lang=ar",
   "/api/sports/pro-league/matches?lang=ar",
