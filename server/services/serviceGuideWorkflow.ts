@@ -10,6 +10,8 @@ import { db } from "../db";
 import { controlState, decisionFor, lockControls } from "./serviceGuideControls";
 import { claimText, safeLine } from "./serviceGuideReview";
 import { normalizeGuideText, verifyGuideEvidence } from "./serviceGuideEvidence";
+import { checkEdition, editionLinks, matchingEdition } from "./serviceGuideEdition";
+import { attachPublication, type DeskReference } from "./serviceGuideAttach";
 import { publishServiceNews, type NewsRelease } from "./serviceGuideNews";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -25,6 +27,7 @@ const draftInput = z.strictObject({
   baseVersion: z.number().int().min(0).max(2147483646),
   summary: line(20), steps: z.array(line(8)).min(1).max(10),
 });
+const approvedInput = draftInput.omit({ summary: true, steps: true }).extend({ useApprovedCopy: z.literal(true) });
 const briefQuery = z.strictObject({ after: id.optional(), sourceId: id.optional() });
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const active = () => and(eq(sources.enabled, true), lte(sources.validFrom, sql`clock_timestamp()`),
@@ -41,7 +44,8 @@ async function getSource(conn: Tx | typeof db, sourceId: string) {
   const approval = await decisionFor(conn, sourceId);
   if (!approval || approval.details.url !== source.url || !approval.details.check?.passed)
     throw new GuideError(409, "source_unavailable");
-  return { ...source, approvalId: approval.id, wordings: approval.details.wordings ?? [] };
+  const edition = source.url.startsWith("https://x.com/") ? matchingEdition(source, approval.details.edition) : undefined;
+  return { ...source, ...(edition ? { edition } : {}), approvalId: approval.id, wordings: approval.details.wordings ?? [] };
 }
 
 async function current(conn: Tx | typeof db, slug: string) {
@@ -77,7 +81,10 @@ export async function guideBrief(actor: string, query: unknown) {
     if (!approval?.details.check?.passed || approval.details.url !== s.url) continue;
     const { entry, version } = await current(db, s.slug);
     const [event] = s.eventKey ? await db.select({ path: pub.publicPath }).from(pub).where(eq(pub.eventKey, s.eventKey)) : [];
-    items.push({ sourceId: s.id, slug: s.slug, title: s.title, label: s.label, url: s.url, expiresAt: s.expiresAt,
+    const edition = s.url.startsWith("https://x.com/") ? matchingEdition(s, approval.details.edition) : undefined;
+    items.push({ deskIntent: edition?.slug, approvedCopy: edition ? {summary: edition.summary, steps: edition.steps} : undefined,
+      evidenceUnits: sourceId && !edition ? approval.details.check.units : undefined,
+      sourceId: s.id, slug: s.slug, title: s.title, label: s.label, url: s.url, expiresAt: s.expiresAt,
       kind: s.kind === "news" ? "news" : entry ? "revision" : "answer", baseVersion: s.kind === "news" ? 0 : version,
       approvedWordings: sourceId ? approval.details.wordings ?? [] : undefined,
       guidePath: entry ? "/services/" + s.slug : null, publishedNews: event?.path, current: sourceId ? entry : undefined });
@@ -91,10 +98,17 @@ export async function guideBrief(actor: string, query: unknown) {
 }
 
 export async function prepareGuideDraft(actor: string, body: unknown) {
-  const { sourceId, kind, baseVersion, summary, steps } = draftInput.parse(body);
-  if (new Set([summary, ...steps].map(comparable)).size !== steps.length + 1) throw new GuideError(400, "repeated_text");
+  const input = z.union([approvedInput, draftInput]).parse(body);
+  const { sourceId, kind, baseVersion } = input;
   const source = await getSource(db, sourceId);
+  if ("useApprovedCopy" in input && !source.edition) throw new GuideError(409, "approval_changed");
+  const { summary, steps } = "useApprovedCopy" in input
+    ? draftInput.parse({ sourceId, kind, baseVersion, summary: source.edition?.summary, steps: source.edition?.steps })
+    : input;
+  if (new Set([summary, ...steps].map(comparable)).size !== steps.length + 1) throw new GuideError(400, "repeated_text");
   const payload = { summary, steps };
+  if (source.edition && (source.edition.summary !== summary || JSON.stringify(source.edition.steps) !== JSON.stringify(steps)))
+    throw new GuideError(409, "approval_changed");
   const values = { actorId: actor, sourceId, sourceHash: sourceHash(source), kind, baseVersion, payload };
   const fingerprint = hash(values);
   const lookup = async () => (await db.select({ draftId: drafts.id }).from(drafts)
@@ -111,7 +125,7 @@ async function published(conn: Tx | typeof db, draftId: string) {
   return row && publicResult(row);
 }
 
-export async function publishGuideDraft(actor: string, draftId: string, kind: GuideKind, slug?: string) {
+export async function publishGuideDraft(actor: string, draftId: string, kind: GuideKind, slug?: string, desk?: DeskReference) {
   const [draft] = await db.select().from(drafts).where(and(eq(drafts.id, draftId), eq(drafts.actorId, actor), eq(drafts.kind, kind)));
   if (!draft) throw new GuideError(404, "draft_not_found");
   const source = await getSource(db, draft.sourceId);
@@ -119,13 +133,17 @@ export async function publishGuideDraft(actor: string, draftId: string, kind: Gu
   if (sourceHash(source) !== draft.sourceHash) throw new GuideError(409, "approval_changed");
   const done = await published(db, draftId);
   if (done) return done;
+  if (source.edition && !desk) throw new GuideError(409, "desk_required");
   if ((await controlState(db)).paused) throw new GuideError(409, "publishing_paused");
   const { summary, steps } = draft.payload;
   const claims = [summary, ...steps].map(text =>
     source.wordings.find(w => comparable(w.text) === comparable(text))?.original ?? text);
   if (new Set(claims.map(comparable)).size !== claims.length) throw new GuideError(400, "repeated_text");
   if (kind === "news") claims.unshift(source.title);
-  const evidence = await verifyGuideEvidence(source, claims).catch(() => { throw new GuideError(422, "evidence_unconfirmed"); });
+  const { digest, checkedAt } = await (source.edition
+    ? checkEdition(source.edition, draft.payload)
+    : verifyGuideEvidence(source, claims)).catch(() => { throw new GuideError(422, "evidence_unconfirmed"); });
+  const evidence = { digest, checkedAt };
 
   let release: NewsRelease | undefined;
   const result = await db.transaction(async tx => {
@@ -139,6 +157,7 @@ export async function publishGuideDraft(actor: string, draftId: string, kind: Gu
     const fresh = await getSource(tx, draft.sourceId);
     if (sourceHash(fresh) !== draft.sourceHash) throw new GuideError(409, "approval_changed");
     const existing = await checkTarget(tx, fresh, draft);
+    if (desk) await attachPublication(tx, actor, desk, fresh, draft);
     const base = { draftId, slug: fresh.slug, sourceUrl: fresh.url, ...evidence };
     let record: typeof pub.$inferInsert;
     if (kind === "news" && fresh.eventKey && fresh.categoryId) {
@@ -149,7 +168,7 @@ export async function publishGuideDraft(actor: string, draftId: string, kind: Gu
     } else {
       const reviewedAt = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(evidence.checkedAt);
       const entry: GuideEntry = { slug: fresh.slug, group: fresh.groupKey, title: fresh.title, summary, steps,
-        sources: [{ label: fresh.label, href: fresh.url }], reviewedAt };
+        sources: fresh.edition ? editionLinks(fresh.edition) : [{ label: fresh.label, href: fresh.url }], reviewedAt };
       record = { ...base, version: draft.baseVersion + 1, entry, publicPath: "/services/" + fresh.slug };
     }
     const [saved] = await tx.insert(pub).values(record).returning();

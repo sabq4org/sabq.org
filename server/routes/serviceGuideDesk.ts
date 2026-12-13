@@ -1,6 +1,6 @@
 import { Router, type Request, type RequestHandler } from "express";
 import { z } from "zod";
-import { requireAuth, requirePermission, requireRole } from "../rbac";
+import { getEffectiveUserPermissions, requireAuth, requirePermission, requireRole } from "../rbac";
 import { isMcpBridgeRequest } from "../services/mcp/bridge";
 import { submitSignal, reportRun } from "../services/serviceGuideDeskIntake";
 import { actOnItem, deskOverview } from "../services/serviceGuideDesk";
@@ -33,7 +33,7 @@ router.post("/api/service-desk/signals", ...scout, requirePermission("service_de
 router.post("/api/service-desk/runs", ...scout, requirePermission("service_desk.report"), handle((actor, req) => reportRun(actor, req.body)));
 router.get("/api/service-desk/queue", ...editor, requirePermission("service_guides.read"), handle((actor, req) => deskOverview(actor, req.query)));
 router.post("/api/service-desk/work", ...editor, requirePermission("service_guides.prepare"), handle((actor, req) => actOnItem(actor, req.body, false)));
-router.use(adminPath, gate(true), requireAuth, requireRole("admin"));
+router.use(adminPath, gate(true), requireAuth, requireRole("admin", "service_desk_supervisor"), requirePermission("service_desk.review"));
 router.get(adminPath, handle((_actor, req) => deskOverview(undefined, req.query)));
-router.post(adminPath, handle((actor, req) => actOnItem(actor, req.body, true)));
+router.post(adminPath, handle(async (actor, req) => actOnItem(actor, req.body, true, (await getEffectiveUserPermissions(actor)).includes("*"))));
 export default router;

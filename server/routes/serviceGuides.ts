@@ -27,20 +27,20 @@ function operation(permission: string, handle: (actor: string, req: Parameters<R
   return [gate, requireRole("service_guides_bot"), requirePermission("service_guides." + permission), run];
 }
 
-const empty = z.strictObject({});
+const request = z.strictObject({ desk: z.strictObject({ id: z.string().uuid(), version: z.number().int().positive() }).optional() });
 const draftId = z.string().uuid();
 router.get(base + "/brief", ...operation("read", (actor, req) => guideBrief(actor, req.query)));
 router.post(base + "/drafts", ...operation("prepare", (actor, req) => prepareGuideDraft(actor, req.body)));
 router.post(base + "/news/:id/publish", ...operation("publish_news", (actor, req) => {
-  empty.parse(req.body ?? {});
-  return publishGuideDraft(actor, draftId.parse(req.params.id), "news");
+  const { desk } = request.parse(req.body ?? {});
+  return publishGuideDraft(actor, draftId.parse(req.params.id), "news", undefined, desk);
 }));
 router.post(base + "/answers/:id/publish", ...operation("publish_answer", (actor, req) => {
-  empty.parse(req.body ?? {});
-  return publishGuideDraft(actor, draftId.parse(req.params.id), "answer");
+  const { desk } = request.parse(req.body ?? {});
+  return publishGuideDraft(actor, draftId.parse(req.params.id), "answer", undefined, desk);
 }));
 router.post(base + "/answers/:id/revisions/:revisionId/publish", ...operation("update_answer", (actor, req) => {
-  empty.parse(req.body ?? {});
-  return publishGuideDraft(actor, draftId.parse(req.params.revisionId), "revision", req.params.id);
+  const { desk } = request.parse(req.body ?? {});
+  return publishGuideDraft(actor, draftId.parse(req.params.revisionId), "revision", req.params.id, desk);
 }));
 export default router;

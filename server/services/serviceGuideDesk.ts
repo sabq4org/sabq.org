@@ -19,6 +19,7 @@ const command = z.discriminatedUnion("action", [
   z.strictObject({ ...identity, action: z.literal("draft"), proposal: deskText(3500), targetPath: path.optional() }),
   z.strictObject({ ...identity, action: z.literal("review"), reason: deskText(500).optional() }),
   z.strictObject({ ...identity, action: z.literal("accept") }),
+  z.strictObject({ ...identity, action: z.literal("escalate"), reason: deskText(500) }),
   z.strictObject({ ...identity, action: z.literal("return"), reason: deskText(500) }),
   z.strictObject({ ...identity, action: z.literal("covered"), reason: deskText(500), targetPath: path }),
   z.strictObject({ ...identity, action: z.literal("link"), draftId: z.string().uuid() }),
@@ -66,7 +67,7 @@ export async function deskOverview(actor?: string, query: unknown = {}): Promise
   return {
     items: page.map(({ item, path, publishedAt }) => ({
       id: item.id, version: item.version, topic: item.topic, intent: item.intent, cycle: item.cycle, question: item.question,
-      state: item.state as DeskState, owned: !!item.ownerId, proposal: item.proposal, reason: item.reason, targetPath: item.targetPath,
+      state: item.state as DeskState, escalated: item.state === "review" && item.reason?.startsWith(ESCALATED) === true, owned: !!item.ownerId, proposal: item.proposal, reason: item.reason, targetPath: item.targetPath,
       draftId: item.draftId, path, publishedAt: publishedAt?.toISOString() ?? null,
       createdAt: item.createdAt.toISOString(), updatedAt: item.updatedAt.toISOString(),
       signals: signals.filter(s => s.itemId === item.id).map(s =>
@@ -87,16 +88,20 @@ export async function deskOverview(actor?: string, query: unknown = {}): Promise
   };
 }
 
-export async function actOnItem(actor: string, body: unknown, human: boolean) {
+const ESCALATED = "إلى الإدارة · ";
+
+export async function actOnItem(actor: string, body: unknown, human: boolean, admin = false) {
   const input = command.parse(body);
   const { id, version, action } = input;
-  if ((human && (action === "claim" || action === "link")) || (!human && (action === "return" || action === "accept" || action === "dispatch")))
+  if ((human && (action === "claim" || action === "link")) || (!human && (action === "escalate" || action === "return" || action === "accept" || action === "dispatch")))
     throw new GuideError(403, "wrong_actor");
   const target = "targetPath" in input && input.targetPath
     ? presentGuide(input.targetPath.slice("/services/".length), await loadGuideEntries()) : undefined;
   return db.transaction(async tx => {
     const [item] = await tx.select().from(deskItems).where(eq(deskItems.id, id)).for("update");
     if (!item) throw new GuideError(404, "item_not_found");
+    if (item.state === "review" && item.reason?.startsWith(ESCALATED) && !(human && admin))
+      throw new GuideError(403, "admin_decision_required");
     if (item.version !== version) throw new GuideError(409, "stale_version");
     if (!human && action !== "claim" && item.ownerId !== actor) throw new GuideError(403, "not_owner");
     if ("targetPath" in input && input.targetPath && target?.guide.topic !== item.topic)
@@ -121,9 +126,13 @@ export async function actOnItem(actor: string, body: unknown, human: boolean) {
         if (input.targetPath) patch.targetPath = input.targetPath;
         break;
       case "review":
-        if (item.state !== "draft" || !item.proposal) invalid();
+        if (item.state !== "draft" || !item.proposal || input.reason?.startsWith(ESCALATED)) invalid();
         patch.state = "review";
         patch.reason = input.reason ?? null;
+        break;
+      case "escalate":
+        if (item.state !== "review" || item.reason?.startsWith(ESCALATED)) invalid();
+        patch.reason = ESCALATED + input.reason;
         break;
       case "accept":
         if (item.state !== "review") invalid();
@@ -144,10 +153,10 @@ export async function actOnItem(actor: string, body: unknown, human: boolean) {
       case "link": {
         if (item.state !== "draft") invalid();
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${input.draftId}, 2))`);
-        const [draft] = await tx.select({ id: guideDrafts.id, slug: guideSources.slug, kind: guideDrafts.kind }).from(guideDrafts)
+        const [draft] = await tx.select({ id: guideDrafts.id, slug: guideSources.slug, kind: guideDrafts.kind, url: guideSources.url }).from(guideDrafts)
           .innerJoin(guideSources, eq(guideSources.id, guideDrafts.sourceId))
           .where(and(eq(guideDrafts.id, input.draftId), eq(guideDrafts.actorId, actor), eq(guideSources.groupKey, item.topic)));
-        if (!draft || (item.targetPath && draft.kind !== "news" && item.targetPath !== "/services/" + draft.slug && item.targetPath !== "/services/guide-" + item.topic))
+        if (!draft || draft.url.startsWith("https://x.com/") || (item.targetPath && draft.kind !== "news" && item.targetPath !== "/services/" + draft.slug && item.targetPath !== "/services/guide-" + item.topic))
           throw new GuideError(409, "draft_mismatch");
         const [prior] = await tx.select({ id: deskItems.id }).from(deskItems).where(eq(deskItems.draftId, input.draftId));
         if (prior) throw new GuideError(409, "draft_already_linked");

@@ -121,3 +121,5 @@
 ### مكتب مُعين · 13 ديسمبر 2026
 
 مجال `service-desk` مستقل عن عمليات النشر الخمس. الراصد يستخدم حصريًا `POST /api/service-desk/signals` و`POST /api/service-desk/runs` بدور `service_guide_scout`. يستلم مُعين عبر `GET /api/service-desk/queue` ويحرر عبر `POST /api/service-desk/work` بدور `service_guides_bot`. يحتاج كل مسار إلى منحه الخاص. القراءة مستبعدة من الحزم العامة. لا تُمنح هوية نشر إكس أو إدارة المصادر. يبقى `/api/admin/service-guides/desk` خارج الكتالوج. [مسار التحرير](../mawaeed/SYSTEM.md).
+
+يعيد موجز الدليل `deskIntent` و`approvedCopy` عند توفر نسخة محررة معتمدة، و`evidenceUnits` للمراجع العادية عند تحديد المصدر. يقبل `POST /api/service-guides/drafts` الحقول `sourceId,kind,baseVersion,useApprovedCopy:true` للنسخة المعتمدة بدل نسخ النص. عند النشر من المكتب تمرر العمليات الحساسة القائمة `{desk:{id,version}}` مع معرف المسودة في المسار. هذا إلزامي لإصدارات إكس المعتمدة، ولا تُستعمل عملية link لها. تظل العمليات السابقة للمراجع الأخرى متوافقة. لا يمتلك أي موصل صلاحية حسم المراجعة أو التصعيد أو اعتماد المصادر.

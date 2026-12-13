@@ -27,9 +27,10 @@ vi.mock("../../server/rbac", () => ({
     next();
   },
   requirePermission: (permission: string) => (req: any, res: any, next: any) => {
-    if (!req.user?.permissions?.includes(permission)) return res.status(403).json({ error: "permission_required", permission });
+    if (!req.user?.permissions?.includes(permission) && !req.user?.permissions?.includes("*")) return res.status(403).json({ error: "permission_required", permission });
     next();
   },
+  getEffectiveUserPermissions: async (userId: string) => userId === "admin-actor" ? ["*"] : userId === "supervisor-actor" ? ["service_desk.review"] : [],
 }));
 
 import serviceGuideDeskRouter from "../../server/routes/serviceGuideDesk";
@@ -49,7 +50,11 @@ const identities: Record<string, Identity> = {
     permissions: ["service_guides.read", "service_guides.prepare"],
     bridge: true,
   },
-  admin: { id: "admin-actor", roles: ["admin"], permissions: [], bridge: false },
+  admin: { id: "admin-actor", roles: ["admin"], permissions: ["*"], bridge: false },
+  supervisor: { id: "supervisor-actor", roles: ["service_desk_supervisor"], permissions: ["service_desk.review"], bridge: false },
+  supervisorNoPermission: { id: "supervisor-no-permission", roles: ["service_desk_supervisor"], permissions: [], bridge: false },
+  wrongRole: { id: "wrong-role-actor", roles: ["service_guides_bot"], permissions: ["service_desk.review"], bridge: false },
+  supervisorBridge: { id: "supervisor-bridge", roles: ["service_desk_supervisor"], permissions: ["service_desk.review"], bridge: true },
 };
 
 function buildApp() {
@@ -146,7 +151,44 @@ describe("service-guide desk route gates", () => {
       headers: { "content-type": "application/json", "x-identity": "admin" },
     });
     expect(response.status).toBe(200);
-    expect(actOnItem).toHaveBeenCalledWith("admin-actor", expect.any(Object), true);
+    expect(actOnItem).toHaveBeenCalledWith("admin-actor", expect.any(Object), true, true);
+  });
+
+  it("allows a human supervisor to review, but marks the actor as non-admin", async () => {
+    const response = await running.request("/api/admin/service-guides/desk", {
+      ...json({ id: "00000000-0000-0000-0000-000000000001", version: 1, action: "return", reason: "needs correction" }),
+      headers: { "content-type": "application/json", "x-identity": "supervisor" },
+    });
+
+    expect(response.status).toBe(200);
+    expect(actOnItem).toHaveBeenCalledWith("supervisor-actor", expect.any(Object), true, false);
+  });
+
+  it("rejects a supervisor without review permission and a reviewer with the wrong role", async () => {
+    const missingPermission = await running.request("/api/admin/service-guides/desk", {
+      ...json({ id: "00000000-0000-0000-0000-000000000001", version: 1, action: "return", reason: "needs correction" }),
+      headers: { "content-type": "application/json", "x-identity": "supervisorNoPermission" },
+    });
+    expect(missingPermission.status).toBe(403);
+    expect(await missingPermission.json()).toMatchObject({ error: "permission_required", permission: "service_desk.review" });
+
+    const wrongRole = await running.request("/api/admin/service-guides/desk", {
+      ...json({ id: "00000000-0000-0000-0000-000000000001", version: 1, action: "return", reason: "needs correction" }),
+      headers: { "content-type": "application/json", "x-identity": "wrongRole" },
+    });
+    expect(wrongRole.status).toBe(403);
+    expect(await wrongRole.json()).toEqual({ error: "role_required" });
+    expect(actOnItem).not.toHaveBeenCalled();
+  });
+
+  it("rejects MCP even when the bridged account has supervisor role and permission", async () => {
+    const response = await running.request("/api/admin/service-guides/desk", {
+      ...json({ id: "00000000-0000-0000-0000-000000000001", version: 1, action: "return", reason: "needs correction" }),
+      headers: { "content-type": "application/json", "x-identity": "supervisorBridge" },
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "admin_only" });
+    expect(actOnItem).not.toHaveBeenCalled();
   });
 });
 

@@ -63,7 +63,7 @@ export const guideActions = pgTable("service_guide_actions", {
   actorId: varchar("actor_id").notNull(),
   action: text("action").$type<import("./guideAdmin").GuideCommand["action"]>().notNull(),
   details: jsonb("details").$type<{
-    check?: import("./guideAdmin").GuideReview; wordings?: import("./guideAdmin").GuideWording[];
+    edition?: unknown; check?: import("./guideAdmin").GuideReview; wordings?: import("./guideAdmin").GuideWording[];
     before?: { label: string; url: string }; url?: string; label?: string;
   }>().notNull().default({}),
   createdAt: dateTime("created_at").default(sql`clock_timestamp()`).notNull(),
