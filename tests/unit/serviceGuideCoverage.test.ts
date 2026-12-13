@@ -8,10 +8,10 @@ vi.mock("../../server/db", () => ({ db: { execute } }));
 import { withGuideCoverage } from "../../server/services/serviceGuideCoverage";
 
 type TestGuidePage = GuidePage & { guide: GuidePage["guide"] & { topic: GuideEntry["group"] } };
-const model = (topic: GuideEntry["group"]): TestGuidePage => ({
+const model = (topic: GuideEntry["group"], detail?: { slug: string; terms: string[] }): TestGuidePage => ({
   id: "guide", title: "دليل", h1: "دليل", description: "", canonical: "https://sabq.org/services/guide",
   dateModified: "2026-12-13", dateModifiedLabel: "السبت 13 ديسمبر 2026", ogImage: "", jsonLd: {}, links: [],
-  guide: { groups: [], steps: [], sources: [], topic },
+  guide: { groups: [], steps: [], sources: [], topic, answerSlug: detail?.slug, answerTerms: detail?.terms },
 } as TestGuidePage);
 
 describe("withGuideCoverage", () => {
@@ -53,6 +53,16 @@ describe("withGuideCoverage", () => {
       { title: "رابط غير لاتيني", englishSlug: "خبر-قديم", publishedAt: new Date() },
     ] });
     expect((await withGuideCoverage(model("housing")))?.guide.news).toEqual([]);
+  });
+
+  it("narrows detail coverage to at most two articles matching the answer terms", async () => {
+    execute.mockResolvedValue({ rows: [
+      { title: "تسجيل الطلاب في نظام نور", englishSlug: "enrollment", publishedAt: new Date() },
+      { title: "التقويم الدراسي للطلاب", englishSlug: "calendar", publishedAt: new Date() },
+      { title: "خبر عام عن التعليم", englishSlug: "generic", publishedAt: new Date() },
+    ] });
+    const result = await withGuideCoverage(model("education", { slug: "school-enrollment", terms: ["تسجيل"] }));
+    expect(result?.guide.news?.map((link) => link.href)).toEqual(["/article/enrollment"]);
   });
 
   it("caches a topic and fails soft on a database error", async () => {

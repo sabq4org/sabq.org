@@ -1686,6 +1686,15 @@ if (!(globalThis as any).__sabqServer) {
 
         setImmediate(async () => {
           try {
+            const { startServiceGuideMonitorJob } = await import("./services/serviceGuideMonitor");
+            startServiceGuideMonitorJob({ isLeader });
+          } catch (error) {
+            console.error("[Server] Error starting service-guide monitor:", error);
+          }
+        });
+
+        setImmediate(async () => {
+          try {
             const { startPushWorker } = await import("./jobs/pushWorker");
             startPushWorker();
           } catch (error) {

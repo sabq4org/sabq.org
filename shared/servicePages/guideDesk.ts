@@ -1,5 +1,5 @@
 export type DeskState = "new" | "assigned" | "draft" | "review" | "covered" | "linked";
-export type DeskAction = "dispatch" | "claim" | "draft" | "review" | "accept" | "escalate" | "return" | "covered" | "link";
+export type DeskAction = "dispatch" | "claim" | "draft" | "review" | "accept" | "escalate" | "return" | "covered" | "link" | "retain";
 export type DeskCommand = {
   id: string; version: number; action: DeskAction; proposal?: string;
   targetPath?: string; reason?: string; draftId?: string;
@@ -9,8 +9,9 @@ export type DeskItem = {
   state: DeskState; escalated?: boolean; owned: boolean; proposal: string | null; reason: string | null;
   targetPath: string | null; draftId: string | null; path: string | null;
   createdAt: string; updatedAt: string; publishedAt: string | null;
+  publishedCopy?: { summary: string; steps: string[] } | null;
   signals: { handle: string; postId: string; summary: string; postedAt: string }[];
-  events: { action: string; by: "scout" | "admin" | "muse"; version: number | null; note: string | null; createdAt: string }[];
+  events: { action: string; by: "scout" | "monitor" | "admin" | "muse"; version: number | null; note: string | null; createdAt: string }[];
 };
 export type DeskReport = {
   handle: string; runKey: string; status: "ok" | "empty" | "failed";

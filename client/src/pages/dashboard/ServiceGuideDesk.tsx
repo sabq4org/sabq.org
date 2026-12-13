@@ -69,6 +69,7 @@ const STATE_CLASS: Record<DeskState, string> = {
 
 const EVENT_ACTOR: Record<DeskItem["events"][number]["by"], string> = {
   scout: "راصد إكس",
+  monitor: "فحص المصدر",
   muse: "مُعين",
   admin: "المحرر",
 };

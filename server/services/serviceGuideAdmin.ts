@@ -9,6 +9,7 @@ import type { GuideOverview } from "@shared/servicePages/guideAdmin";
 import { db } from "../db";
 import { controlState, lockControls, revisionOf, type Source, type Tx } from "./serviceGuideControls";
 import { GuideError } from "./serviceGuideError";
+import { reviewEdition } from "./serviceGuideEditionReview";
 import { registeredEdition, matchingEdition, checkEdition } from "./serviceGuideEdition";
 import { validateSource } from "./serviceGuideEvidence";
 import { reviewSource, safeLine, validateWordings } from "./serviceGuideReview";
@@ -75,6 +76,8 @@ async function selected(conn: typeof db | Tx, input: { sourceId: string; revisio
 }
 
 export async function manageGuide(actorId: string, body: unknown) {
+  if (body && typeof body === "object" && "action" in body &&
+    (body.action === "previewEdition" || body.action === "approveEdition")) return reviewEdition(actorId, body);
   const input = command.parse(body);
   if ("url" in input) {
     try { validateSource(input); } catch { throw new GuideError(400, "invalid_source"); }
@@ -127,6 +130,7 @@ export async function manageGuide(actorId: string, body: unknown) {
     const where = eq(sources.id, source.id);
     const audit = { actorId, action, sourceId: source.id };
     if (input.action === "edit") {
+      if (source.url.startsWith("https://x.com/")) throw new GuideError(409, "desk_required");
       const { label, url } = input;
       await tx.update(sources).set({ label, url, enabled: false }).where(where);
       await tx.insert(actions).values({ ...audit, details: { label, url, before: { label: source.label, url: source.url } } });

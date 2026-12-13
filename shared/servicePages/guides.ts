@@ -2,7 +2,7 @@ import { formatRiyadhDayLabel } from "../mawaeed/dates";
 import { SERVICE_PAGES } from "./catalog";
 import { GUIDE_ENTRIES, type GuideEntry } from "./guideEntries";
 
-import { guideAnswers, type GuideAnswer, type GuideCase } from "./guideAnswers";
+import { guideAnswers, guideRelevanceTerms, type GuideAnswer, type GuideCase } from "./guideAnswers";
 
 const SITE = "https://sabq.org";
 const INDEX_TITLE = "دليل سبق للخدمات";
@@ -55,7 +55,8 @@ export type GuidePage = {
   links: Link[];
   guide: {
     groups: Group[]; steps: string[]; sources: Link[];
-    topic?: GuideEntry["group"]; hub?: boolean; cases?: GuideCase[]; faq?: GuideAnswer[];
+    topic?: GuideEntry["group"]; hub?: boolean; answerSlug?: string; answerTerms?: string[];
+    cases?: GuideCase[]; faq?: GuideAnswer[];
     news?: { href: string; label: string; date: string; archive: boolean }[];
   };
 };
@@ -103,7 +104,11 @@ export function presentGuide(id: string, entries: readonly GuideEntry[] = GUIDE_
     id, h1, title: hub ? `${h1} | ${hub.summary} | سبق` : entry ? `${h1} | دليل سبق` : "دليل سبق للخدمات الحكومية والمواعيد في السعودية",
     canonical, description, dateModified, dateModifiedLabel: formatRiyadhDayLabel(dateModified),
     ogImage: SITE + "/branding/sabq-og-image.png", links, jsonLd,
-    guide: { groups, ...answers, topic: topic?.key, hub: !!hub, steps: entry?.steps ?? [], sources: entry?.sources ?? [] },
+    guide: {
+      groups, ...answers, topic: topic?.key, hub: !!hub, answerSlug: entry?.slug,
+      answerTerms: entry ? guideRelevanceTerms(entry) : undefined,
+      steps: entry?.steps ?? [], sources: entry?.sources ?? [],
+    },
   };
 }
 

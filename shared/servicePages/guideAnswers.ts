@@ -4,6 +4,39 @@ type Link = GuideEntry["sources"][number];
 export type GuideCase = { label: string; title: string; steps: string[]; links: Link[] };
 export type GuideAnswer = { question: string; answer: string; links: Link[] };
 
+// Topic names and connective words are deliberately ignored when selecting
+// neighbours for a detail page.  A shared topic alone is not evidence that an
+// answer is useful to the reader's current question.
+const RELEVANCE_STOP_WORDS = new Set([
+  "حساب", "المواطن", "الضمان", "الاجتماعي", "المطور", "التقاعد", "التأمينات",
+  "الخدمات", "خدمة", "خدمات", "عبر", "من", "في", "على", "إلى", "عن", "كيف",
+  "هل", "ما", "ماذا", "أين", "لدى", "مع", "قبل", "بعد", "عند", "منصة", "بوابة",
+  "تغيير", "يمكن", "يتم", "التي", "هناك", "إذا", "هذا", "هذه", "عند", "للمستفيد", "توضح", "وذلك",
+  "التحقق", "استخدام", "التقديم", "الاستعلام", "المتابعة", "الدعم", "الرسمي",
+].map(normalizeTerm));
+
+function normalizeTerm(term: string): string {
+  return term
+    .normalize("NFKC")
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[إأآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** Stable, explainable terms shared by FAQ and article relevance matching. */
+export function guideRelevanceTerms(entry: Pick<GuideEntry, "title" | "summary">): string[] {
+  return [...new Set((entry.title + " " + entry.summary).split(/\s+/)
+    .map(normalizeTerm)
+    .filter((term) => term.length >= 3 && !RELEVANCE_STOP_WORDS.has(term)))];
+}
+
+function overlapScore(left: string[], right: string[]): number {
+  const other = new Set(right);
+  return left.filter((term) => other.has(term)).length;
+}
+
 // The PDF has a cover. URL fragments use the viewer page, not the printed number.
 const handbook = (page: number): Link => ({
   label: "دليل الوزارة 2024 · صفحة الملف " + page,
@@ -74,14 +107,39 @@ const citizenAnswers: GuideAnswer[] = [
 
 export function guideAnswers(key: GuideEntry["group"], entries: readonly GuideEntry[], current?: string) {
   const all = entries.filter(entry => entry.group === key);
-  const faq: GuideAnswer[] = key === "citizen" ? [...citizenAnswers] : [];
+  const faq: GuideAnswer[] = current ? [] : key === "citizen" ? [...citizenAnswers] : [];
   const cases: GuideCase[] = [];
+
+  if (current) {
+    const selected = all.find((entry) => entry.slug === current);
+    if (!selected) return { cases, faq: [] };
+    const selectedTerms = guideRelevanceTerms(selected);
+    const neighbours = all
+      .filter((entry) => entry.slug !== current)
+      .map((entry) => ({ entry, score: overlapScore(selectedTerms, guideRelevanceTerms(entry)) }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score || a.entry.slug.localeCompare(b.entry.slug))
+      .slice(0, 3);
+
+    // Detail pages get only evidenced neighbours.  In particular, do not
+    // carry the current entry's follow-up answer or topic-wide boilerplate.
+    for (const { entry } of neighbours) {
+      const link = { href: "/services/" + entry.slug, label: entry.title };
+      const followUp = entry.followUp;
+      faq.push(followUp
+        ? { ...followUp, links: [link, ...entry.sources] }
+        : { question: labels[entry.slug] ?? (/[؟?]$/.test(entry.title) ? entry.title : "ما خطوات " + entry.title + "؟"),
+            answer: entry.summary, links: [link, ...entry.sources] });
+    }
+    return { cases, faq };
+  }
+
   for (const entry of all) {
     const link = { href: "/services/" + entry.slug, label: entry.title };
     // New approved titles can be questions. Project the latest published answer,
     // never a draft or a second copy that has to be edited independently.
     const question = labels[entry.slug] ?? (/[؟?]$/.test(entry.title) ? entry.title : "ما خطوات " + entry.title + "؟");
-    if (entry.slug !== current) faq.push({ question, answer: entry.summary, links: [link, ...entry.sources] });
+    faq.push({ question, answer: entry.summary, links: [link, ...entry.sources] });
     if (entry.followUp) faq.push({ ...entry.followUp, links: entry.sources });
     if (current) continue;
     if (key === "citizen") {

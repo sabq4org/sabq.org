@@ -12,11 +12,14 @@ import { articles } from "@shared/schema";
 import { collectOperations } from "../../server/services/mcp/catalog";
 
 // Opt in only on an isolated, socket-only local cluster. Never use DATABASE_URL.
-const socket = process.env.GUIDE_TEST_SOCKET;
+const socketHint = process.env.GUIDE_TEST_SOCKET;
+const socket = socketHint ? (() => {
+  try { return readFileSync(socketHint, "utf8").trim() || socketHint; } catch { return socketHint; }
+})() : undefined;
 const local = !!socket && /^\/tmp\/mueen-int\.[a-zA-Z0-9]+$/.test(socket);
 const connection = { host: socket, port: 56478, user: userInfo().username, database: "postgres", ssl: false };
 const mocks = vi.hoisted(() => ({
-  effects: vi.fn(), blocked: vi.fn(), license: vi.fn(), requireRole: vi.fn(), requirePermission: vi.fn(),
+  effects: vi.fn(), blocked: vi.fn(), license: vi.fn(), requireRole: vi.fn(), requirePermission: vi.fn(), deskPost: vi.fn(),
 }));
 vi.mock("../../server/db", async () => {
   const { drizzle } = await import("drizzle-orm/node-postgres");
@@ -31,6 +34,10 @@ vi.mock("../../server/services/publisherPortalService", () => ({ getPublishingGa
 vi.mock("../../server/services/mediaLicenseService", () => ({ assertMediaLicenseAllowsSubmission: mocks.license }));
 vi.mock("../../server/services/publishBannedWordsService", () => ({ denyBannedWords: mocks.blocked }));
 vi.mock("../../server/services/botDraftPublishEffects", () => ({ queueBotDraftPublishEffects: mocks.effects }));
+vi.mock("../../server/services/serviceGuideXEvidence", async () => {
+  const actual = await vi.importActual<typeof import("../../server/services/serviceGuideXEvidence")>("../../server/services/serviceGuideXEvidence");
+  return { ...actual, readDeskPost: mocks.deskPost };
+});
 
 let runtime: Pool;
 let owner: Pool;
@@ -59,6 +66,27 @@ describe.skipIf(!local)("local PostgreSQL guide workflow", () => {
         c.name === "source_metadata" ? "jsonb" : c.name === "published_at" ? "timestamp" : "text"));
     await owner.query("CREATE TABLE articles (" + columns.join(",") + ")");
     await owner.query("CREATE TABLE categories (id varchar, status text, is_ifox_category boolean, name_ar text, slug text); INSERT INTO categories VALUES ('services','active',false,'الخدمات','services'),('world','active',false,'العالم','world'); GRANT SELECT ON categories TO sabq_runtime; GRANT SELECT, INSERT ON articles TO sabq_runtime");
+    // Keep the desk fixture isolated from the production users table. The desk
+    // workflow only needs these append-only records and does not need RBAC rows.
+    await owner.query(`CREATE TABLE service_desk_items (
+      id varchar PRIMARY KEY DEFAULT gen_random_uuid()::text, topic text NOT NULL, intent text NOT NULL,
+      cycle text NOT NULL, question text NOT NULL, state text NOT NULL DEFAULT 'new', version integer NOT NULL DEFAULT 1,
+      owner_id varchar, proposal text, reason text, target_path text, draft_id varchar UNIQUE,
+      created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE(topic,intent,cycle));
+      CREATE TABLE service_desk_signals (
+        id varchar PRIMARY KEY DEFAULT gen_random_uuid()::text, item_id varchar NOT NULL REFERENCES service_desk_items(id),
+        actor_id varchar NOT NULL, post_id text NOT NULL UNIQUE, handle text NOT NULL, summary text NOT NULL,
+        posted_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE service_desk_events (
+        id varchar PRIMARY KEY DEFAULT gen_random_uuid()::text, item_id varchar NOT NULL REFERENCES service_desk_items(id),
+        actor_id varchar NOT NULL, action text NOT NULL, note text, created_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE service_desk_runs (
+        id varchar PRIMARY KEY DEFAULT gen_random_uuid()::text, actor_id varchar NOT NULL, run_key text NOT NULL,
+        handle text NOT NULL, status text NOT NULL, count integer NOT NULL, note text, created_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE(actor_id,run_key,handle));
+      GRANT SELECT, INSERT, UPDATE ON service_desk_items TO sabq_runtime;
+      GRANT SELECT, INSERT ON service_desk_signals, service_desk_events, service_desk_runs TO sabq_runtime`);
     for (const [id, slug] of [["new","new-guide"],["news","new-guide"],["off","off"],["static","citizen-account-eligibility"],["lock","lock"]]) {
       await owner.query(`INSERT INTO service_guide_sources(id,slug,group_key,title,label,url,kind,enabled,category_id,event_key,expires_at)
         VALUES ($1,$2,'citizen',$3,'الجهة الرسمية',$4,$5,$6,$7,$8, now() + interval '1 day')`,
@@ -70,6 +98,12 @@ describe.skipIf(!local)("local PostgreSQL guide workflow", () => {
       FROM service_guide_sources WHERE enabled`);
     vi.spyOn(globalThis, "fetch").mockImplementation(evidence);
     mocks.license.mockResolvedValue({ ok: true });
+    mocks.deskPost.mockImplementation(async (handle: string, postId: string) => ({
+      url: "https://x.com/HRSD_Care/status/" + postId,
+      text: postId === "18000000000000001"
+        ? "توضح وزارة الموارد البشرية طريقة التحقق من أهلية الضمان الاجتماعي المطور."
+        : "توضح وزارة الموارد البشرية تحديث طريقة التحقق من أهلية الضمان الاجتماعي المطور بعد إضافة المستندات.",
+    }));
     flow = await import("../../server/services/serviceGuideWorkflow");
   });
 
@@ -185,7 +219,98 @@ describe.skipIf(!local)("local PostgreSQL guide workflow", () => {
     await expect(flow.prepareGuideDraft(actor, { ...news, summary: updated })).rejects.toThrow("event_already_published");
   });
 
-it("excludes the human admin routes from the connector and refuses bridged requests", async () => {
+  it("previews and publishes a desk edition, rejects drift/foreign evidence, then publishes its revision", async () => {
+    const { manageGuide } = await import("../../server/services/serviceGuideAdmin");
+    const { submitSignal } = await import("../../server/services/serviceGuideDeskIntake");
+    const intent = "security-eligibility-desk";
+    const firstPost = "18000000000000001";
+    const secondPost = "18000000000000002";
+    const thirdPost = "18000000000000003";
+    const firstSummary = "توضح الجهة الرسمية طريقة التحقق من أهلية الضمان الاجتماعي المطور.";
+    const firstSteps = ["افتح منصة الدعم والحماية الاجتماعية.", "راجع نتيجة الأهلية في حسابك."];
+    const secondSummary = "توضح الجهة الرسمية طريقة التحقق من أهلية الضمان الاجتماعي المطور بعد تحديث المستندات.";
+    const secondSteps = [...firstSteps, "أرفق المستندات التي يطلبها النظام."];
+    const signal = (postId: string, summary: string, handle = "HRSD_Care") => submitSignal("scout", {
+      topic: "security", intent, cycle: "evergreen", question: "كيف أتحقق من أهلية الضمان؟",
+      url: "https://x.com/" + handle + "/status/" + postId, summary,
+      postedAt: new Date().toISOString(),
+    });
+    const first = await signal(firstPost, "إشارة أولى من الجهة الرسمية.");
+    const { actOnItem } = await import("../../server/services/serviceGuideDesk");
+    const claimed = await actOnItem("muse", { id: first.id, version: 1, action: "claim" }, false);
+    const drafted = await actOnItem("muse", { id: first.id, version: claimed.version, action: "draft", proposal: [firstSummary, ...firstSteps].join("\n"), targetPath: "/services/guide-security" }, false);
+    const reviewed = await actOnItem("muse", { id: first.id, version: drafted.version, action: "review" }, false);
+    const previewInput = { action: "previewEdition", id: first.id, version: reviewed.version, postIds: [firstPost], summary: firstSummary, steps: firstSteps };
+    const preview = await manageGuide("admin", previewInput) as { digest: string; originals: { text: string; url: string }[] };
+    expect(preview.digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(preview.originals).toEqual([{ text: "توضح وزارة الموارد البشرية طريقة التحقق من أهلية الضمان الاجتماعي المطور.", url: "https://x.com/HRSD_Care/status/18000000000000001" }]);
+    await expect(manageGuide("admin", { ...previewInput, postIds: [secondPost] })).rejects.toThrow();
+    await expect(signal("18000000000000003", "رد دخيل.", "foreign_account")).rejects.toThrow("ACCOUNT_NOT_ALLOWED");
+
+    const approved = await manageGuide("admin", { ...previewInput, action: "approveEdition", digest: preview.digest }) as { ok: true; sourceId: string; version: number };
+    expect(approved).toMatchObject({ ok: true, sourceId: intent, version: reviewed.version + 1 });
+    const afterApproval = (await owner.query("SELECT state, owner_id, version, proposal FROM service_desk_items WHERE id=$1", [first.id])).rows[0];
+    expect(afterApproval).toMatchObject({ state: "draft", owner_id: "muse", version: approved.version });
+    expect(afterApproval.proposal).toContain(firstSummary);
+
+    const firstDraft = await flow.prepareGuideDraft("muse", { sourceId: intent, kind: "answer", baseVersion: 0, useApprovedCopy: true });
+    const firstPublished = await flow.publishGuideDraft("muse", firstDraft.draftId, "answer", undefined, { id: first.id, version: approved.version });
+    expect(firstPublished.version).toBe(1);
+    const linked = (await owner.query("SELECT state, version, draft_id FROM service_desk_items WHERE id=$1", [first.id])).rows[0];
+    expect(linked).toMatchObject({ state: "linked", version: approved.version + 1, draft_id: firstDraft.draftId });
+
+    const { monitorPublishedServiceGuides } = await import("../../server/services/serviceGuideMonitor");
+    expect(await monitorPublishedServiceGuides(new Date("2026-12-13T02:00:00.000Z"))).toMatchObject({ checked: 1, changed: 0, failed: 0 });
+    expect(await monitorPublishedServiceGuides(new Date("2026-12-13T03:00:00.000Z"))).toMatchObject({ checked: 0, changed: 0, failed: 0 });
+    mocks.deskPost.mockResolvedValueOnce({ url: "https://x.com/HRSD_Care/status/" + firstPost, text: "نص مختلف بعد اعتماد النسخة المنشورة." });
+    expect(await monitorPublishedServiceGuides(new Date("2026-12-14T02:00:00.000Z"))).toMatchObject({ checked: 1, changed: 1, failed: 0 });
+    const changedDesk = (await owner.query("SELECT state, version, draft_id FROM service_desk_items WHERE id=$1", [first.id])).rows[0];
+    expect(changedDesk).toMatchObject({ state: "review", draft_id: firstDraft.draftId });
+    const retained = await actOnItem("admin", { id: first.id, version: Number(changedDesk.version), action: "retain", reason: "اعتماد النسخة المنشورة بعد مراجعة بشرية." }, true, true);
+    expect(retained.state).toBe("linked");
+
+    const second = await signal(secondPost, "إشارة إضافية من الجهة الرسمية.");
+    expect(second.id).toBe(first.id);
+    const afterSignal = (await owner.query("SELECT state, version FROM service_desk_items WHERE id=$1", [first.id])).rows[0];
+    expect(afterSignal.state).toBe("review");
+    const revisionPreview = { action: "previewEdition", id: first.id, version: Number(afterSignal.version), postIds: [firstPost, secondPost], summary: secondSummary, steps: secondSteps };
+    const revision = await manageGuide("admin", revisionPreview) as { digest: string };
+    await expect(manageGuide("admin", { ...revisionPreview, summary: firstSummary, digest: revision.digest, action: "approveEdition" })).rejects.toThrow();
+    const revisionApproval = await manageGuide("admin", { ...revisionPreview, action: "approveEdition", digest: revision.digest }) as { ok: true; sourceId: string; version: number };
+    expect(revisionApproval.sourceId).toBe(intent);
+    expect(revisionApproval.version).toBe(Number(revisionPreview.version) + 1);
+    const secondDraft = await flow.prepareGuideDraft("muse", { sourceId: intent, kind: "revision", baseVersion: 1, useApprovedCopy: true });
+    const third = await signal("18000000000000003", "إشارة جديدة بعد اعتماد النسخة الثانية.");
+    expect(third.id).toBe(first.id);
+    const currentDesk = (await owner.query("SELECT version FROM service_desk_items WHERE id=$1", [first.id])).rows[0];
+    await expect(flow.publishGuideDraft("muse", secondDraft.draftId, "revision", intent, { id: first.id, version: revisionApproval.version })).rejects.toThrow();
+    const thirdSummary = secondSummary + " مع التحديث الثالث.";
+    const thirdSteps = [...secondSteps, "تابع حالة الطلب بعد التحديث."];
+    const thirdDrafted = await actOnItem("muse", { id: first.id, version: Number(currentDesk.version), action: "draft", proposal: [thirdSummary, ...thirdSteps].join("\n"), targetPath: "/services/guide-security" }, false);
+    expect(thirdDrafted.state).toBe("review");
+    const thirdPreviewInput = { action: "previewEdition", id: first.id, version: thirdDrafted.version, postIds: [secondPost, thirdPost], summary: thirdSummary, steps: thirdSteps };
+    const thirdPreview = await manageGuide("admin", thirdPreviewInput) as { digest: string };
+    const thirdApproval = await manageGuide("admin", { ...thirdPreviewInput, action: "approveEdition", digest: thirdPreview.digest }) as { version: number };
+    const finalDraft = await flow.prepareGuideDraft("muse", { sourceId: intent, kind: "revision", baseVersion: 1, useApprovedCopy: true });
+    const secondPublished = await flow.publishGuideDraft("muse", finalDraft.draftId, "revision", intent, { id: first.id, version: thirdApproval.version });
+    expect(secondPublished.version).toBe(2);
+    expect(secondPublished.path).toBe(firstPublished.path);
+    const { deskOverview } = await import("../../server/services/serviceGuideDesk");
+    expect((await deskOverview()).outputs.some(o => o.id === firstDraft.draftId)).toBe(false);
+    // A single transient failure followed by success must not trigger an alert.
+    for (const [day, fail] of [[15, true], [16, false], [17, true], [18, true]] as const) {
+      if (fail) mocks.deskPost.mockRejectedValueOnce(new Error("unavailable"));
+      const report = await monitorPublishedServiceGuides(new Date(Date.UTC(2026, 11, day, 2)));
+      expect(report).toMatchObject({ checked: 1, changed: 0, failed: Number(fail) });
+      const live = (await deskOverview()).items.find(i => i.id === first.id)!;
+      expect(live.state).toBe(day === 18 ? "review" : "linked");
+      expect(live.draftId).toBe(finalDraft.draftId);
+    }
+    const latest = (await owner.query("SELECT version, entry->>'summary' AS summary FROM service_guide_publications WHERE slug=$1 ORDER BY version DESC LIMIT 1", [intent])).rows[0];
+    expect(latest).toMatchObject({ version: 2, summary: thirdSummary });
+  });
+
+  it("excludes the human admin routes from the connector and refuses bridged requests", async () => {
     const { default: router } = await import("../../server/routes/serviceGuideAdmin");
     expect([...collectOperations(router.stack).values()]).toHaveLength(0);
     expect(mocks.requireRole).toHaveBeenCalledWith("admin");
