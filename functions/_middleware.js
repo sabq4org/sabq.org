@@ -58,6 +58,7 @@ import { createPublicApiBurstCache, newPublicApiCacheKey, newPublicApiPolicy } f
 import { createVideoEdgeCache } from "../cloudflare-worker/video-edge-cache.js";
 import { isSitemapPath } from "../cloudflare-worker/sitemap-edge-cache.js";
 import { mawaeedSlugFromPath, serveMawaeedPage } from "./mawaeedPage.js";
+import { legacyRssRedirect } from "../cloudflare-worker/legacy-rss-redirect.js";
 
 export { newPublicApiCacheKey, newPublicApiPolicy };
 
@@ -1375,6 +1376,11 @@ async function handleRequest(context) {
     }
     return assetRes;
   }
+
+  // Old-platform feed URLs (/rss/رياضة …) and feed readers asking for /rss
+  // move to the current feeds under /api/rss instead of a blank SPA page.
+  const legacyRss = legacyRssRedirect(request);
+  if (legacyRss) return legacyRss;
 
   const apiOrigin = env.API_ORIGIN || DEFAULT_API_ORIGIN;
   const edgeProxyGateRequired = String(env.EDGE_PROXY_GATE_REQUIRED || "").toLowerCase() === "on";

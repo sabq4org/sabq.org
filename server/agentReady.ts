@@ -72,6 +72,13 @@ function getOrigin(req: Request): string {
   return `${proto}://${host}`;
 }
 
+// Render's own host (*.onrender.com) reaches us through the api.sabq.org Worker;
+// public documents must name the public host, never the origin behind it.
+function publicApiOrigin(req: Request): string {
+  const origin = getOrigin(req);
+  return /\.onrender\.com$/i.test(new URL(origin).hostname) ? "https://api.sabq.org" : origin;
+}
+
 function escapeMd(s: string): string {
   return (s || "").replace(/[\\`*_{}\[\]()#+\-.!]/g, (m) => `\\${m}`);
 }
@@ -535,7 +542,7 @@ export function setupAgentReady(app: Express): void {
   // 6) MCP Server Card (SEP-1649)
   // -------------------------------------------------------------
   app.get("/.well-known/mcp/server-card.json", (req, res) => {
-    const origin = getOrigin(req);
+    const origin = publicApiOrigin(req);
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Cache-Control", "public, max-age=3600, s-maxage=3600");
     res.json({
