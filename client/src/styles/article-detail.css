@@ -921,3 +921,11 @@
 
 /* ليبل «إنفوجرافيك» بعد ليبل القسم — نفس لون ليبل البطاقات */
 .article-detail .article-infographic-label { background: #e6f5fe; color: #0b6fa8; border: 0; }
+
+/* جملة الإجابة تحت عنوان صفحة الخدمة: نص هادئ، فالبطاقة تحتها تعرض التاريخ بارزًا. */
+.payment-heading + .service-answer-lead {
+  margin: 6px 0 16px;
+  font-size: 16px;
+  line-height: 1.8;
+  color: var(--article-muted);
+}

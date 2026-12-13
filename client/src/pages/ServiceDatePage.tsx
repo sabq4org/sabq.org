@@ -268,6 +268,7 @@ function ServiceDateBody({
       <div className={`article-detail-layout service-date-page${payment ? " payment-page" : ""}`} data-tone={model.tone}>
         <article className="article-detail-content min-w-0">
           <h1 className="payment-heading">{model.h1}</h1>
+          {model.answerLead ? <p className="service-answer-lead" id="answer-lead">{model.answerLead}</p> : null}
 
           {model.next && payment ? (
             <PaymentHero model={model} next={model.next} live={live} />

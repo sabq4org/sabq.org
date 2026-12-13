@@ -121,6 +121,8 @@ export type ServicePageModel = {
   ogImage: string;
   h1: string;
   leadPrefix: string;
+  /** جملة الإجابة التامة (اختيارية حتى تصل نسخة الـ API الجديدة). */
+  answerLead?: string | null;
   shiftRule: string | null;
   explanation: string[];
   dateModified: string;

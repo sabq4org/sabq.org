@@ -61,6 +61,9 @@ export function ServiceDateView({
                   آخر تحديث: <time dateTime={model.dateModified}>{model.dateModifiedLabel}</time>
                 </p>
               </div>
+              {model.answerLead ? (
+                <p className="mt-4 text-lg font-semibold leading-8" id="answer-lead">{model.answerLead}</p>
+              ) : null}
             </header>
 
             {model.next && (
