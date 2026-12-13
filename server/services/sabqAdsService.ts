@@ -75,29 +75,82 @@ export function weightedPick<T extends { priority: number }>(rows: T[], limit: n
 
 // ─── العرض للقراء ───
 
-export async function serveAds(input: { placement: SabqAdPlacement; category?: string | null; userAgent?: string; limit: number }): Promise<PublicAd[]> {
+/** كاش مشترك لكل موضع: الإعلانات المؤهلة تُقرأ مرة كل دقيقة لكل نسخة، مع دمج الطلبات المتزامنة. */
+const SERVE_TTL_MS = 60_000;
+type ServeRow = Awaited<ReturnType<typeof loadServable>>[number];
+const serveCache = new Map<string, { at: number; rows: ServeRow[] }>();
+const serveInflight = new Map<string, Promise<ServeRow[]>>();
+
+async function loadServable(placement: SabqAdPlacement) {
   const now = new Date();
-  const rows = await db
-    .select(PUBLIC_FIELDS)
+  return db
+    .select({ ...PUBLIC_FIELDS, dailyBudgetExhaustedAt: nativeAds.dailyBudgetExhaustedAt })
     .from(nativeAds)
     .where(
       and(
         eq(nativeAds.status, "active"),
-        eq(nativeAds.placement, input.placement),
+        eq(nativeAds.placement, placement),
         lte(nativeAds.startDate, now),
         or(isNull(nativeAds.endDate), gte(nativeAds.endDate, now)),
         or(isNull(nativeAds.goalImpressions), sql`${nativeAds.viewableImpressions} < ${nativeAds.goalImpressions}`),
-        isNull(nativeAds.dailyBudgetExhaustedAt),
       ),
     )
     .limit(50);
+}
+
+async function servableRows(placement: SabqAdPlacement): Promise<ServeRow[]> {
+  const hit = serveCache.get(placement);
+  if (hit && Date.now() - hit.at < SERVE_TTL_MS) return hit.rows;
+  const running = serveInflight.get(placement);
+  if (running) return running;
+  const p = loadServable(placement)
+    .then((rows) => {
+      serveCache.set(placement, { at: Date.now(), rows });
+      return rows;
+    })
+    .finally(() => serveInflight.delete(placement));
+  serveInflight.set(placement, p);
+  return p;
+}
+
+/** يُمسح عند أي تغيير من اللوحة حتى يظهر القرار فورًا على هذه النسخة. */
+export function clearServeCache(): void {
+  serveCache.clear();
+}
+
+/** التصنيفات المستهدفة قد تُحفظ بالمعرّف (لوحة المعلن والمحتوى المدفوع) أو بالـ slug. */
+const categoryIdCache = new Map<string, { at: number; id: string | null }>();
+async function categoryIdOf(slug: string): Promise<string | null> {
+  const hit = categoryIdCache.get(slug);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.id;
+  const [row] = await db.select({ id: categories.id }).from(categories).where(eq(categories.slug, slug)).limit(1);
+  const id = row?.id ?? null;
+  if (categoryIdCache.size > 500) categoryIdCache.clear();
+  categoryIdCache.set(slug, { at: Date.now(), id });
+  return id;
+}
+
+export async function serveAds(input: { placement: SabqAdPlacement; category?: string | null; userAgent?: string; limit: number }): Promise<PublicAd[]> {
+  const rows = await servableRows(input.placement);
+  if (rows.length === 0) return [];
+  const today = riyadhDay();
   const device = deviceOf(input.userAgent);
+  const needsCategory = rows.some((r) => Array.isArray(r.targetCategories) && r.targetCategories.some(Boolean));
+  const catKeys = new Set<string>();
+  if (input.category && needsCategory) {
+    catKeys.add(input.category);
+    const id = await categoryIdOf(input.category).catch(() => null);
+    if (id) catKeys.add(id);
+  }
   const fit = rows.filter((r) => {
+    if (r.dailyBudgetExhaustedAt && riyadhDay(new Date(r.dailyBudgetExhaustedAt)) === today) return false;
     if (r.targetDevices && r.targetDevices !== "all" && r.targetDevices !== device) return false;
     const cats = Array.isArray(r.targetCategories) ? r.targetCategories.filter(Boolean) : [];
-    return cats.length === 0 || (input.category ? cats.includes(input.category) : false);
+    return cats.length === 0 || cats.some((c) => catKeys.has(c));
   });
-  return weightedPick(fit, input.limit).map(({ targetCategories: _c, targetDevices: _d, priority: _p, ...ad }) => ad);
+  return weightedPick(fit, input.limit).map(
+    ({ targetCategories: _c, targetDevices: _d, priority: _p, dailyBudgetExhaustedAt: _x, ...ad }) => ad,
+  );
 }
 
 // ─── الأحداث ───
@@ -120,9 +173,15 @@ export async function recordEvent(input: {
   ip: string;
   userAgent: string;
   categorySlug?: string | null;
-}): Promise<{ counted: boolean; reason?: string }> {
+}): Promise<{ counted: boolean; reason?: string; costPerClick?: number; dailyBudgetEnabled?: boolean }> {
   const [ad] = await db
-    .select({ id: nativeAds.id, status: nativeAds.status, placement: nativeAds.placement })
+    .select({
+      id: nativeAds.id,
+      status: nativeAds.status,
+      placement: nativeAds.placement,
+      costPerClick: nativeAds.costPerClick,
+      dailyBudgetEnabled: nativeAds.dailyBudgetEnabled,
+    })
     .from(nativeAds)
     .where(eq(nativeAds.id, input.adId))
     .limit(1);
@@ -153,7 +212,7 @@ export async function recordEvent(input: {
     .update(nativeAds)
     .set({ [col]: sql`${nativeAds[col]} + 1` })
     .where(eq(nativeAds.id, ad.id));
-  return { counted: true };
+  return { counted: true, costPerClick: ad.costPerClick ?? 0, dailyBudgetEnabled: !!ad.dailyBudgetEnabled };
 }
 
 // ─── لوحة التحكم ───
@@ -246,7 +305,7 @@ export async function getOverview() {
   const days = lastDays(7);
   const [counts, rows] = await Promise.all([
     eventCounts(days[0]),
-    db.select().from(nativeAds).where(inArray(nativeAds.status, ["pending_approval", "pending", "active", "paused"])).orderBy(desc(nativeAds.createdAt)).limit(200),
+    db.select().from(nativeAds).where(inArray(nativeAds.status, ["pending_approval", "pending", "active", "paused", "draft"])).orderBy(desc(nativeAds.createdAt)).limit(200),
   ]);
   const paid = await paidByAd(rows.map((r) => r.id));
   const ads = rows.map((r) => toAdmin(r, paid.get(r.id) ?? 0));
@@ -254,6 +313,7 @@ export async function getOverview() {
     kpis: { viewable: counts.viewable, clicks: counts.click, ctr: ctr(counts.click, counts.viewable), bots: counts.bot },
     pending: ads.filter((a) => a.display === "pending"),
     running: ads.filter((a) => ["running", "near_goal", "scheduled", "paused"].includes(a.display)),
+    drafts: ads.filter((a) => a.display === "draft"),
   };
 }
 

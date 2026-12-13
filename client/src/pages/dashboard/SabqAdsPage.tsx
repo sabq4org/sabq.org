@@ -50,7 +50,7 @@ type AdminAd = {
   check: { ok: boolean; notes: string[] };
   paidHalalas: number;
 };
-type Overview = { kpis: { viewable: number; clicks: number; ctr: number; bots: number }; pending: AdminAd[]; running: AdminAd[] };
+type Overview = { kpis: { viewable: number; clicks: number; ctr: number; bots: number }; pending: AdminAd[]; running: AdminAd[]; drafts?: AdminAd[] };
 type Stats = {
   days: { day: string; viewable: number }[];
   funnel: { loaded: number; viewable: number; clicks: number };
@@ -279,6 +279,32 @@ function HomeTab({ data, go }: { data: Overview; go: (t: Tab) => void }) {
           <div className="cards">
             {data.pending.slice(0, 4).map((ad) => (
               <DecisionCard key={ad.id} ad={ad} busy={decide.isPending} onDecide={(decision, reason) => decide.mutate({ id: ad.id, decision, reason })} />
+            ))}
+          </div>
+        </>
+      ) : null}
+      {data.drafts && data.drafts.length > 0 ? (
+        <>
+          <h3>مسوداتك</h3>
+          <div className="group">
+            {data.drafts.map((ad) => (
+              <div className="item" key={ad.id}>
+                <div className="ico blu">{ad.imageUrl ? <img src={ad.imageUrl} alt="" loading="lazy" /> : ad.advertiserName.slice(0, 1)}</div>
+                <div className="grow">
+                  <div className="row">
+                    <span className="t grow">{ad.advertiserName}</span>
+                    <span className={`pill ${PILL[ad.display]}`}>{SABQ_AD_DISPLAY_LABELS[ad.display]}</span>
+                  </div>
+                  <div className="d">
+                    {ad.title} · {kindLabel(ad.adKind)} · {SABQ_AD_PLACEMENT_LABELS[ad.placement]}
+                  </div>
+                  <div className="row" style={{ marginTop: 6 }}>
+                    <button className="btn" disabled={decide.isPending} onClick={() => decide.mutate({ id: ad.id, decision: "approve" })}>
+                      انشره الآن
+                    </button>
+                  </div>
+                </div>
+              </div>
             ))}
           </div>
         </>

@@ -24,6 +24,7 @@ import {
   getStats,
   recordEvent,
   serveAds,
+  clearServeCache,
 } from "../services/sabqAdsService";
 import { autofillFromUrl } from "../services/sabqAdsAutofill";
 import { emailAdvertiserDecision } from "../services/sabqAdsNotify";
@@ -112,6 +113,13 @@ router.post("/api/sabq-ads/event", eventLimiter, async (req, res) => {
       userAgent: req.get("user-agent") || "",
       categorySlug: parsed.data.category ?? null,
     });
+    // الإعلانات ذات الميزانية اليومية: تُحتسب النقرة المعدودة في الإنفاق ويُعلَّم الإعلان عند بلوغ حده.
+    if (r.counted && parsed.data.type === "click" && r.dailyBudgetEnabled) {
+      const { checkAndUpdateDailySpend } = await import("./nativeAds");
+      await checkAndUpdateDailySpend(parsed.data.adId, "click", r.costPerClick ?? 0).catch((err) =>
+        console.error("[sabq-ads] daily spend failed", err),
+      );
+    }
     return res.json({ ok: true, counted: r.counted });
   } catch (err) {
     console.error("[sabq-ads] event failed", err);
@@ -206,6 +214,7 @@ router.post("/api/sabq-ads", ...staffOnly, async (req, res) => {
       },
       userIdOf(req),
     );
+    clearServeCache();
     return res.status(201).json(ad);
   } catch (err) {
     return fail(res, err, "create");
@@ -223,6 +232,7 @@ router.post("/api/sabq-ads/:id/decision", ...staffOnly, async (req, res) => {
   if (!parsed.success) return res.status(400).json({ message: "قرار غير معروف" });
   try {
     const ad = await decideAd({ id: String(req.params.id), ...parsed.data, userId: userIdOf(req) });
+    clearServeCache();
     if (parsed.data.decision === "approve" || parsed.data.decision === "reject") void emailAdvertiserDecision(ad);
     return res.json({ id: ad.id, status: ad.status });
   } catch (err) {

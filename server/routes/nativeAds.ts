@@ -167,7 +167,7 @@ function weightedRandomShuffle<T extends { priority: number }>(items: T[]): T[] 
 
 // Helper function to check and update daily spend for budget enforcement
 // Uses atomic database operations to prevent race conditions
-async function checkAndUpdateDailySpend(adId: string, eventType: 'impression' | 'click', costPerClick: number): Promise<{ allowed: boolean; dailySpend: number; dailyBudget: number }> {
+export async function checkAndUpdateDailySpend(adId: string, eventType: 'impression' | 'click', costPerClick: number): Promise<{ allowed: boolean; dailySpend: number; dailyBudget: number }> {
   // Get today's date in Saudi Arabia timezone (UTC+3)
   const now = new Date();
   const saudiOffset = 3 * 60 * 60 * 1000; // UTC+3
