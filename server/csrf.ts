@@ -170,6 +170,8 @@ const EXEMPT_REGEX = [
   /^\/api\/irab$/,
   // «اسأل مُعين» في دليل الخدمات: سؤال عام بلا جلسة، محمي بحد لكل IP وسقف يومي في serviceGuideAsk.
   /^\/api\/service-guide\/ask(?:\/feedback)?$/,
+  // «اسأل سبق عن الخبر»: سؤال عام بلا جلسة عن خبر منشور، محمي بحد لكل IP وسقف يومي في newsAsk.
+  /^\/api\/news-ask$/,
 ];
 
 export function isCsrfExemptRequest(

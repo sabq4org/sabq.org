@@ -1,6 +1,5 @@
 import { useId, useEffect, useRef, useState } from "react";
 import { ChevronDown, Copy, ExternalLink } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { trackEvent } from "@/lib/analytics";
 import { apiUrl } from "@/lib/queryClient";
@@ -165,48 +164,4 @@ export function DiscussionPanel({ story, section, source = "center" }: PanelProp
     {manual && <div className="nd-manual"><textarea readOnly aria-label="السؤال للنسخ اليدوي" value={manual} onFocus={e => e.target.select()} />
       {manualProvider && <a href={providers[manualProvider]} target="_blank" rel="noreferrer">افتح {manualProvider}</a>}</div>}
   </section>;
-}
-
-export function DiscussionShortcut() {
-  function jump() {
-    const panel = document.getElementById("news-discussion");
-    if (!panel) return;
-    panel.focus({ preventScroll: true });
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    panel.scrollIntoView({ behavior: reduce ? "instant" : "smooth", block: "start" });
-    if (!reduce) panel.animate([
-      { boxShadow: "0 0 0 4px #5caef799" }, { boxShadow: "0 0 0 1px transparent" }
-    ], { duration: 1400, delay: 350 });
-    trackEvent("news_ai_jump", "article");
-  }
-  return <button type="button" className="nd nd-trigger" aria-controls="news-discussion" onClick={jump}>
-    <img src={sanad} alt="" width="30" height="30" /> ناقش الخبر مع مساعدك <ChevronDown size={15} />
-  </button>;
-}
-
-export function DiscussArticle({ slug, section }: { slug: string; section?: string }) {
-  const [active, activate] = useState(false);
-  const target = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const node = target.current;
-    if (!node || !window.IntersectionObserver) { activate(true); return; }
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) { activate(true); observer.disconnect(); }
-    }, { rootMargin: "160px" });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  const { data, isError, isFetching, refetch } = useQuery({
-    queryKey: ["newsroom", "article", slug], queryFn: ({signal}) => loadStory(slug, signal),
-    enabled: active && !!slug, retry: false, staleTime: 0, gcTime: 0, refetchOnWindowFocus: false,
-  });
-  return <div className="nd nd-article" id="news-discussion" dir="rtl" ref={target} tabIndex={-1}
-    onFocus={() => activate(true)}>
-    {data && !isError ? <DiscussionPanel story={data} section={section} source="article" /> :
-      <div className="nd-wait" role="status">
-        {isFetching || !active ? "نجهّز موجز الخبر للنقاش…" : isError ?
-          <>تعذّر تحميل الموجز. <button type="button" onClick={() => void refetch()}>حاول مجددًا</button></> :
-          "لا تتوفر نسخة لهذا الخبر تسمح بالمشاركة مع المساعدات."}
-      </div>}
-  </div>;
 }

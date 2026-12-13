@@ -11,7 +11,15 @@
 ## الغرض
 غرفة الأخبار اليومية + أدوات التحرير بالذكاء الاصطناعي التي يستخدمها المحررون: عناوين، مقالات، تصنيف، SEO، روابط ذكية، صور، وكلاء بريد/واتساب، ومساعد كاتب الرأي، والإعلانات الداخلية الموجهة لفريق العمل.
 
-## «ناقش الخبر» للقارئ — 2026-12-13
+## «اسأل سبق عن الخبر» (سَنَد) — 2026-12-13
+
+- يحل محل صندوق «ناقش الخبر» بعد متن الخبر العربي (`client/src/components/newsroom/AskSabq.tsx` + `client/src/styles/ask-sabq.css`)، وزر شريط المشاركة صار «اسأل سبق عن الخبر» وينقل إليه. الأهلية نفسها: خبر منشور له موجز، ليس رأيًا ولا مدفوعًا ولا محتوى ناشر أو وكالة.
+- `POST /api/news-ask` (`server/routes/newsAsk.ts`، معفى من CSRF لأنه عام بلا جلسة) يأخذ `{slug, question}`. `server/services/newsAsk/newsAskService.ts` يجيب عبر البوابة بمفتاح `news-ask` (Haiku 5.5 ثم سلسلة Claude الخفيفة). المصادر من `newsAskData.ts`: نص الخبر كاملًا للنموذج فقط (حد 1200 كلمة، لا يُعاد للقارئ)، وحتى 4 تغطيات من القصة نفسها عبر `story_links` بنفس أهلية `arabicEligibility`، وحتى 3 أدلة من دليل سبق حسب `serviceLinkForArticle`.
+- المنطق النقي في `shared/newsAsk.ts`: رموز `[A]` و`[S1..]` و`[G1..]`، ورفض أي إجابة بلا مصدر معروف (`miss`)، وإعادة ترقيم المصادر `[1] [2]` بترتيب ورودها. البيانات الشخصية (هوية/جوال/بريد) لا تُرسل للنموذج.
+- الحماية: 15 سؤالًا في الساعة لكل IP، وسقف يومي (افتراضي 1500 سؤال جديد) في `system_settings` المفتاح `news_ask` `{enabled, dailyLimit}`؛ الصف الغائب = مفتوح بالافتراضي، والصف التالف = مغلق. الإجابة تُحفظ 24 ساعة لكل (خبر + `updatedAt` + سؤال مطبّع) في Redis والذاكرة، فتعديل الخبر يُبطلها.
+- بطاقتا «سبق داخل ChatGPT/Claude» تقرآن `SABQ_ASSISTANT_LINKS`؛ ما دامت null تفتحان المساعد بالسؤال وموجز سبق ورابطه (نفس `promptFor`). Gemini وGrok نسخ ثم فتح. أحداث GA4: `news_ask_view` و`news_ask_question` و`news_ask_source` و`news_ask_assistant` و`news_ask_jump`.
+
+## «ناقش الخبر» للقارئ — 2026-12-13 (صار في مركز `/ai/news` فقط)
 
 - في صفحة الخبر العربية العامة (`client/src/pages/ArticleDetail.tsx`) ينتقل زر سَنَد في شريط المشاركة إلى الصندوق بعد متن الخبر. يطلب الصندوق ملخصًا عند الاقتراب منه عبر `GET /api/newsroom/v1/article?slug=...`. العرض والنقل مقصوران على موجز مؤهل وبيانات الإسناد. يعاد التحقق قبل المشاركة ويوقفها تغيير النسخة أو سحبها أو تعذّر قراءتها.
 - يعرض المركز `/ai/news` نفس التجربة لأحدث الأخبار. الأسئلة المقترحة محلية. لا ترسل أسئلة القارئ إلى سبق أو للتحليلات. السؤال الحر يُنسخ ليلصقه القارئ بنفسه. يقيس GA4 ظهور 20% من الصندوق مرة عند عرضه عبر `news_ai_view` والانتقال للصندوق واختيار خبر والنسخ والفتح عبر `news_ai_jump` و`news_ai_select` و`news_ai_copy` و`news_ai_open`. يحمل تصنيف الحدث موضعه، ووسمه نوع القالب ورقمه والمساعد عند الفتح. يُفصل رابط المشاركة بوسم `utm_source=sabq_discussion` عن الإحالة المستقلة. هذه الأحداث لا تثبت إرسال السؤال أو صدور إجابة أو استشهادًا.
@@ -21,7 +29,7 @@
 - **خارج النطاق (لها أنظمة):** iFox، المقترب، الرادار، عُمق، أخبار البطولات، النشرات الصوتية، إشراف التعليقات، المتجهات/البرومبت (ai-hub).
 
 ## مفاتيح AI (حصرية)
-`content-tools`, `data-story`, `ai-article-generator`, `article-classification`, `content-analyzer`, `smart-categories`, `smart-category-classifier`, `story-matcher`, `smart-insights`, `geo-extraction`, `smart-links`, `story-cards`, `seo-generator`, `mobile-article-enrichment`, `image-generation`, `nano-banana-images`, `smart-thumbnail`, `visual-ai`, `infographic-ai`, `whatsapp-agent`, `email-agent`, `opinion-writer-*`, `coverage-gap-matcher`
+`content-tools`, `data-story`, `ai-article-generator`, `article-classification`, `content-analyzer`, `smart-categories`, `smart-category-classifier`, `story-matcher`, `smart-insights`, `geo-extraction`, `smart-links`, `story-cards`, `seo-generator`, `mobile-article-enrichment`, `image-generation`, `nano-banana-images`, `smart-thumbnail`, `visual-ai`, `infographic-ai`, `whatsapp-agent`, `email-agent`, `opinion-writer-*`, `coverage-gap-matcher`, `news-ask`
 
 ## نقاط الدخول
 | الطبقة | أمثلة |

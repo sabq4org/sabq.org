@@ -13,7 +13,7 @@ import { INLINE_NEWSLETTER_SIGNUP_ENABLED } from "@/config/newsletter";
 import { SabqAdSlot } from "@/components/SabqAdSlot";
 import { DmsLeaderboardAd, DmsMpuAd, useAdTracking } from "@/components/DmsAdSlot";
 import { SocialShareBar } from "@/components/SocialShareBar";
-import { DiscussArticle, DiscussionShortcut } from "@/components/newsroom/DiscussArticle";
+import { AskSabq, AskSabqShortcut } from "@/components/newsroom/AskSabq";
 import { DigitalPassportButton } from "@/components/passport/DigitalPassportButton";
 // PassportTrustBadge removed from this page on 2026-05-16 (user request).
 // Kept import out so esbuild doesn't pull the component into the bundle.
@@ -1333,7 +1333,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                   <span className="article-share-label">شارك:</span>
                   <SocialShareBar title={article.title} url={`https://sabq.org/article/${slug}`} copyUrl={`https://sabq.org/article/${slug}`} description={article.excerpt || ""} articleId={article.id} className="article-social-links" />
                 </div>
-                {canDiscuss && <DiscussionShortcut />}
+                {canDiscuss && <AskSabqShortcut />}
               </div>
             </div>
 
@@ -1374,7 +1374,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
               )}
             </div>
 
-            {canDiscuss && <DiscussArticle key={`discussion-${article.id}`} section={article.category?.slug} slug={article.englishSlug || article.slug || slug || ""} />}
+            {canDiscuss && <AskSabq key={`ask-${article.id}`} section={article.category?.slug} slug={article.englishSlug || article.slug || slug || ""} />}
 
             {/* Weekly Photos Section */}
             {article.articleType === 'weekly_photos' && (article as any).weeklyPhotosData?.photos && (

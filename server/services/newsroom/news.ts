@@ -166,7 +166,7 @@ function eligibleByline(author: Byline, reporter: Byline) {
   return sql`concat_ws(' ', ${author.firstName}, ${author.lastName}, ${author.firstNameEn}, ${author.lastNameEn}, ${reporter.firstName}, ${reporter.lastName}, ${reporter.firstNameEn}, ${reporter.lastNameEn}) !~* '(^|[^[:alnum:]ء-ي])(واس|رويترز|reuters|agency|وكالة|أ ف ب|AFP)($|[^[:alnum:]ء-ي])'`;
 }
 
-function arabicEligibility(author: Byline, reporter: Byline, now: Date) {
+export function arabicEligibility(author: Byline, reporter: Byline, now: Date) {
   return and(
     eq(articles.status, "published"), isNotNull(articles.publishedAt), lte(articles.publishedAt, now),
     ne(articles.title, ""), eq(articles.articleType, "news"),

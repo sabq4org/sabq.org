@@ -658,7 +658,12 @@
         "server/services/enArticleEditLocksSchema.ts",
         "client/src/hooks/useEnglishArticleEditLock.ts",
         "tests/unit/botNewsEditor.test.ts",
-        "migrations/20261118_bot_editor_search_indexes.sql"
+        "migrations/20261118_bot_editor_search_indexes.sql",
+        "shared/newsAsk.ts",
+        "server/routes/newsAsk.ts",
+        "server/services/newsAsk/**",
+        "client/src/components/newsroom/AskSabq.tsx",
+        "tests/unit/newsAsk.test.ts"
       ],
       "aiFeatureKeys": [
         "content-tools",
@@ -687,6 +692,7 @@
         "opinion-writer-first-reader",
         "opinion-writer-style-profile",
         "coverage-gap-matcher",
+        "news-ask",
         "editor-openai-images",
         "proofread",
         "editorial-research",
