@@ -7,8 +7,8 @@ export const GUIDE_EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
 export const GUIDE_EVIDENCE_TIMEOUT_MS = 10_000;
 
 const BLOCK_TAGS = new Set([
-  "address", "blockquote", "caption", "dd", "div", "dt", "h1", "h2", "h3", "h4", "h5", "h6",
-  "li", "p", "pre", "td", "th",
+  "address", "article", "blockquote", "caption", "dd", "div", "dl", "dt", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+  "header", "li", "main", "ol", "p", "pre", "section", "table", "td", "th", "tr", "ul",
 ]);
 const SKIP_TAGS = new Set(["area", "audio", "base", "canvas", "embed", "head", "iframe", "img", "input", "link", "math", "meta", "nav", "noscript", "object", "script", "select", "style", "svg", "template", "textarea", "title", "video"]);
 
@@ -24,6 +24,9 @@ const OFFICIAL_HOSTS = new Set(
     .filter((hostname): hostname is string => Boolean(hostname)),
 );
 
+// وزارة البلديات والإسكان، وصفحة التحقق من استحقاق سكني.
+OFFICIAL_HOSTS.add("momah.gov.sa");
+
 type Source = { url: string };
 type FetchedEvidence = { bytes: Buffer; contentType: string };
 
@@ -31,7 +34,7 @@ function invalid(message: string): Error {
   return new Error(`دليل الخدمة غير موثوق: ${message}`);
 }
 
-function validateSource(source: Source): URL {
+export function validateSource(source: Source): URL {
   if (!source || typeof source.url !== "string" || source.url.trim() === "") {
     throw invalid("رابط المصدر مفقود");
   }
@@ -48,6 +51,9 @@ function validateSource(source: Source): URL {
   }
   if (!OFFICIAL_HOSTS.has(url.hostname.toLowerCase())) {
     throw invalid("مضيف المصدر غير موجود في المصادر الرسمية المعروفة");
+  }
+  if (/\.pdf(?:$|[?#])/iu.test(url.pathname + url.search) && url.hash && !/^#page=[1-9]\d*$/iu.test(url.hash)) {
+    throw invalid("مرساة PDF غير صالحة");
   }
   return url;
 }
@@ -139,11 +145,20 @@ async function fetchBounded(url: URL): Promise<FetchedEvidence> {
   }
 }
 
-function normalizeText(value: string): string {
+/** Normalize visible text while preserving word boundaries and meaning. */
+export function normalizeGuideText(value: string): string {
+  if (typeof value !== "string") return "";
   return value
     .normalize("NFKC")
-    .replace(/[\u00ad\u061c\u200e\u200f\u202a-\u202e]/g, "")
-    .replace(/[\u00a0\t\r\n]+/g, " ")
+    .replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (digit) => {
+      const code = digit.charCodeAt(0);
+      const ascii = code >= 0x06f0 && code <= 0x06f9 ? code - 0x06f0 : code - 0x0660;
+      return String(ascii);
+    })
+    // Format characters are invisible and can split words or hide qualifiers.
+    .replace(/[\p{Cf}\u200b]/gu, "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(/[\u00a0\t\r\n\f\v]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -171,33 +186,107 @@ function extractHtmlBlocks(html: string): string[] {
   if (!fragment) return [];
 
   const blocks: string[] = [];
-  const walk = (node: Node): void => {
-    if (node.nodeType !== 1) return;
-    const element = node as Element;
-    const tag = element.tagName.toLowerCase();
-    if (hidden(element) || SKIP_TAGS.has(tag)) return;
-    if (BLOCK_TAGS.has(tag) && !Array.from(element.querySelectorAll("*"), (child) => child.tagName.toLowerCase()).some((childTag) => BLOCK_TAGS.has(childTag))) {
-      const lines = textWithLines(element).split(/\n+/u).map(normalizeText).filter(Boolean);
-      blocks.push(...lines);
-      return;
-    }
-    for (const child of Array.from(element.childNodes)) walk(child);
+  const hasBlockChild = (element: Element): boolean =>
+    Array.from(element.querySelectorAll("*"), (child) => child.tagName.toLowerCase()).some((tag) => BLOCK_TAGS.has(tag));
+  const pushText = (value: string): void => {
+    const normalized = normalizeGuideText(value);
+    if (normalized) blocks.push(normalized);
   };
 
-  for (const child of Array.from(fragment.childNodes)) walk(child);
-  if (blocks.length) return blocks;
-  const fallback = normalizeText(Array.from(fragment.childNodes, textWithLines).join(" "));
-  return fallback ? [fallback] : [];
+  // Keep direct text around nested blocks, but never join separate paragraphs.
+  const collect = (parent: Node): void => {
+    let inline = "";
+    const flush = () => {
+      if (inline) pushText(inline);
+      inline = "";
+    };
+    for (const child of Array.from(parent.childNodes)) {
+      if (child.nodeType === 3) {
+        inline += child.nodeValue || "";
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const element = child as Element;
+      const tag = element.tagName.toLowerCase();
+      if (hidden(element) || SKIP_TAGS.has(tag)) continue;
+      if (BLOCK_TAGS.has(tag)) {
+        flush();
+        if (hasBlockChild(element)) collect(element);
+        else pushText(textWithLines(element));
+      } else {
+        inline += textWithLines(element);
+      }
+    }
+    flush();
+  };
+
+  collect(fragment);
+  return blocks;
 }
 
-async function extractPdfText(bytes: Buffer): Promise<string[]> {
+function pdfPageFromUrl(url: URL): number | undefined {
+  if (!url.hash) return undefined;
+  const match = /^#page=([1-9]\d*)$/iu.exec(url.hash);
+  if (!match) throw invalid("مرساة PDF غير صالحة");
+  const page = Number(match[1]);
+  if (!Number.isSafeInteger(page) || page < 1) throw invalid("رقم صفحة PDF غير صالح");
+  return page;
+}
+
+function sentenceEndingAt(value: string, index: number): boolean {
+  // Arabic semicolon and colon introduce a qualifying clause; keeping them
+  // inside the same unit prevents a claim from being cut before its qualifier.
+  if (!/[.!?؟。！]/u.test(value[index] || "")) return false;
+  let cursor = index + 1;
+  while (cursor < value.length && '"\'«»“”‘’)]}'.includes(value[cursor])) cursor++;
+  return cursor >= value.length || /\s/u.test(value[cursor] || "");
+}
+
+/** Split only at explicit sentence endings; never infer a sentence from a number. */
+function splitCompleteSentences(values: string[]): string[] {
+  const units: string[] = [];
+  for (const value of values) {
+    const text = normalizeGuideText(value);
+    if (!text) continue;
+    let start = 0;
+    for (let index = 0; index < text.length; index++) {
+      if (!sentenceEndingAt(text, index)) continue;
+      const unit = normalizeGuideText(text.slice(start, index + 1));
+      if (unit) units.push(unit);
+      start = index + 1;
+      while (/\s/u.test(text[start] || "")) start++;
+      index = start - 1;
+    }
+    const remainder = normalizeGuideText(text.slice(start));
+    if (remainder) units.push(remainder);
+  }
+  return units;
+}
+
+async function extractPdfText(bytes: Buffer, url: URL): Promise<string[]> {
+  if (bytes.length === 0 || bytes.subarray(0, 5).toString("ascii") !== "%PDF-" || bytes.lastIndexOf(Buffer.from("%%EOF")) < 0) {
+    throw invalid("استجابة PDF فارغة أو غير صالحة");
+  }
   const pdfModule = await import("pdf-parse");
-  const PDFParse = (pdfModule as unknown as { PDFParse?: new (options: { data: Buffer }) => { getText(): Promise<{ text?: string }>; destroy(): Promise<void> } }).PDFParse;
+  const PDFParse = (pdfModule as unknown as {
+    PDFParse?: new (options: { data: Buffer }) => {
+      getText(options?: { partial?: number[]; pageJoiner?: string }): Promise<{ text?: string; pages?: Array<{ num: number; text: string }> }>;
+      destroy(): Promise<void>;
+    };
+  }).PDFParse;
   if (!PDFParse) throw invalid("أداة قراءة PDF غير متاحة");
   const parser = new PDFParse({ data: bytes });
   try {
-    const result = await parser.getText();
-    return (result.text || "").split(/\n+/).map(normalizeText).filter(Boolean);
+    const page = pdfPageFromUrl(url);
+    const result = await parser.getText(page ? { partial: [page], pageJoiner: "" } : { pageJoiner: "" });
+    if (!result || typeof result.text !== "string" || !result.text.trim()) throw invalid("المصدر لا يحتوي نصًا ظاهرًا");
+    if (page && (!Array.isArray(result.pages) || !result.pages.some((item) => item.num === page))) {
+      throw invalid("صفحة PDF المطلوبة غير موجودة");
+    }
+    return [result.text];
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("دليل الخدمة غير موثوق:")) throw error;
+    throw invalid("تعذر قراءة PDF صالح");
   } finally {
     await parser.destroy().catch(() => undefined);
   }
@@ -206,19 +295,21 @@ async function extractPdfText(bytes: Buffer): Promise<string[]> {
 function extractBlocks(evidence: FetchedEvidence, url: URL): Promise<string[]> {
   const { bytes, contentType } = evidence;
   const isPdf = contentType === "application/pdf" || bytes.subarray(0, 5).toString("ascii") === "%PDF-" || /\.pdf(?:$|[?#])/i.test(url.pathname + url.search);
-  if (isPdf) return extractPdfText(bytes);
+  if (isPdf) return extractPdfText(bytes, url);
+  if (bytes.length === 0) throw invalid("استجابة المصدر فارغة");
   return Promise.resolve(extractHtmlBlocks(bytes.toString("utf8")));
 }
 
 function claimIsPresent(blocks: string[], claim: string): boolean {
-  const normalizedClaim = normalizeText(claim);
+  const normalizedClaim = normalizeGuideText(claim);
   if (!normalizedClaim) throw invalid("يوجد ادعاء فارغ");
-  const comparable = (value: string) => normalizeText(value).replace(/[.!؟؛:]+$/u, "");
+  const comparable = (value: string) => normalizeGuideText(value).replace(/[.!?؟。！]+$/u, "").trim();
   const expected = comparable(normalizedClaim);
+  if (!/[\p{L}]/u.test(expected)) throw invalid("الادعاء لا يحتوي كلمات");
   for (const block of blocks) {
     // A claim must equal a complete visible sentence (or the complete block),
     // never an arbitrary substring whose qualifier or negation was omitted.
-    const units = block.split(/(?<=[.!؟؛])\s+/u).map(comparable).filter(Boolean);
+    const units = splitCompleteSentences([block]).map(comparable).filter(Boolean);
     for (const unit of units) {
       if (unit === expected) return true;
     }
@@ -226,23 +317,35 @@ function claimIsPresent(blocks: string[], claim: string): boolean {
   return false;
 }
 
+/** Fetches and extracts normalized, complete visible evidence units once. */
+export async function getGuideEvidence(source: Source): Promise<{ digest: string; checkedAt: Date; units: string[] }> {
+  const url = validateSource(source);
+  const evidence = await fetchAvailable(url);
+  const blocks = await extractBlocks(evidence, url);
+  const units = splitCompleteSentences(blocks);
+  if (units.length === 0) throw invalid("المصدر لا يحتوي جملًا ظاهرة");
+  return {
+    digest: createHash("sha256").update(evidence.bytes).digest("hex"),
+    checkedAt: new Date(),
+    units,
+  };
+}
+
 /**
  * Verifies every supplied claim against visible text in one bounded official source.
  * No source instructions, metadata, bot output, or generated summary participates in verification.
  */
 export async function verifyGuideEvidence(source: Source, claims: string[]): Promise<{ digest: string; checkedAt: Date }> {
-  const url = validateSource(source);
   if (!Array.isArray(claims) || claims.length === 0 || claims.length > 32) throw invalid("عدد الادعاءات غير صالح");
   if (claims.some((claim) => typeof claim !== "string" || claim.length > 2_000)) throw invalid("ادعاء طويل أو غير نصي");
 
-  const evidence = await fetchAvailable(url);
-  const blocks = await extractBlocks(evidence, url);
+  const evidence = await getGuideEvidence(source);
   for (const claim of claims) {
-    if (!claimIsPresent(blocks, claim)) throw invalid("لم يثبت أحد الادعاءات كنص متصل ظاهر");
+    if (!claimIsPresent(evidence.units, claim)) throw invalid("لم يثبت أحد الادعاءات كنص متصل ظاهر");
   }
 
   return {
-    digest: createHash("sha256").update(evidence.bytes).digest("hex"),
-    checkedAt: new Date(),
+    digest: evidence.digest,
+    checkedAt: evidence.checkedAt,
   };
 }

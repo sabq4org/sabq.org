@@ -23,6 +23,7 @@ vi.mock("../../server/db", async () => {
   return { db: drizzle(runtime) };
 });
 vi.mock("../../server/rbac", () => ({
+  requireAuth: (_req: Request, _res: ExpressResponse, next: NextFunction) => next(),
   requireRole: mocks.requireRole, requirePermission: mocks.requirePermission,
   getUserPermissionData: async () => ({ permissions: ["service_guides.publish_news"], deniedPermissionCodes: [] }),
 }));
@@ -50,19 +51,23 @@ describe.skipIf(!local)("local PostgreSQL guide workflow", () => {
     runtime = new Pool({ ...connection, options: "-c search_path=" + schema + " -c role=sabq_runtime" });
     await owner.query("CREATE SCHEMA " + schema + "; GRANT USAGE ON SCHEMA " + schema + " TO sabq_runtime");
     await owner.query(readFileSync("migrations/20261213_service_guides.sql", "utf8"));
+    await owner.query(readFileSync("migrations/20261213_service_guides_management.sql", "utf8"));
     await owner.query("CREATE TABLE users (id varchar primary key, status text); GRANT SELECT ON users TO sabq_runtime");
     await owner.query("INSERT INTO users VALUES ($1,'inactive')", [SABQ_NEWSPAPER_ACCOUNT_ID]);
     const columns = Object.values(getTableColumns(articles)).map(c => '"' + c.name + '" ' +
       (c.name === "id" ? "varchar primary key default gen_random_uuid()::text" :
         c.name === "source_metadata" ? "jsonb" : c.name === "published_at" ? "timestamp" : "text"));
     await owner.query("CREATE TABLE articles (" + columns.join(",") + ")");
-    await owner.query("CREATE TABLE categories (id varchar, status text, is_ifox_category boolean); INSERT INTO categories VALUES ('services','active',false); GRANT SELECT ON categories TO sabq_runtime; GRANT SELECT, INSERT ON articles TO sabq_runtime");
+    await owner.query("CREATE TABLE categories (id varchar, status text, is_ifox_category boolean, name_ar text); INSERT INTO categories VALUES ('services','active',false,'الخدمات'); GRANT SELECT ON categories TO sabq_runtime; GRANT SELECT, INSERT ON articles TO sabq_runtime");
     for (const [id, slug] of [["new","new-guide"],["news","new-guide"],["off","off"],["static","citizen-account-eligibility"],["lock","lock"]]) {
       await owner.query(`INSERT INTO service_guide_sources(id,slug,group_key,title,label,url,kind,enabled,category_id,event_key,expires_at)
         VALUES ($1,$2,'citizen',$3,'الجهة الرسمية',$4,$5,$6,$7,$8, now() + interval '1 day')`,
       [id, slug, title, "https://portal.ca.gov.sa/" + id, id === "news" ? "news" : "guide", id !== "off",
         id === "news" ? "services" : null, id === "news" ? "event-1" : null]);
     }
+    await owner.query(`INSERT INTO service_guide_actions(source_id, actor_id, action, details)
+      SELECT id, 'admin', 'approve', jsonb_build_object('url',url,'check',jsonb_build_object('passed', true))
+      FROM service_guide_sources WHERE enabled`);
     vi.spyOn(globalThis, "fetch").mockImplementation(evidence);
     mocks.license.mockResolvedValue({ ok: true });
     flow = await import("../../server/services/serviceGuideWorkflow");
@@ -105,7 +110,7 @@ describe.skipIf(!local)("local PostgreSQL guide workflow", () => {
     }
   });
 
-  it("keeps sources owner-only, excludes disabled items, rejects overrides and preserves static guides", async () => {
+  it("restricts source changes, excludes disabled items, rejects overrides and preserves static guides", async () => {
     const brief = await flow.guideBrief(actor, {});
     expect(brief.items.map(s => s.sourceId)).not.toContain("off");
     expect(brief.items.find(s => s.sourceId === "static")?.kind).toBe("revision");
@@ -172,5 +177,83 @@ describe.skipIf(!local)("local PostgreSQL guide workflow", () => {
     expect(mocks.license).toHaveBeenCalledWith(SABQ_NEWSPAPER_ACCOUNT_ID);
     expect(rows.rows[0].content).toContain("/services/new-guide");
     await expect(flow.prepareGuideDraft(actor, { ...news, summary: updated })).rejects.toThrow("event_already_published");
+  });
+
+it("excludes the human admin routes from the connector and refuses bridged requests", async () => {
+    const { default: router } = await import("../../server/routes/serviceGuideAdmin");
+    expect([...collectOperations(router.stack).values()]).toHaveLength(0);
+    expect(mocks.requireRole).toHaveBeenCalledWith("admin");
+    const app = express();
+    app.use(createBridgeIdentityMiddleware(async userId => ({ id: userId })));
+    app.use(router);
+    const server = app.listen(0, "127.0.0.1");
+    try {
+      await new Promise<void>(resolve => server.once("listening", resolve));
+      const path = "/api/admin/service-guides";
+      const nonce = issueBridgeNonce({ userId: actor, method: "GET", path, botName: "guide-test" });
+      const response = await localFetch("http://127.0.0.1:" + (server.address() as AddressInfo).port + path,
+        { headers: { [MCP_BRIDGE_HEADER]: nonce } });
+      expect(response.status).toBe(403);
+    } finally { server.closeAllConnections(); server.close(); }
+  });
+
+  it("checks, approves specific phrasing, pauses during fetch, and invalidates edits and stale approvals", async () => {
+    const { guideOverview, manageGuide } = await import("../../server/services/serviceGuideAdmin");
+    const manage = (body: unknown) => manageGuide("admin", body);
+    const sourceId = "independent";
+    const add = { action: "create", kind: "guide", id: sourceId, title: "خدمة الاستعلام", slug: sourceId,
+      groupKey: "government", label: "الخدمات الرسمية", url: "https://portal.ca.gov.sa/example" };
+    const read = async () => (await guideOverview()).sources.find(row => row.id === sourceId)!;
+    const cmd = async (action: string) => ({ action, sourceId, revision: (await read()).revision });
+    await expect(manage({ ...add, url: "https://example.com/" })).rejects.toThrow("invalid_source");
+    await expect(manage({ ...add, enabled: true })).rejects.toThrow();
+    await manage(add);
+    expect((await read()).enabled).toBe(false);
+    await expect(manage(add)).rejects.toThrow("source_exists");
+    const stale = await cmd("approve");
+    await expect(manage(stale)).rejects.toThrow("check_required");
+    await manage(await cmd("check"));
+    expect((await read()).check?.passed).toBe(true);
+    await expect(manage(stale)).rejects.toThrow("stale_review");
+    const text = "توضح الجهة الرسمية للمستفيدين إجابة موثقة عن خدمة الاستعلام.";
+    const wording = { original: summary, text };
+    const approve = await cmd("approve");
+    await expect(manage({ ...approve, wordings: [{ original: summary, text: text + " ٣٠" }] })).rejects.toThrow("invalid_wording");
+    await manage({ ...approve, wordings: [wording] });
+    const brief = await flow.guideBrief(actor, { sourceId });
+    expect(brief.items[0].approvedWordings).toEqual([wording]);
+    const item = await flow.prepareGuideDraft(actor, { ...answer, sourceId, summary: text, steps: ["اختر الخدمة من القائمة."] });
+    const publish = () => flow.publishGuideDraft(actor, item.draftId, "answer");
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      await manage({ action: "pause", controlId: null });
+      return evidence();
+    });
+    await expect(publish()).rejects.toThrow("publishing_paused");
+    const state = await guideOverview();
+    expect(state.paused).toBe(true);
+    await expect(manage({ action: "resume", controlId: null })).rejects.toThrow("stale_review");
+    await manage({ action: "resume", controlId: state.controlId });
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(html.replace(summary, "اختفى النص المعتمد.")));
+    await expect(publish()).rejects.toThrow("evidence_unconfirmed");
+    expect((await publish()).version).toBe(1);
+    const stats = await guideOverview();
+    expect(stats.today.checks).toBeGreaterThan(0);
+    expect(stats.today.answers).toBeGreaterThan(0);
+    expect(stats.publications.some(p => p.path.endsWith(sourceId))).toBe(true);
+    await manage({ ...await cmd("edit"), url: add.url + "/new", label: add.label });
+    expect((await read()).enabled).toBe(false);
+    expect((await read()).check).toBeNull();
+    await manage(await cmd("check"));
+    await manage(await cmd("approve"));
+    await expect(publish()).rejects.toThrow("approval_changed");
+    await manage(await cmd("check"));
+    expect((await read()).check?.passed).toBe(true);
+    expect((await flow.guideBrief(actor, { sourceId })).items).toEqual([]);
+    await manage(await cmd("approve"));
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response("<nav>خدمة الاستعلام</nav>"));
+    await manage(await cmd("check"));
+    expect((await read()).enabled).toBe(false);
+    await expect(manage(await cmd("approve"))).rejects.toThrow("check_required");
+    await expect(runtime.query("UPDATE service_guide_actions SET actor_id='new' WHERE actor_id='admin'")).rejects.toThrow(/permission denied/);
   });
 });

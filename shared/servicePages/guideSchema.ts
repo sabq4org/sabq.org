@@ -6,7 +6,7 @@ const dateTime = (name: string) => timestamp(name, { withTimezone: true });
 export type GuideKind = "news" | "answer" | "revision";
 export type GuidePayload = { summary: string; steps: string[] };
 
-// Only the database owner manages the source register. Each news event has a separate approval.
+// Only human administrators manage the source register. Each news event has a separate approval.
 export const guideSources = pgTable("service_guide_sources", {
   id: text("id").primaryKey(),
   slug: text("slug").notNull(),
@@ -55,4 +55,19 @@ export const guidePublications = pgTable("service_guide_publications", {
 }, t => [
   uniqueIndex("service_guide_version").on(t.slug, t.version),
   uniqueIndex("service_guide_news_once").on(t.eventKey),
+]);
+
+export const guideActions = pgTable("service_guide_actions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()::text`),
+  sourceId: text("source_id").references(() => guideSources.id),
+  actorId: varchar("actor_id").notNull(),
+  action: text("action").$type<import("./guideAdmin").GuideCommand["action"]>().notNull(),
+  details: jsonb("details").$type<{
+    check?: import("./guideAdmin").GuideReview; wordings?: import("./guideAdmin").GuideWording[];
+    before?: { label: string; url: string }; url?: string; label?: string;
+  }>().notNull().default({}),
+  createdAt: dateTime("created_at").default(sql`clock_timestamp()`).notNull(),
+}, t => [
+  index("service_guide_action_source").on(t.sourceId, t.createdAt),
+  index("service_guide_action_time").on(t.createdAt),
 ]);

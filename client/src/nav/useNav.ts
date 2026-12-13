@@ -64,6 +64,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
           "gulf_events",
           "smart_radar",
           "calendar",
+          "service_guides",
           "world_days",
           "promise_tracker",
           "media_library",

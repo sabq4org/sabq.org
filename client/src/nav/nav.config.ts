@@ -482,6 +482,15 @@ export const navConfig: NavItem[] = [
         permissions: ["calendar:view", "calendar:create", "calendar:edit"],
       },
       {
+        id: "service_guides",
+        labelKey: "nav.service_guides",
+        labelAr: "إدارة دليل سبق",
+        path: "/dashboard/service-guides",
+        icon: BookOpen,
+        roles: ["admin"],
+        requireRoles: ["admin"],
+      },
+      {
         id: "world_days",
         labelKey: "nav.world_days",
         labelAr: "الأيام العالمية",

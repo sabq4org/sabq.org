@@ -6,7 +6,9 @@ import { GUIDE_ENTRIES, type GuideEntry } from "@shared/servicePages/guideEntrie
 import { guideDrafts as drafts, guideSources as sources, guidePublications as pub, type GuideKind } from "@shared/servicePages/guideSchema";
 import { GuideError } from "./serviceGuideError";
 import { db } from "../db";
-import { verifyGuideEvidence } from "./serviceGuideEvidence";
+import { controlState, decisionFor, lockControls } from "./serviceGuideControls";
+import { claimText, safeLine } from "./serviceGuideReview";
+import { normalizeGuideText, verifyGuideEvidence } from "./serviceGuideEvidence";
 import { publishServiceNews, type NewsRelease } from "./serviceGuideNews";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -15,18 +17,18 @@ type Draft = typeof drafts.$inferSelect;
 export { GuideError };
 
 const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/);
-const line = z.string().trim().min(8).max(500).regex(/\p{Script=Arabic}/u)
-  .refine(s => !/[<>\p{Cc}\p{Cf}]|https?:\/\/|www\./iu.test(s));
+const line = (min: number) => z.string().max(2000).transform(normalizeGuideText)
+  .pipe(z.string().min(min).max(1200).refine(safeLine));
 const draftInput = z.strictObject({
   sourceId: id, kind: z.enum(["answer", "revision", "news"]),
   baseVersion: z.number().int().min(0).max(2147483646),
-  summary: line.min(20), steps: z.array(line).min(1).max(10),
+  summary: line(20), steps: z.array(line(8)).min(1).max(10),
 });
 const briefQuery = z.strictObject({ after: id.optional(), sourceId: id.optional() });
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const active = () => and(eq(sources.enabled, true), lte(sources.validFrom, sql`clock_timestamp()`),
   or(isNull(sources.expiresAt), gt(sources.expiresAt, sql`clock_timestamp()`)));
-const comparable = (s: string) => s.normalize("NFKC").replace(/\s+/gu, " ").trim().replace(/[.!؟؛:]+$/u, "");
+const comparable = claimText;
 const sourceHash = (source: Source) => hash([source, GUIDE_ENTRIES.find(g => g.slug === source.slug)]);
 const publicResult = (row: typeof pub.$inferSelect) => ({
   draftId: row.draftId, version: row.version, path: row.publicPath, publishedAt: row.publishedAt, checkedAt: row.checkedAt,
@@ -35,7 +37,10 @@ const publicResult = (row: typeof pub.$inferSelect) => ({
 async function getSource(conn: Tx | typeof db, sourceId: string) {
   const [source] = await conn.select().from(sources).where(and(eq(sources.id, sourceId), active()));
   if (!source || servicePageById(source.slug) || source.slug === "guide") throw new GuideError(409, "source_unavailable");
-  return source;
+  const approval = await decisionFor(conn, sourceId);
+  if (!approval || approval.details.url !== source.url || !approval.details.check?.passed)
+    throw new GuideError(409, "source_unavailable");
+  return { ...source, approvalId: approval.id, wordings: approval.details.wordings ?? [] };
 }
 
 async function current(conn: Tx | typeof db, slug: string) {
@@ -67,10 +72,13 @@ export async function guideBrief(actor: string, query: unknown) {
   const items = [];
   for (const s of list.slice(0, 10)) {
     if (servicePageById(s.slug)) continue;
+    const approval = await decisionFor(db, s.id);
+    if (!approval?.details.check?.passed || approval.details.url !== s.url) continue;
     const { entry, version } = await current(db, s.slug);
     const [event] = s.eventKey ? await db.select({ path: pub.publicPath }).from(pub).where(eq(pub.eventKey, s.eventKey)) : [];
     items.push({ sourceId: s.id, slug: s.slug, title: s.title, label: s.label, url: s.url, expiresAt: s.expiresAt,
       kind: s.kind === "news" ? "news" : entry ? "revision" : "answer", baseVersion: s.kind === "news" ? 0 : version,
+      approvedWordings: sourceId ? approval.details.wordings ?? [] : undefined,
       guidePath: entry ? "/services/" + s.slug : null, publishedNews: event?.path, current: sourceId ? entry : undefined });
   }
   const recent = await db.select({ draftId: drafts.id, sourceId: drafts.sourceId, kind: drafts.kind,
@@ -78,7 +86,7 @@ export async function guideBrief(actor: string, query: unknown) {
     .from(drafts).leftJoin(pub, eq(pub.draftId, drafts.id))
     .where(and(eq(drafts.actorId, actor), sourceId ? eq(drafts.sourceId, sourceId) : undefined))
     .orderBy(desc(drafts.createdAt)).limit(20);
-  return { items, recent, next: list.length > 10 ? list[9].id : null };
+  return { paused: (await controlState(db)).paused, items, recent, next: list.length > 10 ? list[9].id : null };
 }
 
 export async function prepareGuideDraft(actor: string, body: unknown) {
@@ -110,8 +118,12 @@ export async function publishGuideDraft(actor: string, draftId: string, kind: Gu
   if (sourceHash(source) !== draft.sourceHash) throw new GuideError(409, "approval_changed");
   const done = await published(db, draftId);
   if (done) return done;
+  if ((await controlState(db)).paused) throw new GuideError(409, "publishing_paused");
   const { summary, steps } = draft.payload;
-  const claims = kind === "news" ? [source.title, summary, ...steps] : [summary, ...steps];
+  const claims = [summary, ...steps].map(text =>
+    source.wordings.find(w => comparable(w.text) === comparable(text))?.original ?? text);
+  if (new Set(claims.map(comparable)).size !== claims.length) throw new GuideError(400, "repeated_text");
+  if (kind === "news") claims.unshift(source.title);
   const evidence = await verifyGuideEvidence(source, claims).catch(() => { throw new GuideError(422, "evidence_unconfirmed"); });
 
   let release: NewsRelease | undefined;
@@ -121,6 +133,8 @@ export async function publishGuideDraft(actor: string, draftId: string, kind: Gu
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
     const previous = await published(tx, draftId);
     if (previous) return previous;
+    await lockControls(tx, true);
+    if ((await controlState(tx)).paused) throw new GuideError(409, "publishing_paused");
     const fresh = await getSource(tx, draft.sourceId);
     if (sourceHash(fresh) !== draft.sourceHash) throw new GuideError(409, "approval_changed");
     const existing = await checkTarget(tx, fresh, draft);

@@ -366,6 +366,7 @@ const SeoWeeklyReport = lazy(() => retryImport(() => import("@/pages/dashboard/S
 const BreakingTickerManager = lazy(() => retryImport(() => import("@/pages/dashboard/BreakingTickerManager")));
 const WorldDaysManagement = lazy(() => retryImport(() => import("@/pages/dashboard/WorldDaysManagement")));
 const MawaeedManagement = lazy(() => retryImport(() => import("@/pages/dashboard/MawaeedManagement")));
+const ServiceGuideManagement = lazy(() => retryImport(() => import("@/pages/dashboard/ServiceGuideManagement")));
 const PromiseTracker = lazy(() => retryImport(() => import("@/pages/dashboard/PromiseTracker")));
 const McpBotsPermissions = lazy(() => retryImport(() => import("@/pages/dashboard/McpBotsPermissions")));
 const InfathManagement = lazy(() => retryImport(() => import("@/pages/dashboard/InfathManagement")));
@@ -1002,6 +1003,16 @@ function Router() {
             <ProtectedRoute requireAnyPermission={["mawaeed.edit"]}>
               <Suspense fallback={<PageLoader />}>
                 <MawaeedManagement />
+              </Suspense>
+            </ProtectedRoute>
+          )}
+        </Route>
+
+        <Route path="/dashboard/service-guides">
+          {() => (
+            <ProtectedRoute requireRoles={["admin"]}>
+              <Suspense fallback={<PageLoader />}>
+                <ServiceGuideManagement />
               </Suspense>
             </ProtectedRoute>
           )}
