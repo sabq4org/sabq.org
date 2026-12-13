@@ -195,8 +195,33 @@ async function writeQuestions(key: string, value: string[]): Promise<void> {
   }
 }
 
-/** أسئلة خاصة بالخبر، أو قائمة فارغة (خبر غير مؤهل، الخدمة مغلقة، السقف، أو فشل النموذج). */
+const SLUG_TTL_MS = 60_000;
+const slugInflight = new Map<string, Promise<string[]>>();
+
+/**
+ * أسئلة خاصة بالخبر، أو قائمة فارغة (خبر غير مؤهل، الخدمة مغلقة، السقف، أو فشل النموذج).
+ * كل زيارة لصفحة الخبر تطلب هذا المسار، فالنتيجة تُحفظ دقيقة لكل slug مع دمج الطلبات
+ * المتزامنة، حتى لا تقرأ كل زيارة متن الخبر من القاعدة.
+ */
 export async function suggestQuestions(slug: string, now = new Date()): Promise<string[]> {
+  const slugKey = `news-ask:q-slug:${slug}`;
+  const cached = memoryCache.get<string[]>(slugKey);
+  if (cached) return cached;
+  const running = slugInflight.get(slugKey);
+  if (running) return running;
+  const job = computeQuestions(slug, now).then((questions) => {
+    memoryCache.set(slugKey, questions, SLUG_TTL_MS);
+    return questions;
+  });
+  slugInflight.set(slugKey, job);
+  try {
+    return await job;
+  } finally {
+    slugInflight.delete(slugKey);
+  }
+}
+
+async function computeQuestions(slug: string, now: Date): Promise<string[]> {
   const settings = await readNewsAskSettings();
   if (!settings.enabled) return [];
   const article = await loadAskableArticle(slug, now);
