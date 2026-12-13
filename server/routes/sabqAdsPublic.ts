@@ -118,9 +118,14 @@ const orderSchema = z.object({
  * المعلن المسجل دخوله. مسار الطلب معفى من CSRF، فلا نثق بالجلسة إلا إن جاء الطلب من صفحة سبق نفسها
  * (Origin مطابق)، حتى لا يستعمل موقع آخر ملفات معلن محفوظة باسمه.
  */
-function sessionAdvertiserId(req: Request): string | null {
+function sessionId(req: Request): string | null {
   const id = (req.session as { advertiserId?: string } | undefined)?.advertiserId;
-  if (typeof id !== "string" || !id) return null;
+  return typeof id === "string" && id ? id : null;
+}
+
+function sessionAdvertiserId(req: Request): string | null {
+  const id = sessionId(req);
+  if (!id) return null;
   const origin = req.get("origin");
   if (!origin) return null;
   try {
@@ -239,7 +244,8 @@ router.post("/api/sabq-ads/public/invoice-doc", invoiceDocLimiter, (req, res) =>
 
 router.get("/api/sabq-ads/public/invoice-saved", statusLimiter, async (req, res) => {
   noStore(res);
-  const id = sessionAdvertiserId(req);
+  // قراءة GET بالجلسة فقط: المتصفح لا يرسل Origin هنا، ومواقع أخرى لا تقرأ الرد (CORS).
+  const id = sessionId(req);
   if (!id) return res.json({ saved: null });
   try {
     const saved = await getSavedInvoice(id);

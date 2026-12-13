@@ -83,12 +83,12 @@ export interface CreateOrderInput {
   sessionAdvertiserId: string | null;
 }
 
-async function findOrCreateAdvertiser(input: CreateOrderInput): Promise<string> {
+async function findOrCreateAdvertiser(input: CreateOrderInput): Promise<{ id: string; created: boolean }> {
   const email = input.email.toLowerCase();
   const [existing] = await db.select({ id: advertiserProfiles.id, isActive: advertiserProfiles.isActive }).from(advertiserProfiles).where(eq(advertiserProfiles.email, email)).limit(1);
   if (existing) {
     if (!existing.isActive) throw new SabqAdsError("هذا البريد موقوف عن الإعلان. تواصل معنا.", 403);
-    return existing.id;
+    return { id: existing.id, created: false };
   }
   // بلا كلمة مرور: نحفظ قيمة عشوائية مشفرة لأن العمود إلزامي. يستطيع المعلن لاحقًا استعادة كلمة المرور إن احتاج البوابة القديمة.
   const password = await bcrypt.hash(randomBytes(24).toString("base64url"), 12);
@@ -97,10 +97,10 @@ async function findOrCreateAdvertiser(input: CreateOrderInput): Promise<string> 
     .values({ email, password, name: input.name, phone: `+966${input.mobile}`, company: input.company })
     .onConflictDoNothing({ target: advertiserProfiles.email })
     .returning({ id: advertiserProfiles.id });
-  if (row) return row.id;
+  if (row) return { id: row.id, created: true };
   const [again] = await db.select({ id: advertiserProfiles.id }).from(advertiserProfiles).where(eq(advertiserProfiles.email, email)).limit(1);
   if (!again) throw new SabqAdsError("تعذر حفظ بيانات المعلن", 500);
-  return again.id;
+  return { id: again.id, created: false };
 }
 
 async function walletIdFor(advertiserId: string): Promise<string> {
@@ -124,7 +124,7 @@ export async function createOrder(input: CreateOrderInput, baseUrl: string): Pro
   const method = await currentPaymentMethod();
   const pkg = (await listOrderPackages()).find((p) => p.id === input.packageId);
   if (!pkg) throw new SabqAdsError("الباقة غير متاحة، حدّث الصفحة");
-  const advertiserId = await findOrCreateAdvertiser(input);
+  const { id: advertiserId, created: advertiserCreated } = await findOrCreateAdvertiser(input);
   const invoice = await resolveInvoice(input.invoice, advertiserId, input.sessionAdvertiserId);
   const walletId = await walletIdFor(advertiserId);
   const token = randomBytes(18).toString("base64url");
@@ -178,7 +178,10 @@ export async function createOrder(input: CreateOrderInput, baseUrl: string): Pro
       invoice,
     },
   });
-  await saveProfileInvoice(advertiserId, invoice).catch((err) => console.error("[sabq-ads] save invoice info failed", err));
+  // الطلب العام لا يثبت ملكية البريد: لا نكتب على حساب قائم إلا من جلسة صاحبه، أو لحساب أنشأه هذا الطلب نفسه.
+  if (advertiserCreated || (input.sessionAdvertiserId && input.sessionAdvertiserId === advertiserId)) {
+    await saveProfileInvoice(advertiserId, invoice).catch((err) => console.error("[sabq-ads] save invoice info failed", err));
+  }
   const orderNumber = receiptNumber(transactionId, new Date());
   if (method === "bank") return { token, paymentUrl: null, method, orderNumber, adId: ad.id };
 
