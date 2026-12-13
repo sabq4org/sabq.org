@@ -19,6 +19,7 @@ import adminActivityLogsRouter from "./adminActivityLogs";
 import keywordFollowingRouter from "./keywordFollowing";
 import interestsRouter from "./interests";
 import newsMapRouter from "./newsMap";
+import dailyBriefTodayRouter from "./dailyBriefToday";
 import trendingKeywordsRouter from "./trendingKeywords";
 import socialFollowingRouter from "./socialFollowing";
 import liveNewsRouter from "./liveNews";
@@ -209,6 +210,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(keywordFollowingRouter);
   app.use(interestsRouter);
   app.use(newsMapRouter);
+  app.use(dailyBriefTodayRouter);
   app.use(trendingKeywordsRouter);
   app.use(socialFollowingRouter);
   app.use(liveNewsRouter);
