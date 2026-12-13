@@ -23,6 +23,17 @@ describe("service-guide daily monitor scheduler", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("retries leadership after a rolling deployment without touching the database as a follower", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-13T09:00:00.000Z"));
+    const leader = vi.fn(() => false);
+    const stop = startServiceGuideMonitorJob({ isLeader: leader });
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(leader).toHaveBeenCalledTimes(2);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("does not run on a non-leader replica", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"));
