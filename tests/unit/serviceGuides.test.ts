@@ -89,15 +89,27 @@ describe("topic guides", () => {
     expect(presentGuide("guide-unknown")).toBeNull();
   });
 
-  it("keeps the four situations distinct and cites the PDF viewer page for each action", () => {
+  it("uses the current bank-first advice for missing transfers and the handbook for other actions", () => {
     const model = presentGuide("guide-citizen")!;
     expect(model.guide.cases).toHaveLength(4);
     const html = renderGuideSemanticHtml(model);
-    for (const [i, page] of [44, 51, 51, 54].entries()) {
+    for (const [i, page] of [44, 51, null, 54].entries()) {
       const item = model.guide.cases![i];
-      expect(item.links.some(link => link.href.endsWith("#page=" + page))).toBe(true);
+      if (page === null) {
+        expect(item.steps[0]).toContain("راجع البنك أولًا");
+        expect(item.steps[1]).toContain("صوتك مسموع");
+        expect(item.links[0].href).toBe("https://portal.ca.gov.sa/#/landing/unregistered-ticket/create");
+        expect(html).toContain("https://x.com/Citizen_care/status/2131984830195724414");
+      } else {
+        expect(item.links.some(link => link.href.endsWith("#page=" + page))).toBe(true);
+      }
       expect(html).toContain(item.label);
     }
+    const iban = model.guide.faq!.find(row => row.question.includes("الآيبان"))!;
+    expect(iban.answer).toContain("في ردّ 10 ديسمبر 2026");
+    expect(iban.answer).toContain("في تلك الحالة فقط");
+    expect(iban.answer).toContain("رسالة نصية");
+    expect(iban.links).toHaveLength(2);
     for (const item of model.guide.faq!) expect(html).toContain(item.answer);
   });
 
