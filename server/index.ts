@@ -355,6 +355,13 @@ const previewPattern = process.env.FRONTEND_PREVIEW_PATTERN
   ? new RegExp(process.env.FRONTEND_PREVIEW_PATTERN)
   : null;
 
+// Public MCP clients in the Sabq browser app can send the version header.
+// Remote assistants connect server-to-server. No credentialed CORS grants.
+app.options("/api/newsroom/mcp", cors({
+  origin: ["https://sabq.org", "https://www.sabq.org"],
+  methods: ["GET", "POST"], allowedHeaders: ["Content-Type", "MCP-Protocol-Version", "Accept"],
+}));
+
 app.use(cors({
   origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
     // No Origin header at all → same-origin request or server-side call.
@@ -532,6 +539,15 @@ app.use(compression({
 }));
 
 app.use(cookieParser());
+// Parse only bounded JSON on the public news reader before the global media parser.
+app.use("/api/newsroom", (req, res, next) => {
+  if (req.method !== "POST") return next();
+  if (!req.is("application/json")) return res.status(415).json({ error: "Expected JSON." });
+  express.json({ limit: "16kb" })(req, res, (error?: { status?: number }) => {
+    if (error) return res.status(error.status === 413 ? 413 : 400).json({ error: "Invalid payload." });
+    next();
+  });
+});
 app.use(express.json({
   limit: '25mb', // base64 image uploads from mobile inflate ~33% over the
                  // raw photo, so a couple of phone images need headroom.
@@ -1123,6 +1139,8 @@ if (!(globalThis as any).__sabqServer) {
     }
 
     const { registerRoutes } = await import("./routes");
+    // Anonymous, read-only public news. No Passport or dashboard MCP dispatch.
+    app.use("/api/newsroom", (await import("./routes/newsroom")).default);
     const { edgeExistsHandler } = await import("./routes/edgeExistsRoute");
     app.get("/api/edge-exists", edgeExistsHandler);
 

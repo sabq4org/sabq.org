@@ -76,13 +76,14 @@ jobs:
           test -d "$GUIDE_TEST_SOCKET"
           npm exec -- vitest run \
             tests/unit/serviceGuideFlow.integration.test.ts \
+            tests/unit/newsroom.integration.test.ts \
             tests/unit/serviceGuideDesk.integration.test.ts \
             --reporter=verbose --reporter=json --outputFile.json="$pg_root/results.json"
           node - "$pg_root/results.json" <<'JS'
           const report = require(process.argv[2]);
           const assert = require("node:assert/strict");
           assert.equal(report.success, true);
-          for (const name of ["serviceGuideFlow", "serviceGuideDesk"]) {
+          for (const name of ["serviceGuideFlow", "serviceGuideDesk", "newsroom"]) {
             const suite = report.testResults.find(s => s.name.endsWith("/" + name + ".integration.test.ts"));
             assert(suite?.assertionResults.length, "Missing integration suite " + name);
             for (const test of suite.assertionResults) assert.equal(test.status, "passed", test.fullName);
