@@ -127,6 +127,44 @@ export const ADVERTISE_CSS = `
 .sabq-adv .dot.wait{background:var(--line);color:var(--ink3)}
 .sabq-adv .dot.no{background:var(--redBg);color:var(--red)}
 .sabq-adv .hp{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+.sabq-adv .auth{max-width:460px;margin:10px auto 0}
+.sabq-adv .auth .bot{justify-content:center;margin-bottom:8px}
+.sabq-adv .card{background:#fff;border-radius:22px;box-shadow:0 1px 3px rgba(27,43,58,.06);padding:20px}
+.sabq-adv .codein{display:flex;gap:8px;justify-content:center;direction:ltr;margin:14px 0 4px}
+.sabq-adv .codein input{width:46px;height:54px;border-radius:14px;border:1px solid #DCE4EC;text-align:center;font-size:22px;font-weight:700;background:#fff;color:var(--ink);padding:0}
+.sabq-adv .codein input:focus{outline:0;border:2px solid var(--blue)}
+.sabq-adv .link{color:var(--link);font-size:13px;background:none;border:0;padding:6px 0;min-height:36px}
+.sabq-adv .center{text-align:center}
+.sabq-adv .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@container (max-width:760px){.sabq-adv .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sabq-adv .kpi{background:#fff;border-radius:18px;padding:12px 14px;box-shadow:0 1px 3px rgba(27,43,58,.06)}
+.sabq-adv .kpi b{display:block;font-size:22px;line-height:1.2}
+.sabq-adv .kpi .d{font-size:12px}
+.sabq-adv .ad{background:#fff;border-radius:22px;box-shadow:0 1px 3px rgba(27,43,58,.06);padding:14px;display:grid;grid-template-columns:110px minmax(0,1fr);gap:14px;margin-bottom:10px}
+@container (max-width:620px){.sabq-adv .ad{grid-template-columns:72px minmax(0,1fr)}}
+.sabq-adv .ad .ph{aspect-ratio:1;border-radius:14px;background:linear-gradient(135deg,#FFE7D6,#FFD2B3);width:100%;object-fit:cover;display:block}
+.sabq-adv .bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0 4px}
+.sabq-adv .bar i{display:block;height:100%;background:var(--blue);border-radius:99px}
+.sabq-adv .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.sabq-adv .acts .btn{min-height:40px;padding:0 14px;font-size:13.5px}
+.sabq-adv .spark7{max-width:240px;display:flex;align-items:flex-end;gap:4px;height:46px;margin-top:6px}
+.sabq-adv .spark7 i{flex:1;background:var(--soft);border-radius:4px 4px 0 0;min-height:3px}
+.sabq-adv .spark7 i.t{background:var(--blue)}
+.sabq-adv .seg{display:inline-flex;flex-wrap:wrap;background:#fff;border-radius:22px;padding:4px;box-shadow:0 1px 3px rgba(27,43,58,.06);gap:4px;margin:18px 0 10px}
+.sabq-adv .seg button,.sabq-adv .seg a{border:0;background:none;border-radius:99px;padding:6px 14px;min-height:38px;color:var(--ink);display:inline-flex;align-items:center}
+.sabq-adv .seg button.on,.sabq-adv .seg a.on{background:var(--blue);color:#fff}
+.sabq-adv .hello{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;background:linear-gradient(120deg,#E2F2FD,#EEF1FE);border:1px solid #fff;border-radius:26px;padding:20px 24px;margin-bottom:14px}
+@container (max-width:620px){.sabq-adv .hello{grid-template-columns:minmax(0,1fr);padding:16px}.sabq-adv .hello .bot{order:-1}}
+.sabq-adv .hello .bot img{width:84px;height:84px}
+.sabq-adv .rej{background:var(--amberBg);border-radius:14px;padding:8px 12px;font-size:12.5px;color:var(--amber);margin-top:8px}
+.sabq-adv .muted{background:var(--line);color:var(--ink2)}
+.sabq-adv .empty{text-align:center;padding:30px 16px}
+.sabq-adv .empty .bot{justify-content:center}
+.sabq-adv .rcpt{max-width:720px;margin:0 auto;background:#fff;border-radius:22px;padding:28px;box-shadow:0 1px 3px rgba(27,43,58,.06)}
+.sabq-adv .rcpt table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
+.sabq-adv .rcpt td{padding:10px 4px;border-top:1px solid var(--line)}
+.sabq-adv .rcpt td:last-child{text-align:left}
+@media print{.sabq-adv{background:#fff}.sabq-adv .site,.sabq-adv .noprint{display:none}.sabq-adv .rcpt{box-shadow:none;padding:0}}
 @media(prefers-reduced-motion:reduce){.sabq-adv .bot img,.sabq-adv .typing span,.sabq-adv .slot.pulse,.sabq-adv .spark::before,.sabq-adv .spark::after,.sabq-adv .dot.now{animation:none}}
 `;
 

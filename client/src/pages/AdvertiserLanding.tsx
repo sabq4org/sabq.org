@@ -18,6 +18,7 @@ import {
 import { useCanonical } from "@/hooks/useCanonical";
 import { trackEvent } from "@/lib/analytics";
 import { apiUrl } from "@/lib/queryClient";
+import { ADVERTISE_DRAFT_SLOT } from "@/lib/advertiseDraft";
 import { AdvertiseShell, LafetBubble, MiniPage, fmtSar } from "@/components/sabq-ads/AdvertiseUi";
 import { LAFET_IMG } from "@/components/sabq-ads/SabqAdsUi";
 
@@ -44,7 +45,7 @@ const PLACE_HINTS: Record<SabqAdPlacement, string> = {
 const CTA_OPTIONS = ["اعرف أكثر", "تسوّق الآن", "احجز الآن", "سجّل الآن", "تواصل معنا"];
 
 /** مسودة المعلن في الجلسة: إن رجع من صفحة الدفع دون إكمال يجد بياناته كما هي. */
-const DRAFT_SLOT = "sabq-advertise-draft-v1";
+const DRAFT_SLOT = ADVERTISE_DRAFT_SLOT;
 
 interface Draft {
   url: string;
@@ -181,6 +182,14 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     go("build");
     void autofill(d.url);
   }
+
+  // «ابدأ إعلانك الأول» (/advertise/register) يرسل الرابط هنا ليقرأه «لافت» مباشرة.
+  useEffect(() => {
+    const u = new URLSearchParams(window.location.search).get("url");
+    if (!u) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    void autofill(u);
+  }, []);
 
   async function onPickImage(file: File | undefined) {
     if (!file) return;

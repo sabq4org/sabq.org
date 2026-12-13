@@ -51,6 +51,7 @@ type AdminAd = {
   reportToken: string | null;
   check: { ok: boolean; notes: string[] };
   paidHalalas: number;
+  pausedByAdvertiser?: boolean;
 };
 type Overview = { kpis: { viewable: number; clicks: number; ctr: number; bots: number }; pending: AdminAd[]; running: AdminAd[]; drafts?: AdminAd[]; ended?: AdminAd[] };
 type Stats = {
@@ -319,7 +320,7 @@ function HomeTab({ data, go }: { data: Overview; go: (t: Tab) => void }) {
                 <div className="grow">
                   <div className="row">
                     <span className="t grow">{ad.advertiserName}</span>
-                    <span className={`pill ${PILL[ad.display]}`}>{SABQ_AD_DISPLAY_LABELS[ad.display]}</span>
+                    <span className={`pill ${PILL[ad.display]}`}>{ad.pausedByAdvertiser ? "أوقفه المعلن" : SABQ_AD_DISPLAY_LABELS[ad.display]}</span>
                   </div>
                   <div className="d">
                     {ad.title} · {kindLabel(ad.adKind)} · {SABQ_AD_PLACEMENT_LABELS[ad.placement]}
@@ -346,7 +347,7 @@ function HomeTab({ data, go }: { data: Overview; go: (t: Tab) => void }) {
               <div className="grow">
                 <div className="row">
                   <span className="t grow">{ad.advertiserName}</span>
-                  <span className={`pill ${PILL[ad.display]}`}>{SABQ_AD_DISPLAY_LABELS[ad.display]}</span>
+                  <span className={`pill ${PILL[ad.display]}`}>{ad.pausedByAdvertiser ? "أوقفه المعلن" : SABQ_AD_DISPLAY_LABELS[ad.display]}</span>
                 </div>
                 <div className="d">
                   {kindLabel(ad.adKind)} · {SABQ_AD_PLACEMENT_LABELS[ad.placement]}
@@ -382,7 +383,7 @@ function HomeTab({ data, go }: { data: Overview; go: (t: Tab) => void }) {
                 <div className="grow">
                   <div className="row">
                     <span className="t grow">{ad.advertiserName}</span>
-                    <span className={`pill ${PILL[ad.display]}`}>{SABQ_AD_DISPLAY_LABELS[ad.display]}</span>
+                    <span className={`pill ${PILL[ad.display]}`}>{ad.pausedByAdvertiser ? "أوقفه المعلن" : SABQ_AD_DISPLAY_LABELS[ad.display]}</span>
                   </div>
                   <div className="d">
                     {ad.title} · {SABQ_AD_PLACEMENT_LABELS[ad.placement]}
