@@ -78,7 +78,7 @@ function GuideRow({ link, words, extra }: { link: DirectoryLink; words: string[]
 function useUpcoming(): { items: UpcomingDate[]; loading: boolean } {
   const region = useMemo(() => readRegion(""), []);
   // المفتاح نفسه في سطر الرئيسية وصفحة مواعيدك، فتأتي من الكاش إن سبق تحميلها.
-  const { data, isLoading } = useQuery<MawaeedView>({
+  const { data, isLoading, refetch } = useQuery<MawaeedView>({
     queryKey: ["/api/mawaeed", { region }],
     queryFn: async () => {
       const res = await fetch(apiUrl(mawaeedApiPath(region)), { credentials: "include" });
@@ -87,8 +87,20 @@ function useUpcoming(): { items: UpcomingDate[]; loading: boolean } {
     },
     staleTime: 10 * 60_000,
   });
+  // بعد منتصف الليل بتوقيت الرياض يتغيّر اليوم: نعيد الحساب ونعيد الجلب ليتقدّم الموعد.
+  const [today, setToday] = useState(() => riyadhDateISO(new Date()));
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const now = riyadhDateISO(new Date());
+      if (now !== today) {
+        setToday(now);
+        void refetch();
+      }
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [refetch, today]);
   const series = Array.isArray(data?.series) ? data.series : [];
-  const items = useMemo(() => upcomingDates(series, riyadhDateISO(new Date())), [series]);
+  const items = useMemo(() => upcomingDates(series, today), [series, today]);
   return { items, loading: isLoading };
 }
 
