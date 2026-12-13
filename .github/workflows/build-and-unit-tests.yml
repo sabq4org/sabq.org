@@ -74,17 +74,20 @@ jobs:
           unset DATABASE_URL NEON_DATABASE_URL
           test "${GUIDE_TEST_SOCKET}" = "$pg_root"
           test -d "$GUIDE_TEST_SOCKET"
-          set +e
-          output="$(npm exec -- vitest run \
+          npm exec -- vitest run \
             tests/unit/serviceGuideFlow.integration.test.ts \
             tests/unit/serviceGuideDesk.integration.test.ts \
-            --reporter=verbose 2>&1)"
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          test "$status" -eq 0
-          if grep -Eiq '[0-9]+ (skipped|todo|pending)' <<<"$output"; then exit 1; fi
-          grep -Eq 'Tests[[:space:]]+[1-9][0-9]* passed' <<<"$output"
+            --reporter=verbose --reporter=json --outputFile.json="$pg_root/results.json"
+          node - "$pg_root/results.json" <<'JS'
+          const report = require(process.argv[2]);
+          const assert = require("node:assert/strict");
+          assert.equal(report.success, true);
+          for (const name of ["serviceGuideFlow", "serviceGuideDesk"]) {
+            const suite = report.testResults.find(s => s.name.endsWith("/" + name + ".integration.test.ts"));
+            assert(suite?.assertionResults.length, "Missing integration suite " + name);
+            for (const test of suite.assertionResults) assert.equal(test.status, "passed", test.fullName);
+          }
+          JS
 
       - name: Unit tests (vitest)
         env:
