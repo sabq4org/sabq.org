@@ -85,6 +85,7 @@ export interface McpAreaDef {
 
 /** أقسام الصفحة. أي مجال غير مذكور يظهر في «أخرى»، فلا يختفي شيء من الكتالوج. */
 export const MCP_AREAS: McpAreaDef[] = [
+  { key: "service-desk", labelAr: "مكتب مُعين", hintAr: "عمليتا الرصد للراصد وعمليتا التحرير لمُعين", domains: ["service-desk"] },
   { key: "service-guides", labelAr: "دليل سبق للخدمات", hintAr: "موجز المصادر وإعداد الإجابات والأخبار ونشرها وتحديث الأدلة", domains: ["service-guides"] },
   { key: "edit", labelAr: "التحرير والأخبار", hintAr: "المقالات والتصنيفات والوسائط والقصص والعاجل", domains: ["smart-blocks", "polls", "focal-points", "plus-preview", "public-byline", "story-cards", "thumbnails", "editorial-research", "publish-banned-words", "suspicious-words", "coverage-gaps", "editor-alerts", "smart-terms", "auto-image", "editorial-images", "infographic-studio", "publish-holds", "media-assets", "editor-presence", "editor-ui", "draft-locks", "news", "images", "video", "article-images", "article-id", "keyword", "trending-keywords", "news-map", "smart-edit-runs", "article-editor-permissions", "subtasks", "task-comments", "task-attachments", "irab", "homepage", "homepage-lite", "sahraa-tv-block", "national-day-block", "hajj-block", "celebration-mode", "balloon-mode", "live", "entity-types", "geo-locations", "moment", "digest", "daily-brief", "shortlinks", "media-store", "image-styles", "nano-banana", "service-pages", "rss", "rss-feeds", "official-letters", "articles", "categories", "media", "media-library", "stories", "shorts", "breaking-ticker", "coverage", "tasks", "tags", "blocks", "muqtarab", "article-edit-requests", "article-edit-locks", "logos", "logo-library", "infographics", "data-stories", "deep-analysis", "omq", "smart-entities", "keywords", "publish-first", "drafts", "angles", "timeline", "audio-bulletin", "podcasts", "videos", "gallery", "smart-links"] },
   { key: "opinion", labelAr: "الرأي والكتّاب", hintAr: "مقالات الرأي ومساحة الكاتب وتذاكر الكتّاب", domains: ["opinion-writer-announcements", "opinion-author-applications", "angle-submissions", "opinion-writer-files", "opinion-writer-feedback", "opinion-extras", "opinion-writer-voices", "opinion-front", "authors", "contributor", "opinion", "opinion-author", "opinion-authors", "opinion-tickets", "opinion-writers", "writers", "angle-writers"] },
@@ -100,6 +101,7 @@ export const MCP_AREAS: McpAreaDef[] = [
 ];
 
 const DOMAIN_LABELS_AR: Record<string, string> = {
+  "service-desk": "مكتب مُعين",
   "service-guides": "دليل سبق للخدمات",
   articles: "المقالات", categories: "التصنيفات", media: "الوسائط والصور", stories: "القصص", shorts: "المقاطع القصيرة",
   "breaking-ticker": "الشريط العاجل", coverage: "التغطيات", tasks: "المهام", tags: "الوسوم", blocks: "كتل الواجهة",
@@ -147,6 +149,10 @@ const ACTION_WORDS_AR: Array<[RegExp, string]> = [
 /** وصف عربي تقريبي للعملية من الفعل والمسار، والمعرّف الإنجليزي يظهر تحته دائمًا. */
 export function operationLabelAr(method: string, path: string, domain: string): string {
   const guideLabels: Record<string, string> = {
+    "/api/service-desk/signals": "الراصد · تسليم رصد من إكس",
+    "/api/service-desk/runs": "الراصد · تسجيل نتيجة الجولة",
+    "/api/service-desk/queue": "مُعين · قراءة فرص المكتب",
+    "/api/service-desk/work": "مُعين · استلام وتحرير الفرص",
     "/api/service-guides/brief": "قراءة موجز الدليل ومصادره",
     "/api/service-guides/drafts": "إعداد مسودة خدمية",
     "/api/service-guides/news/:id/publish": "نشر خبر خدمي",
