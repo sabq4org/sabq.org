@@ -38,6 +38,11 @@ export function askSuggestions(title: string, section?: string): string[] {
   return ["لخّص الخبر في ثلاث نقاط", "من يتأثر بهذا الخبر؟", "ما التواريخ المهمة فيه؟", "ما الذي سبق هذا الخبر؟"];
 }
 
+const loadStory = async (slug: string, signal?: AbortSignal) => {
+  const story = await publicNews("article?slug=" + encodeURIComponent(slug), signal);
+  return usableStory(story) ? story : null;
+};
+
 async function askSanad(slug: string, question: string): Promise<AskReply> {
   const res = await fetch(apiUrl("/api/news-ask"), {
     method: "POST",
@@ -97,6 +102,7 @@ export function AskSabqPanel({ slug, story, section }: { slug: string; story: St
   const [picked, pick] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [notice, inform] = useState("");
+  const [checking, check] = useState(false);
   const ask = useMutation({ mutationFn: (q: string) => askSanad(slug, q) });
   const seen = useRef(false);
   const panelRef = useRef<HTMLElement>(null);
@@ -132,20 +138,41 @@ export function AskSabqPanel({ slug, story, section }: { slug: string; story: St
     const official = provider === "ChatGPT" || provider === "Claude" ? SABQ_ASSISTANT_LINKS[provider] : null;
     trackEvent("news_ask_assistant", provider + (official ? "_official" : ""));
     if (official) { window.open(official, "_blank", "noopener"); return; }
-    if (!story) return;
+    if (!story || checking) return;
     const text = current || questions[0];
     const prompt = promptFor(story, text);
     const link = assistantLink(provider, prompt, picked === null && !!question.trim());
-    if (link) { window.open(link, "_blank", "noopener"); return; }
+    // النافذة تُفتح مع النقرة نفسها (سفاري الجوال)، ثم نتحقق من آخر نسخة قبل أن نرسل أي شيء.
     const tab = window.open("about:blank", "_blank");
     if (tab) tab.opener = null;
+    check(true);
+    inform("نتحقق من آخر تحديث للخبر…");
     try {
-      await navigator.clipboard.writeText(prompt);
-      inform(`نسخنا السؤال مع موجز سبق ورابط الخبر. الصقه في ${provider}.`);
+      const latest = await loadStory(story.slug, AbortSignal.timeout(9000));
+      if (!latest || latest.updatedAt !== story.updatedAt || promptFor(latest, text) !== prompt) {
+        tab?.close();
+        inform("تغيّر الخبر أو لم يعد متاحًا. حدّث الصفحة ثم حاول مجددًا.");
+        return;
+      }
+      if (link) {
+        if (tab && !tab.closed) tab.location.replace(link);
+        else window.open(link, "_blank", "noopener");
+        inform("");
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(prompt);
+        inform(`نسخنا السؤال مع موجز سبق ورابط الخبر. الصقه في ${provider}.`);
+      } catch {
+        inform(`افتح ${provider} واكتب سؤالك مع رابط الخبر.`);
+      }
+      if (tab && !tab.closed) tab.location.replace(providers[provider]);
     } catch {
-      inform(`افتح ${provider} واكتب سؤالك مع رابط الخبر.`);
+      tab?.close();
+      inform("تعذّر التحقق من آخر تحديث للخبر. حاول مرة أخرى.");
+    } finally {
+      check(false);
     }
-    if (tab && !tab.closed) tab.location.replace(providers[provider]);
   }
 
   const busy = ask.isPending;
@@ -185,7 +212,7 @@ export function AskSabqPanel({ slug, story, section }: { slug: string; story: St
       <div className="as-out-title">أكمل مع سبق في مساعدك المفضّل</div>
       <div className="as-tiles">
         {(["ChatGPT", "Claude"] as const).map((provider) => <button type="button" key={provider} className="as-tile"
-          disabled={!story && !SABQ_ASSISTANT_LINKS[provider]} onClick={() => void openAssistant(provider)}>
+          disabled={checking || (!story && !SABQ_ASSISTANT_LINKS[provider])} onClick={() => void openAssistant(provider)}>
           <img src={sabqMark} alt="" width="40" height="40" />
           <span className="as-tile-text"><b>سبق داخل {provider}</b>
             <span>{SABQ_ASSISTANT_LINKS[provider] ? tileText[provider].official : tileText[provider].fallback}</span></span>
@@ -193,19 +220,14 @@ export function AskSabqPanel({ slug, story, section }: { slug: string; story: St
         </button>)}
       </div>
       <p className="as-foot">
-        <button type="button" disabled={!story} onClick={() => void openAssistant("Gemini")}><Copy size={13} /> Gemini</button>
-        <button type="button" disabled={!story} onClick={() => void openAssistant("Grok")}><Copy size={13} /> Grok</button>
+        <button type="button" disabled={!story || checking} onClick={() => void openAssistant("Gemini")}><Copy size={13} /> Gemini</button>
+        <button type="button" disabled={!story || checking} onClick={() => void openAssistant("Grok")}><Copy size={13} /> Grok</button>
         ننسخ السؤال مع رابط الخبر لتلصقه. الإجابة هناك من مصادر عامة وليست من سبق.
       </p>
       <div role="status" className="as-status">{notice}</div>
     </div>
   </section>;
 }
-
-const loadStory = async (slug: string, signal?: AbortSignal) => {
-  const story = await publicNews("article?slug=" + encodeURIComponent(slug), signal);
-  return usableStory(story) ? story : null;
-};
 
 /** صندوق «اسأل سبق» بعد متن الخبر. يحمّل موجز الخبر فقط حين يقترب القارئ منه. */
 export function AskSabq({ slug, section }: { slug: string; section?: string }) {

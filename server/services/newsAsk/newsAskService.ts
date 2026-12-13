@@ -1,7 +1,7 @@
 // «اسأل سبق عن الخبر» في صفحة الخبر: «سَنَد» يجيب من نص الخبر وتغطيات قصته وأدلة سبق فقط
 // عبر بوابة الذكاء الاصطناعي (Haiku 5.5)، وكل إجابة لها مصادر مرقمة من سبق.
 // التشغيل من system_settings «news_ask» (صف غائب = مفتوح بسقف يومي افتراضي).
-// الحماية: حد لكل IP في المسار، سقف يومي هنا، وحفظ الإجابة 24 ساعة لكل (خبر + نسخته + سؤال).
+// الحماية: حد لكل IP في المسار، سقف يومي هنا، وحفظ الإجابة 24 ساعة لكل (خبر + نص مصادره الحالي + سؤال).
 
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -55,8 +55,9 @@ export async function readNewsAskSettings(): Promise<NewsAskSettings> {
   return value;
 }
 
-function cacheKey(articleId: string, version: string, key: string): string {
-  const hash = createHash("sha256").update(`${articleId}|${version}|${key}`).digest("hex").slice(0, 32);
+/** المفتاح يشمل نص كل المصادر: تعديل تغطية أو سحبها أو تغيير دليل يغيّر المفتاح فلا تعود إجابة قديمة. */
+function cacheKey(articleId: string, sourcesText: string, key: string): string {
+  const hash = createHash("sha256").update(`${articleId}|${sourcesText}|${key}`).digest("hex").slice(0, 32);
   return `news-ask:${PROMPT_VERSION}:${hash}`;
 }
 
@@ -114,7 +115,12 @@ export async function askSanad(slug: string, question: string, now = new Date())
   const article = await loadAskableArticle(slug, now);
   if (!article) throw new NewsAskError("ASK_NOT_FOUND", "هذا الخبر لا يدعم الأسئلة.");
 
-  const cKey = cacheKey(article.id, article.updatedAt, questionKey(question));
+  const [siblings, guides] = await Promise.all([
+    loadStorySiblings(article.id, now).catch(() => []),
+    loadArticleGuides(article).catch(() => []),
+  ]);
+  const context = buildNewsAskContext(article, siblings, guides);
+  const cKey = cacheKey(article.id, `${article.updatedAt}|${context.text}`, questionKey(question));
   const hit = await readCache(cKey);
   if (hit) return { result: hit, cached: true };
   const running = inflight.get(cKey);
@@ -124,11 +130,6 @@ export async function askSanad(slug: string, question: string, now = new Date())
     if (!(await takeDailySlot(settings.dailyLimit, riyadhDateISO(now)))) {
       throw new NewsAskError("ASK_DAILY_LIMIT", "سَنَد أجاب عن أسئلة كثيرة اليوم. جرّب لاحقًا.");
     }
-    const [siblings, guides] = await Promise.all([
-      loadStorySiblings(article.id, now).catch(() => []),
-      loadArticleGuides(article).catch(() => []),
-    ]);
-    const context = buildNewsAskContext(article, siblings, guides);
     let content: string;
     try {
       const res = await aiGateway.complete({
