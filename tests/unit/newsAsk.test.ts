@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildNewsAskContext, limitWords, parseNewsAskReply, splitCitations } from "@shared/newsAsk";
+import { buildNewsAskContext, limitWords, parseNewsAskReply, parseSuggestions, splitCitations } from "@shared/newsAsk";
 
 const article = {
   title: "«حساب المواطن» يوضح 4 أسباب لعدم صرف الدعم",
@@ -66,5 +66,21 @@ describe("news ask reply", () => {
 describe("splitCitations", () => {
   it("splits text and citation numbers", () => {
     expect(splitCitations("أ [1] ب [2]")).toEqual([{ text: "أ " }, { cite: 1 }, { text: " ب " }, { cite: 2 }]);
+  });
+});
+
+describe("parseSuggestions", () => {
+  it("keeps 3–4 clean questions and adds an Arabic question mark", () => {
+    const raw = JSON.stringify({ questions: ["ما الجائزة التي فاز بها المنتجع", "أين يقع المنتجع؟", "كم مساحة المنتجع?", "ما الشهادة التي حصل عليها؟", "سؤال خامس زائد؟"] });
+    expect(parseSuggestions(raw)).toEqual(["ما الجائزة التي فاز بها المنتجع؟", "أين يقع المنتجع؟", "كم مساحة المنتجع؟", "ما الشهادة التي حصل عليها؟"]);
+  });
+
+  it("drops duplicates, links, personal data and over-long items, and returns nothing below three", () => {
+    const raw = JSON.stringify({ questions: ["أين يقع المنتجع؟", "أين يقع المنتجع", "زر https://x.y؟", "جوالي 0551234567 هل أستفيد؟", "س".repeat(90)] });
+    expect(parseSuggestions(raw)).toEqual([]);
+  });
+
+  it("returns nothing for bad JSON", () => {
+    expect(parseSuggestions("nope")).toEqual([]);
   });
 });

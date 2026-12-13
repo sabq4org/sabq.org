@@ -137,3 +137,46 @@ export function splitCitations(answer: string): Array<{ text: string } | { cite:
   if (last < answer.length) parts.push({ text: answer.slice(last) });
   return parts;
 }
+
+// ── أسئلة مقترحة خاصة بكل خبر ─────────────────────────────────────────
+
+export const SUGGEST_MIN = 3;
+export const SUGGEST_MAX = 4;
+export const SUGGEST_MAX_CHARS = 70;
+
+export const NEWS_ASK_SUGGEST_PROMPT = `أنت «سَنَد»، مساعد صحيفة سبق السعودية.
+اكتب أربعة أسئلة قصيرة قد يسألها قارئ عادي بعد قراءة الخبر المرفق.
+القواعد:
+- كل سؤال يمكن الإجابة عنه من نص الخبر نفسه، ولا يحتاج معلومة من خارجه.
+- خاصة بهذا الخبر: اذكر الاسم أو المكان أو الموضوع بدل «هذا الخبر» قدر الإمكان.
+- بالعربية الفصحى المبسطة، كل سؤال أقل من 60 حرفًا، وينتهي بعلامة استفهام.
+- متنوعة: ماذا حدث، ومن يتأثر أو يستفيد، ومتى أو أين، وما الأرقام أو الخطوات.
+- لا رأي ولا تحيّز، ولا أسئلة عن أشخاص بعينهم خارج ما ورد، ولا تطلب بيانات شخصية.
+أعد JSON فقط: {"questions": ["...", "...", "...", "..."]}`;
+
+/** يقرأ أسئلة النموذج: 3–4 أسئلة نظيفة غير مكررة، وإلا قائمة فارغة فتظهر المجموعات الجاهزة. */
+export function parseSuggestions(raw: string): string[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, ""));
+  } catch {
+    return [];
+  }
+  const list = (data as { questions?: unknown } | null)?.questions;
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    let q = item.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().replace(/^[-•\d.)\s]+/, "");
+    if (q.length < 6 || q.length > SUGGEST_MAX_CHARS || hasPersonalData(q) || /https?:|www\./i.test(q)) continue;
+    if (!/[؟?]$/.test(q)) q += "؟";
+    q = q.replace(/\?$/, "؟");
+    const key = questionKey(q);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(q);
+    if (out.length === SUGGEST_MAX) break;
+  }
+  return out.length >= SUGGEST_MIN ? out : [];
+}

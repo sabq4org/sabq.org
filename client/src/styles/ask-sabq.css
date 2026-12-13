@@ -27,6 +27,9 @@
   border-radius:999px;padding:9px 16px;font-size:14px;font-weight:500;min-height:40px;line-height:1.4;
 }
 .as-chip:hover {border-color:var(--as-action)}
+.as-chip-wait {display:inline-block;width:150px;height:40px;padding:0;background:linear-gradient(90deg,var(--as-card),var(--as-soft),var(--as-card));background-size:200% 100%;animation:as-shine 1.4s linear infinite}
+.as-chip-wait:nth-child(2) {width:120px}
+.as-chip-wait:nth-child(3) {width:170px}
 .as-chip.is-on {background:var(--as-action);border-color:var(--as-action);color:#FFFFFF}
 .as-input {
   display:flex;align-items:center;gap:10px;background:var(--as-card);border-radius:999px;
@@ -93,7 +96,7 @@
 @keyframes as-bob {0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-6px) rotate(2deg)}}
 @keyframes as-blink {0%,100%{opacity:.35}50%{opacity:1}}
 @keyframes as-shine {to{background-position:-200% 0}}
-@media (prefers-reduced-motion:reduce) {.as-bot,.as-dot.is-busy,.as-skeleton span {animation:none}}
+@media (prefers-reduced-motion:reduce) {.as-bot,.as-dot.is-busy,.as-skeleton span,.as-chip-wait {animation:none}}
 @media (max-width:640px) {
   .as {padding:18px;border-radius:20px;gap:14px}
   .as-bot {width:52px;height:52px}
