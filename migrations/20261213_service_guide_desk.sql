@@ -162,3 +162,11 @@ JOIN role_permissions rp ON rp.role_id = r.id
 JOIN permissions p ON p.id = rp.permission_id
 WHERE r.name = 'service_guide_scout'
 ORDER BY code;
+
+-- Read-only D1 evidence, also usable independently after deployment.
+SELECT t.tbl, has_table_privilege(r.oid, t.tbl, 'SELECT') AS can_read,
+       has_table_privilege(r.oid, t.tbl, 'INSERT') AS can_append,
+       has_table_privilege(r.oid, t.tbl, 'UPDATE') AS can_rewrite,
+       has_table_privilege(r.oid, t.tbl, 'DELETE') AS can_remove
+FROM (VALUES ('service_desk_items'),('service_desk_signals'),('service_desk_events'),('service_desk_runs')) t(tbl)
+LEFT JOIN pg_roles r ON r.rolname = 'sabq_runtime';

@@ -127,6 +127,17 @@ describe.skipIf(!local)("local PostgreSQL service-guide desk", () => {
       id, version: reviewed.version, action: "return", reason: "صياغة تحتاج توضيحاً.",
     }, true);
     expect(returned.state).toBe("draft");
+    const amended = await desk.actOnItem(muse, { id, version: returned.version, action: "draft", proposal: "صياغة منقحة." }, false);
+    const itemAfter = (await overview()).items[0];
+    expect(itemAfter.reason).toBeNull();
+    expect(itemAfter.events.filter(e => e.action === "draft").map(e => e.note)).toEqual([
+      "صياغة منقحة.", "توضح الجهة الرسمية طريقة التحقق من أهلية الحساب.",
+    ]);
+    const recheck = await desk.actOnItem(muse, { id, version: amended.version, action: "review" }, false);
+    await expect(desk.actOnItem(muse, { id, version: recheck.version, action: "accept" }, false)).rejects.toMatchObject({ status: 403 });
+    const accepted = await desk.actOnItem(admin, { id, version: recheck.version, action: "accept" }, true);
+    expect(accepted.state).toBe("draft");
+    expect((await overview()).items[0].path).toBeNull();
     await expect(desk.actOnItem(muse, { id, version: version + 99, action: "review" }, false)).rejects.toThrow();
   });
 
