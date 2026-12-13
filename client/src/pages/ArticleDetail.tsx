@@ -69,6 +69,8 @@ import { readArticleTextScale, writeArticleTextScale } from "@/lib/articleTextSc
 import { displayTimeZone } from "@/lib/displayTimeZone";
 import { isInstitutionalByline, isValidPublicAuthorName, normalizeBylineName } from "@shared/publicByline";
 import { linkLeaderMentions } from "@shared/leaderLinks";
+import { useEntityLinkRules } from "@/hooks/useEntityLinkRules";
+import { EntityLinkHoverCard } from "@/components/EntityLinkHoverCard";
 
 // الإعلان البارز أعلى صفحة المقال (تحت الهيدر). أُعيد إظهاره 2026-07-09 (بعد إخفاء المونديال). للإخفاء: بدّل إلى false.
 const SHOW_TOP_AD = true;
@@ -177,6 +179,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
   );
   useHeroPreload(!isVideoTemplate && heroImageUrl ? heroImageUrl : null, ARTICLE_HERO_QUALITY, ARTICLE_HERO_FALLBACK_WIDTH);
 
+  const { rules: entityLinkRules } = useEntityLinkRules();
   const sanitizedArticleHtml = useMemo(() => {
     if (!article?.content) return "";
     const sanitized = sanitizeArticleBodyHtml(article.content, {
@@ -192,9 +195,9 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
       ],
       ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     });
-    // أول ذكر لخادم الحرمين الشريفين أو ولي العهد يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
-    return linkLeaderMentions(transformArticleHtml(sanitized));
-  }, [article?.content]);
+    // أول ذكر لخادم الحرمين الشريفين أو ولي العهد، ثم للشخصيات والمدن والجهات، يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
+    return linkLeaderMentions(transformArticleHtml(sanitized), entityLinkRules);
+  }, [article?.content, entityLinkRules]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
   useInteractiveEmbedHeights();
@@ -1367,12 +1370,15 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                   />
                 </Suspense>
               ) : (
-                <div 
-                  ref={articleBodyRef}
-                  className="article-prose prose prose-lg dark:prose-invert max-w-none"
-                  dangerouslySetInnerHTML={{ __html: sanitizedArticleHtml }}
-                  data-testid="content-article-body"
-                />
+                <>
+                  <div
+                    ref={articleBodyRef}
+                    className="article-prose prose prose-lg dark:prose-invert max-w-none"
+                    dangerouslySetInnerHTML={{ __html: sanitizedArticleHtml }}
+                    data-testid="content-article-body"
+                  />
+                  <EntityLinkHoverCard containerRef={articleBodyRef} />
+                </>
               )}
             </div>
 

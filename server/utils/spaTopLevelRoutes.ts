@@ -10,7 +10,7 @@ export const SPA_TOP_LEVEL_SEGMENTS: ReadonlySet<string> = new Set([
   "article", "articles", "asian-cup", "author", "breaking", "business", "cars",
   "categories", "category", "complete-name", "contact", "correspondent",
   "culture", "daily-brief", "dashboard", "dashboard2", "delete-account", "desk", "developers", "economy",
-  "en", "entertainment", "entity", "focus", "forgot-password", "gulf",
+  "en", "entertainment", "entities", "entity", "focus", "forgot-password", "gulf",
   "gulf-cup", "gulf-live", "health", "ifox", "infath", "infographic-demo", "interests",
   "keyword", "kings-cup", "leaders", "lite", "live", "local", "login", "loyalty",
   "loyalty-preview", "loyalty-terms", "mawaeed", "media", "media-store", "meet",

@@ -163,6 +163,7 @@ import editorialImagesRouter from "./editorialImages";
 import infographicStudioRouter from "./infographicStudio";
 import videoResolverRouter from "./videoResolver";
 import mawaeedRouter from "./mawaeed";
+import entityPagesRouter from "./entityPages";
 import publishBannedWordsRouter from "./publishBannedWords";
 import articleArchiversRouter from "./articleArchivers";
 import botBannedWordsRouter from "./botBannedWords";
@@ -374,6 +375,8 @@ export function registerSplitRoutes(app: Express) {
   // معالج استخراج ومعاينة روابط الفيديو (YouTube, Dailymotion, X/Twitter)
   app.use(videoResolverRouter);
   app.use(mawaeedRouter);
+  // صفحات الشخصيات والمدن والجهات (/entity، /entities) وخريطتها.
+  app.use(entityPagesRouter);
   app.use(publishBannedWordsRouter);
   // من أرشف المادة (سطر سبب الأرشفة في قائمة الأخبار) — قبل /api/admin/articles/:id.
   app.use(articleArchiversRouter);
