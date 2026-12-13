@@ -168,6 +168,7 @@ import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
 import servicePagesRouter from "./servicePages";
 import serviceGuidesRouter from "./serviceGuides";
+import serviceGuideAdminRouter from "./serviceGuideAdmin";
 import contentDutyRouter from "./contentDuty";
 import contentDutyMonthlyReportsRouter from "./contentDutyMonthlyReports";
 import dutyChatRouter from "./dutyChat";
@@ -378,6 +379,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(infathRouter);
   app.use(servicePagesRouter);
   app.use(serviceGuidesRouter);
+  app.use(serviceGuideAdminRouter);
   app.use(contentDutyRouter);
   app.use(contentDutyMonthlyReportsRouter);
   app.use(dutyChatRouter);

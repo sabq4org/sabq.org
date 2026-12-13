@@ -16885,4 +16885,4 @@ export const newsRadarDaily = pgTable("news_radar_daily", {
 });
 export type NewsRadarDailyRow = typeof newsRadarDaily.$inferSelect;
 
-export { guideSources, guideDrafts, guidePublications } from "./servicePages/guideSchema";
+export { guideSources, guideDrafts, guidePublications, guideActions } from "./servicePages/guideSchema";

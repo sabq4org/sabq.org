@@ -1474,6 +1474,8 @@
         "shared/mawaeed/**",
         "shared/servicePages/**",
         "server/routes/serviceGuides.ts",
+        "server/routes/serviceGuideAdmin.ts",
+        "client/src/pages/dashboard/ServiceGuideManagement*.tsx",
         "server/services/serviceGuide*.ts",
         "migrations/20261213_service_guides*.sql",
         "tests/unit/serviceGuide*.test.ts",
