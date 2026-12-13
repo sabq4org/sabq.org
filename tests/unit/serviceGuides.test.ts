@@ -15,7 +15,7 @@ describe("service guides", () => {
     expect(index.guide.groups).toHaveLength(8);
     expect(paths.sort()).toEqual([...SERVICE_PAGES.map((page) => page.path), ...GUIDE_ENTRIES.map((item) => "/services/" + item.slug)].sort());
     const sitemap = guideSitemapEntries();
-    expect(sitemap).toHaveLength(GUIDE_ENTRIES.length + 1);
+    expect(sitemap).toHaveLength(GUIDE_ENTRIES.length + index.guide.groups.length + 1);
     for (const page of SERVICE_PAGES) {
       expect(presentGuide(page.id)).toBeNull();
       expect(articleGuides(page.id).map((item) => item.href).sort()).toEqual(guidesForDate(page.id).map((item) => item.href).sort());
@@ -67,5 +67,57 @@ describe("service guides", () => {
       loc: "https://sabq.org/services/dynamic-service-guide",
       lastmod: dynamic.reviewedAt,
     });
+  });
+});
+
+describe("topic guides", () => {
+  it("exposes each topic once in the index and sitemap and links back from every service", () => {
+    const index = presentGuide("guide")!;
+    const sitemap = guideSitemapEntries();
+    expect(new Set(sitemap.map(item => item.loc)).size).toBe(sitemap.length);
+    for (const group of index.guide.groups) {
+      const path = group.hub!.href;
+      const hub = presentGuide(path.slice("/services/".length))!;
+      expect(hub.guide.hub).toBe(true);
+      expect(hub.guide.faq?.length).toBeGreaterThan(1);
+      expect(sitemap).toContainEqual({ loc: hub.canonical, lastmod: hub.dateModified });
+      expect(renderGuideSemanticHtml(index)).toContain(path);
+      for (const item of group.links.filter(l => !l.href.endsWith("-date"))) {
+        expect(presentGuide(item.href.slice(10))?.links).toContainEqual(group.hub);
+      }
+    }
+    expect(presentGuide("guide-unknown")).toBeNull();
+  });
+
+  it("keeps the four situations distinct and cites the PDF viewer page for each action", () => {
+    const model = presentGuide("guide-citizen")!;
+    expect(model.guide.cases).toHaveLength(4);
+    const html = renderGuideSemanticHtml(model);
+    for (const [i, page] of [44, 51, 51, 54].entries()) {
+      const item = model.guide.cases![i];
+      expect(item.links.some(link => link.href.endsWith("#page=" + page))).toBe(true);
+      expect(html).toContain(item.label);
+    }
+    for (const item of model.guide.faq!) expect(html).toContain(item.answer);
+  });
+
+  it("reflects published additions and revisions without duplicating pages or trusting markup", () => {
+    const addition = { ...GUIDE_ENTRIES[1], slug: "added", title: "سؤال جديد؟", summary: "جواب <جديد>", reviewedAt: "2026-12-15" };
+    const model = presentGuide("guide-citizen", [...GUIDE_ENTRIES, addition])!;
+    expect(model.dateModified).toBe(addition.reviewedAt);
+    const item = model.guide.faq!.find(row => row.question === addition.title)!;
+    expect(item.answer).toBe(addition.summary);
+    expect(item.links[0].href).toBe("/services/added");
+    expect(renderGuideSemanticHtml(model)).toContain("&lt;جديد&gt;");
+  });
+
+  it("ties the social security deadline to its own ministry source and current text", () => {
+    const model = presentGuide("guide-security")!;
+    const deadline = model.guide.faq!.find(row => row.question.includes("مهلة الاعتراض"))!;
+    expect(deadline.answer).toContain("30 يومًا");
+    expect(deadline.links[0].href).toContain("www.hrsd.gov.sa/media-center/news/");
+    const updated = GUIDE_ENTRIES.map(entry => entry.slug === "social-security-objection"
+      ? { ...entry, followUp: undefined } : entry);
+    expect(presentGuide("guide-security", updated)?.guide.faq).not.toContainEqual(deadline);
   });
 });

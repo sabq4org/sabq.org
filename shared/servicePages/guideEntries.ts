@@ -12,6 +12,7 @@ export type GuideEntry = {
   title: string;
   summary: string;
   steps: string[];
+  followUp?: { question: string; answer: string };
   sources: { label: string; href: string }[];
   reviewedAt: string;
 };
@@ -21,6 +22,7 @@ const REVIEWED_AT = '2026-12-13';
 export const GUIDE_ENTRIES: GuideEntry[] = [
   {
     slug: 'etimad-salary-inquiry',
+    followUp: { question: 'ظهرت رسالة بأن بيانات جهة العمل غير صحيحة، من أراجع؟', answer: 'راجع الجهة الحكومية التي تعمل لديها لتصحيح بياناتك، ثم أعد الاستعلام في اعتماد.' },
     group: 'salaries',
     title: 'الاستعلام عن الراتب والحقوق المالية عبر اعتماد',
     summary:
@@ -67,17 +69,16 @@ export const GUIDE_ENTRIES: GuideEntry[] = [
     summary:
       'يتيح حساب المواطن رفع اعتراض إلكتروني عندما لا تعكس نتيجة الأهلية وضع المستفيد، مع إرفاق ما يثبت صحة البيانات عند طلبه.',
     steps: [
-      'سجّل الدخول إلى بوابة حساب المواطن وافتح نتيجة الأهلية غير الموافق عليها.',
-      'اختر «تقديم اعتراض» أو مسار الاعتراض المتاح بجوار النتيجة.',
-      'حدّد سبب الاعتراض كما يظهر في النموذج، ولا تختَر سببًا لا ينطبق على حالتك.',
-      'أدخل البيانات المطلوبة وأرفق المستندات الداعمة إذا طلبها النظام.',
-      'أرسل الطلب، ثم احتفظ برقم الطلب وتابع حالة الاعتراض من حسابك.',
+      'سجّل الدخول وافتح دراسة الأهلية للاطلاع على سبب عدم التأهل.',
+      'راجع البيانات المرتبطة بالسبب وصحّحها في البوابة أو لدى الجهة المختصة بحسب حالتك.',
+      'اختر «تقديم اعتراض» بجوار السبب وأرفق المستندات المطلوبة ثم أرسل الطلب.',
+      'لمتابعة طلب سبق تقديمه، افتح «اعتراضات الأهلية» من حسابك.',
     ],
     sources: [
       { label: 'البوابة الرسمية لحساب المواطن', href: 'https://portal.ca.gov.sa/' },
       {
-        label: 'دليل وزارة الموارد البشرية لاعتراضات الأهلية',
-        href: 'https://www.hrsd.gov.sa/sites/default/files/2024-12/دليل%20المستخدم%20التسجيل%20في%20برنامج%20حساب%20المواطن.pdf#page=54',
+        label: 'دليل الوزارة لبدء تقديم الاعتراض',
+        href: 'https://www.hrsd.gov.sa/sites/default/files/2024-12/دليل%20المستخدم%20التسجيل%20في%20برنامج%20حساب%20المواطن.pdf#page=44',
       },
     ],
     reviewedAt: REVIEWED_AT,
@@ -125,6 +126,10 @@ export const GUIDE_ENTRIES: GuideEntry[] = [
   },
   {
     slug: 'social-security-objection',
+    followUp: {
+      question: 'متى تنتهي مهلة الاعتراض على أهلية الضمان؟',
+      answer: 'حددت وزارة الموارد البشرية مهلة أقصاها 30 يومًا تبدأ من تاريخ ظهور نتيجة الأهلية. أرفق بالاعتراض المستندات التي تثبت حالتك.',
+    },
     group: 'security',
     title: 'الاعتراض على أهلية الضمان الاجتماعي المطور',
     summary:
@@ -172,6 +177,7 @@ export const GUIDE_ENTRIES: GuideEntry[] = [
   },
   {
     slug: 'pension-inquiry-calculator',
+    followUp: { question: 'هل قيمة الحاسبة هي المعاش النهائي؟', answer: 'تعرض الحاسبة مبلغًا تقريبيًا. يحدّد سجل التأمينات والأنظمة السارية الاستحقاق النهائي.' },
     group: 'pensions',
     title: 'الاستعلام عن المعاش التقاعدي وحساب قيمته التقريبية',
     summary:
@@ -194,6 +200,7 @@ export const GUIDE_ENTRIES: GuideEntry[] = [
   },
   {
     slug: 'school-enrollment',
+    followUp: { question: 'أين أتابع الطلب وهل أستطيع تعديله؟', answer: 'تابع الطلب من حساب ولي الأمر في نور. يتاح التعديل أو الحذف بحسب الخيارات وفترة التسجيل التي يعرضها النظام.' },
     group: 'education',
     title: 'تسجيل الطالب المستجد في المدارس عبر نور',
     summary:
@@ -216,6 +223,7 @@ export const GUIDE_ENTRIES: GuideEntry[] = [
   },
   {
     slug: 'housing-support-eligibility',
+    followUp: { question: 'ظهرت لي نتيجة «غير مستحق»، ما الخيارات المتاحة؟', answer: 'راجع في سكني إمكانية إعادة التقديم أو الاعتراض على النتيجة بحسب الخيارات المتاحة لحالتك.' },
     group: 'housing',
     title: 'التحقق من استحقاق الدعم السكني عبر سكني',
     summary:
@@ -229,12 +237,13 @@ export const GUIDE_ENTRIES: GuideEntry[] = [
     ],
     sources: [
       { label: 'التحقق من استحقاق الدعم السكني', href: 'https://sakani.sa/services/check-eligibility' },
-      { label: 'تفاصيل خدمة فحص الاستحقاق', href: 'https://sakani.sa/service-info/check-eligibility' },
+      { label: 'تفاصيل خدمة فحص الاستحقاق', href: 'https://momah.gov.sa/ar/e-services/althqq-mn-halt-alasthqaq-lldm' },
     ],
     reviewedAt: REVIEWED_AT,
   },
   {
     slug: 'visa-inquiry',
+    followUp: { question: 'لم يظهر طلب التأشيرة عند البحث، ماذا أفعل؟', answer: 'طابق البيانات التي أدخلتها مع الطلب المقدم. إذا استمرت المشكلة فتواصل مع وزارة الخارجية عبر قنواتها الرسمية.' },
     group: 'government',
     title: 'الاستعلام عن طلب تأشيرة مقدم لوزارة الخارجية',
     summary:

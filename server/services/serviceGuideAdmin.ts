@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, gte, isNotNull, ne, sql } from "drizzle-orm"
 import { z } from "zod";
 import { categories } from "@shared/schema";
 import { servicePageById } from "@shared/servicePages/catalog";
+import { isGuideHub } from "@shared/servicePages/guides";
 import { GUIDE_ENTRIES } from "@shared/servicePages/guideEntries";
 import { guideActions as actions, guideSources as sources, guideDrafts as drafts, guidePublications as pub } from "@shared/servicePages/guideSchema";
 import type { GuideOverview } from "@shared/servicePages/guideAdmin";
@@ -91,7 +92,7 @@ export async function manageGuide(actorId: string, body: unknown) {
       const { id, slug, title, groupKey, label, url, kind, eventKey, categoryId } = input;
       const expiresAt = input.expiresAt ? new Date(input.expiresAt) : null;
       const entry = GUIDE_ENTRIES.find(g => g.slug === slug);
-      if (slug === "guide" || servicePageById(slug) || (entry && entry.group !== groupKey)
+      if (slug === "guide" || isGuideHub(slug) || servicePageById(slug) || (entry && entry.group !== groupKey)
         || (expiresAt && expiresAt.getTime() <= Date.now()) || (kind === "guide" && (eventKey || categoryId)))
         throw new GuideError(400, "invalid_source");
       if (kind === "news") {

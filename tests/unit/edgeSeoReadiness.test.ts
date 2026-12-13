@@ -9,7 +9,9 @@ vi.mock('../../server/db', () => {
     query.offset = (n: number) => { f.offsets.push(n); return query; };
     return query;
   };
-  return { db: { select, selectDistinctOn: select } };
+  return { db: { select, selectDistinctOn: select, execute: async () => ({ rows: [
+    { title: "مستجدات حساب المواطن", publishedAt: new Date(), englishSlug: "citizen-latest" },
+  ] }) } };
 });
 vi.mock('../../server/services/saudiLeagueService', () => ({ getTeamSeoMeta: vi.fn(), getMatchSeoMeta: vi.fn() }));
 vi.mock('../../server/services/asianCupService', () => ({ getAcMatchDetail: vi.fn(), getAcPlayerCard: vi.fn(), getAcTeamProfile: vi.fn() }));
@@ -98,10 +100,18 @@ describe('public SEO projections', () => {
     f.rows = [[row]];
     const bundle = await request('/api/articles/:slug/seo-bundle', {slug:'x1'});
     expect(bundle.status).toBe(200);
-    expect(bundle.body.contentHtml).toBe('<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a> · <a href="/services/citizen-account-eligibility">أهلية حساب المواطن</a> · <a href="/services/citizen-account-objection">تقديم اعتراض</a> · <a href="/services/citizen-account-calculator">حاسبة الدعم</a></p>');
+    expect(bundle.body.contentHtml).toBe('<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a> · <a href="/services/guide-citizen">دليل حساب المواطن وأسئلته</a> · <a href="/services/citizen-account-eligibility">أهلية حساب المواطن</a> · <a href="/services/citizen-account-objection">تقديم اعتراض</a> · <a href="/services/citizen-account-calculator">حاسبة الدعم</a></p>');
     f.rows = [[row]];
     const shell = await request('/api/edge/seo-meta', {}, {path:'/article/x1'});
     expect(shell.body.semanticHtml).toContain('<a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a>');
+    expect(shell.body.semanticHtml).toContain('<a href="/services/guide-citizen">دليل حساب المواطن وأسئلته</a>');
+    expect((shell.body.semanticHtml.match(/href="\/services\/guide-citizen"/g) || []).length).toBe(1);
+    f.rows = [[{...row, title:'الإسكان تكشف شروط ومعايير آلية استحقاق الدعم'}]];
+    bumpSeoCacheGeneration('test-guide-only');
+    const guideShell = await request('/api/edge/seo-meta', {}, {path:'/article/x1'});
+    expect(guideShell.body.semanticHtml).toContain('<h2>دليل سبق</h2>');
+    expect(guideShell.body.semanticHtml).toContain('<a href="/services/guide-housing">دليل الإسكان وأسئلته</a>');
+    expect(guideShell.body.semanticHtml).not.toContain('<h2>مواعيدك</h2>');
     f.rows = [[{...row, articleType:'column'}]];
     const column = await request('/api/articles/:slug/seo-bundle', {slug:'x1'});
     expect(column.body.contentHtml).not.toContain('/services/');
@@ -347,7 +357,7 @@ describe('commercial landing pages and home discovery', () => {
 it("keeps only real guides indexable in the standalone SPA fallback", async () => {
   const { GUIDE_ENTRIES } = await import("@shared/servicePages/guideEntries");
   const published = { ...GUIDE_ENTRIES[0], slug: "published-guide", title: "دليل منشور من سجل الإصدارات" };
-  for (const id of ["guide", "etimad-salary-inquiry", published.slug, "unknown-page"]) {
+  for (const id of ["guide", "guide-citizen", "etimad-salary-inquiry", published.slug, "unknown-page"]) {
     f.rows = [[{ entry: published }]];
     let html = "";
     const res = { setHeader: vi.fn(), end: (body: string) => { html = body; } };
@@ -359,6 +369,11 @@ it("keeps only real guides indexable in the standalone SPA fallback", async () =
       expect(html).toContain('content="index, follow, max-image-preview:large"');
       expect(html).toContain(`href="https://sabq.org/services/${id}"`);
       if (id === published.slug) expect(html).toContain(published.title);
+      if (id === "guide-citizen") {
+        expect(html).toContain("الدفعة ناقصة أو صفر");
+        expect(html).toContain("ما الفرق بين اعتراض الأهلية والشكوى المالية؟");
+        expect(html).toContain('/article/citizen-latest');
+      }
       expect(html).toContain("BreadcrumbList");
     }
   }

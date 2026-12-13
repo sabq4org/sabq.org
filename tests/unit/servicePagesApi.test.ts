@@ -5,6 +5,10 @@ import type { AddressInfo } from "node:net";
 import { presentMawaeed } from "@shared/mawaeed/present";
 import type { OccurrenceRecord, SeriesRecord } from "@shared/mawaeed/model";
 
+vi.mock("../../server/services/serviceGuideCoverage", () => ({
+  withGuideCoverage: (model: unknown) => model,
+}));
+
 vi.mock("../../server/services/serviceGuideStore", () => ({
   loadGuideEntries: mocks.loadGuideEntries,
 }));
@@ -137,7 +141,7 @@ describe("service pages API region", () => {
 
 describe("guide API and edge metadata", () => {
   it("serves the directory and procedures without a dates database request", async () => {
-    for (const id of ["guide", ...GUIDE_ENTRIES.map((entry) => entry.slug)]) {
+    for (const id of ["guide", "guide-citizen", ...GUIDE_ENTRIES.map((entry) => entry.slug)]) {
       const response = await fetch(`${base}/api/service-pages/${id}`);
       expect(response.status).toBe(200);
       const page = await response.json();

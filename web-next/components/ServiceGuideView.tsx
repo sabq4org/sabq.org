@@ -2,6 +2,9 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 
 type GuideLink = { href: string; label: string };
+type GuideCase = { label: string; title: string; steps: string[]; links: GuideLink[] };
+type GuideFaq = { question: string; answer: string; links: GuideLink[] };
+type GuideNews = { href: string; label: string; date: string; archive: boolean };
 export type GuidePage = {
   id: string;
   title: string;
@@ -13,45 +16,104 @@ export type GuidePage = {
   ogImage: string;
   jsonLd: Record<string, unknown>;
   links: GuideLink[];
-  guide: { groups: { title: string; links: GuideLink[] }[]; steps: string[]; sources: GuideLink[] };
+  guide: {
+    groups: { title: string; summary: string; hub?: GuideLink; links: GuideLink[] }[];
+    steps: string[];
+    sources: GuideLink[];
+    hub?: boolean;
+    cases?: GuideCase[];
+    faq?: GuideFaq[];
+    news?: GuideNews[];
+  };
 };
 
-function Links({ items }: { items: GuideLink[] }) {
-  return <ul className="divide-y divide-border">{items.map((item) =>
-    <li key={item.href}><a className="block py-3 text-primary hover:underline" href={item.href}>{item.label}</a></li>,
-  )}</ul>;
+function LinkList({ items }: { items: GuideLink[] }) {
+  return <ul className="divide-y divide-border">{items.map((item) => <li key={`${item.href}:${item.label}`}>
+    <a className="flex min-h-[46px] items-center justify-between gap-3 py-3 text-primary hover:underline" href={item.href}>{item.label}<span aria-hidden="true">‹</span></a>
+  </li>)}</ul>;
+}
+
+function Directory({ model }: { model: GuidePage }) {
+  return <div className="space-y-5">
+    {model.guide.groups.map((group) => <div key={group.title}>
+      {group.hub && <a href={group.hub.href} className="mb-2 flex min-h-[44px] items-center justify-between rounded-lg border border-border bg-accent px-3 py-2 font-bold text-accent-foreground hover:underline">{group.hub.label}<span aria-hidden="true">‹</span></a>}
+      <details className="border-b border-border">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3 text-lg font-bold marker:hidden">{group.title}<span aria-hidden="true" className="text-primary">⌄</span></summary>
+        <p className="pb-2 text-sm text-muted-foreground">{group.summary}</p>
+        <div className="mb-4 border-s-2 border-sky-400 ps-4"><LinkList items={group.links} /></div>
+      </details>
+    </div>)}
+  </div>;
+}
+
+function Cases({ items }: { items: GuideCase[] }) {
+  return <section className="border-t border-border pt-6">
+    <h2 className="mb-3 text-2xl font-bold">اختر حالتك</h2>
+    <div className="space-y-2">
+      {items.map((item, index) => <details key={`${item.label}:${index}`} open={index === 0} className="rounded-lg border border-border bg-accent/40 px-4">
+        <summary className="cursor-pointer py-3 font-bold text-foreground">{item.label}</summary>
+        <div className="border-t border-border py-4">
+          <h3 className="text-xl font-bold text-primary">{item.title}</h3>
+          <ol className="list-decimal space-y-2 pe-5 leading-loose">{item.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+          <div className="flex flex-wrap gap-x-5 gap-y-1">{item.links.map((link) => <a key={link.href} href={link.href} className="text-sm font-semibold text-primary hover:underline">{link.label}</a>)}</div>
+        </div>
+      </details>)}
+    </div>
+  </section>;
+}
+
+function Faq({ items }: { items: GuideFaq[] }) {
+  if (!items.length) return null;
+  return <section className="border-t border-border pt-6">
+    <h2 className="mb-3 text-2xl font-bold">أسئلة شائعة</h2>
+    <div className="divide-y divide-border">{items.map((item, index) => <details key={item.question} open={index === 0}>
+      <summary className="cursor-pointer list-none py-3 font-bold marker:hidden">{item.question}</summary>
+      <p className="pb-2 leading-loose text-muted-foreground">{item.answer}</p>
+      {item.links.length > 0 && <div className="flex flex-wrap gap-x-5 gap-y-1 pb-3">{item.links.map((link) => <a key={link.href} href={link.href} className="text-sm font-semibold text-primary hover:underline">{link.label}</a>)}</div>}
+    </details>)}</div>
+  </section>;
+}
+
+function News({ items }: { items: GuideNews[] }) {
+  if (!items.length) return null;
+  return <section className="border-t border-border pt-6">
+    <h2 className="mb-3 text-2xl font-bold">من تغطية سبق</h2>
+    <ul className="divide-y divide-border">{items.map((item) => <li key={item.href} className="py-3">
+      <a href={item.href} className="flex items-center justify-between gap-3 font-bold hover:text-primary hover:underline">{item.label}<span aria-hidden="true">‹</span></a>
+      <small className="text-sm text-muted-foreground">{item.date}{item.archive ? " · من الأرشيف" : ""}</small>
+    </li>)}</ul>
+  </section>;
 }
 
 export function ServiceGuideView({ model }: { model: GuidePage }) {
-  const { groups, steps, sources } = model.guide;
+  const { steps, sources, hub, cases = [], faq = [], news = [] } = model.guide;
   const directory = model.id === "guide";
-  return (
-    <>
-      <SiteHeader />
-      <main id="main-content" dir="rtl" lang="ar" className="mx-auto max-w-5xl px-4 py-8">
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(model.jsonLd).replace(/</g, "\\u003c") }} />
-        <nav aria-label="مسار التنقل" className="text-sm text-muted-foreground">
-          <a href="/">الرئيسية</a> › {directory ? "الخدمات" : <a href="/services/guide">دليل سبق</a>}
-        </nav>
-        <h1 className="my-5 text-3xl font-bold">{model.h1}</h1>
-        <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <article className="space-y-5">
-            <p className="text-lg leading-loose">{model.description}</p>
-            {groups.map((group) => <section key={group.title}>
-              <h2 className="text-xl font-bold">{group.title}</h2><Links items={group.links} />
-            </section>)}
-            {!directory && <>
-              <h2 className="text-xl font-bold">الخطوات</h2>
-              <ol className="list-decimal space-y-3 pr-6 leading-loose">{steps.map((step) => <li key={step}>{step}</li>)}</ol>
-              <h2 className="text-xl font-bold">المصادر الرسمية</h2>
-              <Links items={sources} />
-            </>}
-            <p className="text-sm text-muted-foreground">آخر مراجعة <time dateTime={model.dateModified}>{model.dateModifiedLabel}</time></p>
-          </article>
-          <aside><h2 className="text-xl font-bold">{directory ? "مواعيدك" : "خدمات ذات صلة"}</h2><Links items={model.links} /></aside>
-        </div>
-      </main>
-      <SiteFooter />
-    </>
-  );
+  const topic = Boolean(hub) && !directory;
+  return <>
+    <SiteHeader />
+    <main id="main-content" dir="rtl" lang="ar" className="mx-auto min-h-[65vh] max-w-6xl px-4 py-7 sm:px-6 lg:px-8">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(model.jsonLd).replace(/</g, "\\u003c") }} />
+      <nav aria-label="مسار التنقل" className="flex items-center gap-2 text-sm text-muted-foreground"><a href="/">الرئيسية</a><span aria-hidden="true">‹</span>{directory ? <span>دليل الخدمات</span> : <><a href="/services/guide">دليل سبق</a><span aria-hidden="true">‹</span><span>{model.h1}</span></>}</nav>
+      <header className="border-b border-border py-5">
+        <p className="text-sm font-bold text-primary">دليل سبق للخدمات</p>
+        <h1 className="my-2 text-3xl font-bold leading-relaxed text-foreground md:text-4xl">{model.h1}</h1>
+        <p className="max-w-3xl text-lg leading-loose text-muted-foreground">{model.description}</p>
+      </header>
+      {directory ? <div className="grid gap-10 pt-7 lg:grid-cols-[minmax(0,1fr)_280px]"><section><Directory model={model} /></section><aside><h2 className="mb-3 text-xl font-bold">مواعيدك</h2><LinkList items={model.links} /></aside></div>
+        : topic ? <>
+          {cases.length > 0 && <Cases items={cases} />}
+          <div className="grid gap-10 pt-7 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <Faq items={faq} />
+            <aside className="space-y-6"><News items={news} /><h2 className="text-xl font-bold">خدمات مرتبطة</h2><LinkList items={model.links} /></aside>
+          </div>
+        </>
+        : <div className="grid gap-10 pt-7 lg:grid-cols-[minmax(0,1fr)_280px]"><article className="space-y-7">
+          <section className="border-t border-border pt-6"><h2 className="mb-3 text-2xl font-bold">الخطوات</h2><ol className="list-decimal space-y-3 pe-6 text-lg leading-loose">{steps.map((step) => <li key={step}>{step}</li>)}</ol></section>
+          {sources.length > 0 && <section className="border-t border-border pt-6"><h2 className="mb-3 text-2xl font-bold">المصادر الرسمية</h2><LinkList items={sources} /></section>}
+          <Faq items={faq} /><News items={news} />
+        </article><aside><h2 className="mb-3 text-xl font-bold">روابط مرتبطة</h2><LinkList items={model.links} /></aside></div>}
+      <p className="mt-7 text-sm text-muted-foreground">آخر مراجعة <time dateTime={model.dateModified}>{model.dateModifiedLabel}</time></p>
+    </main>
+    <SiteFooter />
+  </>;
 }

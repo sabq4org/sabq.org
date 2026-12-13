@@ -19,6 +19,8 @@ import { withCache, CACHE_TTL } from "./memoryCache";
 import { VALID_PREFIXES } from "./utils/spaRouteMatcher";
 import { isNoindexPath } from "./utils/noindexPaths";
 import { presentGuide } from "@shared/servicePages/guides";
+import { renderGuideSemanticHtml } from "@shared/servicePages/semanticHtml";
+import { withGuideCoverage } from "./services/serviceGuideCoverage";
 import { SERVICE_PAGE_ROBOTS, servicePageById } from "@shared/servicePages/catalog";
 import { buildNewsArticleSchemaExtras, getArticleSchemaType } from "./utils/newsArticleSchema";
 import { getPublicEditorialModifiedAt } from "./utils/editorialDates";
@@ -1571,7 +1573,7 @@ async function resolveSeoData(route: { type: string; slug?: string; angleSlug?: 
       const serviceId = route.type === 'spa-fallback' && segments.length === 2 && segments[0] === 'services'
         ? segments[1] : null;
       const guide = serviceId && !servicePageById(serviceId)
-        ? presentGuide(serviceId, await (await import("./services/serviceGuideStore")).loadGuideEntries())
+        ? await withGuideCoverage(presentGuide(serviceId, await (await import("./services/serviceGuideStore")).loadGuideEntries()))
         : null;
       const servicePage = guide ?? (serviceId ? servicePageById(serviceId) : null);
       return {
@@ -1596,6 +1598,7 @@ async function resolveSeoData(route: { type: string; slug?: string; angleSlug?: 
         ogSiteName: isEn ? 'Sabq News' : isUr ? 'سبق نیوز' : 'صحيفة سبق الإلكترونية',
         twitterSite: '@sabq',
         jsonLd: guide?.jsonLd,
+        semanticHtml: guide ? `<section style="position:absolute;left:-9999px;" aria-hidden="true">${renderGuideSemanticHtml(guide)}</section>` : undefined,
         robots: servicePage
           ? SERVICE_PAGE_ROBOTS
           : isSectionRoot ? 'index, follow, max-image-preview:large' : 'noindex, follow',

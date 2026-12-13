@@ -66,10 +66,17 @@ export function renderGuideSemanticHtml(model: GuidePage): string {
   const links = (items: GuidePage["links"]) => items.map(({ href, label }) =>
     `<li><a href="${esc(href)}">${esc(label)}</a></li>`).join("");
   const groups = model.guide.groups.map((group) =>
-    `<h2>${esc(group.title)}</h2><ul>${links(group.links)}</ul>`).join("");
+    `<h2>${esc(group.title)}</h2><ul>${links(group.hub ? [group.hub, ...group.links] : group.links)}</ul>`).join("");
   const steps = model.guide.steps.map((text) => `<li>${esc(text)}</li>`).join("");
+  const cases = model.guide.cases?.map(item =>
+    `<section><h2>${esc(item.label)}</h2><h3>${esc(item.title)}</h3><ol>${item.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol><ul>${links(item.links)}</ul></section>`).join("") ?? "";
+  const faq = model.guide.faq?.map(item =>
+    `<details><summary>${esc(item.question)}</summary><p>${esc(item.answer)}</p><ul>${links(item.links)}</ul></details>`).join("") ?? "";
+  const news = model.guide.news?.map(item =>
+    `<li><a href="${esc(item.href)}">${esc(item.label)}</a> ${esc(item.date)}${item.archive ? " · من الأرشيف" : ""}</li>`).join("") ?? "";
   return `<article dir="rtl"><h1>${esc(model.h1)}</h1><p>${esc(model.description)}</p>${groups}
     ${steps ? `<h2>الخطوات</h2><ol>${steps}</ol><h2>المصادر الرسمية</h2><ul>${links(model.guide.sources)}</ul>` : ""}
+    ${cases}${faq}${news ? `<h2>من تغطية سبق</h2><ul>${news}</ul>` : ""}
     <ul>${links(model.links)}</ul><time datetime="${esc(model.dateModified)}">${esc(model.dateModifiedLabel)}</time>
     <script type="application/ld+json">${safeJson(model.jsonLd)}</script></article>`;
 }

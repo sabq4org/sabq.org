@@ -3,6 +3,7 @@
  * التواريخ من مواعيدك فقط. المسار لا يستورد db.
  */
 import { withPublishedGuideLinks } from "../services/serviceGuideLinks";
+import { withGuideCoverage } from "../services/serviceGuideCoverage";
 import { presentGuide } from "@shared/servicePages/guides";
 import { Router } from "express";
 import { serviceRegion, servicePageById } from "@shared/servicePages/catalog";
@@ -22,7 +23,7 @@ async function loadGuide(id: string) {
   // Dates have their own model.
   if (servicePageById(id)) return null;
   const { loadGuideEntries } = await import("../services/serviceGuideStore");
-  return presentGuide(id, await loadGuideEntries());
+  return withGuideCoverage(presentGuide(id, await loadGuideEntries()));
 }
 
 async function loadModel(id: string, rawRegion: string | null): Promise<ServicePageModel | null> {
