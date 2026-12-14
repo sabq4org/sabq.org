@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { ChevronLeft, ChevronRight, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { announceToScreenReader } from "@/contexts/LiveRegionContext";
 import type { BreakingTickerTopic, BreakingTickerHeadline } from "@shared/schema";
 
 interface BreakingTickerData {
@@ -26,6 +27,25 @@ export function BreakingNewsTicker({ className }: BreakingNewsTickerProps) {
 
   const headlines = tickerData?.headlines || [];
   const totalHeadlines = headlines.length;
+
+  // قارئ الشاشة يعلن العاجل الجديد مرة واحدة عند وصوله أثناء القراءة.
+  // ما كان ظاهرًا عند فتح الصفحة لا يُعلن (المنطقة مسماة «أخبار عاجلة» ويصل إليها القارئ)،
+  // والتدوير كل 5 ثوانٍ لا يُعلن حتى لا يتكرر الكلام.
+  const seenHeadlineIds = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!tickerData) return;
+    const ids = (tickerData.headlines || []).map((h) => h.id);
+    if (seenHeadlineIds.current === null) {
+      seenHeadlineIds.current = new Set(ids);
+      return;
+    }
+    const seen = seenHeadlineIds.current;
+    for (const h of tickerData.headlines || []) {
+      if (seen.has(h.id)) continue;
+      seen.add(h.id);
+      announceToScreenReader(`عاجل: ${h.headline}`, "assertive");
+    }
+  }, [tickerData]);
 
   const goToNext = useCallback(() => {
     if (totalHeadlines > 0) {
@@ -102,7 +122,6 @@ export function BreakingNewsTicker({ className }: BreakingNewsTickerProps) {
       dir="rtl"
       role="region"
       aria-label="أخبار عاجلة"
-      aria-live="polite"
       tabIndex={0}
       onKeyDown={handleKeyDown}
       data-testid="breaking-news-ticker"

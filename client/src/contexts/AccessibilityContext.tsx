@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { useLocation } from "wouter";
 import { useResolvedLanguage } from "@/hooks/useResolvedLanguage";
+import { apiUrl } from "@/lib/queryClient";
 
 type FontSize = "normal" | "large" | "x-large";
 
@@ -23,6 +24,8 @@ type AccessibilityProviderState = {
   setReduceMotion: (enabled: boolean) => void;
   setReadingMode: (enabled: boolean) => void;
   resetSettings: () => void;
+  /** Usage beacon for the settings window (panel opened, theme changed). */
+  trackUsage: (eventType: "panel" | "theme", eventAction: string, eventValue?: string) => void;
 };
 
 const defaultAccessibilitySettings: AccessibilitySettings = {
@@ -71,7 +74,7 @@ export function AccessibilityProvider({
     if (typeof window === 'undefined') return;
     
     try {
-      await fetch('/api/accessibility/track', {
+      await fetch(apiUrl('/api/accessibility/track'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -82,9 +85,8 @@ export function AccessibilityProvider({
           pageUrl: location,
         }),
       });
-    } catch (error) {
-      // Silently fail - don't disrupt user experience
-      console.debug('Accessibility tracking failed:', error);
+    } catch {
+      // Tracking is best effort; never disrupt the reader.
     }
   }, [currentLang, location]);
 
@@ -122,15 +124,16 @@ export function AccessibilityProvider({
       
       // Dynamically load OpenDyslexic font only when needed (saves ~1.7MB from initial bundle)
       // Using FontFace API for efficient loading of just the WOFF2 file
-      if (!document.fonts.check('16px OpenDyslexic')) {
+      // Latin-only font: load it for the English edition alone.
+      if (currentLang === 'en' && !document.fonts.check('16px OpenDyslexic')) {
         const font = new FontFace(
           'OpenDyslexic',
           'url(https://fonts.cdnfonts.com/s/12937/OpenDyslexic-Regular.woff) format("woff")'
         );
         font.load().then((loadedFont) => {
           document.fonts.add(loadedFont);
-        }).catch((error) => {
-          console.debug('OpenDyslexic font loading failed, falling back to system font:', error);
+        }).catch(() => {
+          // Falls back to the Sabq font.
         });
       }
     } else {
@@ -142,7 +145,7 @@ export function AccessibilityProvider({
     if (typeof window !== 'undefined') {
       localStorage.setItem("accessibility-settings", JSON.stringify(settings));
     }
-  }, [settings]);
+  }, [settings, currentLang]);
 
   const setFontSize = useCallback((fontSize: FontSize) => {
     setSettings((prev) => ({ ...prev, fontSize }));
@@ -178,6 +181,7 @@ export function AccessibilityProvider({
         setReduceMotion,
         setReadingMode,
         resetSettings,
+        trackUsage: trackEvent,
       }}
     >
       {children}

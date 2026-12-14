@@ -44,7 +44,7 @@ export function ArticleSummary({ text, loading = false, audioProvider, isLoading
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-2 mb-2">
-          <h3 className="text-base font-bold" data-testid="text-ai-summary-title">الموجز</h3>
+          <h2 className="text-base font-bold" data-testid="text-ai-summary-title">الموجز</h2>
           <div className="flex items-center gap-2">
             <SummaryAudioAttribution provider={audioProvider} />
             <Button variant={isPlaying ? "default" : "ghost"} size="sm" className="article-summary-audio gap-1.5 px-2.5"
