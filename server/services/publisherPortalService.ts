@@ -2,7 +2,8 @@ import { and, desc, eq, gte, inArray, lte, lt, or, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { nanoid } from "nanoid";
 import { db } from "../db";
-import { sendEmailNotification } from "./email";
+import { recordAlertsRun, recordPublisherNotification, sendPublisherEmail } from "./publisherNotificationLogService";
+import { kindFromAlertKey } from "@shared/publisherNotificationLog";
 import { withCache, memoryCache } from "../memoryCache";
 import {
   articles,
@@ -164,17 +165,19 @@ function formatAuthorName(firstName: string | null, lastName: string | null) {
 export async function notifyPublisherUser(
   userId: string,
   payload: { title: string; body: string; deeplink?: string },
-) {
+): Promise<string | null> {
   try {
-    await storage.createNotification({
+    const row = await storage.createNotification({
       userId,
       type: "publisher_article",
       title: payload.title,
       body: payload.body,
       deeplink: payload.deeplink ?? "/dashboard/publisher/articles",
     });
+    return row?.id ?? null;
   } catch (err) {
     console.error("[Publisher Portal] notification failed:", err);
+    return null;
   }
 }
 
@@ -1221,6 +1224,7 @@ export async function runPublisherDailyAlerts(): Promise<{ publishersChecked: nu
   const now = new Date();
   const activePublishers = await db.select().from(publishers).where(eq(publishers.isActive, true));
   let alertsSent = 0;
+  let emailFailures = 0;
 
   for (const publisher of activePublishers) {
     try {
@@ -1248,9 +1252,10 @@ export async function runPublisherDailyAlerts(): Promise<{ publishersChecked: nu
         if (await alertRecentlySent(dedupUserId, event.alertKey, event.cooldownDays)) continue;
 
         // تنبيه داخل اللوحة لكل أعضاء الوكالة
+        const inboxIds: string[] = [];
         for (const member of members) {
           try {
-            await storage.createNotification({
+            const row = await storage.createNotification({
               userId: member.id,
               type: ALERT_TYPE,
               title: event.title,
@@ -1258,23 +1263,29 @@ export async function runPublisherDailyAlerts(): Promise<{ publishersChecked: nu
               deeplink: event.email ? "/dashboard/publisher/credits" : "/dashboard/publisher",
               metadata: { alertKey: event.alertKey, publisherId: publisher.id },
             });
+            if (row?.id) inboxIds.push(row.id);
           } catch (err) {
             console.error(`[Publisher Alerts] in-app failed for ${member.id}:`, err);
           }
         }
 
-        // بريد إلى صندوق الوكالة الرسمي
-        if (publisher.email) {
-          await sendEmailNotification(
-            event.email
-              ? { to: publisher.email, ...event.email }
-              : {
-                  to: publisher.email,
-                  subject: `سبق | ${event.title}`,
-                  html: alertEmailHtml(publisher.agencyName, event.title, event.body),
-                },
-          );
-        }
+        // بريد إلى صندوق الوكالة الرسمي، ونتيجته تُحفظ في سجل الإشعارات
+        const email = event.email ?? {
+          subject: `سبق | ${event.title}`,
+          html: alertEmailHtml(publisher.agencyName, event.title, event.body),
+        };
+        const outcome = await sendPublisherEmail(publisher.email, email);
+        if (outcome.emailStatus === "failed") emailFailures++;
+        await recordPublisherNotification({
+          publisherId: publisher.id,
+          kind: kindFromAlertKey(event.alertKey) ?? event.alertKey.split(":")[0],
+          alertKey: event.alertKey,
+          title: event.title,
+          body: event.body,
+          emailSubject: email.subject,
+          inboxIds,
+          ...outcome,
+        });
         alertsSent++;
       }
     } catch (err) {
@@ -1282,6 +1293,15 @@ export async function runPublisherDailyAlerts(): Promise<{ publishersChecked: nu
     }
   }
 
+  await recordAlertsRun(
+    {
+      publishersChecked: activePublishers.length,
+      alertsSent,
+      emailFailures,
+      renewalRemindersEnabled: renewalRemindersEnabled(),
+    },
+    now,
+  );
   return { publishersChecked: activePublishers.length, alertsSent };
 }
 
@@ -1410,24 +1430,33 @@ export async function sendPublisherMonthlyReports(now = new Date()): Promise<{ r
         topArticles,
       });
 
-      if (publisher.email) {
-        await sendEmailNotification({
-          to: publisher.email,
-          subject: `سبق | التقرير الشهري لوكالة ${publisher.agencyName} — ${monthLabel}`,
-          html,
-        });
-      }
+      const reportSubject = `سبق | التقرير الشهري لوكالة ${publisher.agencyName} — ${monthLabel}`;
+      const outcome = await sendPublisherEmail(publisher.email, { subject: reportSubject, html });
 
+      const reportTitle = `تقريركم الشهري — ${monthLabel}`;
+      const reportBody = `نُشر ${published} مادة بإجمالي ${Number(monthStats?.totalViews) || 0} مشاهدة، واستُهلك ${creditsUsed} من الرصيد.`;
+      const inboxIds: string[] = [];
       if (dedupUserId) {
-        await storage.createNotification({
+        const row = await storage.createNotification({
           userId: dedupUserId,
           type: REPORT_TYPE,
-          title: `تقريركم الشهري — ${monthLabel}`,
-          body: `نُشر ${published} مادة بإجمالي ${Number(monthStats?.totalViews) || 0} مشاهدة، واستُهلك ${creditsUsed} من الرصيد.`,
+          title: reportTitle,
+          body: reportBody,
           deeplink: "/dashboard/publisher",
           metadata: { month: monthKey, publisherId: publisher.id },
         });
+        if (row?.id) inboxIds.push(row.id);
       }
+      await recordPublisherNotification({
+        publisherId: publisher.id,
+        kind: "monthly_report",
+        alertKey: `monthly_report:${monthKey}`,
+        title: reportTitle,
+        body: reportBody,
+        emailSubject: reportSubject,
+        inboxIds,
+        ...outcome,
+      });
       reportsSent++;
     } catch (err) {
       console.error(`[Publisher Monthly Report] failed for publisher ${publisher.id}:`, err);
@@ -1560,9 +1589,14 @@ export async function notifyAdmins(payload: { title: string; body: string; deepl
 export async function notifyPublisherMembers(
   publisherId: string,
   payload: { title: string; body: string; deeplink?: string },
-) {
+): Promise<string[]> {
   const members = (await listPublisherMembers(publisherId)) ?? [];
-  for (const member of members) await notifyPublisherUser(member.id, payload);
+  const ids: string[] = [];
+  for (const member of members) {
+    const id = await notifyPublisherUser(member.id, payload);
+    if (id) ids.push(id);
+  }
+  return ids;
 }
 
 const REQUEST_TYPE_LABELS: Record<string, string> = {

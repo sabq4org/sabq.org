@@ -1,12 +1,16 @@
 import { Link, useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { hasRole, type User } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
-import { Users, FileCheck, BarChart3 } from "lucide-react";
+import { Users, FileCheck, BarChart3, BellRing } from "lucide-react";
 
 interface NavItem {
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   testId: string;
+  /** يظهر لمسؤول النظام فقط */
+  adminOnly?: boolean;
 }
 
 const navItems: NavItem[] = [
@@ -28,10 +32,19 @@ const navItems: NavItem[] = [
     icon: BarChart3,
     testId: "nav-analytics",
   },
+  {
+    href: "/dashboard/admin/publisher-notifications",
+    label: "سجل الإشعارات",
+    icon: BellRing,
+    testId: "nav-notifications",
+    adminOnly: true,
+  },
 ];
 
 export function AdminPublisherNav() {
   const [location] = useLocation();
+  const { data: user } = useQuery<User>({ queryKey: ["/api/auth/user"], retry: false });
+  const isAdmin = hasRole(user, "admin");
 
   const isActive = (href: string) => {
     if (href === "/dashboard/admin/publishers") {
@@ -47,7 +60,7 @@ export function AdminPublisherNav() {
   return (
     <nav className="rounded-2xl border bg-card p-1" dir="rtl" data-testid="admin-publisher-nav">
       <div className="flex items-center gap-1 overflow-x-auto">
-        {navItems.map((item) => {
+        {navItems.filter((item) => !item.adminOnly || isAdmin).map((item) => {
           const Icon = item.icon;
           const active = isActive(item.href);
 

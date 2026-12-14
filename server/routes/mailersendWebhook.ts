@@ -12,6 +12,7 @@
 import { Router, type Request, type Response } from "express";
 import crypto from "crypto";
 import { addEmailSuppression, type SuppressionReason } from "../services/emailSuppressionService";
+import { applyMailerSendEventToLog } from "../services/publisherNotificationLogService";
 import { log } from "../utils/logger";
 
 const router: Router = Router();
@@ -99,6 +100,9 @@ router.post("/api/webhooks/mailersend", async (req: Request, res: Response) => {
       await addEmailSuppression(recipient, reason, "mailersend_webhook", eventType);
       log.warn(`[MailerSend Webhook] suppressed a recipient (${eventType})`); // no PII
     }
+
+    // سجل إشعارات الوكالات: «وصل» / ارتداد لرسالة أُرسلت بمعرّف محفوظ
+    await applyMailerSendEventToLog(eventType, body);
 
     return res.json({ ok: true, verified: true });
   } catch (err) {

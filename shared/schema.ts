@@ -10384,6 +10384,36 @@ export type PublisherRenewalOffer = {
 
 export type PublisherRequest = typeof publisherRequests.$inferSelect;
 
+// سجل الإشعارات المرسلة للوكالات (2026-12-14): صف لكل إشعار، فيه نصه وحالة
+// البريد كما ردّ المزوّد ثم كما أكده Webhook ‏MailerSend، ومعرفات صفوف الجرس
+// التي أُنشئت لأعضاء الوكالة (حالة القراءة تُقرأ منها حية).
+// migrations/20261214_publisher_notification_log.sql
+export const publisherNotificationLog = pgTable("publisher_notification_log", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  publisherId: varchar("publisher_id").references(() => publishers.id, { onDelete: "cascade" }).notNull(),
+  /** نوع الإشعار: renewal_due | credits_low | credits_exhausted | no_active_package | window_ending | window_closed | monthly_report | renewal_offer | package_activated */
+  kind: text("kind").notNull(),
+  /** مفتاح منع التكرار نفسه في notifications_inbox.metadata.alertKey إن وُجد */
+  alertKey: text("alert_key"),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  emailSubject: text("email_subject"),
+  /** not_applicable | no_email | suppressed | failed | accepted | delivered | soft_bounced | bounced | spam_complaint */
+  emailStatus: text("email_status").notNull(),
+  emailProvider: text("email_provider"),
+  emailMessageId: text("email_message_id"),
+  emailError: text("email_error"),
+  emailStatusAt: timestamp("email_status_at"),
+  inboxIds: text("inbox_ids").array(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("publisher_notification_log_publisher_idx").on(table.publisherId, table.createdAt.desc()),
+  index("publisher_notification_log_created_idx").on(table.createdAt.desc()),
+  index("publisher_notification_log_message_idx").on(table.emailMessageId),
+]);
+
+export type PublisherNotificationLogRow = typeof publisherNotificationLog.$inferSelect;
+
 // ملف الحملة: تجمع الوكالة فيه أخبار عميل أو مناسبة، وتستخرج منه تقرير العميل.
 // الأرشفة بدل الحذف. migrations/20261118_publisher_campaigns.sql
 export const publisherCampaigns = pgTable("publisher_campaigns", {
