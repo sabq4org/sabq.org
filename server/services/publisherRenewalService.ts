@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { sendEmailNotification } from "./email";
+import { recordPublisherNotification, sendPublisherEmail } from "./publisherNotificationLogService";
 import {
   articles,
   publisherCreditLogs,
@@ -120,7 +121,7 @@ function offerSummaryHtml(offer: PublisherRenewalOffer): string {
   ${offer.note ? `<p style="color:#475569">ملاحظة: ${escapeHtml(offer.note)}</p>` : ""}`;
 }
 
-async function liveRenewalRequest(publisherId: string) {
+export async function liveRenewalRequest(publisherId: string) {
   const [row] = await db
     .select()
     .from(publisherRequests)
@@ -310,7 +311,7 @@ export async function sendRenewalOffer(
   requestId: string,
   adminId: string,
   input: RenewalOfferInput,
-  deps: { notifyMembers: (publisherId: string, payload: { title: string; body: string; deeplink?: string }) => Promise<void> },
+  deps: { notifyMembers: (publisherId: string, payload: { title: string; body: string; deeplink?: string }) => Promise<string[] | void> },
 ): Promise<RenewalResult> {
   const row = await loadRequestWithPublisher(requestId);
   if (!row) return { ok: false, status: 404, message: "الطلب غير موجود" };
@@ -349,16 +350,17 @@ export async function sendRenewalOffer(
     .returning({ id: publisherRequests.id });
   if (!updated) return { ok: false, status: 409, message: "تغيرت حالة الطلب، حدّث الصفحة" };
 
-  await deps.notifyMembers(publisher.id, {
-    title: "وصلكم عرض تجديد الباقة",
-    body: "أرسلت إدارة سبق عرض التجديد. راجعوه واقبلوه من صفحة الباقة.",
+  const offerTitle = "وصلكم عرض تجديد الباقة";
+  const offerBody = "أرسلت إدارة سبق عرض التجديد. راجعوه واقبلوه من صفحة الباقة.";
+  const offerInboxIds = await deps.notifyMembers(publisher.id, {
+    title: offerTitle,
+    body: offerBody,
     deeplink: "/dashboard/publisher/credits",
   });
-  if (publisher.email) {
-    await sendEmailNotification({
-      to: publisher.email,
-      subject: `عرض تجديد باقة وكالة ${publisher.agencyName} في سبق`,
-      html: emailShell(`
+  const offerSubject = `عرض تجديد باقة وكالة ${publisher.agencyName} في سبق`;
+  const offerOutcome = await sendPublisherEmail(publisher.email, {
+    subject: offerSubject,
+    html: emailShell(`
         <p>السلام عليكم ورحمة الله وبركاته،</p>
         ${publisher.contactPerson ? `<p>الأستاذ/ة ${escapeHtml(publisher.contactPerson)} المحترم/ة،</p>` : ""}
         <p>يسعدنا استمرار شراكتكم مع صحيفة سبق، وهذا عرض تجديد باقة وكالتكم:</p>
@@ -366,8 +368,17 @@ export async function sendRenewalOffer(
         <p>يمكنكم قبول العرض أو طلب التواصل من صفحة الباقة في لوحة الوكالة.</p>
         ${button("https://sabq.org/dashboard/publisher/credits", "مراجعة العرض")}
         <p>مع خالص التحية،<br>فريق شراكات صحيفة سبق</p>`),
-    });
-  }
+  });
+  await recordPublisherNotification({
+    publisherId: publisher.id,
+    kind: "renewal_offer",
+    alertKey: `renewal_offer:${requestId}`,
+    title: offerTitle,
+    body: offerBody,
+    emailSubject: offerSubject,
+    inboxIds: Array.isArray(offerInboxIds) ? offerInboxIds : [],
+    ...offerOutcome,
+  });
   return { ok: true, message: "أُرسل العرض للوكالة بالبريد وفي لوحتها" };
 }
 
@@ -455,7 +466,7 @@ export function renewalPackageName(offer: PublisherRenewalOffer): string {
 export async function activateRenewal(
   requestId: string,
   adminId: string,
-  deps: { notifyMembers: (publisherId: string, payload: { title: string; body: string; deeplink?: string }) => Promise<void> },
+  deps: { notifyMembers: (publisherId: string, payload: { title: string; body: string; deeplink?: string }) => Promise<string[] | void> },
 ): Promise<RenewalResult & { creditId?: string }> {
   const row = await loadRequestWithPublisher(requestId);
   if (!row) return { ok: false, status: 404, message: "الطلب غير موجود" };
@@ -516,10 +527,22 @@ export async function activateRenewal(
 
   if (!credit) return { ok: false, status: 409, message: "تغيرت حالة الطلب، حدّث الصفحة" };
 
-  await deps.notifyMembers(publisher.id, {
-    title: "فُعّلت باقتكم الجديدة",
-    body: `«${credit.packageName}» تبدأ في ${arDate(startDate)} وتنتهي في ${arDate(expiryDate)}.`,
+  const activatedTitle = "فُعّلت باقتكم الجديدة";
+  const activatedBody = `«${credit.packageName}» تبدأ في ${arDate(startDate)} وتنتهي في ${arDate(expiryDate)}.`;
+  const activatedInboxIds = await deps.notifyMembers(publisher.id, {
+    title: activatedTitle,
+    body: activatedBody,
     deeplink: "/dashboard/publisher/credits",
+  });
+  // التفعيل جرس فقط (لا بريد)، ويُسجَّل ليظهر في ملف الوكالة
+  await recordPublisherNotification({
+    publisherId: publisher.id,
+    kind: "package_activated",
+    alertKey: `package_activated:${credit.id}`,
+    title: activatedTitle,
+    body: activatedBody,
+    inboxIds: Array.isArray(activatedInboxIds) ? activatedInboxIds : [],
+    ...(await sendPublisherEmail(publisher.email, null)),
   });
   return { ok: true, message: "فُعّلت الباقة الجديدة وأُبلغت الوكالة", creditId: credit.id };
 }

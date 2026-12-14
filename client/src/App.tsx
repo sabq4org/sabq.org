@@ -489,6 +489,8 @@ const AdminPublishers = lazy(() => retryImport(() => import("@/pages/admin/publi
 const AdminPublisherDetails = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherDetails")));
 const AdminPublisherArticles = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherArticles")));
 const AdminPublisherAnalytics = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherAnalytics")));
+const AdminPublisherNotifications = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherNotifications")));
+const AdminPublisherNotificationAgency = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherNotificationAgency")));
 
 // === LAZY IMPORTS (Correspondent & Opinion Author) ===
 const CorrespondentRegister = lazy(() => retryImport(() => import("@/pages/correspondent/CorrespondentRegister")));
@@ -1253,6 +1255,8 @@ function Router() {
         <Route path="/dashboard/admin/publishers/:id">{() => <LazyRoute component={AdminPublisherDetails} />}</Route>
         <Route path="/dashboard/admin/publisher-articles">{() => <LazyRoute component={AdminPublisherArticles} />}</Route>
         <Route path="/dashboard/admin/publisher-analytics">{() => <LazyRoute component={AdminPublisherAnalytics} />}</Route>
+        <Route path="/dashboard/admin/publisher-notifications">{() => <LazyRoute component={AdminPublisherNotifications} />}</Route>
+        <Route path="/dashboard/admin/publisher-notifications/:id">{() => <LazyRoute component={AdminPublisherNotificationAgency} />}</Route>
         <Route path="/dashboard/admin/publisher-campaigns/:id">{() => <LazyRoute component={AdminPublisherCampaign} />}</Route>
         <Route path="/dashboard/admin/publisher-guide">{() => <LazyRoute component={AdminPublisherGuide} />}</Route>
         
