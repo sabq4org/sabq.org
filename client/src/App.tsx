@@ -1,4 +1,5 @@
 import { Switch, Route, useLocation, useParams, Redirect } from "wouter";
+import { clubPath, isKnownClubId } from "@shared/sportsPages";
 import { LiveMeetingBanner } from "@/components/meetings/LiveMeetingBanner";
 import DutyChatNotifier from "@/components/dashboard/duty-chat/DutyChatNotifier";
 import { queryClient } from "./lib/queryClient";
@@ -564,6 +565,9 @@ const SportsLive = lazy(() => retryImport(() => import("@/pages/SportsLive")));
 // صفحة البطولة المستقلة — /sports/competition/:slug
 const SportsCompetition = lazy(() => retryImport(() => import("@/pages/SportsCompetition")));
 const SportsTeam = lazy(() => retryImport(() => import("@/pages/SportsTeam")));
+// صفحات البطولات والأندية العامة — /sports/league/:slug و /sports/club/:slug
+const SportsLeaguePage = lazy(() => retryImport(() => import("@/pages/sports/SportsLeaguePage")));
+const SportsClubPage = lazy(() => retryImport(() => import("@/pages/sports/SportsClubPage")));
 const SportsPlayer = lazy(() => retryImport(() => import("@/pages/SportsPlayer")));
 // صفحة المباراة المستقلة (مركز مباراة كامل قابل للمشاركة) — /sports/match/:id
 const SportsMatch = lazy(() => retryImport(() => import("@/pages/SportsMatch")));
@@ -1368,7 +1372,10 @@ function Router() {
         <Route path="/sports/competition/asian-cup">{() => <Redirect to="/asian-cup" />}</Route>
         {/* البوابة الرياضية المعتمدة على /sports — تُسجّل قبل /sports/:id الأرشيفي ولا تتعارض مع /category/sports */}
         <Route path="/sports/competition/:slug">{() => <LazyRoute component={SportsCompetition} />}</Route>
-        <Route path="/sports/team/:id">{() => <LazyRoute component={SportsTeam} />}</Route>
+        <Route path="/sports/league/:slug">{() => <LazyRoute component={SportsLeaguePage} />}</Route>
+        <Route path="/sports/club/:slug">{() => <LazyRoute component={SportsClubPage} />}</Route>
+        {/* نادٍ له صفحة عامة جديدة (أندية روشن): الرابط القديم يحوّل إليها. */}
+        <Route path="/sports/team/:id">{(p) => isKnownClubId(Number(p.id)) ? <Redirect to={clubPath(Number(p.id))} /> : <LazyRoute component={SportsTeam} />}</Route>
         <Route path="/sports/player/:id">{() => <LazyRoute component={SportsPlayer} />}</Route>
         <Route path="/sports/match/:id">{() => <LazyRoute component={SportsMatch} />}</Route>
         <Route path="/sports/matches">{() => <LazyRoute component={SportsMatchesBoard} />}</Route>

@@ -1,6 +1,6 @@
 # البوابة الرياضية والبطولات (`sports-tournaments`)
 
-> آخر مراجعة: 2026-12-11 (موجز البطولات: نافذة بائت ساعة ورد 503 سريع في المسار البارد؛ نظرات البطولات: 503 بدل 502 أثناء تهدئة المزوّد) | المالك: sports
+> آخر مراجعة: 2026-12-14 (صفحات البطولات والأندية العامة /sports/league و/sports/club)؛ 2026-12-11 (موجز البطولات: نافذة بائت ساعة ورد 503 سريع في المسار البارد؛ نظرات البطولات: 503 بدل 502 أثناء تهدئة المزوّد) | المالك: sports
 
 ## الغرض
 تغطية البطولات، المجالس، الفانتازي، أخبار Sportmonks، Snaps، والاستخبارات الرياضية.
@@ -17,6 +17,15 @@
 - **التوقعات:** `wc_predictions` → `totalPredictions` + `pointsAwarded` (ولاء بعد التسوية).
 - **الهيدر:** لوقو المونديال أُزيل من `Header.tsx` بعد انتهاء البطولة.
 - **نبض /news بعد الختام:** بطاقة «ترشيحات المونديال» في `SabqPulseSection` تتحوّل تلقائياً عند حسم النهائي (`detectChampion`) إلى «ختام المونديال»: بطل + هدّاف فعلي، مع سطر «جمهور سبق رشّح …» من `wc_long_predictions`. المنطق في `newsPulseInsights.getNewsPulseExtras`.
+
+## صفحات البطولات والأندية العامة (2026-12-14)
+- **الروابط:** `/sports/league/:slug` (أولها `roshn` → `pro-league`) و`/sports/club/:slug` (رابط مقروء لأندية روشن الـ18 مثل `al-hilal`، وأي نادٍ آخر بمعرّفه الرقمي). الخرائط والنبذة التحريرية في `shared/sportsPages.ts`؛ لا تحذف ناديًا هابطًا من `SPORTS_CLUB_SLUGS` حتى لا ينكسر رابطه.
+- **الواجهة:** `client/src/pages/sports/SportsLeaguePage.tsx` و`SportsClubPage.tsx` وأجزاؤهما `sportsPageParts.tsx`، والأنماط `client/src/styles/sports-pages.css`. النموذج المعتمد: https://claude.ai/artifact/JqoR6psDyztPZaT2PBXe6B (البوت «كشّاف» بصورة `desk-assets/mascots/scout.webp`).
+- **البيانات:** نقاط `/api/sports/*` القائمة فقط (الكاش: الترتيب 5د، ملف النادي 15د + بائت ساعة، الهدافون والتاريخ 15د). لا نداء جديد للمزوّد لكل زائر.
+- **ما ليس في المصدر:** نبذة البطولة (`SPORTS_LEAGUE_PAGES.intro`، تحريرية)، وألقاب النادي وتاريخه (غير معروضة). نبذة النادي تُبنى من حقول المصدر فقط.
+- **أخبار الصفحة:** `GET /api/sports-pages/news?q=&club=` (`server/routes/sportsPages.ts` + `server/services/sportsPagesService.ts`): عناوين قسم `sports` فقط، مع كلمات استبعاد لكل نادٍ (`CLUB_NEWS_EXCLUDE`، مثل «الهلال الأحمر»).
+- **الفهرسة:** معالجان في `edgeMeta.ts` (index,follow لأندية القائمة، noindex للمعرّف الرقمي)، و`/sitemap-sports.xml` ضمن الفهرس. الرابط القديم `/sports/team/:id` لنادٍ معروف يحوّل في الواجهة ويشير canonical إلى الجديد؛ غيره يبقى على `SportsTeam.tsx`. الصفحة الجديدة لا تعرض المدرب والإصابات والانتقالات (لم تكن في النموذج).
+- **لم يُنفَّذ بعد:** ربط أسماء الأندية تلقائيًا داخل نص الأخبار، وصفحات اللاعبين.
 
 ## مفاتيح AI (حصرية)
 `world-cup-news`, `sportmonks-news`, `kings-cup-news`, `saudi-league-story`, `saudi-league-preview`, `sports-names`, `sports-snaps`, `sports-intel-trends`, `sports-intel-prediction`, `sports-intel-scene`, `sports-intel-digest`, `sports-intel-copilot`, `sports-intel-match-pre`, `sports-intel-match-live`, `sports-intel-match-post`

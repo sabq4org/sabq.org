@@ -59,7 +59,16 @@ import {
 import { TOPIC_HUBS } from "@shared/seo/topicHubs";
 import { MemoryCache, CACHE_TTL } from "../memoryCache";
 import { resolveMuqtarabOgImage } from "../utils/muqtarabShareImage";
-import { getTeamSeoMeta, getMatchSeoMeta } from "../services/saudiLeagueService";
+import {
+  getTeamSeoMeta,
+  getMatchSeoMeta,
+  getCompetition,
+  getStandings,
+  getTopScorers,
+  getCompetitionHistory,
+} from "../services/saudiLeagueService";
+import { clubPath, isKnownClubId, leaguePageBySlug, leaguePath, resolveClubId, SPORTS_CLUB_SLUGS } from "@shared/sportsPages";
+import { getSportsNews } from "../services/sportsPagesService";
 import { getMeetingByInviteToken } from "../services/meetingsService";
 import { getAcMatchDetail, getAcPlayerCard, getAcTeamProfile } from "../services/asianCupService";
 import { paginationOrReject } from "../utils/pagination";
@@ -1608,6 +1617,100 @@ async function localizedMeta(lang: "en" | "ur", category?: string, page?: string
 }
 
 const ROUTE_HANDLERS: RouteHandler[] = [
+  // صفحة النادي العامة: /sports/club/:slug (أو المعرّف). العقد في
+  // docs/systems/sports-tournaments/SYSTEM.md § صفحات البطولات والأندية.
+  {
+    pattern: /^\/sports\/club\/([^/?#]+)\/?$/,
+    handle: async (m) => {
+      const id = resolveClubId(safeDecode(m[1]));
+      if (!id) return null;
+      const t = await getTeamSeoMeta(id).catch(() => null);
+      if (!t) return null;
+      const path = clubPath(id);
+      const parts: string[] = [];
+      if (t.rank && t.points != null && t.competitionName) {
+        parts.push(`يحتل ${t.name} المركز ${t.rank} برصيد ${t.points} نقطة في ${t.competitionName}.`);
+      }
+      if (t.founded) parts.push(`تأسّس عام ${t.founded}.`);
+      if (t.venueName) parts.push(`ملعبه ${t.venueName}${t.venueCity ? ` في ${t.venueCity}` : ""}.`);
+      parts.push(`نتائج ${t.name} ومبارياته القادمة وترتيبه وقائمة لاعبيه وأخباره على سبق.`);
+      const description = trunc(parts.join(" "), 220);
+      const news = await getSportsNews(t.name, 8, id).catch(() => []);
+      return {
+        title: `نادي ${t.name} — النتائج والترتيب والملعب | سبق`,
+        description,
+        image: `${SITE_URL}/api/sports/og/team/${id}`,
+        imageWidth: 1200,
+        imageHeight: 630,
+        canonical: SITE_URL + path,
+        robots: isKnownClubId(id) ? "index,follow" : "noindex, follow",
+        type: "website",
+        locale: "ar_SA",
+        siteName: ARTICLE_BRAND.ar.name,
+        twitterSite: "@sabq",
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@type": "SportsTeam",
+          name: t.name,
+          sport: "Association football",
+          url: SITE_URL + path,
+          ...(t.logo ? { logo: abs(t.logo) } : {}),
+          ...(t.founded ? { foundingDate: String(t.founded) } : {}),
+          ...(t.venueName
+            ? { location: { "@type": "StadiumOrArena", name: t.venueName, ...(t.venueCity ? { address: { "@type": "PostalAddress", addressLocality: t.venueCity } } : {}) } }
+            : {}),
+          ...(t.competitionName ? { memberOf: { "@type": "SportsOrganization", name: t.competitionName } } : {}),
+        },
+        semanticHtml: hiddenIntroHtml(`نادي ${t.name}`, [description])
+          + (buildLinkListHtml(`أخبار ${t.name} على سبق`, news.map((a) => ({ href: a.href, title: a.title }))) || "")
+          + (buildLinkListHtml("أندية دوري روشن", SPORTS_CLUB_SLUGS.filter((c) => c.id !== id).map((c) => ({ href: clubPath(c.id), title: `نادي ${c.name}` }))) || ""),
+      };
+    },
+  },
+  // صفحة البطولة العامة: /sports/league/:slug
+  {
+    pattern: /^\/sports\/league\/([^/?#]+)\/?$/,
+    handle: async (m) => {
+      const page = leaguePageBySlug(safeDecode(m[1]));
+      if (!page) return null;
+      const comp = getCompetition(page.comp);
+      if (!comp) return null;
+      const [table, scorers, history] = await Promise.all([
+        getStandings(comp).catch(() => []),
+        getTopScorers(comp).catch(() => []),
+        getCompetitionHistory(comp).catch(() => null),
+      ]);
+      const parts: string[] = [page.intro];
+      if (table[0]) parts.push(`المتصدر الآن ${table[0].team.name} برصيد ${table[0].points} نقطة.`);
+      if (history?.champion?.name) parts.push(`حامل اللقب ${history.champion.name}.`);
+      const description = trunc(parts.join(" "), 220);
+      const path = leaguePath(page.slug);
+      return {
+        title: `${page.name} — الترتيب والهدافون وحامل اللقب | سبق`,
+        description,
+        image: BRAND_OG_IMAGE,
+        imageWidth: 1200,
+        imageHeight: 630,
+        canonical: SITE_URL + path,
+        robots: "index,follow",
+        type: "website",
+        locale: "ar_SA",
+        siteName: ARTICLE_BRAND.ar.name,
+        twitterSite: "@sabq",
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@type": "SportsOrganization",
+          name: page.name,
+          sport: "Association football",
+          description: page.intro,
+          url: SITE_URL + path,
+        },
+        semanticHtml: hiddenIntroHtml(page.name, [page.intro, parts.slice(1).join(" ")])
+          + (buildLinkListHtml(`ترتيب ${page.name}`, table.map((r) => ({ href: clubPath(r.team.id), title: `${r.rank}. ${r.team.name} — ${r.points} نقطة` }))) || "")
+          + (buildLinkListHtml("الهدافون", scorers.slice(0, 10).map((s) => ({ href: clubPath(s.team.id), title: `${s.name} (${s.team.name}) — ${s.goals} أهداف` }))) || ""),
+      };
+    },
+  },
   // صفحات الشخصيات والمدن والجهات (server/services/entityPagesService.ts).
   // كيان بلا أخبار في سبق: noindex (لا صفحة رقيقة في فهرس قوقل).
   {
@@ -2519,7 +2622,8 @@ const ROUTE_HANDLERS: RouteHandler[] = [
       if (!Number.isFinite(id) || id <= 0) return null;
       const t = await getTeamSeoMeta(id).catch(() => null);
       if (!t) return null;
-      const canonical = `${SITE_URL}/sports/team/${id}`;
+      // نادٍ له صفحة عامة جديدة: الرابط القديم يشير إليها (canonical).
+      const canonical = isKnownClubId(id) ? SITE_URL + clubPath(id) : `${SITE_URL}/sports/team/${id}`;
       const parts: string[] = [];
       if (t.rank && t.points != null && t.competitionName) {
         parts.push(`يحتل ${t.name} المركز ${t.rank} برصيد ${t.points} نقطة في ${t.competitionName}.`);

@@ -164,6 +164,7 @@ import infographicStudioRouter from "./infographicStudio";
 import videoResolverRouter from "./videoResolver";
 import mawaeedRouter from "./mawaeed";
 import entityPagesRouter from "./entityPages";
+import sportsPagesRouter from "./sportsPages";
 import publishBannedWordsRouter from "./publishBannedWords";
 import articleArchiversRouter from "./articleArchivers";
 import botBannedWordsRouter from "./botBannedWords";
@@ -377,6 +378,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(mawaeedRouter);
   // صفحات الشخصيات والمدن والجهات (/entity، /entities) وخريطتها.
   app.use(entityPagesRouter);
+  // صفحات البطولات والأندية (/sports/league، /sports/club): أخبارها وخريطتها.
+  app.use(sportsPagesRouter);
   app.use(publishBannedWordsRouter);
   // من أرشف المادة (سطر سبب الأرشفة في قائمة الأخبار) — قبل /api/admin/articles/:id.
   app.use(articleArchiversRouter);

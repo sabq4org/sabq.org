@@ -16,6 +16,8 @@ export function createSitemapIndexHandler(buckets: BucketCounts): RequestHandler
         xml += `  <sitemap><loc>${baseUrl}/sitemap-categories.xml</loc></sitemap>\n`;
         // صفحات الشخصيات والمدن والجهات: server/routes/entityPages.ts
         xml += `  <sitemap><loc>${baseUrl}/sitemap-entities.xml</loc></sitemap>\n`;
+        // صفحات البطولات والأندية: server/routes/sportsPages.ts
+        xml += `  <sitemap><loc>${baseUrl}/sitemap-sports.xml</loc></sitemap>\n`;
         // خرائط أخبار Google الثلاث (عربي، إنجليزي، أردو): server/routes/newsSitemap.ts
         xml += `  <sitemap><loc>${baseUrl}/sitemap-news.xml</loc></sitemap>\n`;
         xml += `  <sitemap><loc>${baseUrl}/sitemap-news-en.xml</loc></sitemap>\n  <sitemap><loc>${baseUrl}/sitemap-news-ur.xml</loc></sitemap>\n`;
