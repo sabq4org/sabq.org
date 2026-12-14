@@ -55,9 +55,9 @@ function LeagueView({ slug }: { slug: string }) {
 
   const comps = useQuery<{ competitions: Competition[] }>({ queryKey: ["/api/sports/competitions"], staleTime: 10 * 60_000 });
   const history = useQuery<{ history: History | null }>({ queryKey: [`/api/sports/${comp}/history`], staleTime: 30 * 60_000 });
-  const standings = useQuery<{ standings: StandingRow[] }>({ queryKey: [`/api/sports/${comp}/standings`], staleTime: 60_000 });
-  const scorers = useQuery<{ scorers: Scorer[] }>({ queryKey: [`/api/sports/${comp}/scorers`], staleTime: 5 * 60_000 });
-  const matches = useQuery<Matches>({ queryKey: [`/api/sports/${comp}/matches`], staleTime: 60_000 });
+  const standings = useQuery<{ standings: StandingRow[] }>({ queryKey: [`/api/sports/${comp}/standings`], staleTime: 60_000, refetchInterval: 60_000 });
+  const scorers = useQuery<{ scorers: Scorer[] }>({ queryKey: [`/api/sports/${comp}/scorers`], staleTime: 5 * 60_000, refetchInterval: 5 * 60_000 });
+  const matches = useQuery<Matches>({ queryKey: [`/api/sports/${comp}/matches`], staleTime: 60_000, refetchInterval: 60_000 });
 
   const meta = (Array.isArray(comps.data?.competitions) ? comps.data!.competitions : []).find((c) => c.slug === comp) || null;
   const table = Array.isArray(standings.data?.standings) ? standings.data!.standings : [];

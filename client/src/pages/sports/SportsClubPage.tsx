@@ -62,11 +62,11 @@ export default function SportsClubPage() {
 
 function ClubView({ id }: { id: number }) {
   useCanonical(`https://sabq.org${clubPath(id)}`);
-  const profile = useQuery<TeamProfile>({ queryKey: [`/api/sports/team/${id}`], staleTime: 5 * 60_000 });
+  const profile = useQuery<TeamProfile>({ queryKey: [`/api/sports/team/${id}`], staleTime: 60_000, refetchInterval: 60_000 });
   const p = profile.data && profile.data.team ? profile.data : null;
   const comp = p?.competitionSlug || null;
-  const standings = useQuery<{ standings: StandingRow[] }>({ queryKey: [`/api/sports/${comp}/standings`], enabled: !!comp, staleTime: 60_000 });
-  const scorers = useQuery<{ scorers: Scorer[] }>({ queryKey: [`/api/sports/${comp}/scorers`], enabled: !!comp, staleTime: 5 * 60_000 });
+  const standings = useQuery<{ standings: StandingRow[] }>({ queryKey: [`/api/sports/${comp}/standings`], enabled: !!comp, staleTime: 60_000, refetchInterval: 60_000 });
+  const scorers = useQuery<{ scorers: Scorer[] }>({ queryKey: [`/api/sports/${comp}/scorers`], enabled: !!comp, staleTime: 5 * 60_000, refetchInterval: 5 * 60_000 });
 
   const name = p?.team.name || "";
   useEffect(() => {
@@ -288,7 +288,7 @@ function ClubView({ id }: { id: number }) {
               <ScoutBot text="النتائج والترتيب تتجدد تلقائيًا من اشتراك سبق الرياضي." updatedAt={updatedAt} />
               {clubScorers.length ? (
                 <div className="spg-blk">
-                  <div className="spg-st"><h2>هدّافو النادي</h2></div>
+                  <div className="spg-st"><h2>لاعبوه بين هدّافي الدوري</h2></div>
                   <div className="spg-grp">
                     {clubScorers.map((s, i) => (
                       <div key={s.id} className={`spg-row ${i === 0 ? "first" : ""}`}>
