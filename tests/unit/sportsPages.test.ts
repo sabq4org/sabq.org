@@ -44,3 +44,14 @@ describe("clubLinkRules + linkLeaderMentions", () => {
     expect(run("<p>مهاجم الأهلي في دوري روشن.</p>", "local")).not.toContain("<a ");
   });
 });
+
+describe("clubLinkRules across inline tags", () => {
+  const run = (h: string) => linkLeaderMentions(h, clubLinkRules(h, "sports"));
+  it("does not link a false reading split by formatting", () => {
+    expect(run("<p>الهلال <strong>الأحمر</strong> يكرّم قائد الهلال في دوري روشن.</p>")).not.toContain("al-hilal");
+  });
+  it("links an ambiguous name after a cue word split by formatting", () => {
+    expect(run("<p>مهاجم <strong>الشباب</strong> يتصدر دوري روشن.</p>")).toContain('<a href="/sports/club/al-shabab" class="club-link">الشباب</a>');
+    expect(run("<p>فاز الشباب بلقب في دوري روشن.</p>")).not.toContain("al-shabab");
+  });
+});

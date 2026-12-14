@@ -121,6 +121,7 @@ export type ClubLinkRule = {
   patterns: RegExp[];
   className: "club-link";
   prefixWords: readonly string[];
+  requireAfter?: RegExp;
 };
 
 const LETTER = "[\\p{L}\\p{M}]";
@@ -128,7 +129,7 @@ const LETTER = "[\\p{L}\\p{M}]";
 const START = `(?:(?<=(?:^|[^\\p{L}\\p{M}])[وف])|(?<!${LETTER}))`;
 const END = `(?!${LETTER})`;
 // اسم يحتمل معنى عامًا («الشباب»، «التعاون»، «الخليج»، مدينة «الرياض») يُربط فقط بعد كلمة تدل على النادي.
-const CLUB_CUE = "(?<=(?:نادي|فريق|فريقا|مهاجم|مهاجمي|لاعب|لاعبو|لاعبي|مدرب|حارس|قائد|مدافع|جماهير|إدارة|رئيس)\\s+)";
+const CLUB_CUE = /(?:^|[^\p{L}\p{M}])[وفل]?(?:نادي|فريق|فريقا|مهاجم|مهاجمي|لاعب|لاعبو|لاعبي|مدرب|حارس|قائد|مدافع|جماهير|إدارة|رئيس)\s+[وف]?$/u;
 const OTHER_COUNTRY = "المصري|القطري|الإماراتي|البحريني|الكويتي|العماني|الأردني|الليبي|السوداني|العراقي|اللبناني|السوري|اليمني|التونسي|المغربي|الجزائري";
 
 type ClubPhrase = { name: string; ambiguous?: boolean; notFollowedBy?: string };
@@ -166,10 +167,16 @@ const LEAGUE_CONTEXT = /روشن|الدوري السعودي|دوري المحت
 
 function clubPattern(p: ClubPhrase): RegExp {
   const after = p.notFollowedBy ? `(?!\\s+(?:${p.notFollowedBy})${END})` : "";
-  return new RegExp(`${p.ambiguous ? CLUB_CUE : START}${p.name}${END}${after}`, "u");
+  return new RegExp(`${START}${p.name}${END}${after}`, "u");
 }
 
-const ALL_CLUB_RULES: (ClubLinkRule & { core: RegExp })[] = SPORTS_CLUB_SLUGS.flatMap((club) => {
+// الاسم متبوعًا بما يجعله غير النادي («الهلال <strong>الأحمر</strong>») يُفحص على النص بلا وسوم،
+// لأن الربط يعمل على كل مقطع نصي وحده. إن وُجد في الخبر لا يُربط هذا النادي فيه أصلًا.
+function falseReading(p: ClubPhrase): RegExp | null {
+  return p.notFollowedBy ? new RegExp(`${START}${p.name}\\s+(?:${p.notFollowedBy})${END}`, "u") : null;
+}
+
+const ALL_CLUB_RULES: (ClubLinkRule & { core: RegExp; falseReading: RegExp | null })[] = SPORTS_CLUB_SLUGS.flatMap((club) => {
   const phrase = CLUB_PHRASES[club.slug];
   if (!phrase) return [];
   const pattern = clubPattern(phrase);
@@ -178,7 +185,9 @@ const ALL_CLUB_RULES: (ClubLinkRule & { core: RegExp })[] = SPORTS_CLUB_SLUGS.fl
     patterns: [pattern],
     className: "club-link" as const,
     prefixWords: CLUB_PREFIX_WORDS,
+    ...(phrase.ambiguous ? { requireAfter: CLUB_CUE } : {}),
     core: pattern,
+    falseReading: falseReading(phrase),
   }];
 });
 
@@ -189,9 +198,10 @@ const ALL_CLUB_RULES: (ClubLinkRule & { core: RegExp })[] = SPORTS_CLUB_SLUGS.fl
  */
 export function clubLinkRules(html: string, categorySlug: string | null | undefined): ClubLinkRule[] {
   if (!html || categorySlug !== "sports") return [];
-  const text = html.replace(/<[^>]+>/g, " ");
-  const mentioned = ALL_CLUB_RULES.filter((r) => r.core.test(text));
+  // وسوم التنسيق داخل الجملة لا تفصل الكلمات؛ وسوم الكتل تفصلها.
+  const text = html.replace(/<\/?(?:strong|b|em|i|u|span|mark|small|sup|sub)\b[^>]*>/gi, "").replace(/<[^>]+>/g, " ");
+  const mentioned = ALL_CLUB_RULES.filter((r) => r.core.test(text) && !r.falseReading?.test(text));
   if (mentioned.length === 0) return [];
   if (!LEAGUE_CONTEXT.test(text) && mentioned.length < 2) return [];
-  return mentioned.map(({ core: _core, ...rule }) => rule);
+  return mentioned.map(({ core: _core, falseReading: _false, ...rule }) => rule);
 }
