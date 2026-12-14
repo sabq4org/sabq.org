@@ -1402,6 +1402,9 @@
         "shared/leaderLinks.ts",
         "server/services/entityPagesService.ts",
         "server/routes/entityPages.ts",
+        "server/services/entityImageService.ts",
+        "server/utils/publicImageFetch.ts",
+        "tests/unit/entityImage.test.ts",
         "client/src/pages/entity/**",
         "tests/unit/entityPages.test.ts"
       ],

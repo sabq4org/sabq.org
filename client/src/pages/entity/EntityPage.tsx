@@ -222,7 +222,19 @@ export default function EntityPage() {
               <ShareButton title={entity.name} />
             </div>
           </div>
-          <Emblem kind={p.kind} name={entity.name} imageUrl={entity.imageUrl} />
+          <figure className="ep-fig">
+            <Emblem kind={p.kind} name={entity.name} imageUrl={entity.imageUrl} />
+            {entity.imageUrl && p.imageCredit ? (
+              <figcaption className="ep-credit">
+                الصورة:{" "}
+                {p.imageCredit.url ? (
+                  <a href={p.imageCredit.url} target="_blank" rel="noopener nofollow">{p.imageCredit.name}</a>
+                ) : (
+                  p.imageCredit.name
+                )}
+              </figcaption>
+            ) : null}
+          </figure>
         </header>
 
         <dl className="ep-facts">

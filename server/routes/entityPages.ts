@@ -1,6 +1,7 @@
 /**
  * صفحات الشخصيات والمدن والجهات: JSON عام للصفحة والصفحة الجامعة وقواعد
- * الربط التلقائي، وخريطة موقع. القراءة فقط؛ التحرير من لوحة الروابط الذكية.
+ * الربط التلقائي، وخريطة موقع. التحرير من لوحة الروابط الذكية، عدا «صورة الكيان»
+ * (POST /api/admin/entity-pages/:slug/image) المتاحة لموصل البوتات أيضًا.
  * العقد: docs/systems/seo-ssr/SYSTEM.md
  */
 import { Router, type Response } from "express";
@@ -13,6 +14,9 @@ import {
   getEntityPage,
   listEntitySitemapEntries,
 } from "../services/entityPagesService";
+import { EntityImageError, parseEntityImageInput, setEntityImage } from "../services/entityImageService";
+import { logActivity, requireAuth, requirePermission } from "../rbac";
+import { PERMISSION_CODES } from "@shared/rbac-constants";
 
 const router = Router();
 const PUBLIC_CACHE = "public, max-age=60, s-maxage=300, stale-while-revalidate=600";
@@ -69,6 +73,37 @@ router.get("/api/entity-pages/:slug/articles", async (req, res) => {
     fail(res, error, "articles");
   }
 });
+
+/**
+ * «صورة الكيان»: رابط صورة رسمية (أو base64) + اسم مصدرها. الخادم يجلبها بحماية SSRF
+ * ويحوّلها WebP ويحفظها، ويسجل العملية في سجل النشاط. كتابة عادية في كتالوج الموصل.
+ */
+router.post(
+  "/api/admin/entity-pages/:slug/image",
+  requireAuth,
+  requirePermission(PERMISSION_CODES.ARTICLES_SMART_LINKS),
+  async (req, res) => {
+    const userId = (req.user as { id?: string } | undefined)?.id;
+    if (!userId) return res.status(401).json({ message: "غير مسجل الدخول" });
+    try {
+      const input = parseEntityImageInput(req.body);
+      const result = await setEntityImage(req.params.slug, input, userId);
+      await logActivity({
+        userId,
+        action: "entity_page.image_set",
+        entityType: "smart_entity",
+        entityId: result.slug,
+        oldValue: { imageUrl: result.previousImageUrl },
+        newValue: { imageUrl: result.imageUrl, imageCredit: result.imageCredit },
+        metadata: { ip: req.ip, userAgent: req.get("user-agent") || undefined, ...(input.url ? { sourceImage: input.url.slice(0, 400) } : {}) },
+      }).catch(() => undefined);
+      res.json({ ok: true, ...result, pageUrl: `/entity/${result.slug}` });
+    } catch (error) {
+      if (error instanceof EntityImageError) return res.status(error.status).json({ code: error.code, message: error.message });
+      fail(res, error, "image");
+    }
+  },
+);
 
 router.get("/sitemap-entities.xml", async (_req, res) => {
   try {
