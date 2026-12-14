@@ -13,7 +13,7 @@ import { Router, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { cfKeyGenerator, cfValidate } from "../utils/rateLimiting";
-import { SELF_SERVE_PLACEMENTS, normalizeSaudiMobile } from "@shared/sabqAds";
+import { SELF_SERVE_PLACEMENT, normalizeSaudiMobile, parseStartDay } from "@shared/sabqAds";
 import { SabqAdsError } from "../services/sabqAdsService";
 import { autofillFromUrl } from "../services/sabqAdsAutofill";
 import multer from "multer";
@@ -102,14 +102,21 @@ const orderSchema = z.object({
     .max(2000)
     .refine((v) => /^https:\/\/[^\s]+$/i.test(v) || /^\/(public-objects|uploads)\/advertiser-ads\/[A-Za-z0-9._-]+$/.test(v), "أضف صورة للإعلان"),
   callToAction: z.string().trim().max(30).optional().nullable(),
-  placement: z.enum(SELF_SERVE_PLACEMENTS as [string, ...string[]]),
+  // أسفل الخبر فقط: نسخ الصفحة القديمة المخزنة في المتصفح ترسل مكانًا آخر فيُتجاهل.
+  placement: z.string().max(40).optional(),
+  /** يوم البدء YYYY-MM-DD بتوقيت الرياض، أو فارغ = فور الموافقة. */
+  startDay: z.string().max(10).optional().nullable(),
   packageId: z.string().trim().min(1).max(64),
   name: z.string().trim().min(2, "اكتب اسمك").max(120),
   mobile: z.string().trim().max(20),
   email: z.string().trim().toLowerCase().email("البريد غير صحيح").max(200),
   company: z.string().trim().max(120).optional().nullable(),
-  // نسخ الصفحة القديمة المخزنة في المتصفح لا ترسله: فاتورة مبسطة.
-  invoice: invoiceInputSchema.optional().default({ type: "simplified" }),
+  // الشهادة الضريبية والعنوان الوطني إلزاميان لكل طلب (قراره 2026-12-14).
+  // نسخ الصفحة القديمة المخزنة في المتصفح قد لا ترسله: يُعامل كفاتورة مبسطة فيُرفض برسالة واضحة.
+  invoice: z.preprocess(
+    (v) => v ?? { type: "simplified" },
+    invoiceInputSchema.refine((v) => v.type === "tax", "أرفق الشهادة الضريبية ووثيقة العنوان الوطني لإصدار الفاتورة"),
+  ),
   // حقل مخفي: يملؤه الروبوت فقط.
   website: z.string().max(0).optional(),
 });
@@ -144,6 +151,12 @@ router.post("/api/sabq-ads/public/order", orderLimiter, async (req, res) => {
   if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "بيانات ناقصة" });
   const mobile = normalizeSaudiMobile(parsed.data.mobile);
   if (!mobile) return res.status(400).json({ message: "اكتب رقم جوال سعودي يبدأ بـ 05" });
+  let startAt: Date | null;
+  try {
+    startAt = parseStartDay(parsed.data.startDay);
+  } catch (err) {
+    return res.status(400).json({ message: err instanceof Error ? err.message : "تاريخ البدء غير صحيح" });
+  }
   try {
     const order = await createOrder(
       {
@@ -152,7 +165,8 @@ router.post("/api/sabq-ads/public/order", orderLimiter, async (req, res) => {
         description: parsed.data.description || null,
         imageUrl: parsed.data.imageUrl,
         callToAction: parsed.data.callToAction || null,
-        placement: parsed.data.placement as (typeof SELF_SERVE_PLACEMENTS)[number],
+        placement: SELF_SERVE_PLACEMENT,
+        startAt,
         packageId: parsed.data.packageId,
         name: parsed.data.name,
         mobile,

@@ -170,3 +170,32 @@ describe("«أعلن معنا»: الطلب الذاتي", () => {
     expect(maskEmail(null)).toBe("");
   });
 });
+
+describe("«إعلانات سبق»: أسفل الخبر فقط (2026-12-14)", () => {
+  it("المعلن لا يختار إلا أسفل الخبر", async () => {
+    const m = await import("@shared/sabqAds");
+    expect(m.SELF_SERVE_PLACEMENTS).toEqual(["article_bottom"]);
+  });
+
+  it("يوم البدء: فارغ أو اليوم = فور الموافقة، والغد = منتصف ليل الرياض", async () => {
+    const { parseStartDay } = await import("@shared/sabqAds");
+    const now = new Date("2026-12-14T05:00:00Z"); // 8 صباحًا بالرياض
+    expect(parseStartDay("", now)).toBeNull();
+    expect(parseStartDay(null, now)).toBeNull();
+    expect(parseStartDay("2026-12-14", now)).toBeNull();
+    expect(parseStartDay("2026-02-30", now)).toBeNull();
+    expect(parseStartDay("2026-12-15", now)?.toISOString()).toBe("2026-12-14T21:00:00.000Z");
+    expect(() => parseStartDay("2027-03-01", now)).toThrow();
+  });
+
+  it("ما صُرف وتكلفة النقرة: من المدفوع قبل الضريبة بنسبة الظهور", async () => {
+    const { spentHalalas, costPerClickHalalas } = await import("@shared/sabqAds");
+    // 575 ر.س شامل الضريبة = 500 قبلها، ظهر 61,920 من 100,000 → 309.60 ر.س
+    expect(spentHalalas(57_500, 61_920, 100_000)).toBe(30_960);
+    expect(costPerClickHalalas(30_960, 790)).toBe(39);
+    expect(spentHalalas(57_500, 200_000, 100_000)).toBe(50_000);
+    expect(spentHalalas(0, 10, 100)).toBeNull();
+    expect(spentHalalas(57_500, 10, null)).toBeNull();
+    expect(costPerClickHalalas(100, 0)).toBeNull();
+  });
+});

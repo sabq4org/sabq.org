@@ -121,32 +121,37 @@ export function InvoiceFields({
   onChange,
   saved = { vat: false, address: false },
   compactLabels = false,
+  requireTax = false,
 }: {
   value: InvoiceDraft;
   onChange: (patch: Partial<InvoiceDraft>) => void;
   saved?: SavedDocs;
   compactLabels?: boolean;
+  /** طلب الإعلان: الفاتورة الضريبية ومرفقاتها إلزامية للجميع (2026-12-14)، فلا خيار «فرد». */
+  requireTax?: boolean;
 }) {
   const a = value.address;
   const setA = (patch: Partial<NationalAddress>) => onChange({ address: { ...a, ...patch } });
   const vatErr = vatProblem(value.vatNumber);
   return (
     <div className="inv">
-      <div className="inv-seg" role="radiogroup" aria-label="لمن الفاتورة؟">
-        <button type="button" role="radio" aria-checked={value.type === "tax"} className={value.type === "tax" ? "on" : ""} onClick={() => onChange({ type: "tax" })}>
-          {compactLabels ? "منشأة مسجلة" : "منشأة مسجلة في الضريبة"}
-        </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={value.type === "simplified"}
-          className={value.type === "simplified" ? "on" : ""}
-          onClick={() => onChange({ type: "simplified" })}
-        >
-          {compactLabels ? "فرد / غير مسجلة" : "فرد أو منشأة غير مسجلة"}
-        </button>
-      </div>
-      {value.type === "simplified" ? (
+      {!requireTax && (
+        <div className="inv-seg" role="radiogroup" aria-label="لمن الفاتورة؟">
+          <button type="button" role="radio" aria-checked={value.type === "tax"} className={value.type === "tax" ? "on" : ""} onClick={() => onChange({ type: "tax" })}>
+            {compactLabels ? "منشأة مسجلة" : "منشأة مسجلة في الضريبة"}
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={value.type === "simplified"}
+            className={value.type === "simplified" ? "on" : ""}
+            onClick={() => onChange({ type: "simplified" })}
+          >
+            {compactLabels ? "فرد / غير مسجلة" : "فرد أو منشأة غير مسجلة"}
+          </button>
+        </div>
+      )}
+      {value.type === "simplified" && !requireTax ? (
         <p className="d" style={{ margin: "10px 2px 0" }}>
           نصدر لك إيصالًا بالمبلغ شاملًا الضريبة. لا يلزم أي مرفق.
         </p>

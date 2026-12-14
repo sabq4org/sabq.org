@@ -146,6 +146,22 @@ export function ctr(clicks: number, viewable: number): number {
   return Math.round((clicks / viewable) * 10_000) / 100;
 }
 
+/**
+ * ما صُرف من الميزانية حتى الآن (بالهللات، قبل الضريبة): المدفوع شاملًا الضريبة × نسبة ما ظهر من الهدف.
+ * null إن لم يكن للإعلان هدف ظهور أو لم يُدفع شيء.
+ */
+export function spentHalalas(paidWithVatHalalas: number, viewable: number, goal: number | null | undefined): number | null {
+  if (!goal || goal <= 0 || !paidWithVatHalalas) return null;
+  const base = Math.round(paidWithVatHalalas / (1 + SABQ_ADS_VAT_RATE));
+  return Math.round(base * Math.min(1, Math.max(0, viewable) / goal));
+}
+
+/** تكلفة النقرة الفعلية = ما صُرف ÷ النقرات (بالهللات)، أو null بلا نقرات. */
+export function costPerClickHalalas(spent: number | null, clicks: number): number | null {
+  if (spent == null || !clicks) return null;
+  return Math.round(spent / clicks);
+}
+
 const nf = new Intl.NumberFormat("en-US");
 export const fmtNum = (n: number) => nf.format(Math.round(n || 0));
 
@@ -227,8 +243,30 @@ export function priceWithVat(baseHalalas: number): { base: number; vat: number; 
   return { base, vat, total: base + vat };
 }
 
-/** الأماكن التي يختارها المعلن بنفسه، بالترتيب الظاهر في الصفحة. */
-export const SELF_SERVE_PLACEMENTS: SabqAdPlacement[] = ["home_top", "home_feed", "article_bottom"];
+/**
+ * إعلانات «أعلن معنا» أسفل الخبر فقط (2026-12-14): بقية أماكن الموقع حصرية لشركة DMS.
+ * النموذج المعتمد: https://claude.ai/artifact/TW55UyXWvZrFt5Wmd5Cty4
+ */
+export const SELF_SERVE_PLACEMENT: SabqAdPlacement = "article_bottom";
+export const SELF_SERVE_PLACEMENTS: SabqAdPlacement[] = [SELF_SERVE_PLACEMENT];
+
+/** أقصى مدة يؤجَّل إليها بدء الإعلان. */
+export const MAX_START_DELAY_DAYS = 60;
+
+/**
+ * يوم البدء الذي يختاره المعلن (YYYY-MM-DD بتوقيت الرياض) إلى لحظة منتصف ليل الرياض.
+ * null = «فور الموافقة» (فارغ، أو يوم مضى أو اليوم، أو صيغة غير صحيحة). يرمي إن تجاوز الحد الأقصى.
+ */
+export function parseStartDay(raw: unknown, now: Date = new Date()): Date | null {
+  if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const [y, m, d] = raw.split("-").map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== m - 1 || day.getUTCDate() !== d) return null;
+  const at = new Date(day.getTime() - 3 * 3600_000);
+  if (at.getTime() <= now.getTime()) return null;
+  if (at.getTime() - now.getTime() > MAX_START_DELAY_DAYS * 86400_000) throw new RangeError(`البدء خلال ${MAX_START_DELAY_DAYS} يومًا على الأكثر`);
+  return at;
+}
 
 export function kindForPlacement(p: SabqAdPlacement): SabqAdKind {
   return SABQ_AD_PLACEMENTS_BY_KIND.banner.includes(p) ? "banner" : "native";

@@ -6,7 +6,7 @@
 import { and, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { advertiserProfiles, advertiserTransactions, nativeAds, sabqAdEvents } from "@shared/schema";
-import { ctr, estimateGoalDay, normalizeAdImageUrl, normalizePlacement, orderStatusOf, percentOfGoal, type SabqAdKind } from "@shared/sabqAds";
+import { costPerClickHalalas, ctr, estimateGoalDay, normalizeAdImageUrl, normalizePlacement, orderStatusOf, percentOfGoal, spentHalalas, type SabqAdKind } from "@shared/sabqAds";
 import {
   ADVERTISER_PAUSE_MARK,
   maskChargeRef,
@@ -70,6 +70,7 @@ export async function getPortal(advertiserId: string, now = new Date()): Promise
 
   const ads: PortalAd[] = rows.map((r) => {
     const status = orderStatusOf(r, now);
+    const spent = spentHalalas(paid.get(r.id) ?? 0, r.viewableImpressions, r.goalImpressions);
     return {
       id: r.id,
       title: r.title,
@@ -89,6 +90,9 @@ export async function getPortal(advertiserId: string, now = new Date()): Promise
       ctr: ctr(r.clicks, r.viewableImpressions || r.impressions),
       percent: percentOfGoal(r.viewableImpressions, r.goalImpressions),
       expectedDoneDay: status === "live" ? estimateGoalDay({ viewable: r.viewableImpressions, goal: r.goalImpressions, startDate: r.startDate, now }) : null,
+      startDate: iso(r.startDate),
+      spentHalalas: spent,
+      cpcHalalas: costPerClickHalalas(spent, r.clicks),
       paidHalalas: paid.get(r.id) ?? 0,
       reportToken: status === "pending_payment" ? null : r.reportToken,
       createdAt: iso(r.createdAt)!,

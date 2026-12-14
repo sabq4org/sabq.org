@@ -1,6 +1,6 @@
 /**
  * «أعلن معنا» (/advertise): طلب إعلان ذاتي بلا حساب ولا كلمة مرور.
- * المعلن يلصق رابطه، يختار المكان والباقة، يكتب اسمه وجواله وبريده، ثم يدفع عبر Tap.
+ * المعلن يلصق رابطه، يختار الميزانية (الإعلان أسفل الخبر فقط)، يكتب اسمه وجواله وبريده، ثم يدفع عبر Tap.
  * بعد الدفع ينتقل الإعلان من pending_payment إلى pending_approval (settleAdvertiserTransaction)،
  * ويصل رابط التقرير إلى بريده. الرفض بعد الدفع = إعادة المبلغ يدويًا (sabqAdsNotify.notifyRefundNeeded).
  * النموذج المعتمد: https://claude.ai/artifact/Mwj2XxgXL9tGu5xyEPW8SR
@@ -73,6 +73,8 @@ export interface CreateOrderInput {
   imageUrl: string;
   callToAction: string | null;
   placement: SabqAdPlacement;
+  /** null = يبدأ فور الموافقة. */
+  startAt: Date | null;
   packageId: string;
   name: string;
   mobile: string; // 5XXXXXXXX
@@ -145,7 +147,8 @@ export async function createOrder(input: CreateOrderInput, baseUrl: string): Pro
       advertiserId,
       adKind: kindForPlacement(input.placement),
       placement: input.placement,
-      startDate: new Date(),
+      // تأكيد السداد يأخذ الأبعد بين لحظته وهذا اليوم، فلا يبدأ الإعلان قبل اليوم الذي اختاره المعلن.
+      startDate: input.startAt ?? new Date(),
       endDate: null,
       status: "pending_payment",
       reportToken: token,

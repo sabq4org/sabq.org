@@ -17,7 +17,7 @@ import {
   SABQ_AD_DURATIONS,
   SABQ_AD_GOALS,
   SABQ_AD_KIND_LABELS,
-  SABQ_AD_PLACEMENTS_BY_KIND,
+  SELF_SERVE_PLACEMENT,
   SABQ_AD_PLACEMENT_LABELS,
   SABQ_AD_REJECT_REASONS,
   checkAdContent,
@@ -447,8 +447,9 @@ function NewTab({ go }: { go: (t: Tab) => void }) {
   const [advertiserName, setAdvertiserName] = useState("");
   const [advertiserEmail, setAdvertiserEmail] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [kind, setKind] = useState<SabqAdKind>("native");
-  const [placement, setPlacement] = useState<SabqAdPlacement>("article_bottom");
+  // أسفل الخبر فقط (2026-12-14): بقية أماكن الموقع حصرية لشركة DMS.
+  const kind: SabqAdKind = "native";
+  const placement: SabqAdPlacement = SELF_SERVE_PLACEMENT;
   const [duration, setDuration] = useState<Duration>("week");
   const [startDay, setStartDay] = useState(riyadhDay());
   const [endDay, setEndDay] = useState("");
@@ -592,28 +593,11 @@ function NewTab({ go }: { go: (t: Tab) => void }) {
 
         <div className="step">
           <span className="n">3</span>
-          <label>النوع والمكان</label>
+          <label>المكان</label>
           <div className="chips">
-            {(["native", "banner"] as const).map((k) => (
-              <button
-                key={k}
-                className={`chip ${kind === k ? "on" : ""}`}
-                onClick={() => {
-                  setKind(k);
-                  setPlacement(SABQ_AD_PLACEMENTS_BY_KIND[k][0]);
-                }}
-              >
-                {SABQ_AD_KIND_LABELS[k]}
-              </button>
-            ))}
+            <span className="chip on">{SABQ_AD_PLACEMENT_LABELS[placement]}</span>
           </div>
-          <div className="chips">
-            {SABQ_AD_PLACEMENTS_BY_KIND[kind].map((p) => (
-              <button key={p} className={`chip ${placement === p ? "on" : ""}`} onClick={() => setPlacement(p)}>
-                {SABQ_AD_PLACEMENT_LABELS[p]}
-              </button>
-            ))}
-          </div>
+          <p style={{ margin: "8px 2px 0", fontSize: 13, color: "#55667A" }}>إعلانات سبق تظهر أسفل الخبر فقط. بقية أماكن الموقع حصرية لشركة DMS.</p>
         </div>
 
         <div className="step">

@@ -10,7 +10,6 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import SmartNewsletterForm from "@/components/SmartNewsletterForm";
 import { INLINE_NEWSLETTER_SIGNUP_ENABLED } from "@/config/newsletter";
-import { SabqAdSlot } from "@/components/SabqAdSlot";
 import { DmsLeaderboardAd, DmsMpuAd, useAdTracking } from "@/components/DmsAdSlot";
 import { SocialShareBar } from "@/components/SocialShareBar";
 import { AskSabq, AskSabqShortcut } from "@/components/newsroom/AskSabq";
@@ -1656,9 +1655,6 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                 <AiArticleStats query={insightsQuery} />
               </DeferredArticleSection>
             </div>
-
-            {/* «إعلانات سبق»: بنر جانب الخبر */}
-            <SabqAdSlot placement="article_side" category={article.category?.slug} className="my-6" />
 
             {/* Related Opinion Articles */}
             {article?.category && (

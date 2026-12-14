@@ -74,6 +74,16 @@ export const ADVERTISE_CSS = `
 .sabq-adv .banner.img span{position:relative}
 .sabq-adv .pk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 @container (max-width:620px){.sabq-adv .pk{grid-template-columns:minmax(0,1fr)}}
+.sabq-adv .place-one{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;align-items:center;background:#fff;border-radius:22px;padding:16px;box-shadow:0 1px 3px rgba(27,43,58,.06)}
+@container (max-width:620px){.sabq-adv .place-one{grid-template-columns:minmax(0,1fr)}}
+.sabq-adv .place-one .d{margin-top:6px;line-height:1.7}
+.sabq-adv .buds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.sabq-adv .bud{display:flex;flex-direction:column;gap:2px;background:#fff;border:2px solid #D7E3EE;border-radius:18px;padding:12px 14px;text-align:start;color:var(--ink);min-height:44px;cursor:pointer}
+.sabq-adv .bud.on{border-color:var(--blue);box-shadow:0 6px 18px rgba(30,155,230,.16)}
+.sabq-adv .bud .p{font-size:22px;font-weight:700;line-height:1.15}
+.sabq-adv .bud .p small{font-size:13px;font-weight:500}
+@container (max-width:460px){.sabq-adv .buds{gap:8px}.sabq-adv .bud{padding:10px}.sabq-adv .bud .p{font-size:18px}}
+.sabq-adv .bud:focus-visible{outline:3px solid #9ED3F5;outline-offset:2px}
 .sabq-adv .pkc{background:#fff;border-radius:22px;padding:16px 18px;box-shadow:0 1px 3px rgba(27,43,58,.06);border:2px solid transparent;text-align:start;color:var(--ink)}
 .sabq-adv .pkc.on{border-color:var(--blue);box-shadow:0 6px 18px rgba(30,155,230,.18)}
 .sabq-adv .pkc .p{font-size:28px;font-weight:700;line-height:1.1;margin:6px 0 2px}
@@ -171,6 +181,8 @@ export const ADVERTISE_CSS = `
 .sabq-adv .bar i{display:block;height:100%;background:var(--blue);border-radius:99px}
 .sabq-adv .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .sabq-adv .acts .btn{min-height:40px;padding:0 14px;font-size:13.5px}
+.sabq-adv .adstats{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;font-size:13px;color:var(--ink2)}
+.sabq-adv .adstats b{color:var(--ink);font-weight:600}
 .sabq-adv .spark7{max-width:240px;display:flex;align-items:flex-end;gap:4px;height:46px;margin-top:6px}
 .sabq-adv .spark7 i{flex:1;background:var(--soft);border-radius:4px 4px 0 0;min-height:3px}
 .sabq-adv .spark7 i.t{background:var(--blue)}

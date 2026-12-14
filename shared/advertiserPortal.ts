@@ -27,6 +27,11 @@ export interface PortalAd {
   ctr: number;
   percent: number;
   expectedDoneDay: string | null;
+  /** يوم البدء (ISO)، أو موعده المختار إن لم يحن بعد. */
+  startDate: string | null;
+  /** ما صُرف حتى الآن قبل الضريبة، وتكلفة النقرة الفعلية (هللات). */
+  spentHalalas: number | null;
+  cpcHalalas: number | null;
   paidHalalas: number;
   reportToken: string | null;
   createdAt: string;
