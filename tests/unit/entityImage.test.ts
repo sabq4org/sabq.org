@@ -152,3 +152,11 @@ describe("MCP catalog", () => {
     expect(findSensitiveBodyKeys({ url: "https://a.sa/x.jpg", dataBase64: "", mimeType: "image/png", sourceName: "واس", sourceUrl: "https://a.sa" })).toEqual([]);
   });
 });
+
+describe("MCP bots page label", () => {
+  it("shows the image operation in the editing area with an Arabic name", async () => {
+    const { areaOfDomain, operationLabelAr } = await import("../../shared/mcpBotsAdmin");
+    expect(areaOfDomain("entity-pages")).toBe("edit");
+    expect(operationLabelAr("POST", "/api/admin/entity-pages/:slug/image", "entity-pages")).toBe("رفع صورة الكيان ومصدرها");
+  });
+});
