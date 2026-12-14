@@ -126,7 +126,10 @@ describe("expectedPublisherNotifications", () => {
 
   it("next monthly report is the 1st at 08:00 Riyadh", () => {
     expect(nextMonthlyReportAt(now).toISOString()).toBe("2027-01-01T05:00:00.000Z");
-    expect(nextMonthlyReportAt(new Date("2026-12-31T22:00:00Z")).toISOString()).toBe("2027-02-01T05:00:00.000Z");
+    // 1 يناير 01:00 الرياض: تقرير اليوم 08:00 لم يُرسل بعد
+    expect(nextMonthlyReportAt(new Date("2026-12-31T22:00:00Z")).toISOString()).toBe("2027-01-01T05:00:00.000Z");
+    // بعد إرساله: الشهر التالي
+    expect(nextMonthlyReportAt(new Date("2027-01-01T05:00:00Z")).toISOString()).toBe("2027-02-01T05:00:00.000Z");
   });
 });
 

@@ -177,9 +177,14 @@ export function renewalMilestoneDays(isUnlimited: boolean): number[] {
   return isUnlimited ? [90, 30, 7] : [30, 7];
 }
 
-/** موعد التقرير الشهري القادم: أول الشهر التالي 08:00 بتوقيت الرياض (05:00 UTC). */
+/**
+ * موعد التقرير الشهري القادم: أول الشهر 08:00 بتوقيت الرياض (05:00 UTC)،
+ * موعد هذا الشهر إن لم يمضِ بعد، وإلا الشهر التالي (كجدولة 0 8 1 * *).
+ */
 export function nextMonthlyReportAt(now: Date): Date {
   const riyadh = new Date(now.getTime() + 3 * 3_600_000);
+  const thisMonth = new Date(Date.UTC(riyadh.getUTCFullYear(), riyadh.getUTCMonth(), 1, 5, 0, 0));
+  if (thisMonth.getTime() > now.getTime()) return thisMonth;
   return new Date(Date.UTC(riyadh.getUTCFullYear(), riyadh.getUTCMonth() + 1, 1, 5, 0, 0));
 }
 

@@ -231,18 +231,35 @@ async function logStartedAt(): Promise<Date | null> {
   return row?.first ? new Date(row.first) : null;
 }
 
-/** صفوف السجل في النافذة مع فلاتر SQL للوكالة والحالة والنوع. */
-async function loadLogRows(filters: Pick<LogFilters, "publisherId" | "status" | "group">, since: Date) {
+type LogQuery = Pick<LogFilters, "status" | "group"> & { publisherIds: string[] | null };
+
+/** شروط SQL للسجل: النافذة والوكالات (بعد البحث بالاسم) والحالة والنوع. */
+function logConditions(filters: LogQuery, since: Date) {
   const conds = [gte(publisherNotificationLog.createdAt, since)];
-  if (filters.publisherId) conds.push(eq(publisherNotificationLog.publisherId, filters.publisherId));
+  if (filters.publisherIds) conds.push(inArray(publisherNotificationLog.publisherId, filters.publisherIds));
   if (filters.status) conds.push(inArray(publisherNotificationLog.emailStatus, [...EMAIL_STATUS_FILTERS[filters.status]]));
   if (filters.group) conds.push(inArray(publisherNotificationLog.kind, [...PUBLISHER_NOTIFICATION_GROUPS[filters.group].kinds]));
+  return and(...conds);
+}
+
+async function countLogRows(filters: LogQuery, since: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(publisherNotificationLog)
+    .where(logConditions(filters, since));
+  return Number(row?.n) || 0;
+}
+
+/** صفحة من السجل مرتبة بالأحدث، والعدّ والترقيم في الاستعلام نفسه. */
+async function loadLogRows(filters: LogQuery, since: Date, limit: number, offset: number) {
+  if (limit <= 0) return [];
   return db
     .select()
     .from(publisherNotificationLog)
-    .where(and(...conds))
+    .where(logConditions(filters, since))
     .orderBy(desc(publisherNotificationLog.createdAt))
-    .limit(MAX_ROWS);
+    .limit(limit)
+    .offset(offset);
 }
 
 async function bellCounts(ids: string[]): Promise<Map<string, boolean>> {
@@ -259,7 +276,7 @@ async function bellCounts(ids: string[]): Promise<Map<string, boolean>> {
  * الشهري فقط (الوحيدة التي تحمل publisherId). حالة البريد غير معروفة.
  */
 async function loadLegacyRows(
-  filters: Pick<LogFilters, "publisherId" | "group">,
+  filters: Pick<LogQuery, "publisherIds" | "group">,
   since: Date,
   before: Date,
   logReady: boolean,
@@ -279,7 +296,10 @@ async function loadLegacyRows(
       sql`NOT EXISTS (SELECT 1 FROM ${publisherNotificationLog} WHERE ${notificationsInbox.id} = ANY(${publisherNotificationLog.inboxIds}))`,
     );
   }
-  if (filters.publisherId) conds.push(sql`${notificationsInbox.metadata} ->> 'publisherId' = ${filters.publisherId}`);
+  if (filters.publisherIds) {
+    if (filters.publisherIds.length === 0) return [];
+    conds.push(inArray(sql<string>`${notificationsInbox.metadata} ->> 'publisherId'`, filters.publisherIds));
+  }
   const groupKey = sql`coalesce(${notificationsInbox.metadata} ->> 'alertKey', 'monthly_report:' || (${notificationsInbox.metadata} ->> 'month'))`;
   const rows = await db
     .select({
@@ -331,12 +351,29 @@ export async function listPublisherNotificationLog(filters: LogFilters, now = ne
   const since = new Date(now.getTime() - WINDOW_DAYS * DAY);
   const names = await agencyNames();
 
+  // البحث بالاسم يتحول إلى قائمة وكالات تُمرَّر للاستعلام، فلا يُقتطع قبل الفلترة
+  const q = filters.q?.trim().toLowerCase();
+  let publisherIds: string[] | null = filters.publisherId ? [filters.publisherId] : null;
+  if (q) {
+    const matched = Array.from(names.entries())
+      .filter(([, v]) => v.name.toLowerCase().includes(q))
+      .map(([id]) => id);
+    publisherIds = publisherIds ? publisherIds.filter((id) => matched.includes(id)) : matched;
+  }
+  const query: LogQuery = { status: filters.status, group: filters.group, publisherIds };
+  const empty = publisherIds !== null && publisherIds.length === 0;
+
   let logReady = true;
   let started: Date | null = null;
+  let logTotal = 0;
   let logRows: Awaited<ReturnType<typeof loadLogRows>> = [];
   try {
     started = await logStartedAt();
-    logRows = await loadLogRows(filters, since);
+    if (!empty) {
+      logTotal = await countLogRows(query, since);
+      const take = Math.max(0, Math.min(filters.limit, logTotal - filters.offset));
+      logRows = await loadLogRows(query, since, take, filters.offset);
+    }
   } catch (err) {
     if (!isMissingTable(err)) throw err;
     logReady = false;
@@ -363,22 +400,21 @@ export async function listPublisherNotificationLog(filters: LogFilters, now = ne
     };
   });
 
-  // القديم يظهر فقط بلا فلتر حالة (لا حالة بريد له)
-  if (!filters.status) {
-    entries.push(...(await loadLegacyRows(filters, since, started ?? now, logReady)));
+  // القديم (قبل بدء السجل) أقدم من كل صفوف السجل، فيأتي بعدها في الترتيب.
+  // يظهر فقط بلا فلتر حالة (لا حالة بريد له).
+  let legacyTotal = 0;
+  if (!filters.status && !empty) {
+    const legacy = await loadLegacyRows(query, since, started ?? now, logReady);
+    legacyTotal = legacy.length;
+    const legacyOffset = Math.max(0, filters.offset - logTotal);
+    entries.push(...legacy.slice(legacyOffset, legacyOffset + (filters.limit - entries.length)));
   }
-
-  const q = filters.q?.trim().toLowerCase();
-  const merged: LogEntry[] = entries
-    .map((e) => ({ ...e, agencyName: names.get(e.publisherId)?.name ?? "وكالة محذوفة" }))
-    .filter((e) => !q || e.agencyName.toLowerCase().includes(q))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return {
     logReady,
     logStartedAt: started ? started.toISOString() : null,
-    entries: merged.slice(filters.offset, filters.offset + filters.limit),
-    total: merged.length,
+    entries: entries.map((e) => ({ ...e, agencyName: names.get(e.publisherId)?.name ?? "وكالة محذوفة" })),
+    total: logTotal + legacyTotal,
   };
 }
 
