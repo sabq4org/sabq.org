@@ -15,6 +15,7 @@ import {
   listEntitySitemapEntries,
 } from "../services/entityPagesService";
 import { EntityImageError, parseEntityImageInput, setEntityImage } from "../services/entityImageService";
+import { EntityTextError, parseEntityTextInput, setEntityText } from "../services/entityTextService";
 import { logActivity, requireAuth, requirePermission } from "../rbac";
 import { PERMISSION_CODES } from "@shared/rbac-constants";
 
@@ -105,6 +106,47 @@ router.post(
     } catch (error) {
       if (error instanceof EntityImageError) return res.status(error.status).json({ code: error.code, message: error.message });
       fail(res, error, "image");
+    }
+  },
+);
+
+/**
+ * «نص صفحة الكيان»: النبذة (lead) واللقب الكامل والمنصب ورابط المصدر فقط. يرجع الصفحة
+ * بعد التحديث، ويسجل القيم السابقة في سجل النشاط للرجوع. كتابة عادية في كتالوج الموصل.
+ */
+router.patch(
+  "/api/admin/entity-pages/:slug",
+  requireAuth,
+  requirePermission(PERMISSION_CODES.ARTICLES_SMART_LINKS),
+  async (req, res) => {
+    const userId = (req.user as { id?: string } | undefined)?.id;
+    if (!userId) return res.status(401).json({ message: "غير مسجل الدخول" });
+    try {
+      const input = parseEntityTextInput(req.body);
+      const result = await setEntityText(req.params.slug, input);
+      await logActivity({
+        userId,
+        action: "entity_page.text_set",
+        entityType: "smart_entity",
+        entityId: result.slug,
+        oldValue: result.previous,
+        newValue: result.current,
+        metadata: { ip: req.ip, userAgent: req.get("user-agent") || undefined },
+      }).catch(() => undefined);
+      // قراءة بعد الحفظ للتأكد (ذاكرة هذه النسخة مُسحت في setEntityText).
+      const saved = await getEntityBySlug(result.slug);
+      const p = saved?.page;
+      res.json({
+        ok: true,
+        slug: result.slug,
+        changed: result.changed,
+        previous: result.previous,
+        page: p ? { name: saved.name, lead: p.lead ?? null, fullTitle: p.fullTitle ?? null, role: p.role ?? null, sourceUrl: p.sourceUrl ?? null } : null,
+        pageUrl: `/entity/${result.slug}`,
+      });
+    } catch (error) {
+      if (error instanceof EntityTextError) return res.status(error.status).json({ code: error.code, message: error.message });
+      fail(res, error, "text");
     }
   },
 );
