@@ -1,20 +1,14 @@
 /**
- * «أعلن معنا» (/advertise): صفحة واحدة بثلاث خطوات (الصق رابطك ← اختر المكان والباقة ← ادفع).
+ * «أعلن معنا» (/advertise): صفحة واحدة بثلاث خطوات (الصق رابطك ← اختر الميزانية ← أرسل الطلب).
+ * الإعلان أسفل الخبر فقط (بقية أماكن الموقع حصرية لشركة DMS)، والفاتورة الضريبية ومرفقاتها إلزامية للجميع.
  * بلا حساب ولا كلمة مرور: البريد يكفي لإرسال رابط التقرير.
- * النموذج المعتمد: https://claude.ai/artifact/Mwj2XxgXL9tGu5xyEPW8SR
+ * النموذج المعتمد: https://claude.ai/artifact/TW55UyXWvZrFt5Wmd5Cty4 (السابق Mwj2XxgXL9tGu5xyEPW8SR)
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { AD_TITLE } from "@shared/advertisingOffers";
-import {
-  SABQ_AD_PLACEMENT_LABELS,
-  SELF_SERVE_PLACEMENTS,
-  checkAdContent,
-  fmtNum,
-  normalizeSaudiMobile,
-  type SabqAdPlacement,
-} from "@shared/sabqAds";
+import { MAX_START_DELAY_DAYS, SELF_SERVE_PLACEMENT, checkAdContent, fmtNum, normalizeSaudiMobile } from "@shared/sabqAds";
 import { useCanonical } from "@/hooks/useCanonical";
 import { trackEvent } from "@/lib/analytics";
 import { apiUrl } from "@/lib/queryClient";
@@ -37,12 +31,16 @@ interface OrderPackage {
 
 type Step = "land" | "build" | "pay";
 
-const PLACE_HINTS: Record<SabqAdPlacement, string> = {
-  home_top: "بنر عريض، أول ما يراه القارئ.",
-  home_feed: "يظهر كخبر، ومعلَّم «محتوى مدفوع».",
-  article_bottom: "بعد أن يُنهي القارئ القراءة.",
-  article_side: "",
-};
+/** يوم في تقويم الرياض بصيغة YYYY-MM-DD، بعد n يومًا من اليوم. */
+function riyadhDay(addDays: number): string {
+  return new Date(Date.now() + 3 * 3600_000 + addDays * 86400_000).toISOString().slice(0, 10);
+}
+
+function fmtDay(day: string): string {
+  const [y, m, dd] = day.split("-").map(Number);
+  if (!y || !m || !dd) return day;
+  return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString("ar-SA-u-ca-gregory-nu-latn", { day: "numeric", month: "long", timeZone: "UTC" });
+}
 
 const CTA_OPTIONS = ["اعرف أكثر", "تسوّق الآن", "احجز الآن", "سجّل الآن", "تواصل معنا"];
 
@@ -54,7 +52,8 @@ interface Draft {
   title: string;
   imageUrl: string;
   cta: string;
-  placement: SabqAdPlacement;
+  /** "" = فور الموافقة. */
+  startDay: string;
   packageId: string;
   name: string;
   mobile: string;
@@ -68,21 +67,29 @@ const EMPTY: Draft = {
   title: "",
   imageUrl: "",
   cta: CTA_OPTIONS[0],
-  placement: "home_feed",
+  startDay: "",
   packageId: "",
   name: "",
   mobile: "",
   email: "",
   company: "",
-  invoice: EMPTY_INVOICE,
+  invoice: { ...EMPTY_INVOICE, type: "tax" },
 };
 
 function loadDraft(): Draft {
   try {
     const raw = sessionStorage.getItem(DRAFT_SLOT);
     if (!raw) return EMPTY;
-    const saved = JSON.parse(raw) as Partial<Draft>;
-    return { ...EMPTY, ...saved, invoice: { ...EMPTY_INVOICE, ...(saved.invoice ?? {}), address: { ...EMPTY_INVOICE.address, ...(saved.invoice?.address ?? {}) } } };
+    const saved = JSON.parse(raw) as Partial<Draft> & { placement?: unknown };
+    delete saved.placement;
+    const startDay = typeof saved.startDay === "string" && saved.startDay > riyadhDay(0) ? saved.startDay : "";
+    return {
+      ...EMPTY,
+      ...saved,
+      startDay,
+      // مسودة قديمة اختارت «فرد»: الفاتورة الضريبية إلزامية الآن.
+      invoice: { ...EMPTY_INVOICE, ...(saved.invoice ?? {}), type: "tax", address: { ...EMPTY_INVOICE.address, ...(saved.invoice?.address ?? {}) } },
+    };
   } catch {
     return EMPTY;
   }
@@ -277,7 +284,8 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
         title: d.title.trim(),
         imageUrl: d.imageUrl,
         callToAction: d.cta,
-        placement: d.placement,
+        placement: SELF_SERVE_PLACEMENT,
+        startDay: d.startDay || null,
         packageId: pkg.id,
         name: d.name.trim(),
         mobile: d.mobile,
@@ -287,7 +295,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
         website: hp,
       });
       if (!r.paymentUrl) {
-        trackEvent("advertiser_order_transfer", "advertising", d.placement, Math.round(pkg.totalHalalas / 100));
+        trackEvent("advertiser_order_transfer", "advertising", SELF_SERVE_PLACEMENT, Math.round(pkg.totalHalalas / 100));
         try {
           sessionStorage.removeItem(DRAFT_SLOT);
         } catch {
@@ -296,19 +304,13 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
         window.location.assign(`/advertise/done?order=${encodeURIComponent(r.token)}&new=1`);
         return;
       }
-      trackEvent("advertiser_pay_start", "advertising", d.placement, Math.round(pkg.totalHalalas / 100));
+      trackEvent("advertiser_pay_start", "advertising", SELF_SERVE_PLACEMENT, Math.round(pkg.totalHalalas / 100));
       window.location.assign(r.paymentUrl);
     } catch (e) {
       setError(e instanceof Error ? e.message : bankMode ? "تعذر إرسال الطلب" : "تعذر فتح صفحة الدفع");
       setPaying(false);
     }
   }
-
-  const pkgChip = (p: OrderPackage) => (
-    <>
-      <span className="num">{fmtNum(p.impressions)}</span> ظهور · <span className="num">{fmtSar(p.priceHalalas)}</span> ر.س
-    </>
-  );
 
   return (
     <AdvertiseShell
@@ -325,7 +327,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
             <div>
               <div className="k">إعلانات سبق</div>
               <h1>إعلانك أمام قرّاء سبق، جاهز في ٣ دقائق</h1>
-              <p className="lead">الصق رابط موقعك أو منتجك، ولافت يجهّز الإعلان من العنوان والصورة. تختار المكان والباقة وتدفع، بلا حساب ولا كلمة مرور.</p>
+              <p className="lead">الصق رابط موقعك أو منتجك، ولافت يجهّز الإعلان من العنوان والصورة. يظهر في بطاقات أسفل الخبر، وتختار ميزانيتك، بلا حساب ولا كلمة مرور.</p>
               <form
                 className="paste"
                 onSubmit={(e) => {
@@ -357,21 +359,15 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
           </div>
 
           <h3>أين يظهر إعلانك</h3>
-          <div className="places">
-            {SELF_SERVE_PLACEMENTS.map((p) => (
-              <div className="place" key={p}>
-                <MiniPage
-                  placement={p}
-                  pulse
-                  title={p === "home_top" ? "عرضك هنا" : p === "home_feed" ? "عنوان إعلانك بين الأخبار" : "إعلانك بعد الخبر"}
-                />
-                <div className="t">{SABQ_AD_PLACEMENT_LABELS[p]}</div>
-                <div className="d">{PLACE_HINTS[p]}</div>
-              </div>
-            ))}
+          <div className="place-one">
+            <MiniPage placement="article_bottom" pulse title="إعلانك بعد الخبر" />
+            <div>
+              <div className="t">بطاقات أسفل الخبر</div>
+              <div className="d">يظهر إعلانك بطاقةً بين «محتوى مدفوع» أسفل كل خبر، بعد أن يُنهي القارئ القراءة. لا تختار مكانًا: هذا هو المكان.</div>
+            </div>
           </div>
 
-          <h3>الباقات</h3>
+          <h3>الميزانية</h3>
           {packages.isLoading ? (
             <p className="d">تحميل الباقات…</p>
           ) : pkgs.length === 0 ? (
@@ -420,8 +416,8 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
             </div>
             <div className="item">
               <span className="n">2</span>
-              <span className="t">اختر المكان والباقة</span>
-              <span className="d">ترى إعلانك داخل صفحة سبق قبل أن تدفع.</span>
+              <span className="t">اختر ميزانيتك</span>
+              <span className="d">ترى إعلانك أسفل خبر من سبق قبل أن ترسل الطلب.</span>
             </div>
             <div className="item">
               <span className="n">3</span>
@@ -542,45 +538,61 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
 
               <div className="step">
                 <span className="lbl">
-                  <span className="n">3</span>أين يظهر؟
+                  <span className="n">3</span>الميزانية
                 </span>
-                <div className="chips" role="radiogroup" aria-label="مكان الإعلان">
-                  {SELF_SERVE_PLACEMENTS.map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      role="radio"
-                      aria-checked={d.placement === p}
-                      className={`chip${d.placement === p ? " on" : ""}`}
-                      onClick={() => set({ placement: p })}
-                    >
-                      {SABQ_AD_PLACEMENT_LABELS[p]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="step">
-                <span className="lbl">
-                  <span className="n">4</span>الباقة
-                </span>
-                <div className="chips" role="radiogroup" aria-label="الباقة">
+                <div className="buds" role="radiogroup" aria-label="الميزانية">
                   {pkgs.map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       role="radio"
                       aria-checked={pkg?.id === p.id}
-                      className={`chip${pkg?.id === p.id ? " on" : ""}`}
+                      className={`bud${pkg?.id === p.id ? " on" : ""}`}
                       onClick={() => set({ packageId: p.id })}
                     >
-                      {pkgChip(p)}
+                      <span className="p num">
+                        {fmtSar(p.priceHalalas)} <small>ر.س</small>
+                      </span>
+                      <span className="d">
+                        <span className="num">{fmtNum(p.impressions)}</span> ظهور
+                      </span>
                     </button>
                   ))}
                 </div>
                 <p className="d" style={{ margin: "10px 2px 0" }}>
-                  يبدأ بعد المراجعة ويستمر حتى يكتمل عدد الظهور.
+                  يستمر الإعلان حتى يكتمل عدد الظهور، والمدة حسب عدد قرّاء الأخبار. الأسعار قبل الضريبة 15%.
                 </p>
+              </div>
+
+              <div className="step">
+                <span className="lbl">
+                  <span className="n">4</span>متى يبدأ؟
+                </span>
+                <div className="chips" role="radiogroup" aria-label="موعد البدء">
+                  <button type="button" role="radio" aria-checked={!d.startDay} className={`chip${!d.startDay ? " on" : ""}`} onClick={() => set({ startDay: "" })}>
+                    فور الموافقة
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={Boolean(d.startDay)}
+                    className={`chip${d.startDay ? " on" : ""}`}
+                    onClick={() => set({ startDay: d.startDay || riyadhDay(1) })}
+                  >
+                    في يوم أحدده
+                  </button>
+                </div>
+                {d.startDay && (
+                  <input
+                    className="in ltr"
+                    type="date"
+                    aria-label="يوم البدء"
+                    min={riyadhDay(1)}
+                    max={riyadhDay(MAX_START_DELAY_DAYS - 1)}
+                    value={d.startDay}
+                    onChange={(e) => set({ startDay: e.currentTarget.value })}
+                  />
+                )}
               </div>
             </div>
 
@@ -592,7 +604,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                 </div>
                 <div style={{ marginTop: 10 }}>
                   <MiniPage
-                    placement={d.placement}
+                    placement="article_bottom"
                     title={d.title.trim() || "عنوان إعلانك هنا"}
                     imageUrl={d.imageUrl || null}
                     advertiser={advertiserLabel}
@@ -601,7 +613,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                 </div>
                 <div className="sum">
                   <span>
-                    المكان: <b>{SABQ_AD_PLACEMENT_LABELS[d.placement]}</b>
+                    المكان: <b>أسفل الخبر</b>
                   </span>
                   <span>
                     الظهور: <b className="num">{pkg ? fmtNum(pkg.impressions) : "—"}</b>
@@ -614,7 +626,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                   </span>
                 </div>
                 <button type="button" className="btn" style={{ width: "100%" }} disabled={!buildReady} onClick={() => go("pay")}>
-                  التالي: الدفع
+                  {bankMode ? "التالي: بياناتك" : "التالي: الدفع"}
                 </button>
                 {error && <p className="err">{error}</p>}
               </div>
@@ -680,8 +692,8 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                 </p>
               </div>
               <div className="step">
-                <span className="lbl">لمن الفاتورة؟</span>
-                <InvoiceFields value={d.invoice} onChange={setInvoice} saved={savedDocs} />
+                <span className="lbl">بيانات الفاتورة الضريبية</span>
+                <InvoiceFields value={d.invoice} onChange={setInvoice} saved={savedDocs} requireTax />
               </div>
               <div className="step">
                 <span className="lbl">طريقة الدفع</span>
@@ -713,12 +725,16 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
               </div>
               <div className="item">
                 <span className="grow d">المكان</span>
-                <span>{SABQ_AD_PLACEMENT_LABELS[d.placement]}</span>
+                <span>أسفل الخبر</span>
               </div>
               <div className="item">
-                <span className="grow d">الباقة</span>
+                <span className="grow d">البدء</span>
+                <span>{d.startDay ? fmtDay(d.startDay) : "فور الموافقة"}</span>
+              </div>
+              <div className="item">
+                <span className="grow d">الميزانية</span>
                 <span>
-                  {pkg?.nameAr.replace(/^باقة\s+/, "")} · <span className="num">{pkg ? fmtNum(pkg.impressions) : "—"}</span> ظهور
+                  <span className="num">{pkg ? fmtSar(pkg.priceHalalas) : "—"}</span> ر.س · <span className="num">{pkg ? fmtNum(pkg.impressions) : "—"}</span> ظهور
                 </span>
               </div>
               <div className="item">
@@ -729,7 +745,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
               </div>
               <div className="item">
                 <span className="grow d">الفاتورة</span>
-                <span className="pill blu">{d.invoice.type === "tax" ? "ضريبية باسم المنشأة" : "مبسطة"}</span>
+                <span className="pill blu">ضريبية باسم المنشأة</span>
               </div>
               <div className="total">
                 <span className="t">الإجمالي</span>

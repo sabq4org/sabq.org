@@ -19,6 +19,7 @@ import {
   percentOfGoal,
   riyadhDay,
   riyadhHourOf,
+  SELF_SERVE_PLACEMENT,
   type SabqAdEventType,
   type SabqAdKind,
   type SabqAdPlacement,
@@ -133,6 +134,8 @@ async function categoryIdOf(slug: string): Promise<string | null> {
 }
 
 export async function serveAds(input: { placement: SabqAdPlacement; category?: string | null; userAgent?: string; limit: number }): Promise<PublicAd[]> {
+  // أسفل الخبر فقط (2026-12-14): بقية أماكن الموقع حصرية لشركة DMS، فلا يُقدَّم فيها إعلان من «إعلانات سبق».
+  if (input.placement !== SELF_SERVE_PLACEMENT) return [];
   const rows = await servableRows(input.placement);
   if (rows.length === 0) return [];
   const today = riyadhDay();

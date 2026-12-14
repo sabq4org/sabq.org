@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { SABQ_AD_PLACEMENT_LABELS, SELF_SERVE_PLACEMENTS, fmtNum, normalizeSaudiMobile } from "@shared/sabqAds";
+import { SABQ_AD_PLACEMENT_LABELS, fmtNum, normalizeSaudiMobile } from "@shared/sabqAds";
 import type { PortalAd, PortalData, PortalReceipt } from "@shared/advertiserPortal";
 import { apiRequest, apiUrl, queryClient } from "@/lib/queryClient";
 import { saveAdvertiseDraft } from "@/lib/advertiseDraft";
@@ -126,6 +126,26 @@ function AdCard({ ad, onRenew, onToggle, busy }: { ad: PortalAd; onRenew: (ad: P
               {" · "}
               <span className="num">{fmtNum(ad.clicks)}</span> نقرة
               {ad.expectedDoneDay ? ` · ينتهي تقريبًا ${fmtDay(ad.expectedDoneDay)}` : ""}
+            </div>
+            <div className="adstats">
+              {ad.startDate && (
+                <span>
+                  {Date.parse(ad.startDate) > Date.now() ? "يبدأ" : "بدأ"} <b>{fmtDay(ad.startDate)}</b>
+                </span>
+              )}
+              <span>
+                نسبة النقر <b className="num">{ad.ctr}%</b>
+              </span>
+              {ad.cpcHalalas != null && (
+                <span>
+                  تكلفة النقرة <b className="num">{fmtSar(ad.cpcHalalas)}</b> ر.س
+                </span>
+              )}
+              {ad.spentHalalas != null && (
+                <span>
+                  صُرف <b className="num">{fmtSar(ad.spentHalalas)}</b> ر.س
+                </span>
+              )}
             </div>
             <div className="spark7" role="img" aria-label={`الظهور في آخر 7 أيام: ${ad.last7.join("، ")}`}>
               {ad.last7.map((n, i) => (
@@ -283,7 +303,6 @@ function AdsView({ data }: { data: PortalData }) {
       title: ad.title,
       imageUrl: ad.imageUrl,
       cta: ad.callToAction || "اعرف أكثر",
-      placement: SELF_SERVE_PLACEMENTS.includes(ad.placement) ? ad.placement : "home_feed",
       name: data.profile.name,
       email: data.profile.email,
       mobile: normalizeSaudiMobile(data.profile.phone) ?? "",

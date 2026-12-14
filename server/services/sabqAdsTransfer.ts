@@ -420,7 +420,8 @@ export async function confirmTransferPayment(input: ConfirmInput): Promise<{ ad:
         totalBudget: sql`COALESCE(${nativeAds.totalBudget}, 0) + ${credit}`,
         ...(impressions > 0 ? { goalImpressions: sql`COALESCE(${nativeAds.goalImpressions}, 0) + ${impressions}` } : {}),
         status: "pending_approval",
-        startDate: new Date(),
+        // يوم البدء الذي اختاره المعلن يبقى إن كان بعد لحظة التأكيد.
+        startDate: sql`GREATEST(now(), ${nativeAds.startDate})`,
         updatedAt: new Date(),
       })
       .where(and(eq(nativeAds.id, ad.id), eq(nativeAds.status, "pending_payment")))
