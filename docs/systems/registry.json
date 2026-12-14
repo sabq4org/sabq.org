@@ -1018,7 +1018,7 @@
         "docs/gulf-live-guide.md",
         "docs/MATCH_EVENT_ALERTS.md"
       ],
-      "pathGlobs": [
+      "pathGlobs": ["shared/sportsPages.ts", "client/src/pages/sports/**", "client/src/styles/sports-pages.css", "server/routes/sportsPages.ts", "server/services/sportsPagesService.ts", 
         "server/utils/providerBackpressureReply.ts",
         "server/services/sportsComponentSnapshot.ts",
         "client/src/hooks/useSportsHomeQuery.ts",
@@ -1110,7 +1110,7 @@
       "owners": [
         "sports"
       ],
-      "lastReviewed": "2026-12-11"
+      "lastReviewed": "2026-12-14"
     },
     {
       "id": "push-notifications",
