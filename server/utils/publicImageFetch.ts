@@ -13,7 +13,8 @@ import type { IncomingMessage } from "node:http";
 export const PUBLIC_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const PUBLIC_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
-const TIMEOUT_MS = 15_000;
+/** مهلة إجمالية للجلب كله (كل التحويلات والجسم)، تترك وقتًا للرفع ضمن ميزانية جسر الموصل (30 ث). */
+export const PUBLIC_IMAGE_TOTAL_TIMEOUT_MS = 12_000;
 
 export class PublicImageFetchError extends Error {
   constructor(
@@ -105,32 +106,51 @@ export const guardedLookup: net.LookupFunction = (hostname, options, callback) =
   });
 };
 
-function requestOnce(url: URL): Promise<IncomingMessage> {
+function timeoutError() {
+  return new PublicImageFetchError("fetch_failed", "انتهت مهلة جلب الصورة");
+}
+
+function requestOnce(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(timeoutError());
     const req = https.request(
       url,
       {
         method: "GET",
         lookup: guardedLookup,
         agent: false,
-        timeout: TIMEOUT_MS,
+        signal,
         headers: { "User-Agent": "SabqEntityImage/1.0", Accept: PUBLIC_IMAGE_MIME_TYPES.join(", ") },
       },
       resolve,
     );
-    req.on("timeout", () => req.destroy(new PublicImageFetchError("fetch_failed", "انتهت مهلة جلب الصورة")));
-    req.on("error", reject);
+    req.on("error", (error) => reject(signal.aborted ? timeoutError() : error));
     req.end();
   });
 }
 
 /** يجلب الصورة ويعيد بايتاتها ونوعها المعلن. لا يثق بالنوع: افحص البايتات بعدها (sharp). */
-export async function fetchPublicImage(raw: string): Promise<{ buffer: Buffer; mimeType: string; finalUrl: string }> {
+export async function fetchPublicImage(
+  raw: string,
+  totalTimeoutMs = PUBLIC_IMAGE_TOTAL_TIMEOUT_MS,
+): Promise<{ buffer: Buffer; mimeType: string; finalUrl: string }> {
   let url = parsePublicImageUrl(raw);
+  // مهلة واحدة للعملية كلها: لا تتجدد مع كل تحويل ولا يطيلها مصدر يرسل ببطء.
+  const signal = AbortSignal.timeout(totalTimeoutMs);
+  try {
+    return await fetchWithin(url, signal);
+  } catch (error) {
+    if (signal.aborted && !(error instanceof PublicImageFetchError && error.code !== "fetch_failed")) throw timeoutError();
+    throw error;
+  }
+}
+
+async function fetchWithin(start: URL, signal: AbortSignal): Promise<{ buffer: Buffer; mimeType: string; finalUrl: string }> {
+  let url = start;
   for (let hop = 0; ; hop++) {
     let res: IncomingMessage;
     try {
-      res = await requestOnce(url);
+      res = await requestOnce(url, signal);
     } catch (error) {
       if (error instanceof PublicImageFetchError) throw error;
       throw new PublicImageFetchError("fetch_failed", "تعذر جلب الصورة من الرابط");

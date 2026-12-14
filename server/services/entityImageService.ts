@@ -6,7 +6,7 @@
  * العقد: docs/systems/seo-ssr/SYSTEM.md
  */
 import sharp, { type Metadata } from "sharp";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { smartEntities } from "@shared/schema";
 import { entityPageMetaSchema, readEntityPageMeta } from "@shared/entityPages";
 import { db } from "../db";
@@ -112,7 +112,16 @@ export type EntityImageResult = {
   imageCredit: { name: string; url?: string; at: string };
 };
 
-export async function setEntityImage(slug: string, input: EntityImageInput, actorId: string): Promise<EntityImageResult> {
+/**
+ * isCancelled: يعيد true إن أُغلق الطلب (مهلة جسر الموصل مثلًا)، فلا تُرفع الصورة
+ * ولا تتغير الصفحة بعد أن تلقى المرسل فشلًا.
+ */
+export async function setEntityImage(
+  slug: string,
+  input: EntityImageInput,
+  actorId: string,
+  isCancelled: () => boolean = () => false,
+): Promise<EntityImageResult> {
   const [row] = await db
     .select({ id: smartEntities.id, slug: smartEntities.slug, imageUrl: smartEntities.imageUrl, metadata: smartEntities.metadata })
     .from(smartEntities)
@@ -136,6 +145,7 @@ export async function setEntityImage(slug: string, input: EntityImageInput, acto
     if (!raw.length) throw new EntityImageError(400, "invalid_image", "بيانات base64 غير صالحة");
   }
   const { webp, width, height } = await prepareEntityImage(raw);
+  if (isCancelled()) throw new EntityImageError(499, "cancelled", "أُلغي الطلب قبل حفظ الصورة");
 
   const upload = await newsImageStorageService.upload({
     buffer: webp,
@@ -153,13 +163,18 @@ export async function setEntityImage(slug: string, input: EntityImageInput, acto
   // تحقق قبل الحفظ: قيمة لا تطابق المخطط تُخفي الصفحة كلها (readEntityPageMeta).
   const nextPage = entityPageMetaSchema.safeParse({ ...page, imageCredit });
   if (!nextPage.success) throw new EntityImageError(400, "validation_error", "بيانات مصدر الصورة غير صالحة");
-  const rawPage = ((row.metadata as { page?: Record<string, unknown> } | null)?.page ?? {}) as Record<string, unknown>;
-  const metadata = { ...(row.metadata ?? {}), page: { ...rawPage, imageCredit } };
+  if (isCancelled()) throw new EntityImageError(499, "cancelled", "أُلغي الطلب قبل حفظ الصورة");
 
+  // تحديث ذري لحقل imageCredit وحده داخل JSON الحالي، فلا يُعاد وصف الصفحة إلى نسخة
+  // قُرئت قبل الجلب والرفع إن عدّلها محرر في الأثناء.
   await db
     .update(smartEntities)
-    .set({ imageUrl: upload.deliveryUrl, metadata, updatedAt: new Date() })
-    .where(eq(smartEntities.id, row.id));
+    .set({
+      imageUrl: upload.deliveryUrl,
+      metadata: sql`jsonb_set(${smartEntities.metadata}, '{page,imageCredit}', ${JSON.stringify(imageCredit)}::jsonb, true)`,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(smartEntities.id, row.id), sql`jsonb_typeof(${smartEntities.metadata} -> 'page') = 'object'`));
   clearEntityPagesCache();
 
   return { slug: row.slug, imageUrl: upload.deliveryUrl, previousImageUrl: row.imageUrl, width, height, imageCredit };

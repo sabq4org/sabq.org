@@ -85,9 +85,13 @@ router.post(
   async (req, res) => {
     const userId = (req.user as { id?: string } | undefined)?.id;
     if (!userId) return res.status(401).json({ message: "غير مسجل الدخول" });
+    let closedEarly = false;
+    res.on("close", () => {
+      if (!res.writableFinished) closedEarly = true;
+    });
     try {
       const input = parseEntityImageInput(req.body);
-      const result = await setEntityImage(req.params.slug, input, userId);
+      const result = await setEntityImage(req.params.slug, input, userId, () => closedEarly);
       await logActivity({
         userId,
         action: "entity_page.image_set",

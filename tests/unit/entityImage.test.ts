@@ -112,10 +112,11 @@ describe("setEntityImage", () => {
     const result = await setEntityImage("وزير-الطاقة", parseEntityImageInput({ dataBase64, mimeType: "image/png", sourceName: "واس", sourceUrl: "https://www.spa.gov.sa/" }), "muse-user");
     expect(state.uploads[0]).toMatchObject({ mimeType: "image/webp", purpose: "article-entity-image" });
     expect(result.imageUrl).toBe("https://media.sabq.org/news/x/w800.webp");
-    const saved = state.updates[0] as { imageUrl: string; metadata: { position: string; page: unknown } };
+    const saved = state.updates[0] as { imageUrl: string; metadata: unknown };
     expect(saved.imageUrl).toBe(result.imageUrl);
-    expect(saved.metadata.position).toBe("x");
-    const meta = readEntityPageMeta(saved.metadata);
+    // metadata تُحدَّث بـjsonb_set (لا تستبدل الوصف كله)، والقيمة المحفوظة تبقي الصفحة صالحة.
+    expect(saved.metadata).not.toHaveProperty("page");
+    const meta = readEntityPageMeta({ page: { ...page, imageCredit: result.imageCredit } });
     expect(meta?.role).toBe("وزير الطاقة");
     expect(meta?.imageCredit).toMatchObject({ name: "واس", url: "https://www.spa.gov.sa/" });
     expect(meta?.imageCredit?.at).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -128,6 +129,13 @@ describe("setEntityImage", () => {
     state.rows = [{ id: "e1", slug: "وزير-الطاقة", imageUrl: null, metadata: { page } }];
     state.uploadResult = { success: false, error: "boom" };
     await expect(setEntityImage("وزير-الطاقة", input, "u")).rejects.toMatchObject({ status: 502 });
+    expect(state.updates).toHaveLength(0);
+  });
+
+  it("does not upload or write when the request was closed", async () => {
+    const input = parseEntityImageInput({ dataBase64: (await png(400, 400)).toString("base64"), mimeType: "image/png", sourceName: "واس" });
+    await expect(setEntityImage("وزير-الطاقة", input, "u", () => true)).rejects.toMatchObject({ code: "cancelled" });
+    expect(state.uploads).toHaveLength(0);
     expect(state.updates).toHaveLength(0);
   });
 
