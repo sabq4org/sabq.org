@@ -21,4 +21,11 @@ describe("fillMissingImageAlts", () => {
   it("escapes quotes coming from the title", () => {
     expect(fillMissingImageAlts('<img src="a.jpg">', 'قال "نعم"')).toContain('alt="صورة مرفقة بخبر: قال &quot;نعم&quot;"');
   });
+
+  it("decodes caption entities once, so the reader hears the quote, not &quot;", () => {
+    const html = '<figure><img src="a.jpg"><figcaption>افتتاح &quot;المشروع&quot; &amp; التوسعة</figcaption></figure>';
+    const out = fillMissingImageAlts(html, "خبر");
+    expect(out).toContain('alt="افتتاح &quot;المشروع&quot; &amp; التوسعة"');
+    expect(out).not.toContain("&amp;quot;");
+  });
 });

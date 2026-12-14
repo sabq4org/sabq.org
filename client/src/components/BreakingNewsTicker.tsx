@@ -20,7 +20,7 @@ export function BreakingNewsTicker({ className }: BreakingNewsTickerProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [, navigate] = useLocation();
 
-  const { data: tickerData } = useQuery<BreakingTickerData | null>({
+  const { data: tickerData, isSuccess: tickerLoaded } = useQuery<BreakingTickerData | null>({
     queryKey: ["/api/breaking-ticker/active"],
     refetchInterval: 60000,
   });
@@ -32,20 +32,22 @@ export function BreakingNewsTicker({ className }: BreakingNewsTickerProps) {
   // ما كان ظاهرًا عند فتح الصفحة لا يُعلن (المنطقة مسماة «أخبار عاجلة» ويصل إليها القارئ)،
   // والتدوير كل 5 ثوانٍ لا يُعلن حتى لا يتكرر الكلام.
   const seenHeadlineIds = useRef<Set<string> | null>(null);
+  // الاستجابة الفارغة (لا عاجل نشط) تُعد تحميلًا أول أيضًا، حتى يُعلن أول عاجل يصل بعدها.
   useEffect(() => {
-    if (!tickerData) return;
-    const ids = (tickerData.headlines || []).map((h) => h.id);
+    if (!tickerLoaded) return;
+    const current = tickerData?.headlines || [];
+    const ids = current.map((h) => h.id);
     if (seenHeadlineIds.current === null) {
       seenHeadlineIds.current = new Set(ids);
       return;
     }
     const seen = seenHeadlineIds.current;
-    for (const h of tickerData.headlines || []) {
+    for (const h of current) {
       if (seen.has(h.id)) continue;
       seen.add(h.id);
       announceToScreenReader(`عاجل: ${h.headline}`, "assertive");
     }
-  }, [tickerData]);
+  }, [tickerData, tickerLoaded]);
 
   const goToNext = useCallback(() => {
     if (totalHeadlines > 0) {

@@ -8,10 +8,26 @@
 const IMG_TAG = /<img\b[^>]*>/gi;
 const FIGURE = /<figure\b[^>]*>[\s\S]*?<\/figure>/gi;
 
-function stripTags(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, " ")
+// Caption text comes from HTML, so its entities are decoded before it is
+// escaped again for the alt attribute (else a reader hears "&quot;").
+function codePoint(n: number): string {
+  return Number.isInteger(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : " ";
+}
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&#(\d+);/g, (_, n) => codePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => codePoint(parseInt(h, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
     .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&");
+}
+
+function stripTags(html: string): string {
+  return decodeEntities(html.replace(/<[^>]+>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
 }
