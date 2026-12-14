@@ -961,10 +961,16 @@ router.get("/", requireAuth, isAdminOrEditor, async (req: Request, res: Response
     const limitNum = parseLimit(limit, 20, 100);
     const offset = (pageNum - 1) * limitNum;
 
+    // طلبات «أعلن معنا» غير المسددة أو الملغاة تُدار في «إعلانات سبق» (/dashboard/ads?tab=awaiting)، فلا تظهر هنا (2026-12-14).
+    const managedElsewhere = and(eq(nativeAds.isSelfServe, true), inArray(nativeAds.status, ["pending_payment", "cancelled"]));
+    const visible = sql`NOT (${managedElsewhere})`;
+
     let query = db.select().from(nativeAds);
 
     if (status && typeof status === "string") {
-      query = query.where(eq(nativeAds.status, status)) as typeof query;
+      query = query.where(and(eq(nativeAds.status, status), visible)) as typeof query;
+    } else {
+      query = query.where(visible) as typeof query;
     }
 
     const ads = await query
@@ -983,7 +989,8 @@ router.get("/", requireAuth, isAdminOrEditor, async (req: Request, res: Response
 
     const [countResult] = await db
       .select({ count: sql<number>`count(*)::int` })
-      .from(nativeAds);
+      .from(nativeAds)
+      .where(visible);
 
     res.json({
       ads: enrichedAds,
