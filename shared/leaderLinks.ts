@@ -132,7 +132,7 @@ export function linkLeaderMentions(html: string, entityRules: readonly Rule[] = 
   const leaders = RULES.filter((r) => !html.includes(`href="${r.href}"`));
   const entities = entityRules
     .filter((r) => !html.includes(`href="${r.href}"`))
-    .map((r) => ({ ...r, className: "entity-link", prefixWords: PAGE_ENTITY_WORDS }));
+    .map((r) => ({ ...r, className: r.className ?? "entity-link", prefixWords: r.prefixWords ?? PAGE_ENTITY_WORDS }));
   if (leaders.length) html = linkPass(html, leaders, leaders.length);
   if (entities.length) html = linkPass(html, entities, MAX_ENTITY_LINKS_PER_ARTICLE);
   return html;

@@ -67,7 +67,7 @@ import {
   getTopScorers,
   getCompetitionHistory,
 } from "../services/saudiLeagueService";
-import { clubPath, isKnownClubId, leaguePageBySlug, leaguePath, resolveClubId, SPORTS_CLUB_SLUGS } from "@shared/sportsPages";
+import { clubLinkRules, clubPath, isKnownClubId, leaguePageBySlug, leaguePath, resolveClubId, SPORTS_CLUB_SLUGS } from "@shared/sportsPages";
 import { getSportsNews } from "../services/sportsPagesService";
 import { getMeetingByInviteToken } from "../services/meetingsService";
 import { getAcMatchDetail, getAcPlayerCard, getAcTeamProfile } from "../services/asianCupService";
@@ -3456,7 +3456,7 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
               title: row.title,
               categorySlug: "categorySlug" in row ? row.categorySlug : null,
               articleType: "articleType" in row ? row.articleType : null,
-            }), entityRules)
+            }), [...clubLinkRules(row.content || "", "categorySlug" in row ? row.categorySlug : null), ...entityRules])
           : stripUnsafeHtml(row.content || ""),
       imageUrl: abs(row.imageUrl),
       ...("articleType" in row ? { articleType: row.articleType, imageAlt: row.imageAlt,

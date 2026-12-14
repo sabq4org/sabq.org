@@ -69,6 +69,7 @@ import { readArticleTextScale, writeArticleTextScale } from "@/lib/articleTextSc
 import { displayTimeZone } from "@/lib/displayTimeZone";
 import { isInstitutionalByline, isValidPublicAuthorName, normalizeBylineName } from "@shared/publicByline";
 import { linkLeaderMentions } from "@shared/leaderLinks";
+import { clubLinkRules } from "@shared/sportsPages";
 import { useEntityLinkRules } from "@/hooks/useEntityLinkRules";
 import { EntityLinkHoverCard } from "@/components/EntityLinkHoverCard";
 
@@ -196,8 +197,10 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
       ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     });
     // أول ذكر لخادم الحرمين الشريفين أو ولي العهد، ثم للشخصيات والمدن والجهات، يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
-    return linkLeaderMentions(transformArticleHtml(sanitized), entityLinkRules);
-  }, [article?.content, entityLinkRules]);
+    const html = transformArticleHtml(sanitized);
+    // أسماء أندية روشن في الأخبار الرياضية تُربط بصفحاتها قبل بقية الكيانات («الرياض» النادي لا المدينة).
+    return linkLeaderMentions(html, [...clubLinkRules(html, article.category?.slug), ...entityLinkRules]);
+  }, [article?.content, article?.category?.slug, entityLinkRules]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
   useInteractiveEmbedHeights();
