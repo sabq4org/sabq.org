@@ -12,15 +12,21 @@ export const ACCESSIBILITY_EVENT_TYPES = [
   "skipLink",
   "panel",
   "theme",
+  "lineSpacing",
+  "readingRuler",
+  "speechRate",
+  "listen",
 ] as const;
 export type AccessibilityEventType = (typeof ACCESSIBILITY_EVENT_TYPES)[number];
 
-const ACTIONS = new Set(["enabled", "disabled", "changed", "clicked", "reset", "opened"]);
+const ACTIONS = new Set(["enabled", "disabled", "changed", "clicked", "reset", "opened", "started", "finished"]);
 const VALUES = new Set([
   "true", "false", "normal", "large", "x-large", "all",
   "main-content", "main-nav", "footer",
   "desktop", "mobile", "default",
   "system", "light", "dark",
+  "small", "xx-large", "comfy", "wide",
+  "0.75", "1", "1.25", "1.5",
 ]);
 const LANGUAGES = new Set(["ar", "en", "ur"]);
 

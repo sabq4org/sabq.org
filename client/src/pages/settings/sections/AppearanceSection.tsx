@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { useAccessibility } from "@/contexts/AccessibilityContext";
+import { useAccessibility, type FontSize } from "@/contexts/AccessibilityContext";
 import { useTheme, type ThemePreference } from "@/components/ThemeProvider";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { VariantSwitcher } from "@/components/VariantSwitcher";
@@ -86,15 +86,17 @@ export function AppearanceSection() {
             </div>
             <Select
               value={settings.fontSize}
-              onValueChange={(v) => setFontSize(v as "normal" | "large" | "x-large")}
+              onValueChange={(v) => setFontSize(v as FontSize)}
             >
               <SelectTrigger data-testid="select-settings-font-size">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value="small">أصغر</SelectItem>
                 <SelectItem value="normal">عادي</SelectItem>
                 <SelectItem value="large">كبير</SelectItem>
-                <SelectItem value="x-large">كبير جدًا</SelectItem>
+                <SelectItem value="x-large">أكبر</SelectItem>
+                <SelectItem value="xx-large">الأكبر</SelectItem>
               </SelectContent>
             </Select>
           </div>

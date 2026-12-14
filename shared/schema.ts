@@ -1887,6 +1887,9 @@ export const userPreferences = pgTable("user_preferences", {
   /** Personal dashboard shell theme; null/undefined = follow org default from system_settings */
   dashboardThemeId: text("dashboard_theme_id"),
 
+  /** «إعدادات القراءة» (shared/readingSettings.ts); null = never saved from an account */
+  readingSettings: jsonb("reading_settings").$type<Record<string, unknown>>(),
+
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 

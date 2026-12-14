@@ -85,6 +85,7 @@ import deployWebhooksRouter from "./deployWebhooks";
 import mailersendWebhookRouter from "./mailersendWebhook";
 import cspReportRouter from "./cspReport";
 import accessibilityTelemetryRouter from "./accessibilityTelemetry";
+import readingSettingsRouter from "./readingSettings";
 import muqtarabOwnRouter from "./muqtarabOwn";
 import muqtarabAIRouter from "./muqtarabAI";
 import muqtarabWriterRouter from "./muqtarabWriter";
@@ -298,6 +299,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(mailersendWebhookRouter);
   app.use(cspReportRouter);
   app.use(accessibilityTelemetryRouter);
+  app.use(readingSettingsRouter);
   app.use(muqtarabOwnRouter);
   app.use(muqtarabAIRouter);
   app.use(muqtarabWriterRouter);

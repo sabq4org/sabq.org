@@ -11,6 +11,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { LanguageProvider } from "@/contexts/LanguageContext";
 import { AccessibilityProvider } from "@/contexts/AccessibilityContext";
+import { ReadingRuler } from "@/components/ReadingRuler";
 import { LiveRegionProvider } from "@/contexts/LiveRegionContext";
 import { VoiceAssistantProvider } from "@/contexts/VoiceAssistantContext";
 import { SkipLinks } from "@/components/SkipLinks";
@@ -1585,6 +1586,7 @@ function App() {
               <VoiceAssistantProvider>
                 <TooltipProvider>
                   <SkipLinks />
+                  <ReadingRuler />
                   <Toaster />
                   <VoiceCommandsManager />
                   <ReadingHistorySync />
