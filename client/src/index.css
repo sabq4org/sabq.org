@@ -3878,6 +3878,9 @@ a.whatsapp-cta-card .whatsapp-cta-link {
    وبطاقتها الصغيرة (components/EntityLinkHoverCard.tsx). */
 .article-prose a.entity-link { text-decoration: none; border-bottom: 1.5px dashed #9ccff0; }
 .article-prose a.entity-link:hover { border-bottom-style: solid; }
+/* أسماء أندية روشن في الأخبار الرياضية → /sports/club/* (clubLinkRules في shared/sportsPages.ts). */
+.article-prose a.club-link { text-decoration: none; border-bottom: 1.5px dashed #9ccff0; }
+.article-prose a.club-link:hover { border-bottom-style: solid; }
 .entity-hover-card {
   position: absolute; z-index: 60; width: 260px; display: flex; flex-direction: column; gap: 2px;
   background: #fff; color: #1b2b3a; border-radius: 16px; padding: 12px 14px;

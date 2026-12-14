@@ -13,7 +13,7 @@ const START = `(?<!${L})`;
 const END = `(?!${L})`;
 const ABDULAZIZ = "عبد ?العزيز";
 
-type Rule = { href: string; patterns: RegExp[]; skipWords?: string[]; className?: string; prefixWords?: readonly string[]; notAfter?: RegExp };
+type Rule = { href: string; patterns: RegExp[]; skipWords?: string[]; className?: string; prefixWords?: readonly string[]; notAfter?: RegExp; requireAfter?: RegExp };
 
 // الأطول أولًا: الاسم الكامل قبل المختصر.
 const RULES: Rule[] = [
@@ -76,6 +76,8 @@ function findMention(text: string, rule: Rule, context: string): { index: number
     while ((m = re.exec(text))) {
       const before = context + text.slice(0, m.index);
       if (rule.notAfter?.test(before)) continue;
+      // اسم بمعنى عام لا يُربط إلا بعد كلمة دالة، ولو فصلها عنه وسم تنسيق («مهاجم <strong>الشباب</strong>»).
+      if (rule.requireAfter && !rule.requireAfter.test(before)) continue;
       if (!isEntityName(before, rule.prefixWords) && !nearSkipWord(rule, context, text, m.index, m[0].length)) {
         if (!best || m.index < best.index) best = { index: m.index, length: m[0].length };
         break;
@@ -132,7 +134,7 @@ export function linkLeaderMentions(html: string, entityRules: readonly Rule[] = 
   const leaders = RULES.filter((r) => !html.includes(`href="${r.href}"`));
   const entities = entityRules
     .filter((r) => !html.includes(`href="${r.href}"`))
-    .map((r) => ({ ...r, className: "entity-link", prefixWords: PAGE_ENTITY_WORDS }));
+    .map((r) => ({ ...r, className: r.className ?? "entity-link", prefixWords: r.prefixWords ?? PAGE_ENTITY_WORDS }));
   if (leaders.length) html = linkPass(html, leaders, leaders.length);
   if (entities.length) html = linkPass(html, entities, MAX_ENTITY_LINKS_PER_ARTICLE);
   return html;
