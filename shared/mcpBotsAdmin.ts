@@ -160,6 +160,7 @@ export function operationLabelAr(method: string, path: string, domain: string): 
     "/api/service-guides/answers/:id/publish": "نشر إجابة جديدة",
     "/api/service-guides/answers/:id/revisions/:revisionId/publish": "تحديث إجابة منشورة",
     "/api/admin/entity-pages/:slug/image": "رفع صورة الكيان ومصدرها",
+    "/api/admin/entity-pages/:slug": "تعديل نبذة الكيان ولقبه ومصدره",
   };
   if (guideLabels[path]) return guideLabels[path];
   const tail = path.replace(/\/+$/, "");
