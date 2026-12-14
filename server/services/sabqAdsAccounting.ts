@@ -182,7 +182,10 @@ export async function accountingQueue(): Promise<{ needsQuote: QueueItem[]; need
       and(
         eq(nativeAds.isSelfServe, true),
         sql`${advertiserTransactions.createdAt} > now() - interval '90 days'`,
-        sql`(${nativeAds.status} = 'pending_payment' and ${advertiserTransactions.status} in ('pending','failed')) or ${advertiserTransactions.status} = 'completed'`,
+        sql`((${nativeAds.status} = 'pending_payment' and ${advertiserTransactions.status} in ('pending','failed')) or (${advertiserTransactions.status} = 'completed' and ${nativeAds.status} <> 'cancelled'))`,
+        // آخر عملية لكل إعلان فقط، وبلا مستند مطلوب بعد: الشرطان قبل الحد حتى لا تحجب الطلبات المنجزة الأقدمَ المنتظرة.
+        sql`not exists (select 1 from ${advertiserTransactions} newer where newer.ad_id = ${nativeAds.id} and newer.type = 'deposit' and newer.created_at > ${advertiserTransactions.createdAt})`,
+        sql`not exists (select 1 from ${sabqAdAccountingDocs} d where d.ad_id = ${nativeAds.id} and d.status <> 'void' and d.kind = case when ${advertiserTransactions.status} = 'completed' then 'invoice' else 'quote' end)`,
       ),
     )
     .orderBy(desc(advertiserTransactions.createdAt))
