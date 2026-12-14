@@ -154,6 +154,13 @@ export function OptimizedImage({
   // Use provided blurDataUrl (base64) or generate lightweight CSS gradient
   const gradientPlaceholder = useMemo(() => generateGradientPlaceholder(src), [src]);
   const hasBlurDataUrl = !!blurDataUrl;
+  // An img styled to fill its box ("h-full ... object-cover") sits inside this
+  // wrapper div. Without a height on the wrapper, h-full resolves to auto: the
+  // img keeps its natural aspect, object-cover/objectPosition do nothing, and
+  // the card's overflow-hidden shows only the TOP of a portrait photo (a tall
+  // skyline shot showed only sky on the home hero). Let the wrapper fill too.
+  const fillsBox = /(^|\s)h-full(\s|$)/.test(className) && /(^|\s)object-cover(\s|$)/.test(className);
+  const resolvedWrapperClassName = wrapperClassName || (fillsBox ? "h-full w-full" : "");
 
   useEffect(() => {
     if (priority || eager) {
@@ -240,7 +247,7 @@ export function OptimizedImage({
   return (
     <div 
       ref={containerRef} 
-      className={`relative ${wrapperClassName}`}
+      className={`relative ${resolvedWrapperClassName}`}
       style={aspectRatio ? { aspectRatio } : undefined}
     >
       {/* Simple gradient placeholder - Safari-safe, no transforms or animations */}
