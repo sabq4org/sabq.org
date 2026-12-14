@@ -7,13 +7,15 @@
  *   PUT /api/v1/me/reading-settings
  *
  * GET answers { settings: null } when the account never saved any, so the
- * client keeps the device's own choice and uploads it. Bodies are reduced to
- * the known keys and values (shared/readingSettings.ts).
+ * client keeps the device's own choice and uploads it. PUT refuses an unknown
+ * key or value with 400 INVALID_READING_SETTINGS (nothing is saved); keys left
+ * out keep their saved value.
  */
 import { Router, type Request, type Response } from "express";
 import { isAuthenticated } from "../auth";
 import { verifyMemberBearer } from "../services/memberSessionService";
 import { getReadingSettings, saveReadingSettings } from "../services/readingSettingsService";
+import { DEFAULT_READING_SETTINGS, validateReadingSettingsPatch } from "@shared/readingSettings";
 
 const router = Router();
 
@@ -31,7 +33,18 @@ async function sendSettings(res: Response, userId: string) {
 }
 
 async function storeSettings(req: Request, res: Response, userId: string) {
-  res.json({ settings: await saveReadingSettings(userId, req.body?.settings ?? req.body) });
+  const body = req.body as { settings?: unknown } | undefined;
+  const check = validateReadingSettingsPatch(body?.settings ?? body);
+  if (!check.ok) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_READING_SETTINGS",
+      field: check.field,
+      message: "قيمة غير مدعومة في إعدادات القراءة",
+    });
+  }
+  const current = (await getReadingSettings(userId)) ?? DEFAULT_READING_SETTINGS;
+  res.json({ settings: await saveReadingSettings(userId, { ...current, ...check.patch }) });
 }
 
 router.get("/api/me/reading-settings", isAuthenticated, async (req, res) => {

@@ -85,6 +85,15 @@ export function AccessibilityProvider({ children, defaultSettings }: Accessibili
   const loadedFor = useRef<string | null>(null);
   const loadingFor = useRef<string | null>(null);
   const lastSaved = useRef<ReadingSettings | null>(null);
+  // A failed load is retried (5s, 10s, 20s… up to a minute, and when the
+  // browser comes back online); saves wait for the request in flight, then
+  // compare the reader's latest choice again.
+  const [loadTry, setLoadTry] = useState(0);
+  const loadFailures = useRef(0);
+  const saving = useRef(false);
+  const latest = useRef<ReadingSettings>(settings);
+  latest.current = settings;
+  const [saveTick, setSaveTick] = useState(0);
 
   const trackEvent = useCallback(async (eventType: string, eventAction: string, eventValue?: string) => {
     if (typeof window === "undefined") return;
@@ -105,12 +114,14 @@ export function AccessibilityProvider({ children, defaultSettings }: Accessibili
       loadedFor.current = null;
       loadingFor.current = null;
       lastSaved.current = null;
+      loadFailures.current = 0;
       setSyncState("device");
       return;
     }
     if (loadedFor.current === userId || loadingFor.current === userId) return;
     loadingFor.current = userId;
     let cancelled = false;
+    let retryTimer: number | undefined;
     (async () => {
       try {
         const res = await fetch(apiUrl("/api/me/reading-settings"), { credentials: "include" });
@@ -118,6 +129,7 @@ export function AccessibilityProvider({ children, defaultSettings }: Accessibili
         const body = (await res.json()) as { settings: unknown };
         if (cancelled) return;
         loadedFor.current = userId;
+        loadFailures.current = 0;
         if (body.settings) {
           const remote = sanitizeReadingSettings(body.settings);
           lastSaved.current = remote;
@@ -129,34 +141,50 @@ export function AccessibilityProvider({ children, defaultSettings }: Accessibili
           setSettings((current) => ({ ...current }));
         }
       } catch {
-        if (!cancelled) setSyncState("error");
+        if (cancelled) return;
+        setSyncState("error");
+        const delay = Math.min(60_000, 5_000 * 2 ** loadFailures.current);
+        loadFailures.current += 1;
+        retryTimer = window.setTimeout(() => setLoadTry((n) => n + 1), delay);
       } finally {
         if (loadingFor.current === userId) loadingFor.current = null;
       }
     })();
+    const onOnline = () => setLoadTry((n) => n + 1);
+    window.addEventListener("online", onOnline);
     return () => {
       cancelled = true;
+      window.clearTimeout(retryTimer);
+      window.removeEventListener("online", onOnline);
       if (loadingFor.current === userId) loadingFor.current = null;
     };
-  }, [userId]);
+  }, [userId, loadTry]);
 
   // Save changes to the account, a moment after the reader stops adjusting.
   useEffect(() => {
     if (!userId || loadedFor.current !== userId) return;
+    // A save is running: when it ends it bumps saveTick and this runs again.
+    if (saving.current) return;
     if (lastSaved.current && sameReadingSettings(lastSaved.current, settings)) return;
     if (!lastSaved.current && isDefaultReadingSettings(settings)) return;
     const timer = window.setTimeout(async () => {
+      const sent = latest.current;
+      saving.current = true;
       setSyncState("saving");
       try {
-        await apiRequest("/api/me/reading-settings", { method: "PUT", body: JSON.stringify({ settings }) });
-        lastSaved.current = settings;
+        await apiRequest("/api/me/reading-settings", { method: "PUT", body: JSON.stringify({ settings: sent }) });
+        lastSaved.current = sent;
         setSyncState("saved");
       } catch {
         setSyncState("error");
+      } finally {
+        saving.current = false;
+        // The reader may have changed something while the request ran.
+        if (!sameReadingSettings(sent, latest.current)) setSaveTick((n) => n + 1);
       }
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [settings, userId]);
+  }, [settings, userId, saveTick]);
 
   // Apply settings to <html>
   useEffect(() => {

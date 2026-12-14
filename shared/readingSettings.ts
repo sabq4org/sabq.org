@@ -64,3 +64,45 @@ export function sameReadingSettings(a: ReadingSettings, b: ReadingSettings): boo
 export function isDefaultReadingSettings(s: ReadingSettings): boolean {
   return sameReadingSettings(s, DEFAULT_READING_SETTINGS);
 }
+
+export type ReadingSettingsValidation =
+  | { ok: true; patch: Partial<ReadingSettings> }
+  | { ok: false; field: string };
+
+/**
+ * Strict check for a save request: every key must be known and every value
+ * allowed, or the whole request is refused (REVIEW.md A4). Keys left out keep
+ * their saved value, so an app can send just the one it changed.
+ */
+export function validateReadingSettingsPatch(input: unknown): ReadingSettingsValidation {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, field: "settings" };
+  const patch: Partial<ReadingSettings> = {};
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    switch (key) {
+      case "fontSize":
+        if (!FONT_SIZES.includes(value as FontSize)) return { ok: false, field: key };
+        patch.fontSize = value as FontSize;
+        break;
+      case "lineSpacing":
+        if (!LINE_SPACINGS.includes(value as LineSpacing)) return { ok: false, field: key };
+        patch.lineSpacing = value as LineSpacing;
+        break;
+      case "speechRate": {
+        const rate = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+        if (!SPEECH_RATES.includes(rate as SpeechRate)) return { ok: false, field: key };
+        patch.speechRate = rate as SpeechRate;
+        break;
+      }
+      case "readingRuler":
+      case "highContrast":
+      case "reduceMotion":
+      case "readingMode":
+        if (typeof value !== "boolean") return { ok: false, field: key };
+        patch[key] = value;
+        break;
+      default:
+        return { ok: false, field: key };
+    }
+  }
+  return { ok: true, patch };
+}
