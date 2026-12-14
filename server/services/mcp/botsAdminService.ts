@@ -260,3 +260,26 @@ export async function setBotRole(actorId: string, userId: string, roleName: stri
   });
   invalidateUserPermissionCache(userId);
 }
+
+/**
+ * يضيف عمليات محددة إلى قوائم بوت مسجّل (قراءة/كتابة بمعرّف صريح)، دون لمس بقية سياسته.
+ * يستعمله «محاسب سبق» في إعدادات الدفع ليأخذ البوت المختار عملياته فقط.
+ */
+export async function grantBotOperations(userId: string, ops: { read: readonly string[]; write: readonly string[] }): Promise<void> {
+  await assertNotSuperuser(userId);
+  await mutatePolicy((policy) => {
+    const bot = policy.bots[userId];
+    if (!bot) throw new McpBotsAdminError("البوت غير مسجّل في الموصل. أنشئه من «صلاحيات البوتات» أولًا.", 404, "NOT_FOUND");
+    const add = (list: string[], extra: readonly string[]) => Array.from(new Set([...list, ...extra]));
+    bot.read = add(bot.read, ops.read);
+    bot.write = add(bot.write, ops.write);
+    bot.deny = bot.deny.filter((id) => !ops.read.includes(id) && !ops.write.includes(id));
+    if (ops.write.length && bot.level === "read") bot.level = "custom";
+  });
+}
+
+/** أسماء البوتات المسجلة في الموصل (لقائمة الاختيار). */
+export async function listRegisteredBots(): Promise<Array<{ userId: string; name: string; disabled: boolean }>> {
+  const policy = await readPolicyFresh();
+  return Object.entries(policy.bots).map(([userId, b]) => ({ userId, name: b.name, disabled: b.disabled }));
+}

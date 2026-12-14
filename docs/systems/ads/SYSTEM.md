@@ -74,6 +74,17 @@
 - لوحة المعلن تعرض يوم البدء ونسبة النقر وما صُرف وتكلفة النقرة الفعلية (`spentHalalas`, `costPerClickHalalas`: المدفوع قبل الضريبة × نسبة ما ظهر من الهدف).
 - البيانات القائمة: `/mnt/project-files/ads-study/05-native-only-packages.sql` (ينفذه المالك): ينقل الإعلانات الحية أو المعلقة إلى أسفل الخبر، يطفئ الباقات القديمة ويضيف الجديدة، ويعطي الطلبات غير المسددة ظهور الباقة الجديدة بنفس سعرها.
 
+## «محاسب سبق»: عرض السعر والفاتورة من نظام المحاسبة — 2026-12-14
+- بوت خارجي (Grok، مربوط بنظام المالك ووافق/الزكاة) يدخل من موصل MCP بتوكن `botpub_`. النموذج المعتمد: https://claude.ai/artifact/62DQJLF7SwQHqAcQscsgwp
+- جدول جديد `sabq_ad_accounting_docs` (`migrations/20261214_sabq_ad_accounting_docs.sql`، ينفذه المالك قبل الدمج). المستند: quote | invoice، status ready | sent | void، PDF في التخزين الخاص `sabq-ads-accounting/<adId>/`.
+- الإعداد `system_settings.sabq_ads_accounting` (`shared/sabqAdsAccounting.ts`): البوت المختار، بريد التنبيه، الويب هوك (https فقط) ومفتاحه `whsec_` (لا يخرج من الخادم إلا مرة عند إنشائه)، ومفتاحا الإرسال التلقائي (مغلقان افتراضيًا).
+- اختيار البوت يمنحه في سياسة الموصل 3 عمليات فقط (`ACCOUNTANT_READ_OPS`/`WRITE_OPS` عبر `grantBotOperations`)، والمسارات نفسها تتحقق أن `req.user` هو البوت المختار (`requireAccountant`)، لا الأدوار. لا تعطِ البوت دور محرر: مسارات `/api/sabq-ads` القديمة للفريق تقرأ بيانات الفاتورة بالأدوار.
+- البوت: `GET /api/sabq-ads/accounting/queue`، `GET .../orders/:id` (بيانات الفاتورة + روابط الملفين 10 دقائق)، `POST .../orders/:id/documents` (عرض سعر قبل السداد، فاتورة بعده بمبلغ المسدد ±1 ريال).
+- الفريق: `GET .../board`، `GET .../docs/:id/file`، `POST .../docs/:id/send` (حساس في MCP: كلمة send)، `POST .../orders/:id/renotify`. الإدارة: `GET/PUT .../settings`، `POST .../webhook-key`، `POST .../webhook-test`.
+- المعلن: `GET /api/advertiser/portal/documents(/:id/file)` و`GET /api/sabq-ads/public/order/:token/documents/:id` (المرسل فقط).
+- التنبيه (`notifyAccounting`): order.created (طلب «أعلن معنا»)، payment.confirmed (تأكيد السداد اليدوي أو Tap)، order.cancelled، document.sent. بريد للبوت + POST موقّع: `x-sabq-signature: t=<s>,v1=hex(hmac_sha256(key, "<t>.<body>"))`. بلا بيانات شخصية في الحمولة.
+- الواجهة: `client/src/components/sabq-ads/AccountingUi.tsx` داخل «بانتظار السداد» (قسم «تم السداد» + كتلة عرض السعر في كل طلب) و«إعدادات الدفع».
+
 ## صحة وتشغيل
 - لوحات تحت `/dashboard/ads*`
 

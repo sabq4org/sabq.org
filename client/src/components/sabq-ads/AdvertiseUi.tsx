@@ -29,6 +29,7 @@ export const ADVERTISE_CSS = `
 .sabq-adv .group{background:var(--s);border-radius:22px;box-shadow:0 1px 3px rgba(27,43,58,.06)}
 .sabq-adv .item{display:flex;gap:12px;align-items:center;padding:14px 16px;border-top:1px solid var(--line)}
 .sabq-adv .item:first-child{border-top:0}
+.sabq-adv .pdf-ico{width:38px;height:46px;border-radius:9px;background:var(--bg);display:grid;place-items:center;font-size:10px;font-weight:700;color:#B42318;flex:none}
 .sabq-adv .t{font-weight:600;font-size:15px}
 .sabq-adv .d{font-size:12.5px;color:var(--ink2)}
 .sabq-adv .btn{border:0;border-radius:99px;padding:0 20px;min-height:46px;font-weight:600;background:var(--blue);color:#fff;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}

@@ -8759,6 +8759,31 @@ export const sabqAdEvents = pgTable("sabq_ad_events", {
 
 export type SabqAdEvent = typeof sabqAdEvents.$inferSelect;
 
+// مستندات «محاسب سبق» لطلبات الإعلانات: عرض سعر قبل السداد وفاتورة ضريبية بعده.
+// يرفعها بوت المحاسبة PDF (تخزين خاص)، وتُرسل للمعلن بضغطة من اللوحة أو تلقائيًا (migrations/20261214_sabq_ad_accounting_docs.sql).
+export const sabqAdAccountingDocs = pgTable("sabq_ad_accounting_docs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  adId: varchar("ad_id").references(() => nativeAds.id, { onDelete: "cascade" }).notNull(),
+  transactionId: varchar("transaction_id"),
+  kind: text("kind").notNull(), // quote | invoice
+  docNumber: text("doc_number").notNull(),
+  totalHalalas: integer("total_halalas").notNull(),
+  vatHalalas: integer("vat_halalas"),
+  storageKey: text("storage_key").notNull(),
+  status: text("status").default("ready").notNull(), // ready | sent | void
+  externalRef: text("external_ref"),
+  uploadedBy: varchar("uploaded_by"),
+  sentAt: timestamp("sent_at"),
+  sentBy: varchar("sent_by"),
+  sentAuto: boolean("sent_auto").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("uq_sabq_ad_accounting_docs_number").on(table.adId, table.kind, table.docNumber),
+  index("idx_sabq_ad_accounting_docs_ad").on(table.adId),
+]);
+
+export type SabqAdAccountingDoc = typeof sabqAdAccountingDocs.$inferSelect;
+
 // Daily spend tracking for budget enforcement
 export const nativeAdDailySpend = pgTable("native_ad_daily_spend", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
