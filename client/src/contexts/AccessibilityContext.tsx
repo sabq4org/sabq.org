@@ -11,10 +11,9 @@ import {
   type FontSize,
   type LineSpacing,
   type ReadingSettings,
-  type SpeechRate,
 } from "@shared/readingSettings";
 
-export type { FontSize, LineSpacing, SpeechRate } from "@shared/readingSettings";
+export type { FontSize, LineSpacing } from "@shared/readingSettings";
 
 /** Where the reader's choice lives: this device only, or also their account. */
 export type ReadingSyncState = "device" | "saving" | "saved" | "error";
@@ -28,7 +27,6 @@ type AccessibilityProviderState = {
   settings: ReadingSettings;
   setFontSize: (size: FontSize) => void;
   setLineSpacing: (spacing: LineSpacing) => void;
-  setSpeechRate: (rate: SpeechRate) => void;
   setReadingRuler: (enabled: boolean) => void;
   setHighContrast: (enabled: boolean) => void;
   setReduceMotion: (enabled: boolean) => void;
@@ -232,7 +230,6 @@ export function AccessibilityProvider({ children, defaultSettings }: Accessibili
 
   const setFontSize = useCallback((v: FontSize) => update("fontSize", v, () => trackEvent("fontSize", "changed", v)), [update, trackEvent]);
   const setLineSpacing = useCallback((v: LineSpacing) => update("lineSpacing", v, () => trackEvent("lineSpacing", "changed", v)), [update, trackEvent]);
-  const setSpeechRate = useCallback((v: SpeechRate) => update("speechRate", v, () => trackEvent("speechRate", "changed", String(v))), [update, trackEvent]);
   const setToggle = useCallback((key: "readingRuler" | "highContrast" | "reduceMotion" | "readingMode", v: boolean) => {
     update(key, v, () => trackEvent(key, v ? "enabled" : "disabled", String(v)));
   }, [update, trackEvent]);
@@ -252,7 +249,6 @@ export function AccessibilityProvider({ children, defaultSettings }: Accessibili
         settings,
         setFontSize,
         setLineSpacing,
-        setSpeechRate,
         setReadingRuler,
         setHighContrast,
         setReduceMotion,

@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { useAccessibility, type ReadingSyncState } from "@/contexts/AccessibilityContext";
 import { useTheme, type ThemePreference } from "@/components/ThemeProvider";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { FONT_SIZES, LINE_SPACINGS, SPEECH_RATES } from "@shared/readingSettings";
+import { FONT_SIZES, LINE_SPACINGS } from "@shared/readingSettings";
 import { ReadingIcon } from "@/components/ReadingIcon";
 import { cn } from "@/lib/utils";
 
@@ -108,7 +108,6 @@ export function AccessibilitySettings({ variant }: AccessibilitySettingsProps = 
     settings,
     setFontSize,
     setLineSpacing,
-    setSpeechRate,
     setReadingRuler,
     setHighContrast,
     setReduceMotion,
@@ -178,17 +177,6 @@ export function AccessibilitySettings({ variant }: AccessibilitySettingsProps = 
               </button>
             </DialogPrimitive.Close>
           </div>
-
-          <section aria-labelledby="reading-speed-label" className="flex flex-col gap-2.5">
-            <h3 id="reading-speed-label" className="text-[15px] font-semibold">سرعة الاستماع</h3>
-            <div className="flex gap-2" dir="ltr">
-              {SPEECH_RATES.map((rate) => (
-                <Pill key={rate} selected={settings.speechRate === rate} onClick={() => setSpeechRate(rate)} testId={`speech-rate-${rate}`} className="rounded-full border text-[15px]">
-                  {rate}×
-                </Pill>
-              ))}
-            </div>
-          </section>
 
           <section aria-labelledby="reading-font-label" className="flex flex-col gap-2.5">
             <div className="flex items-baseline justify-between">

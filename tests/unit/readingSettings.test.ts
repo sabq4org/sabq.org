@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_READING_SETTINGS, isDefaultReadingSettings, sameReadingSettings, sanitizeReadingSettings, validateReadingSettingsPatch } from "../../shared/readingSettings";
-import { listenMinutes, speechChunks } from "../../client/src/lib/speechChunks";
 import { parseAccessibilityEvent } from "../../shared/accessibilityTelemetry";
 
 describe("sanitizeReadingSettings", () => {
@@ -19,23 +18,6 @@ describe("sanitizeReadingSettings", () => {
   it("compares settings by value", () => {
     expect(isDefaultReadingSettings({ ...DEFAULT_READING_SETTINGS })).toBe(true);
     expect(sameReadingSettings(DEFAULT_READING_SETTINGS, { ...DEFAULT_READING_SETTINGS, readingMode: true })).toBe(false);
-  });
-});
-
-describe("speechChunks", () => {
-  it("splits on Arabic and Latin sentence ends and caps long sentences", () => {
-    const parts = speechChunks("توقع المركز هطول أمطار. هل تستمر؟ نعم؛ حتى الثلاثاء");
-    expect(parts).toEqual(["توقع المركز هطول أمطار.", "هل تستمر؟", "نعم؛", "حتى الثلاثاء"]);
-    const long = speechChunks(Array.from({ length: 80 }, () => "كلمة").join(" "));
-    expect(long.length).toBeGreaterThan(1);
-    expect(long.every((p) => p.length <= 220)).toBe(true);
-  });
-
-  it("estimates listening minutes from words and speed", () => {
-    const text = Array.from({ length: 280 }, () => "كلمة").join(" ");
-    expect(listenMinutes(text, 1)).toBe(2);
-    expect(listenMinutes(text, 1.5)).toBe(1);
-    expect(listenMinutes("", 1)).toBe(1);
   });
 });
 

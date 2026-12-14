@@ -57,7 +57,6 @@ import type { ArticleWithDetails, CommentWithUser } from "@shared/schema";
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
 import { INTERACTIVE_EMBED_ATTRS, sanitizeArticleBodyHtml, useInteractiveEmbedHeights } from "@/lib/articleEmbeds";
 import { fillMissingImageAlts } from "@/lib/articleImageAlt";
-import { ArticleListenBar } from "@/components/ArticleListenBar";
 import { transformArticleHtml } from "@/lib/legacyHtmlTransformer";
 import { useHeroPreload } from "@/hooks/useHeroPreload";
 import { ARTICLE_HERO_QUALITY, ARTICLE_HERO_FALLBACK_WIDTH } from "@shared/articleHeroPreload";
@@ -1377,7 +1376,6 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                 </Suspense>
               ) : (
                 <>
-                  <ArticleListenBar title={article.title || ""} bodyRef={articleBodyRef} articleId={article.id} />
                   <div
                     ref={articleBodyRef}
                     className="article-prose prose prose-lg dark:prose-invert max-w-none"

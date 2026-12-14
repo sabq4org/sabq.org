@@ -933,18 +933,3 @@
   line-height: 1.8;
   color: var(--article-muted);
 }
-
-/* «استمع للخبر» (ArticleListenBar.tsx) */
-.article-listen { display: flex; align-items: center; gap: 12px; margin: 4px 0 22px; padding: 10px 12px; border-radius: 18px; background: var(--article-soft, #F4F7FB); }
-.article-listen-play { width: 44px; height: 44px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 999px; background: #1E9BE6; color: #fff; cursor: pointer; }
-.article-listen-play:focus-visible, .article-listen-rate:focus-visible { outline: 3px solid #0B6FA8; outline-offset: 2px; }
-.article-listen-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.article-listen-title { font-size: 15px; font-weight: 600; color: var(--article-ink); }
-.article-listen-meta { font-size: 13px; color: var(--article-muted); }
-.article-listen-track { flex: 1; height: 4px; border-radius: 999px; background: #DCE4EC; position: relative; overflow: hidden; min-width: 40px; }
-.article-listen-fill { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 999px; background: #1E9BE6; transition: width .3s ease; }
-.article-listen-rate { height: 44px; min-width: 60px; padding: 0 12px; border-radius: 999px; border: 1px solid #DCE4EC; background: #fff; color: var(--article-ink); font-size: 15px; font-weight: 600; direction: ltr; cursor: pointer; }
-.dark .article-listen-rate { background: transparent; border-color: rgba(255,255,255,.2); }
-.dark .article-listen-track { background: rgba(255,255,255,.15); }
-html.reduce-motion .article-listen-fill { transition: none; }
-.dark .article-listen { background: rgba(255,255,255,.06); }
