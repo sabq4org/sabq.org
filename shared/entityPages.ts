@@ -51,6 +51,15 @@ export const entityPageMetaSchema = z.object({
   sourceUrl: z.string().url().max(400).optional(),
   /** تاريخ آخر اطلاع على المصدر YYYY-MM-DD. */
   checkedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  /** مصدر الصورة الرسمية (واس، موقع الجهة...) يظهر سطرًا صغيرًا تحتها. */
+  imageCredit: z
+    .object({
+      name: z.string().min(1).max(60),
+      url: z.string().url().max(400).optional(),
+      /** تاريخ رفع الصورة YYYY-MM-DD. */
+      at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    })
+    .optional(),
   facts: z.array(fact).max(6).optional(),
   related: z.array(related).max(8).optional(),
   /** عبارات البحث في عناوين أخبار سبق. الافتراضي: الاسم والأسماء البديلة. */
