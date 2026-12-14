@@ -52,8 +52,9 @@ const sar = (h: number) => (h / 100).toLocaleString("en-US", { minimumFractionDi
 
 let cache: { at: number; value: AccountingSettings } | null = null;
 
-export async function getAccountingSettings(): Promise<AccountingSettings> {
-  if (cache && Date.now() - cache.at < 15_000) return cache.value;
+/** fresh: يتجاوز الكاش (قبل أي كتابة، حتى لا تكتب نسخة من الخادم إعدادات قديمة فوق تعديل أحدث). */
+export async function getAccountingSettings(opts?: { fresh?: boolean }): Promise<AccountingSettings> {
+  if (!opts?.fresh && cache && Date.now() - cache.at < 15_000) return cache.value;
   const [row] = await db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SABQ_ADS_ACCOUNTING_SETTINGS_KEY)).limit(1);
   const value = row ? parseAccountingSettings(row.value) : DEFAULT_ACCOUNTING_SETTINGS;
   cache = { at: Date.now(), value };
@@ -76,7 +77,7 @@ export function allowedWebhookUrl(raw: string): URL | null {
 }
 
 export async function saveAccountingSettings(input: AccountingSettingsSave): Promise<AccountingSettings> {
-  const prev = await getAccountingSettings();
+  const prev = await getAccountingSettings({ fresh: true });
   if (input.webhookUrl && !allowedWebhookUrl(input.webhookUrl)) throw new SabqAdsError("رابط الويب هوك يجب أن يبدأ بـ https وأن يكون عنوانًا عامًا.");
   if (input.enabled && !input.botUserId) throw new SabqAdsError("اختر حساب «محاسب سبق» من قائمة البوتات أولًا.");
   if (input.botUserId) {
@@ -96,7 +97,7 @@ export async function saveAccountingSettings(input: AccountingSettingsSave): Pro
 
 /** مفتاح توقيع جديد: يُعاد كاملًا هذه المرة فقط. */
 export async function rotateWebhookKey(): Promise<string> {
-  const prev = await getAccountingSettings();
+  const prev = await getAccountingSettings({ fresh: true });
   const key = `whsec_${randomBytes(24).toString("base64url")}`;
   await writeSettings({ ...prev, webhookKey: key });
   return key;
@@ -411,9 +412,18 @@ function postSigned(url: URL, body: string, key: string, event: string): Promise
   });
 }
 
+/** يحدّث lastWebhook وحده داخل JSONB، فلا يعيد كتابة بقية الإعدادات من كاش قديم. */
 async function recordWebhook(event: string, status: number | null, ok: boolean): Promise<void> {
-  const s = await getAccountingSettings();
-  await writeSettings({ ...s, lastWebhook: { at: new Date().toISOString(), event, status, ok } }).catch(() => undefined);
+  const lastWebhook = { at: new Date().toISOString(), event, status, ok };
+  try {
+    await db
+      .update(systemSettings)
+      .set({ value: sql`jsonb_set(${systemSettings.value}, '{lastWebhook}', ${JSON.stringify(lastWebhook)}::jsonb, true)`, updatedAt: new Date() })
+      .where(eq(systemSettings.key, SABQ_ADS_ACCOUNTING_SETTINGS_KEY));
+    if (cache) cache = { at: cache.at, value: { ...cache.value, lastWebhook } };
+  } catch {
+    /* تسجيل النتيجة لا يوقف التنبيه */
+  }
 }
 
 /** حمولة بلا بيانات شخصية: البوت يقرأ التفاصيل عبر الموصل. */
