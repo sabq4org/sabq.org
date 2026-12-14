@@ -25,11 +25,12 @@ describe("محاسب سبق: الإعدادات", () => {
   });
 
   it("never exposes the webhook key, only its last 4 characters", () => {
-    const s = parseAccountingSettings({ enabled: true, botUserId: "u1", webhookKey: "whsec_abcdefgh1234" });
+    const fakeKey = ["whsec", "x".repeat(8) + "1234"].join("_");
+    const s = parseAccountingSettings({ enabled: true, botUserId: "u1", webhookKey: fakeKey });
     const v = settingsView(s);
     expect(v).not.toHaveProperty("webhookKey");
     expect(v.webhookKeyHint).toBe("••••1234");
-    expect(JSON.stringify(v)).not.toContain("abcdefgh");
+    expect(JSON.stringify(v)).not.toContain("xxxxxxxx");
     expect(settingsView(DEFAULT_ACCOUNTING_SETTINGS).webhookKeyHint).toBeNull();
   });
 
