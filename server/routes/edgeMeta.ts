@@ -1210,7 +1210,7 @@ function notFoundMeta(path: string) {
 // the correct-language <title>/description instead of the Arabic default.
 const LOCALIZED_STATIC_PAGES: Record<
   string,
-  { title: string; desc: string; locale: string; siteName: string }
+  { title: string; desc: string; locale: string; siteName: string; image?: string }
 > = {
   // English
   // "/en" intentionally NOT here: it has a dynamic ROUTE_HANDLERS entry that
@@ -1243,6 +1243,10 @@ const LOCALIZED_STATIC_PAGES: Record<
   // صفحتا القيادة (client/src/pages/leaders/leaderProfiles.ts — العنوان والوصف نفسهما هناك)
   "/leaders/king-salman": { title: "خادم الحرمين الشريفين الملك سلمان بن عبدالعزيز آل سعود | سبق", desc: "سيرة خادم الحرمين الشريفين الملك سلمان بن عبدالعزيز آل سعود، سابع ملوك المملكة العربية السعودية: المسيرة من إمارة الرياض إلى الحكم، والقرارات التاريخية، والعمل الإنساني. المصدر: سعوديبيديا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   "/leaders/crown-prince": { title: "صاحب السمو الملكي الأمير محمد بن سلمان بن عبدالعزيز آل سعود ولي العهد رئيس مجلس الوزراء | سبق", desc: "سيرة صاحب السمو الملكي الأمير محمد بن سلمان بن عبدالعزيز آل سعود ولي العهد رئيس مجلس الوزراء: المسيرة، والمناصب، ورؤية السعودية 2030، والمشاريع الكبرى. المصدر: سعوديبيديا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
+  // صفحتا الانضمام: صورة مشاركة خاصة بكل صفحة (شعار سبق + شخصية الصفحة + عنوانها)
+  // في client/public/og/ تقدمها Pages مباشرة، مقاس 1200×630.
+  "/correspondent/register": { title: "انضم مراسلًا — كن عين سبق في مدينتك | سبق", desc: "انضم إلى مراسلي سبق في مناطق المملكة، وانشر أخبارك باسمك بعد مراجعة فريق التحرير. قدّم طلبك في 5 دقائق تقريبًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name, image: `${SITE_URL}/og/correspondent-register.jpg` },
+  "/opinion-author/register": { title: "انضم كاتب رأي — اكتب رأيك على منبر سبق | سبق", desc: "انضم إلى كتّاب الرأي في سبق، وتُنشر مقالاتك باسمك وصورتك بعد مراجعة فريق التحرير. قدّم طلبك في 4 دقائق تقريبًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name, image: `${SITE_URL}/og/opinion-author-register.jpg` },
   "/ai": { title: "iFox — مساعد سبق الذكي", desc: "iFox هو مساعد سبق الذكي للأخبار والمعلومات والإجابات الفورية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   // Urdu
   // "/ur" intentionally NOT here: it has a dynamic ROUTE_HANDLERS entry that
@@ -1261,7 +1265,7 @@ function staticPageMeta(path: string) {
   return {
     title: entry.title,
     description: entry.desc,
-    image: BRAND_OG_IMAGE,
+    image: entry.image ?? BRAND_OG_IMAGE,
     imageWidth: 1200,
     imageHeight: 630,
     canonical: `${SITE_URL}${path}`,

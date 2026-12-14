@@ -134,6 +134,20 @@ describe('public SEO projections', () => {
     const contact = await request('/api/edge/seo-meta', {}, {path:'/contact'});
     expect(contact.body.title).toBe('اتصل بنا — سبق');
   });
+  it('gives each join page its own share image, title and description', async () => {
+    const pages: Array<[string, string, string]> = [
+      ['/correspondent/register', '/og/correspondent-register.jpg', 'كن عين سبق في مدينتك'],
+      ['/opinion-author/register', '/og/opinion-author-register.jpg', 'اكتب رأيك على منبر سبق'],
+    ];
+    for (const [path, image, title] of pages) {
+      const r = await request('/api/edge/seo-meta', {}, {path});
+      expect(r.body.status).toBeUndefined();
+      expect(r.body.image).toBe(`https://sabq.org${image}`);
+      expect(r.body.imageWidth).toBe(1200); expect(r.body.imageHeight).toBe(630);
+      expect(r.body.title).toContain(title); expect(r.body.description).toBeTruthy();
+      expect(r.body.canonical).toBe(`https://sabq.org${path}`); expect(r.body.robots).toBe('index,follow');
+    }
+  });
   it('renders reporter bio and recent articles for crawlers', async () => {
     f.rows = [[{slug:'yasr',userId:'u1',nameAr:'ياسر',titleAr:'مراسل',bioAr:'نبذة المراسل'}], [{slug:'a1',englishSlug:'x1',title:'خبر المراسل'}]];
     const r = await request('/api/edge/seo-meta', {}, {path:'/reporter/yasr'});
