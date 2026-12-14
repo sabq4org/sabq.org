@@ -510,7 +510,6 @@ import {
   insertShortLinkSchema,
   insertShortLinkClickSchema,
   insertSocialFollowSchema,
-  insertAccessibilityEventSchema,
   insertRoleSchema,
   insertContactMessageReplySchema,
   insertDashboardAnnouncementSchema,
@@ -30676,49 +30675,6 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
   // ============================================================
   // ACCESSIBILITY TELEMETRY ROUTES
   // ============================================================
-
-  // POST /api/accessibility/track - Track accessibility event
-  app.post("/api/accessibility/track", async (req, res) => {
-    try {
-      const { nanoid } = await import('nanoid');
-      
-      // Get userId from authenticated user (if logged in)
-      const userId = req.user ? (req.user as any).id : null;
-      
-      // Get sessionId from cookies or create new one
-      let sessionId = req.cookies?.['accessibility_session'];
-      if (!sessionId) {
-        sessionId = nanoid();
-        res.cookie('accessibility_session', sessionId, {
-          maxAge: 365 * 24 * 60 * 60 * 1000, // 1 year
-          httpOnly: true,
-          sameSite: 'lax',
-        });
-      }
-      
-      // Validate and insert event
-      const validated = insertAccessibilityEventSchema.parse({
-        ...req.body,
-        userId,
-        sessionId,
-      });
-      
-      const [event] = await db.insert(accessibilityEvents).values(validated).returning();
-      
-      res.json({ success: true, eventId: event.id });
-    } catch (error: any) {
-      console.error('Error tracking accessibility event:', error);
-      
-      if (error.name === 'ZodError') {
-        return res.status(400).json({ 
-          error: 'بيانات غير صالحة',
-          details: error.errors 
-        });
-      }
-      
-      res.status(500).json({ error: 'فشل في تسجيل الحدث' });
-    }
-  });
 
   // News Analytics Endpoint - Smart statistics and insights
 

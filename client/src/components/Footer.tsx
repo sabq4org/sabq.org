@@ -137,7 +137,7 @@ function SocialIcons({ size }: { size: "sm" | "lg" }) {
           aria-label={s.label}
           className={`${box} inline-flex items-center justify-center rounded-full bg-white text-[#55667A] shadow-[0_1px_2px_rgba(27,43,58,0.06)] hover:bg-[#E6F4FD] hover:text-[#0B6FA8] transition-colors`}
         >
-          <s.icon className="h-4 w-4" />
+          <s.icon className="h-4 w-4" aria-hidden="true" />
         </a>
       ))}
     </div>
@@ -291,7 +291,7 @@ export function Footer() {
           <SocialIcons size="lg" />
           <LegalLinks className="justify-center" />
         </div>
-        <p className="mt-3.5 text-center text-[12.5px] text-[#7A8A9B]">
+        <p className="mt-3.5 text-center text-[12.5px] text-[#5B6B7C]">
           © {currentYear} سبق الذكية · صُنعت بكل <span className="text-[#13734E]">♥</span> في السعودية
         </p>
       </div>
@@ -354,7 +354,7 @@ export function Footer() {
           <LangSwitch />
           <SocialIcons size="sm" />
         </div>
-        <div className="mt-3.5 flex flex-wrap justify-between gap-3 text-[12.5px] text-[#7A8A9B]">
+        <div className="mt-3.5 flex flex-wrap justify-between gap-3 text-[12.5px] text-[#5B6B7C]">
           <span>© {currentYear} سبق الذكية</span>
           <span>
             صُنعت بكل <span className="text-[#13734E]">♥</span> في السعودية

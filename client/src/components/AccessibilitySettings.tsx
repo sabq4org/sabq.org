@@ -36,6 +36,7 @@ export function AccessibilitySettings({ variant }: AccessibilitySettingsProps = 
     setReduceMotion,
     setReadingMode,
     resetSettings,
+    trackUsage,
   } = useAccessibility();
 
   const fontSizeOptions = [
@@ -47,7 +48,13 @@ export function AccessibilitySettings({ variant }: AccessibilitySettingsProps = 
   const testId = variant ? `button-accessibility-settings-${variant}` : "button-accessibility-settings";
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) trackUsage("panel", "opened", variant ?? "default");
+      }}
+    >
       <DialogTrigger asChild>
         <Button
           variant="ghost"
@@ -78,7 +85,10 @@ export function AccessibilitySettings({ variant }: AccessibilitySettingsProps = 
             </div>
             <Select
               value={themePreference}
-              onValueChange={(value) => setTheme(value as ThemePreference)}
+              onValueChange={(value) => {
+                setTheme(value as ThemePreference);
+                trackUsage("theme", "changed", value);
+              }}
             >
               <SelectTrigger
                 id="theme-preference"

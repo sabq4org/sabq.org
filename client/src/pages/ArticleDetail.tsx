@@ -57,6 +57,7 @@ import { formatArticleTimestamp } from "@/lib/formatTime";
 import type { ArticleWithDetails, CommentWithUser } from "@shared/schema";
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
 import { INTERACTIVE_EMBED_ATTRS, sanitizeArticleBodyHtml, useInteractiveEmbedHeights } from "@/lib/articleEmbeds";
+import { fillMissingImageAlts } from "@/lib/articleImageAlt";
 import { transformArticleHtml } from "@/lib/legacyHtmlTransformer";
 import { useHeroPreload } from "@/hooks/useHeroPreload";
 import { ARTICLE_HERO_QUALITY, ARTICLE_HERO_FALLBACK_WIDTH } from "@shared/articleHeroPreload";
@@ -199,8 +200,10 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
     // أول ذكر لخادم الحرمين الشريفين أو ولي العهد، ثم للشخصيات والمدن والجهات، يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
     const html = transformArticleHtml(sanitized);
     // أسماء أندية روشن في الأخبار الرياضية تُربط بصفحاتها قبل بقية الكيانات («الرياض» النادي لا المدينة).
-    return linkLeaderMentions(html, [...clubLinkRules(html, article.category?.slug), ...entityLinkRules]);
-  }, [article?.content, article?.category?.slug, entityLinkRules]);
+    const linked = linkLeaderMentions(html, [...clubLinkRules(html, article.category?.slug), ...entityLinkRules]);
+    // صور النص بلا وصف: يقرأ قارئ الشاشة رابطها، فنعطيها تعليقها أو سطرًا يسمي الخبر.
+    return fillMissingImageAlts(linked, article.title || "");
+  }, [article?.content, article?.title, article?.category?.slug, entityLinkRules]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
   useInteractiveEmbedHeights();
@@ -1302,7 +1305,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
               const heroFigure = (
                 <ImageWithCaption
                   imageUrl={heroImageUrl ?? article.imageUrl}
-                  altText={heroImageAsset?.altText || (isImageInfographic ? `إنفوجرافيك: ${article.title}` : article.title)}
+                  altText={heroImageAsset?.altText || article.seo?.imageAltText || (isImageInfographic ? `إنفوجرافيك: ${article.title}` : article.title)}
                   captionHtml={heroImageAsset?.captionHtml}
                   captionPlain={heroImageAsset?.captionPlain || heroImageAsset?.altText || article.title}
                   sourceName={heroImageAsset?.sourceName}

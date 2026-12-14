@@ -2467,10 +2467,12 @@ html[data-dashboard-theme] .text-indigo-600,
 
   html.font-large {
     font-size: 18px;
+    --a11y-text-scale: 1.15;
   }
 
   html.font-x-large {
     font-size: 20px;
+    --a11y-text-scale: 1.3;
   }
 
   /* High Contrast Mode */
@@ -2513,31 +2515,45 @@ html[data-dashboard-theme] .text-indigo-600,
   }
 
   /* Reading Mode - Enhanced readability for dyslexia */
-  html.reading-mode {
-    /* Apply OpenDyslexic font */
+  /* OpenDyslexic has Latin glyphs only, so it is applied to the English
+   * edition alone. Arabic and Urdu keep the Sabq font and get spacing that
+   * suits a joined script (no letter-spacing: it breaks Arabic joining in
+   * some browsers). */
+  html.reading-mode[lang="en"] {
     font-family: 'OpenDyslexic', 'IBM Plex Sans Arabic', sans-serif;
   }
 
   /* Scope reading mode text spacing to text elements only - preserves UI control spacing and table layouts */
   html.reading-mode p,
   html.reading-mode li,
+  html.reading-mode blockquote {
+    /* Taller lines and wider gaps between words */
+    line-height: 2.2 !important;
+    word-spacing: 0.25em !important;
+  }
+
   html.reading-mode h1,
   html.reading-mode h2,
   html.reading-mode h3,
   html.reading-mode h4,
   html.reading-mode h5,
-  html.reading-mode h6,
-  html.reading-mode blockquote,
-  html.reading-mode article,
-  html.reading-mode section {
-    /* Enhanced line height for better readability */
+  html.reading-mode h6 {
+    line-height: 1.7 !important;
+    word-spacing: 0.2em !important;
+  }
+
+  /* Latin text (English edition) also gets letter spacing */
+  html.reading-mode[lang="en"] p,
+  html.reading-mode[lang="en"] li,
+  html.reading-mode[lang="en"] blockquote {
     line-height: 1.8 !important;
-    
-    /* Enhanced letter spacing */
     letter-spacing: 0.12em !important;
-    
-    /* Enhanced word spacing */
     word-spacing: 0.16em !important;
+  }
+
+  /* Shorter lines are easier to follow */
+  html.reading-mode .article-prose {
+    max-width: 68ch;
   }
 
   /* Line highlighting on hover for paragraphs in reading mode */

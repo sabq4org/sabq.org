@@ -132,8 +132,9 @@ export function SocialShareBar({
         className="bg-[#25D366]/10 hover:bg-[#25D366]/20 border-[#25D366]/30 text-[#25D366] dark:text-[#25D366]"
         data-testid="button-share-whatsapp"
         title="مشاركة عبر واتساب"
+        aria-label="مشاركة عبر واتساب"
       >
-        <MessageCircle className="h-4 w-4" />
+        <MessageCircle className="h-4 w-4" aria-hidden="true" />
         {showLabels && <span>واتساب</span>}
       </Button>
 
@@ -144,9 +145,10 @@ export function SocialShareBar({
         onClick={() => handlePlatformShare("twitter")}
         className="bg-foreground/5 hover:bg-foreground/10 border-foreground/20"
         data-testid="button-share-twitter"
-        title="مشاركة عبر تويتر"
+        title="مشاركة عبر إكس"
+        aria-label="مشاركة عبر إكس"
       >
-        <SiX className="h-3.5 w-3.5" />
+        <SiX className="h-3.5 w-3.5" aria-hidden="true" />
         {showLabels && <span>تويتر</span>}
       </Button>
 
@@ -158,8 +160,9 @@ export function SocialShareBar({
         className="bg-[#0088cc]/10 hover:bg-[#0088cc]/20 border-[#0088cc]/30 text-[#0088cc] dark:text-[#0088cc]"
         data-testid="button-share-telegram"
         title="مشاركة عبر تيليجرام"
+        aria-label="مشاركة عبر تيليجرام"
       >
-        <Send className="h-4 w-4" />
+        <Send className="h-4 w-4" aria-hidden="true" />
         {showLabels && <span>تيليجرام</span>}
       </Button>
 
@@ -171,8 +174,9 @@ export function SocialShareBar({
         className="bg-[#1877F2]/10 hover:bg-[#1877F2]/20 border-[#1877F2]/30 text-[#1877F2] dark:text-[#1877F2]"
         data-testid="button-share-facebook"
         title="مشاركة عبر فيسبوك"
+        aria-label="مشاركة عبر فيسبوك"
       >
-        <Facebook className="h-4 w-4" />
+        <Facebook className="h-4 w-4" aria-hidden="true" />
         {showLabels && <span>فيسبوك</span>}
       </Button>
 
@@ -184,8 +188,9 @@ export function SocialShareBar({
         className="bg-[#0A66C2]/10 hover:bg-[#0A66C2]/20 border-[#0A66C2]/30 text-[#0A66C2] dark:text-[#0A66C2]"
         data-testid="button-share-linkedin"
         title="مشاركة عبر لينكد إن"
+        aria-label="مشاركة عبر لينكد إن"
       >
-        <Linkedin className="h-4 w-4" />
+        <Linkedin className="h-4 w-4" aria-hidden="true" />
         {showLabels && <span>لينكد إن</span>}
       </Button>
 
@@ -197,11 +202,12 @@ export function SocialShareBar({
         className={copied ? "bg-success/10 border-success/30 text-success" : ""}
         data-testid="button-copy-link"
         title="نسخ الرابط"
+        aria-label="نسخ الرابط"
       >
         {copied ? (
-          <Check className="h-4 w-4" />
+          <Check className="h-4 w-4" aria-hidden="true" />
         ) : (
-          <Copy className="h-4 w-4" />
+          <Copy className="h-4 w-4" aria-hidden="true" />
         )}
         {showLabels && <span>{copied ? "تم النسخ" : "نسخ"}</span>}
       </Button>
@@ -215,8 +221,9 @@ export function SocialShareBar({
           className="md:hidden"
           data-testid="button-native-share"
           title="مشاركة"
+          aria-label="مشاركة"
         >
-          <Share2 className="h-4 w-4" />
+          <Share2 className="h-4 w-4" aria-hidden="true" />
           {showLabels && <span>مشاركة</span>}
         </Button>
       )}
