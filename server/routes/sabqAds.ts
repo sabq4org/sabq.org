@@ -28,6 +28,7 @@ import {
   paidHalalasForAd,
 } from "../services/sabqAdsService";
 import { autofillFromUrl } from "../services/sabqAdsAutofill";
+import { notifyAccounting } from "../services/sabqAdsAccounting";
 import { emailAdvertiserDecision, emailAdvertiserOrderPaid, emailTransferDetails, notifyRefundNeeded } from "../services/sabqAdsNotify";
 import {
   cancelTransferOrder,
@@ -375,6 +376,7 @@ router.post("/api/sabq-ads/awaiting/:id/confirm", ...staffOnly, async (req, res)
     clearServeCache();
     if (r.approved) void emailAdvertiserDecision(r.ad);
     else void emailAdvertiserOrderPaid(r.ad, Math.round(r.totalHalalas / 100));
+    void notifyAccounting("payment.confirmed", r.ad.id);
     return res.json({ id: r.ad.id, status: r.ad.status });
   } catch (err) {
     return fail(res, err, "confirm");
@@ -385,6 +387,7 @@ router.post("/api/sabq-ads/awaiting/:id/cancel", ...staffOnly, async (req, res) 
   noStore(res);
   try {
     const ad = await cancelTransferOrder(String(req.params.id), userIdOf(req));
+    void notifyAccounting("order.cancelled", ad.id);
     return res.json({ id: ad.id, status: ad.status });
   } catch (err) {
     return fail(res, err, "cancel");

@@ -17,6 +17,9 @@ import { formatAddress, type NationalAddress } from "@shared/sabqAdsInvoice";
 
 const NOT_SIGNED_IN = "NOT_SIGNED_IN";
 
+/** عرض سعر أو فاتورة ضريبية أرسلها فريق سبق من «محاسب سبق». */
+type PortalDoc = { id: string; kind: "quote" | "invoice"; number: string; totalHalalas: number; adTitle: string; sentAt: string | null; paid: boolean };
+
 async function getJson<T>(path: string): Promise<T> {
   const r = await fetch(apiUrl(path), { credentials: "include", headers: { Accept: "application/json" } });
   if (r.status === 401) throw new Error(NOT_SIGNED_IN);
@@ -487,6 +490,8 @@ function ReceiptsView({ data }: { data: PortalData }) {
   const receipts = useQuery<{ data: PortalReceipt[] }>({ queryKey: ["advertiser-portal", "receipts"], queryFn: () => getJson("/api/advertiser/portal/receipts") });
   useSignedInGuard(receipts.error);
   const rows = Array.isArray(receipts.data?.data) ? receipts.data!.data : [];
+  const docsQ = useQuery<{ data: PortalDoc[] }>({ queryKey: ["advertiser-portal", "documents"], queryFn: () => getJson("/api/advertiser/portal/documents") });
+  const docs = Array.isArray(docsQ.data?.data) ? docsQ.data!.data : [];
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(data.profile.name);
   const [company, setCompany] = useState(data.profile.company ?? "");
@@ -518,7 +523,26 @@ function ReceiptsView({ data }: { data: PortalData }) {
       </p>
       <div className="group" style={{ marginTop: 14 }}>
         {receipts.isLoading && <div className="item d">لحظة…</div>}
-        {!receipts.isLoading && rows.length === 0 && <div className="item d">لا دفعات بعد.</div>}
+        {!receipts.isLoading && rows.length === 0 && docs.length === 0 && <div className="item d">لا دفعات بعد.</div>}
+        {docs.map((d) => (
+          <div className="item" key={d.id} data-testid={`doc-${d.id}`}>
+            <span className="pdf-ico" aria-hidden="true">
+              PDF
+            </span>
+            <div className="grow">
+              <div className="t" style={{ fontSize: 14 }}>
+                {d.kind === "invoice" ? "فاتورة ضريبية" : "عرض سعر"} · {d.adTitle}
+              </div>
+              <div className="d">
+                <span className="num">{d.number}</span> · <span className="num">{fmtSar(d.totalHalalas)}</span> ر.س · {fmtDay(d.sentAt)}
+              </div>
+            </div>
+            <span className={`pill ${d.paid ? "grn" : "blu"}`}>{d.paid ? (d.kind === "invoice" ? "مسددة" : "مسدد") : "بانتظار السداد"}</span>
+            <a href={apiUrl(`/api/advertiser/portal/documents/${encodeURIComponent(d.id)}/file`)} target="_blank" rel="noopener noreferrer" className="btn ghost" style={{ minHeight: 40 }}>
+              حمّل
+            </a>
+          </div>
+        ))}
         {rows.map((r) => (
           <div className="item" key={r.id} data-testid={`receipt-${r.id}`}>
             <div className="grow">

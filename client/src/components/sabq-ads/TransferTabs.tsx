@@ -13,6 +13,15 @@ import { SABQ_AD_PLACEMENT_LABELS, type SabqAdPlacement } from "@shared/sabqAds"
 import type { InvoiceSummary } from "@shared/sabqAdsInvoice";
 import { InvoiceChip, InvoiceSheet } from "@/components/sabq-ads/InvoiceSheet";
 import {
+  AccountantSays,
+  AccountingOrderBlock,
+  AccountingSettingsSection,
+  AccountingStyle,
+  PaidInvoicesSection,
+  useAccountingBoard,
+  type AccountingBoard,
+} from "@/components/sabq-ads/AccountingUi";
+import {
   TRANSFER_STAGE_LABELS,
   formatIban,
   isValidSaudiIban,
@@ -295,7 +304,19 @@ function ConfirmSheet({ order, onClose }: { order: AwaitingOrder; onClose: () =>
   );
 }
 
-function OrderCard({ o, bankReady, onSend, onConfirm }: { o: AwaitingOrder; bankReady: boolean; onSend: () => void; onConfirm: () => void }) {
+function OrderCard({
+  o,
+  bankReady,
+  board,
+  onSend,
+  onConfirm,
+}: {
+  o: AwaitingOrder;
+  bankReady: boolean;
+  board: AccountingBoard | null | undefined;
+  onSend: () => void;
+  onConfirm: () => void;
+}) {
   const act = useTransferAction();
   const [cancelling, setCancelling] = useState(false);
   const [showInvoice, setShowInvoice] = useState(false);
@@ -397,6 +418,7 @@ function OrderCard({ o, bankReady, onSend, onConfirm }: { o: AwaitingOrder; bank
           </>
         )}
       </div>
+      <AccountingOrderBlock adId={o.id} createdAt={o.createdAt} board={board} />
       {showInvoice && <InvoiceSheet adId={o.id} title={o.title} onClose={() => setShowInvoice(false)} />}
     </div>
   );
@@ -407,6 +429,7 @@ export function AwaitingTab({ go }: { go: (t: "payment") => void }) {
   const [filter, setFilter] = useState<"all" | TransferStage>("all");
   const [sending, setSending] = useState<AwaitingOrder | null>(null);
   const [confirming, setConfirming] = useState<AwaitingOrder | null>(null);
+  const { data: board } = useAccountingBoard();
   if (isLoading) return <div className="empty">يحمّل…</div>;
   if (isError || !data) return <div className="empty">تعذر تحميل الطلبات. حدّث الصفحة.</div>;
   const orders = Array.isArray(data.orders) ? data.orders : [];
@@ -416,6 +439,7 @@ export function AwaitingTab({ go }: { go: (t: "payment") => void }) {
   return (
     <>
       <TransferStyle />
+      <AccountingStyle />
       <div className="say" style={{ marginTop: 4 }}>
         <img src={LAFET_IMG} alt="" />
         <div>
@@ -439,6 +463,8 @@ export function AwaitingTab({ go }: { go: (t: "payment") => void }) {
           </button>
         </div>
       )}
+      <AccountantSays board={board} />
+      <PaidInvoicesSection board={board} />
       {orders.length > 0 && (
         <div className="tr-seg" role="tablist" aria-label="تصفية الطلبات">
           {(
@@ -457,7 +483,7 @@ export function AwaitingTab({ go }: { go: (t: "payment") => void }) {
       )}
       <div className="tr-list">
         {shown.map((o) => (
-          <OrderCard key={o.id} o={o} bankReady={data.bankReady} onSend={() => setSending(o)} onConfirm={() => setConfirming(o)} />
+          <OrderCard key={o.id} o={o} bankReady={data.bankReady} board={board} onSend={() => setSending(o)} onConfirm={() => setConfirming(o)} />
         ))}
       </div>
       {orders.length > 0 && shown.length === 0 && <div className="empty">لا طلبات في هذا القسم.</div>}
@@ -494,6 +520,7 @@ export function PaymentSettingsTab() {
   return (
     <>
       <TransferStyle />
+      <AccountingStyle />
       <div className="tr-grid">
         <div className="tr-card">
           <h3>طرق الدفع</h3>
@@ -556,6 +583,7 @@ export function PaymentSettingsTab() {
           </div>
         </div>
       </div>
+      <AccountingSettingsSection />
     </>
   );
 }

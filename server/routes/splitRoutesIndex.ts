@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { aiHubRouter } from "./aiHub";
 import sabqAdsRouter from "./sabqAds";
 import sabqAdsPublicRouter from "./sabqAdsPublic";
+import sabqAdsAccountingRouter from "./sabqAdsAccounting";
 import advertiserPortalRouter from "./advertiserPortal";
 import { editAndGenerateStreamRouter } from "./editAndGenerateStream";
 import { integrationsStatusRouter } from "./integrationsStatus";
@@ -409,6 +410,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(newsAskRouter);
   // «إعلانات سبق» الموحدة (docs/systems/ads/SYSTEM.md)
   app.use(sabqAdsPublicRouter);
+  // «محاسب سبق»: عروض الأسعار والفواتير من بوت المحاسبة
+  app.use(sabqAdsAccountingRouter);
   app.use(advertiserPortalRouter);
   app.use(sabqAdsRouter);
 }

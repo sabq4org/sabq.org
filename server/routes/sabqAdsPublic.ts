@@ -27,6 +27,7 @@ import {
   orderPageUrl,
   verifyReceiptFile,
 } from "../services/sabqAdsTransfer";
+import { notifyAccounting } from "../services/sabqAdsAccounting";
 import { emailAdvertiserOrderReceived, notifyNewTransferOrder, notifyReceiptUploaded } from "../services/sabqAdsNotify";
 import { ObjectStorageService, isPrivateObjectStorageConfigured } from "../objectStorage";
 import { invoiceInputSchema } from "@shared/sabqAdsInvoice";
@@ -188,6 +189,7 @@ router.post("/api/sabq-ads/public/order", orderLimiter, async (req, res) => {
         { orderNumber: order.orderNumber, amountSar, orderUrl: orderPageUrl(order.token) },
       );
     }
+    void notifyAccounting("order.created", order.adId);
     return res.status(201).json({ token: order.token, paymentUrl: order.paymentUrl, method: order.method, orderNumber: order.orderNumber });
   } catch (err) {
     if (err instanceof SabqAdsError) return res.status(err.httpStatus).json({ message: err.message });

@@ -47,7 +47,7 @@ export function parseAllowedUrl(raw: string): URL | null {
   return u;
 }
 
-const safeLookup: net.LookupFunction = (hostname, options, callback) => {
+export const safeLookup: net.LookupFunction = (hostname, options, callback) => {
   dns.lookup(hostname, { ...(options as dns.LookupOptions), all: true }, (err, addresses) => {
     if (err) return callback(err, "", 4);
     const list = (addresses as dns.LookupAddress[]) || [];

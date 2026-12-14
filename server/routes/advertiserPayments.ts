@@ -364,6 +364,10 @@ export async function settleAdvertiserTransaction(
           const { notifyAdvertiserPaid, emailAdvertiserOrderPaid } = await import("../services/sabqAdsNotify");
           notifyAdvertiserPaid(ad, Math.round(transaction.amountHalalas / 100));
           if (ad.isSelfServe) await emailAdvertiserOrderPaid(ad, Math.round(transaction.amountHalalas / 100));
+          if (ad.isSelfServe) {
+            const { notifyAccounting } = await import("../services/sabqAdsAccounting");
+            void notifyAccounting("payment.confirmed", ad.id);
+          }
         })
         .catch((err) => console.error("[Advertiser Payments] paid notify failed", err));
     }
