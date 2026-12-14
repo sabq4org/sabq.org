@@ -17,12 +17,12 @@ export const ENTITY_LEAD_MAX = 350;
  * حقول جسم الطلب. «position» يُحفظ في page.role: الاسم «role» محجوز في موصل البوتات
  * لتغيير أدوار المستخدمين (SENSITIVE_BODY_KEY في shared/mcpDashboard.ts) فيُرفض هناك.
  */
-export const ENTITY_TEXT_FIELDS = ["lead", "fullTitle", "position", "sourceUrl"] as const;
+export const ENTITY_TEXT_FIELDS = ["lead", "fullTitle", "position", "sourceName", "sourceUrl"] as const;
 type EntityTextBodyField = (typeof ENTITY_TEXT_FIELDS)[number];
 /** مفاتيح metadata.page التي تكتبها العملية. */
-export type EntityTextField = "lead" | "fullTitle" | "role" | "sourceUrl";
+export type EntityTextField = "lead" | "fullTitle" | "role" | "sourceName" | "sourceUrl";
 export type EntityTextInput = Partial<Record<EntityTextField, string>>;
-const PAGE_KEY: Record<EntityTextBodyField, EntityTextField> = { lead: "lead", fullTitle: "fullTitle", position: "role", sourceUrl: "sourceUrl" };
+const PAGE_KEY: Record<EntityTextBodyField, EntityTextField> = { lead: "lead", fullTitle: "fullTitle", position: "role", sourceName: "sourceName", sourceUrl: "sourceUrl" };
 
 export class EntityTextError extends Error {
   constructor(
@@ -68,6 +68,9 @@ export function parseEntityTextInput(body: unknown): EntityTextInput {
   if (typeof b.lead === "string") out.lead = checkArabicText("النبذة (lead)", b.lead, ENTITY_LEAD_MIN, ENTITY_LEAD_MAX);
   if (typeof b.fullTitle === "string") out.fullTitle = checkArabicText("اللقب الكامل (fullTitle)", b.fullTitle, 3, 200);
   if (typeof b.position === "string") out[PAGE_KEY.position] = checkArabicText("المنصب (position)", b.position, 2, 160);
+  if (typeof b.sourceName === "string") out.sourceName = checkArabicText("اسم المصدر (sourceName)", b.sourceName, 2, 60);
+  // الرابط والاسم معًا: رابط جديد مع اسم المصدر القديم ينسب النص لغير مصدره.
+  if (typeof b.sourceUrl === "string" && typeof b.sourceName !== "string") bad("أرسل sourceName مع sourceUrl، مثل «سعوديبيديا» أو «موقع وزارة المالية»");
   if (typeof b.sourceUrl === "string") {
     const u = b.sourceUrl.trim();
     let ok = false;

@@ -20,10 +20,11 @@ const LEAD = "وزارة المالية جهة حكومية تتولى إعدا�
 
 describe("parseEntityTextInput", () => {
   it("accepts the four text fields and trims them", () => {
-    expect(parseEntityTextInput({ lead: `  ${LEAD}  `, position: "وزير المالية", fullTitle: "معالي الأستاذ محمد الجدعان", sourceUrl: "https://saudipedia.com/x" })).toEqual({
+    expect(parseEntityTextInput({ lead: `  ${LEAD}  `, position: "وزير المالية", fullTitle: "معالي الأستاذ محمد الجدعان", sourceName: "سعوديبيديا", sourceUrl: "https://saudipedia.com/x" })).toEqual({
       lead: LEAD,
       role: "وزير المالية",
       fullTitle: "معالي الأستاذ محمد الجدعان",
+      sourceName: "سعوديبيديا",
       sourceUrl: "https://saudipedia.com/x",
     });
   });
@@ -41,8 +42,12 @@ describe("parseEntityTextInput", () => {
   });
 
   it("only takes https source links", () => {
-    expect(() => parseEntityTextInput({ sourceUrl: "http://a.sa" })).toThrow(EntityTextError);
-    expect(() => parseEntityTextInput({ sourceUrl: "javascript:alert(1)" })).toThrow(EntityTextError);
+    expect(() => parseEntityTextInput({ sourceName: "واس", sourceUrl: "http://a.sa" })).toThrow(EntityTextError);
+    expect(() => parseEntityTextInput({ sourceName: "واس", sourceUrl: "javascript:alert(1)" })).toThrow(EntityTextError);
+  });
+
+  it("needs the source name with a new source link", () => {
+    expect(() => parseEntityTextInput({ sourceUrl: "https://mof.gov.sa" })).toThrow(/sourceName/);
   });
 });
 
@@ -70,7 +75,7 @@ describe("MCP catalog", () => {
   it("exposes the text operation as a plain write with an Arabic name", async () => {
     const op = makeMcpOperation("patch", "/api/admin/entity-pages/:slug");
     expect(op).toMatchObject({ tier: "write", domain: "entity-pages", pathParams: ["slug"] });
-    expect(findSensitiveBodyKeys({ lead: LEAD, fullTitle: "x", position: "y", sourceUrl: "https://a.sa" })).toEqual([]);
+    expect(findSensitiveBodyKeys({ lead: LEAD, fullTitle: "x", position: "y", sourceName: "z", sourceUrl: "https://a.sa" })).toEqual([]);
     const { areaOfDomain, operationLabelAr } = await import("../../shared/mcpBotsAdmin");
     expect(areaOfDomain("entity-pages")).toBe("edit");
     expect(operationLabelAr("PATCH", "/api/admin/entity-pages/:slug", "entity-pages")).toBe("تعديل نبذة الكيان ولقبه ومصدره");
