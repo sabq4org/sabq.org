@@ -22,6 +22,7 @@ import {
   type RegistrationFormData,
   type StepNumber,
 } from "./correspondentRegisterForm";
+import { prepareRegistrationImage } from "../opinion-author/registrationUpload";
 import "./CorrespondentRegister.css";
 
 const MASCOT = "/desk-assets/mascots/nugget.webp";
@@ -149,9 +150,14 @@ export default function CorrespondentRegister() {
     }
     try {
       setIsLoading(true);
+      // Shrink large phone photos before upload (one at a time to limit memory
+      // on iPhones); the license keeps more detail so its text stays readable.
+      // PDFs and images the browser cannot decode are sent unchanged.
+      const preparedPhoto = await prepareRegistrationImage(files.photo as File, 1200);
+      const preparedLicense = await prepareRegistrationImage(files.license as File, 2400);
       const formData = new FormData();
-      formData.append("profilePhoto", files.photo as File);
-      formData.append("licenseFile", files.license as File);
+      formData.append("profilePhoto", preparedPhoto);
+      formData.append("licenseFile", preparedLicense);
       formData.append("cvFile", files.cv as File);
       formData.append("arabicName", data.arabicName.trim());
       formData.append("englishName", data.englishName.trim());
@@ -565,11 +571,11 @@ export default function CorrespondentRegister() {
               )}
               <span className="cr-actions-caption">الخطوة {step} من 3</span>
               {step < 3 ? (
-                <button type="button" className="cr-btn cr-btn-primary cr-btn-main" onClick={handleNext} data-testid="button-next">
+                <button key="next" type="button" className="cr-btn cr-btn-primary cr-btn-main" onClick={handleNext} data-testid="button-next">
                   <span>التالي<span className="cr-mobile-inline">: {STEP_LABELS[(step + 1) as StepNumber]}</span></span>
                 </button>
               ) : (
-                <button type="submit" className="cr-btn cr-btn-primary cr-btn-main" disabled={isLoading} data-testid="button-submit">
+                <button key="submit" type="submit" className="cr-btn cr-btn-primary cr-btn-main" disabled={isLoading} data-testid="button-submit">
                   {isLoading ? (<><Loader2 className="cr-spin" aria-hidden="true" /> جارٍ الإرسال…</>) : "أرسل الطلب"}
                 </button>
               )}
