@@ -148,6 +148,14 @@ describe('public SEO projections', () => {
       expect(r.body.canonical).toBe(`https://sabq.org${path}`); expect(r.body.robots).toBe('index,follow');
     }
   });
+  it('gives each leader page its official-photo share card', async () => {
+    for (const slug of ['king-salman', 'crown-prince']) {
+      const r = await request('/api/edge/seo-meta', {}, {path:`/leaders/${slug}`});
+      expect(r.body.image).toBe(`https://sabq.org/og/leader-${slug}.jpg`);
+      expect(r.body.imageWidth).toBe(1200); expect(r.body.imageHeight).toBe(630);
+      expect(r.body.title).toContain('آل سعود'); expect(r.body.description).toContain('سعوديبيديا');
+    }
+  });
   it('renders reporter bio and recent articles for crawlers', async () => {
     f.rows = [[{slug:'yasr',userId:'u1',nameAr:'ياسر',titleAr:'مراسل',bioAr:'نبذة المراسل'}], [{slug:'a1',englishSlug:'x1',title:'خبر المراسل'}]];
     const r = await request('/api/edge/seo-meta', {}, {path:'/reporter/yasr'});
