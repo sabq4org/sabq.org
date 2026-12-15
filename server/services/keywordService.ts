@@ -74,10 +74,10 @@ export async function getArticlesByKeyword(keyword: string): Promise<KeywordPayl
 
   let filteredArticles = mergeArticles(rowsOf(tagResult), rowsOf(seoExact));
 
-  // وسم بمعرّف لاتيني (iran) واسم عربي (إيران): كلمات الأخبار تحمل الاسم العربي.
-  // استعلام منفصل بقيمة ثابتة حتى يبقى فهرس GIN مستخدمًا (الاستعلام الفرعي داخل OR
+  // وسم بمعرّف (iran، أو عربي بشرطات مثل المركز-الوطني-للأرصاد) واسمه يختلف عنه:
+  // كلمات الأخبار تحمل الاسم. استعلام منفصل بقيمة ثابتة حتى يبقى فهرس GIN مستخدمًا (الاستعلام الفرعي داخل OR
   // جعل المخطط يمسح الأخبار بالتاريخ فتجاوز المهلة، 2026-12-15).
-  if (/^[a-z0-9-]+$/i.test(keyword)) {
+  if (/^[a-z0-9-]+$/i.test(keyword) || keyword.includes("-")) {
     const nameRows = rowsOf(await db.execute(sql`
       SELECT name_ar FROM tags WHERE slug = ${keyword} AND status = 'active' LIMIT 1
     `)) as { name_ar?: string | null }[];

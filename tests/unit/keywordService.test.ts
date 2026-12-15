@@ -54,6 +54,20 @@ describe("keywordService SEO fallback", () => {
     expect(ginSql).not.toContain("SELECT t.name_ar");
   });
 
+  it("a hyphenated Arabic tag slug also matches stories keyed by the tag's name", async () => {
+    const fallback = vi.fn();
+    const byName = { id: "by-name-ar", publishedAt: "2026-12-01T00:00:00.000Z" };
+    const { service, execute } = await loadService(
+      [{ rows: [] }, { rows: [] }, { rows: [{ name_ar: "المركز الوطني للأرصاد" }] }, { rows: [byName] }, { rows: [] }],
+      fallback,
+    );
+
+    const result = await service.getArticlesByKeyword("المركز-الوطني-للأرصاد");
+
+    expect(result.articles).toEqual([byName]);
+    expect(execute).toHaveBeenCalledTimes(5);
+  });
+
   it("an Arabic keyword keeps the original three queries", async () => {
     const fallback = vi.fn();
     const { execute } = await loadService([{ rows: [{ id: "x" }] }, { rows: [] }, { rows: [] }], fallback).then(async (l) => {
