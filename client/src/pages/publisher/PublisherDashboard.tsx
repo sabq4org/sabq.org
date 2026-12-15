@@ -119,13 +119,12 @@ export default function PublisherDashboard() {
 
   const nowMonth = new Date().toISOString().slice(0, 7);
   const currentMonth = monthly.find((m) => m.month === nowMonth) ?? null;
-  // آخر ستة أشهر دائمًا (الشهر بلا بيانات يظهر خطًا منقطًا بدل فراغ)
+  // آخر ستة أشهر دائمًا. القيم = قراءات الأخبار المنشورة في كل شهر (تراكمية)، لا القراءات المسجلة خلاله (الشهر بلا بيانات يظهر خطًا منقطًا بدل فراغ)
   const shiftMonth = (ym: string, by: number) => {
     const d = new Date(`${ym}-01T12:00:00Z`);
     d.setUTCMonth(d.getUTCMonth() + by);
     return d.toISOString().slice(0, 7);
   };
-  const prevMonth = shiftMonth(nowMonth, -1);
   const lastSixMonths = Array.from({ length: 6 }, (_, i) => {
     const ym = shiftMonth(nowMonth, i - 5);
     const row = monthly.find((m) => m.month === ym);
@@ -133,8 +132,6 @@ export default function PublisherDashboard() {
   });
   const sixMax = Math.max(1, ...lastSixMonths.map((m) => m.views));
   const monthsWithData = lastSixMonths.filter((m) => m.views > 0).length;
-  const prevViews = monthly.find((m) => m.month === prevMonth)?.views ?? 0;
-  const monthDelta = prevViews > 0 && currentMonth ? Math.round(((currentMonth.views - prevViews) / prevViews) * 100) : null;
   const expiryDays = activeCredit?.expiryDate
     ? Math.ceil((new Date(activeCredit.expiryDate).getTime() - Date.now()) / 86_400_000)
     : null;
@@ -414,7 +411,7 @@ export default function PublisherDashboard() {
                 <div className="pp-reads-sum">
                   <div className="big">
                     <b className="pp-num">{formatCompactNumber(currentMonth?.views ?? 0)}</b>
-                    <small>قراءة هذا الشهر</small>
+                    <small>قراءة لأخبار {monthName(nowMonth)}</small>
                   </div>
                   <div className="chips">
                     <span>
@@ -425,12 +422,6 @@ export default function PublisherDashboard() {
                       <span>
                         <b className="pp-num">{formatCompactNumber(Math.round(currentMonth.views / currentMonth.published))}</b>
                         للخبر
-                      </span>
-                    ) : null}
-                    {monthDelta !== null ? (
-                      <span className={monthDelta >= 0 ? "up" : "down"}>
-                        <b className="pp-num">{`${monthDelta >= 0 ? "+" : "−"}${Math.abs(monthDelta)}%`}</b>
-                        عن {monthName(prevMonth)}
                       </span>
                     ) : null}
                   </div>
@@ -444,7 +435,9 @@ export default function PublisherDashboard() {
                     </div>
                   ))}
                 </div>
-                {monthsWithData < 3 ? <div className="pp-reads-note">تمتلئ الأشهر تباعًا مع نشر أخباركم.</div> : null}
+                <div className="pp-reads-note">
+                  كل عمود: قراءات الأخبار المنشورة في ذلك الشهر حتى الآن.{monthsWithData < 3 ? " تمتلئ الأشهر تباعًا مع نشر أخباركم." : ""}
+                </div>
               </>
             ) : (
               <div className="pp-empty">تظهر القراءات بعد نشر أول خبر.</div>
