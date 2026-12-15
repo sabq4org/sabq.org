@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const f = vi.hoisted(() => ({ rows: [] as unknown[][], limits: [] as number[], offsets: [] as number[], author: vi.fn(), knownPath: vi.fn(), known: vi.fn() }));
+const f = vi.hoisted(() => ({ exec: [] as unknown[][], byKeyword: vi.fn(), rows: [] as unknown[][], limits: [] as number[], offsets: [] as number[], author: vi.fn(), knownPath: vi.fn(), known: vi.fn() }));
 vi.mock('../../server/db', () => {
   const select = () => {
     const result = f.rows.shift() || [];
@@ -9,12 +9,13 @@ vi.mock('../../server/db', () => {
     query.offset = (n: number) => { f.offsets.push(n); return query; };
     return query;
   };
-  return { db: { select, selectDistinctOn: select, execute: async () => ({ rows: [
+  return { db: { select, selectDistinctOn: select, execute: async () => ({ rows: f.exec.shift() || [
     { title: "مستجدات حساب المواطن", publishedAt: new Date(), englishSlug: "citizen-latest" },
   ] }) } };
 });
 vi.mock('../../server/services/saudiLeagueService', () => ({ getTeamSeoMeta: vi.fn(), getMatchSeoMeta: vi.fn() }));
 vi.mock('../../server/services/asianCupService', () => ({ getAcMatchDetail: vi.fn(), getAcPlayerCard: vi.fn(), getAcTeamProfile: vi.fn() }));
+vi.mock('../../server/services/keywordService', () => ({ getArticlesByKeyword: f.byKeyword }));
 vi.mock('../../server/services/meetingsService', () => ({ getMeetingByInviteToken: vi.fn() }));
 vi.mock('../../server/services/archiveSeo', () => ({
   LEGACY_ARTICLE_PREFIXES: new Set(),
@@ -35,7 +36,7 @@ async function request(route: string, params: Record<string,string>, query: Reco
   await layer.route.stack.at(-1).handle({ params, query, path: route }, res);
   return { body, status, headers };
 }
-beforeEach(() => { f.rows = []; f.limits = []; f.offsets = []; f.author.mockReset(); f.knownPath.mockReset(); f.knownPath.mockReturnValue(false); f.known.mockReset(); f.known.mockResolvedValue(null); bumpSeoCacheGeneration('test'); });
+beforeEach(() => { f.exec = []; f.byKeyword.mockReset(); f.byKeyword.mockResolvedValue({ articles: [], muqtarabTopics: [] }); f.rows = []; f.limits = []; f.offsets = []; f.author.mockReset(); f.knownPath.mockReset(); f.knownPath.mockReturnValue(false); f.known.mockReset(); f.known.mockResolvedValue(null); bumpSeoCacheGeneration('test'); });
 
 describe('public SEO projections', () => {
   it('paginates category rows deterministically and gives page two its own canonical', async () => {
@@ -332,12 +333,25 @@ describe('English and Urdu discovery', () => {
     expect(f.limits.slice(-2)).toEqual([8,8]);
   });
   it('only redirects legacy topics to the exact populated keyword', async () => {
-    f.rows = [[{id:'t',nameAr:'خبر',publishedCount:3}], [stories[0]], [{id:'thin',publishedCount:1}]];
+    f.rows = [[{id:'t',nameAr:'خبر'}], [{id:'thin',nameAr:'رقيق'}]];
+    f.exec = [[{n:3}], [{n:1}]];
+    f.byKeyword.mockResolvedValue({ articles: [stories[0]], muqtarabTopics: [] });
     const r = await request('/api/edge/slug-redirect',{}, {path:'/topic/populated'});
     expect(r.body).toMatchObject({redirect:'/keyword/populated', noStore:true});
     for (const path of ['/topic/thin','/topic/missing','/topic/a%2Fb']) {
       expect((await request('/api/edge/slug-redirect',{}, {path})).body.redirect).toBeNull();
     }
+  });
+  it('counts a tag stories from article keywords too, so a curated tag without article_tags rows is indexable', async () => {
+    f.rows = [[{id:'t',nameAr:'إيران',nameEn:'Iran'}]];
+    f.exec = [[{n:12}]];
+    f.byKeyword.mockResolvedValue({ articles: [stories[0]], muqtarabTopics: [] });
+    const r = await request('/api/edge/seo-meta',{}, {path:'/keyword/%D8%A5%D9%8A%D8%B1%D8%A7%D9%86'});
+    expect(r.body.robots).toBe('index,follow');
+    expect(f.byKeyword).toHaveBeenCalledWith('إيران');
+    f.rows = [[]];
+    const missing = await request('/api/edge/seo-meta',{}, {path:'/keyword/free-word'});
+    expect(missing.body.robots).toBe('noindex, follow');
   });
 });
 

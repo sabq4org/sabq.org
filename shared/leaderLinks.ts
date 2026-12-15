@@ -121,7 +121,7 @@ function linkText(text: string, pending: Rule[], done: Set<string>, context: str
   );
 }
 
-/** أقصى عدد لروابط صفحات الكيانات في الخبر الواحد (غير صفحتي القيادة). */
+/** أقصى عدد لروابط صفحات الكيانات والوسوم معًا في الخبر الواحد (غير صفحتي القيادة). */
 export const MAX_ENTITY_LINKS_PER_ARTICLE = 5;
 
 /**
@@ -129,18 +129,28 @@ export const MAX_ENTITY_LINKS_PER_ARTICLE = 5;
  * ومعهما أول ذكر لكل كيان من entityRules (صفحات /entity، من shared/entityPages.ts)
  * بحد أقصى MAX_ENTITY_LINKS_PER_ARTICLE.
  */
-export function linkLeaderMentions(html: string, entityRules: readonly Rule[] = []): string {
+export function linkLeaderMentions(html: string, entityRules: readonly Rule[] = [], tagRules: readonly Rule[] = []): string {
   if (!html) return html;
   const leaders = RULES.filter((r) => !html.includes(`href="${r.href}"`));
   const entities = entityRules
     .filter((r) => !html.includes(`href="${r.href}"`))
     .map((r) => ({ ...r, className: r.className ?? "entity-link", prefixWords: r.prefixWords ?? PAGE_ENTITY_WORDS }));
-  if (leaders.length) html = linkPass(html, leaders, leaders.length);
-  if (entities.length) html = linkPass(html, entities, MAX_ENTITY_LINKS_PER_ARTICLE);
+  // الوسوم بعد الكيانات وبالحد نفسه: الكيان أولى بالاسم، والمجموع لا يتجاوز الحد.
+  const tags = tagRules
+    .filter((r) => !html.includes(`href="${r.href}"`))
+    .map((r) => ({ ...r, className: r.className ?? "keyword-link", prefixWords: r.prefixWords ?? ENTITY_WORDS }));
+  let used = 0;
+  if (leaders.length) html = linkPass(html, leaders, leaders.length).html;
+  if (entities.length) {
+    const r = linkPass(html, entities, MAX_ENTITY_LINKS_PER_ARTICLE);
+    html = r.html;
+    used = r.count;
+  }
+  if (tags.length && used < MAX_ENTITY_LINKS_PER_ARTICLE) html = linkPass(html, tags, MAX_ENTITY_LINKS_PER_ARTICLE - used).html;
   return html;
 }
 
-function linkPass(html: string, pending: Rule[], max: number): string {
+function linkPass(html: string, pending: Rule[], max: number): { html: string; count: number } {
   const done = new Set<string>();
   const parts = html.split(TAG_RE);
   const stack: string[] = [];
@@ -167,5 +177,5 @@ function linkPass(html: string, pending: Rule[], max: number): string {
     context = (context + part).slice(-60);
     if (done.size >= Math.min(max, pending.length)) break;
   }
-  return parts.join("");
+  return { html: parts.join(""), count: done.size };
 }

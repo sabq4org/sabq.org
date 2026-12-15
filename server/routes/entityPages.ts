@@ -15,6 +15,7 @@ import {
   listEntitySitemapEntries,
 } from "../services/entityPagesService";
 import { EntityImageError, parseEntityImageInput, setEntityImage } from "../services/entityImageService";
+import { getTagLinkRuleInputs } from "../services/tagLinksService";
 import { EntityTextError, parseEntityTextInput, setEntityText } from "../services/entityTextService";
 import { logActivity, requireAuth, requirePermission } from "../rbac";
 import { PERMISSION_CODES } from "@shared/rbac-constants";
@@ -40,7 +41,15 @@ router.get("/api/entity-pages", async (_req, res) => {
 router.get("/api/entity-pages/link-rules", async (_req, res) => {
   try {
     res.setHeader("Cache-Control", "public, max-age=600, s-maxage=600");
-    res.json({ rules: await getEntityLinkRuleInputs() });
+    // روابط الوسوم إضافة: فشلها لا يُسقط روابط الكيانات.
+    const [rules, tagRules] = await Promise.all([
+      getEntityLinkRuleInputs(),
+      getTagLinkRuleInputs().catch((error) => {
+        console.error("[entity-pages] tag link rules", error);
+        return [];
+      }),
+    ]);
+    res.json({ rules, tagRules });
   } catch (error) {
     fail(res, error, "link-rules");
   }
