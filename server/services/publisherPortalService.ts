@@ -201,7 +201,16 @@ export async function getPortalArticles(
   const limit = Math.min(100, Math.max(1, opts.limit ?? 20));
 
   const conditions: any[] = [publisherArticlesCondition(publisher)];
-  if (opts.status && opts.status !== "all") conditions.push(eq(articles.status, opts.status));
+  // حالات البوابة كما تراها الوكالة (تصور 2026-12-15)، إضافة إلى قيم status الخام
+  if (opts.status === "needs_changes") {
+    conditions.push(and(eq(articles.status, "draft"), eq(articles.publisherStatus, "needs_changes")));
+  } else if (opts.status === "pending") {
+    conditions.push(and(eq(articles.status, "draft"), eq(articles.publisherStatus, "pending")));
+  } else if (opts.status === "rejected") {
+    conditions.push(or(eq(articles.status, "archived"), eq(articles.publisherStatus, "rejected")));
+  } else if (opts.status && opts.status !== "all") {
+    conditions.push(eq(articles.status, opts.status));
+  }
   if (opts.searchQuery?.trim()) {
     conditions.push(sql`${articles.title} ILIKE ${"%" + opts.searchQuery.trim() + "%"}`);
   }
@@ -874,13 +883,15 @@ async function buildPortalOverview(publisher: Publisher) {
     action?: { kind: "request"; requestType: string; label: string } | { kind: "link"; href: string; label: string };
   }> = [];
 
-  const [renewal, benchmark, recentCompared] = await Promise.all([
+  const [renewal, benchmark, recentCompared, topCompared] = await Promise.all([
     getPortalRenewal(publisher, now),
     getPublisherBenchmark(publisher).catch((err) => {
       console.error("[Publisher Portal] benchmark failed:", err);
       return null;
     }),
     withUsualComparison(recentArticles).catch(() => recentArticles.map((a) => ({ ...a, vsUsual: null }))),
+    // «× المعتاد» بجانب الأعلى قراءة في لوحة الوكالة (تصور 2026-12-15) — إضافة فقط
+    withUsualComparison(topArticles).catch(() => topArticles.map((a) => ({ ...a, vsUsual: null }))),
   ]);
 
   const needsChangesCount = Number(stats?.needsChanges) || 0;
@@ -1040,7 +1051,7 @@ async function buildPortalOverview(publisher: Publisher) {
       ...a,
       authorName: formatAuthorName(authorFirstName, authorLastName),
     })),
-    topArticles,
+    topArticles: topCompared,
     monthlyPublishing: monthlyPublishing.map((m) => ({
       month: m.month,
       published: Number(m.published) || 0,
