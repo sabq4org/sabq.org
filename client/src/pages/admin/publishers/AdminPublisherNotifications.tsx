@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { AlertTriangle, Search } from "lucide-react";
+import { AlertTriangle, Bell, ChevronLeft, Mail } from "lucide-react";
 import { useRoleProtection } from "@/hooks/useRoleProtection";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { AdminPublisherNav } from "@/components/admin/publishers/AdminPublisherNav";
@@ -25,15 +25,24 @@ import {
   type LogPage,
   type NotificationOverview,
 } from "@/components/admin/publishers/notificationLogUi";
+import {
+  AsideRow,
+  Chip,
+  PageTop,
+  PortalHero,
+  PortalPage,
+  PortalRoot,
+  SearchBox,
+} from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
 
 const PAGE_SIZE = 50;
-const CARD = "bg-white rounded-[22px] shadow-[0_1px_3px_rgba(27,43,58,0.06)]";
 
 const STATUS_PILLS: Array<{ key: EmailStatusFilter | "all"; label: string }> = [
   { key: "all", label: "الكل" },
-  { key: "delivered", label: "وصل" },
-  { key: "accepted", label: "أُرسل ولم يتأكد" },
-  { key: "failed", label: "فشل" },
+  { key: "delivered", label: "وصل البريد" },
+  { key: "accepted", label: "قَبِله المزوّد فقط" },
+  { key: "failed", label: "ارتداد أو فشل" },
   { key: "not_sent", label: "لم يُرسل" },
 ];
 
@@ -50,58 +59,6 @@ function useDebounced<T>(value: T, ms: number): T {
 function nextRunLabel(now = new Date()): string {
   const riyadhHour = (now.getUTCHours() + 3) % 24;
   return riyadhHour < 9 ? "اليوم 09:00" : "غدًا 09:00";
-}
-
-function RunCard({ overview }: { overview: NotificationOverview | null }) {
-  const run = overview?.lastRun ?? null;
-  const stale = run ? Date.now() - new Date(run.at).getTime() > 26 * 3_600_000 : true;
-  return (
-    <section
-      aria-label="حالة الفحص اليومي"
-      className="flex flex-wrap items-center gap-7 rounded-[22px] border border-white bg-gradient-to-l from-[#E2F2FD] to-[#EEF1FE] px-[26px] py-[22px]"
-      data-testid="notif-run-card"
-    >
-      <div className="flex min-w-[260px] flex-1 flex-col gap-0.5">
-        <div className="text-[13px] text-[#55667A]">آخر فحص يومي للتنبيهات</div>
-        <div className="text-[22px] font-bold">
-          {run ? (
-            <>
-              {riyadhDayLabel(run.at)} <Num>{riyadhTime(run.at)}</Num> بتوقيت الرياض
-            </>
-          ) : (
-            "لم يُسجَّل فحص بعد"
-          )}
-        </div>
-        {run && !stale ? (
-          <div className="text-[13px] font-semibold text-[#13734E]">● الفحص يعمل · الفحص التالي {nextRunLabel()}</div>
-        ) : (
-          <div className="text-[13px] font-semibold text-[#946000]">
-            {run ? "● لم يعمل الفحص منذ أكثر من يوم" : "● يظهر هنا بعد أول فحص يومي (09:00 الرياض) بعد النشر"}
-          </div>
-        )}
-      </div>
-      <div className="flex flex-wrap gap-8">
-        <div>
-          <div className="text-right text-[34px] font-bold">
-            <Num>{run ? run.publishersChecked : "—"}</Num>
-          </div>
-          <div className="text-[13px] text-[#55667A]">وكالة فُحصت</div>
-        </div>
-        <div>
-          <div className="text-right text-[34px] font-bold">
-            <Num>{run ? run.alertsSent : "—"}</Num>
-          </div>
-          <div className="text-[13px] text-[#55667A]">{run && riyadhDayLabel(run.at) === "اليوم" ? "إشعار اليوم" : "إشعار في آخر فحص"}</div>
-        </div>
-        <div>
-          <div className="text-right text-[34px] font-bold text-[#1E9BE6]">
-            <Num>{overview ? overview.dueWithin7 : "—"}</Num>
-          </div>
-          <div className="text-[13px] text-[#55667A]">مستحق خلال 7 أيام</div>
-        </div>
-      </div>
-    </section>
-  );
 }
 
 function RemindersBanner({ overview }: { overview: NotificationOverview }) {
@@ -157,38 +114,6 @@ function RemindersBanner({ overview }: { overview: NotificationOverview }) {
   );
 }
 
-function Last30({ overview }: { overview: NotificationOverview }) {
-  const s = overview.last30;
-  const cells: Array<{ title: string; titleClass: string; value: number; note: string }> = [
-    { title: "آخر 30 يومًا", titleClass: "text-[#55667A] font-normal", value: s.total, note: "" },
-    { title: "وصل البريد", titleClass: "text-[#13734E]", value: s.delivered, note: "أكّد المزوّد التسليم" },
-    { title: "أُرسل ولم يتأكد", titleClass: "text-[#0B6FA8]", value: s.accepted, note: "قَبِله المزوّد فقط" },
-    { title: "فشل", titleClass: "text-[#BF3038]", value: s.failed, note: "ارتداد أو رفض" },
-    { title: "لم يُرسل بريد", titleClass: "text-[#946000]", value: s.notSent, note: "لا بريد مسجّل للوكالة" },
-  ];
-  return (
-    <section aria-label="آخر 30 يومًا" className={`${CARD} flex flex-wrap`} data-testid="notif-last30">
-      {cells.map((c, i) => (
-        <div key={c.title} className={`min-w-[180px] flex-1 px-[22px] py-[18px] ${i < cells.length - 1 ? "border-l border-[#EEF2F6]" : ""}`}>
-          <div className={`text-[13px] font-semibold ${c.titleClass}`}>{c.title}</div>
-          <div className="text-right text-2xl font-bold">
-            <Num>{c.value}</Num>
-          </div>
-          <div className="text-[13px] text-[#55667A]">
-            {i === 0 ? (
-              <>
-                إشعارًا لـ <Num>{s.agencies}</Num> وكالة
-              </>
-            ) : (
-              c.note
-            )}
-          </div>
-        </div>
-      ))}
-    </section>
-  );
-}
-
 export default function AdminPublisherNotifications() {
   useRoleProtection("admin");
   const [status, setStatus] = useState<EmailStatusFilter | "all">("all");
@@ -217,173 +142,228 @@ export default function AdminPublisherNotifications() {
   const total = listRaw?.total ?? 0;
   const logReady = (listRaw?.logReady ?? overview?.logReady) !== false;
 
+  const run = overview?.lastRun ?? null;
+  const stale = run ? Date.now() - new Date(run.at).getTime() > 26 * 3_600_000 : true;
+  const failed30 = overview?.last30?.failed ?? 0;
+  const firstFailed = entries.find((e) => e.emailStatus === "failed");
+
+  const tips: PortalTip[] = [];
+  if (firstFailed) {
+    tips.push({
+      say: <>بريد «{firstFailed.agencyName}» لم يصل. راجع عنوانه في ملف إشعارات الوكالة.</>,
+      target: `notif-${firstFailed.id}`,
+      action: { label: "اعرض ما فشل", run: () => setStatus("failed") },
+    });
+  } else if (failed30 > 0 && status !== "failed") {
+    tips.push({
+      say: <><Num>{failed30}</Num> {failed30 === 1 ? "بريد لم يصل" : "رسائل بريد لم تصل"} خلال آخر 30 يومًا.</>,
+      target: "notif-filters",
+      action: { label: "اعرضها", run: () => setStatus("failed") },
+    });
+  }
+  if (overview && !overview.renewalRemindersEnabled) {
+    tips.push({
+      say: <>تذكيرات انتهاء الباقة موقوفة على الخادم، فلا تصل الوكالات تذكيرات قبل 90 و30 و7 أيام.</>,
+      target: "reminders",
+    });
+  }
+  if (!tips.length && run) tips.push({ say: <>الفحص اليومي يعمل، وكل ما أُرسل وصل. أنبهك هنا إن ارتد بريد.</>, home: true });
+
+  // تجميع الصفوف حسب يوم الرياض: «اليوم»، «أمس»، ثم التاريخ
+  const days: Array<{ label: string; items: typeof entries }> = [];
+  for (const r of entries) {
+    const label = riyadhDayLabel(r.createdAt);
+    const last = days[days.length - 1];
+    if (last && last.label === label) last.items.push(r);
+    else days.push({ label, items: [r] });
+  }
+
   return (
-    <DashboardLayout fullBleed>
-      <div dir="rtl" className="min-h-screen bg-[#F4F7FB] px-4 pb-12 pt-7 text-[#1B2B3A] sm:px-6">
-        <div className="mx-auto flex max-w-[1240px] flex-col gap-5">
-          <AdminPublisherNav />
-
-          <header className="flex flex-col gap-1">
-            <div className="text-[13px] text-[#55667A]">الناشرون · لمسؤول النظام فقط</div>
-            <h1 className="m-0 text-[28px] font-bold">سجل الإشعارات</h1>
-            <p className="m-0 text-[15px] text-[#55667A]">كل إشعار أُرسل لوكالة: نوعه، ونصه، وهل وصل فعلًا في كل قناة.</p>
-          </header>
-
-          <RunCard overview={overview} />
-
-          {overview && !overview.renewalRemindersEnabled ? <RemindersBanner overview={overview} /> : null}
-
-          {!logReady ? (
-            <section role="status" className="rounded-[18px] bg-[#E6F4FD] px-5 py-4 text-sm leading-[1.7] text-[#0B6FA8]" data-testid="notif-log-not-ready">
-              السجل لم يبدأ بعد: ينتظر تنفيذ ملف SQL للجدول الجديد على قاعدة الإنتاج. حتى ذلك تُرسل الإشعارات كما كانت، ويظهر أدناه ما في جرس البوابة فقط.
-            </section>
-          ) : overview ? (
-            <Last30 overview={overview} />
-          ) : null}
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div role="group" aria-label="حالة البريد" className="flex flex-wrap gap-2">
-              {STATUS_PILLS.map((p) => {
-                const active = status === p.key;
-                return (
-                  <button
-                    key={p.key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setStatus(p.key)}
-                    className={`min-h-[44px] cursor-pointer rounded-full border-0 px-[18px] text-sm ${
-                      active
-                        ? "bg-[#1E9BE6] font-semibold text-white shadow-[0_2px_8px_rgba(30,155,230,0.3)]"
-                        : "bg-white font-medium text-[#1B2B3A] shadow-[0_1px_3px_rgba(27,43,58,0.06)]"
-                    }`}
-                    data-testid={`notif-filter-${p.key}`}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
+    <DashboardLayout>
+      <div className="mx-auto max-w-[1400px] pb-10" dir="rtl">
+        <PortalRoot>
+          <PortalPage bot="sanad" tips={tips} pageKey="admin-publishers-notifications">
+            <PageTop
+              crumb={
+                <>
+                  الرئيسية <ChevronLeft className="h-3.5 w-3.5" /> الأعمال والاشتراكات <ChevronLeft className="h-3.5 w-3.5" /> الناشرون
+                </>
+              }
+              title="إدارة الناشرين"
+              sub="الوكالات التي تنشر في سبق: باقاتها، وموادها، وما ينتظر قرارك."
+            />
+            <div style={{ marginBottom: 18 }}>
+              <AdminPublisherNav />
             </div>
-            <div className="flex-1" />
-            <label className="flex min-h-[44px] items-center gap-2 rounded-full bg-white px-4 text-sm text-[#55667A] shadow-[0_1px_3px_rgba(27,43,58,0.06)]">
-              النوع
-              <select
-                value={group}
-                onChange={(e) => setGroup(e.target.value as PublisherNotificationGroup | "all")}
-                className="border-0 bg-transparent text-sm font-semibold text-[#1B2B3A] outline-none"
-                data-testid="notif-group-select"
-              >
-                <option value="all">كل الأنواع</option>
-                {(Object.keys(PUBLISHER_NOTIFICATION_GROUPS) as PublisherNotificationGroup[]).map((g) => (
-                  <option key={g} value={g}>
-                    {PUBLISHER_NOTIFICATION_GROUPS[g].label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex min-h-[44px] w-[240px] items-center gap-2 rounded-full bg-white px-4 shadow-[0_1px_3px_rgba(27,43,58,0.06)]">
-              <span className="sr-only">ابحث عن وكالة</span>
-              <Search aria-hidden="true" className="h-[18px] w-[18px] text-[#617183]" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="ابحث عن وكالة"
-                className="min-w-0 flex-1 border-0 bg-transparent text-sm outline-none"
-                data-testid="notif-search"
-              />
-            </label>
-          </div>
 
-          <section aria-label="الإشعارات" className={`${CARD} overflow-x-auto`}>
-            <table className="w-full min-w-[980px] border-collapse text-sm" data-testid="notif-table">
-              <thead>
-                <tr className="text-right text-[13px] text-[#55667A]">
-                  <th scope="col" className="w-[120px] px-[22px] py-3.5 font-medium">الوقت</th>
-                  <th scope="col" className="w-[170px] px-3 py-3.5 font-medium">الوكالة</th>
-                  <th scope="col" className="px-3 py-3.5 font-medium">الإشعار</th>
-                  <th scope="col" className="w-[190px] px-3 py-3.5 font-medium">البريد</th>
-                  <th scope="col" className="w-[150px] py-3.5 pl-[22px] pr-3 font-medium">جرس البوابة</th>
-                </tr>
-              </thead>
-              <tbody>
-                {isLoading ? (
-                  <tr className="border-t border-[#EEF2F6]">
-                    <td colSpan={5} className="px-[22px] py-8 text-center text-[#617183]">جارٍ التحميل…</td>
-                  </tr>
-                ) : isError ? (
-                  <tr className="border-t border-[#EEF2F6]">
-                    <td colSpan={5} className="px-[22px] py-8 text-center text-[#BF3038]">تعذر جلب السجل. حدّث الصفحة.</td>
-                  </tr>
-                ) : entries.length === 0 ? (
-                  <tr className="border-t border-[#EEF2F6]">
-                    <td colSpan={5} className="px-[22px] py-8 text-center text-[#617183]">
-                      {status !== "all" || group !== "all" || q ? "لا إشعارات تطابق هذا الاختيار." : "لم يُرسل أي إشعار لوكالة خلال آخر 180 يومًا."}
-                    </td>
-                  </tr>
+            <PortalHero
+              testId="notif-run-card"
+              eyebrow={
+                run && !stale ? (
+                  <>
+                    <span className="pp-pulse" />
+                    الفحص اليومي يعمل · بتوقيت الرياض
+                  </>
                 ) : (
-                  entries.map((r) => {
-                    const mail = emailChip(r);
-                    const bell = bellChipShort(r);
-                    return (
-                      <tr key={r.id} className="border-t border-[#EEF2F6] align-top" data-testid="notif-row">
-                        <td className="px-[22px] py-4">
-                          <div className="whitespace-nowrap text-right font-semibold"><Num>{riyadhDate(r.createdAt)}</Num></div>
-                          <div className="text-right text-[13px] text-[#617183]"><Num>{riyadhTime(r.createdAt)}</Num></div>
-                        </td>
-                        <td className="px-3 py-4">
-                          <Link href={`/dashboard/admin/publisher-notifications/${r.publisherId}`} className="font-semibold text-[#0B6FA8] no-underline hover:text-[#085a88]">
-                            {r.agencyName}
-                          </Link>
-                        </td>
-                        <td className="px-3 py-4">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <KindChip kind={r.kind} />
-                            <span className="font-semibold">{r.title}</span>
-                          </div>
-                          <div className="mt-1.5 text-[13px] leading-[1.7] text-[#55667A]">{r.body}</div>
-                        </td>
-                        <td className="px-3 py-4">
-                          <StatusChip tone={mail.tone}>{mail.label}</StatusChip>
-                          <div className="mt-1.5 text-xs text-[#617183]" title={r.emailError ?? undefined}>{emailNote(r)}</div>
-                        </td>
-                        <td className="py-4 pl-[22px] pr-3">
-                          <StatusChip tone={bell.tone}>{bell.label}</StatusChip>
-                          <div className="mt-1.5 text-xs text-[#617183]">{bellNote(r)}</div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-            <div className="flex flex-wrap items-center gap-3 border-t border-[#EEF2F6] px-[22px] py-3.5 text-[13px] text-[#617183]">
-              <span className="flex-1">الإشعارات قبل تفعيل السجل تظهر من جرس البوابة فقط، بلا حالة بريد.</span>
-              {total > PAGE_SIZE ? (
-                <span className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={page === 0}
-                    onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    className="min-h-[44px] rounded-full bg-[#E6F4FD] px-4 font-semibold text-[#0B6FA8] disabled:opacity-40"
+                  <span style={{ color: "var(--pp-a)", fontWeight: 600 }}>
+                    {run ? "لم يعمل الفحص اليومي منذ أكثر من يوم" : "لم يُسجَّل فحص بعد"}
+                  </span>
+                )
+              }
+              big={
+                <>
+                  <Num>{overview ? overview.last30.total : "—"}</Num> إشعارًا
+                </>
+              }
+              unit="خلال آخر 30 يومًا"
+              say={
+                run ? (
+                  <>
+                    آخر فحص {riyadhDayLabel(run.at)} <b className="pp-num">{riyadhTime(run.at)}</b> شمل <b className="pp-num">{run.publishersChecked}</b> وكالة، والتالي {nextRunLabel()}.{" "}
+                    {failed30 ? (
+                      <>
+                        <b className="pp-num">{failed30}</b> {failed30 === 1 ? "بريد ارتدّ أو رُفض" : "رسائل بريد ارتدت أو رُفضت"}.
+                      </>
+                    ) : (
+                      "لم يفشل أي بريد."
+                    )}
+                  </>
+                ) : (
+                  "يظهر هنا بعد أول فحص يومي (09:00 الرياض)."
+                )
+              }
+              aside={
+                <>
+                  <AsideRow label="وكالات فُحصت" value={<Num>{run ? run.publishersChecked : "—"}</Num>} />
+                  <AsideRow label={run && riyadhDayLabel(run.at) === "اليوم" ? "إشعارات اليوم" : "إشعارات آخر فحص"} value={<Num>{run ? run.alertsSent : "—"}</Num>} />
+                  <AsideRow label="مستحقة خلال 7 أيام" value={<Num>{overview ? overview.dueWithin7 : "—"}</Num>} />
+                  <AsideRow label="وصل البريد (30 يومًا)" value={<Num>{overview ? overview.last30.delivered : "—"}</Num>} />
+                </>
+              }
+            />
+
+            {overview && !overview.renewalRemindersEnabled ? (
+              <div data-pp-target="reminders" style={{ marginBottom: 18, borderRadius: 18 }}>
+                <RemindersBanner overview={overview} />
+              </div>
+            ) : null}
+
+            {!logReady ? (
+              <div className="pp-card" style={{ marginBottom: 18, background: "var(--pp-soft)", boxShadow: "none", color: "var(--pp-link)" }} data-testid="notif-log-not-ready">
+                السجل لم يبدأ بعد: ينتظر تنفيذ ملف SQL للجدول الجديد على قاعدة الإنتاج. حتى ذلك تُرسل الإشعارات كما كانت، ويظهر أدناه ما في جرس البوابة فقط.
+              </div>
+            ) : null}
+
+            <div className="pp-tools" data-pp-target="notif-filters">
+              <div className="pp-chips" role="group" aria-label="حالة البريد">
+                {STATUS_PILLS.map((p) => (
+                  <Chip key={p.key} on={status === p.key} onClick={() => setStatus(p.key)} testId={`notif-filter-${p.key}`}>
+                    {p.label}
+                  </Chip>
+                ))}
+              </div>
+              <div className="pp-chips">
+                <label className="pp-chip" style={{ gap: 8 }}>
+                  النوع
+                  <select
+                    value={group}
+                    onChange={(e) => setGroup(e.target.value as PublisherNotificationGroup | "all")}
+                    style={{ border: 0, background: "transparent", fontWeight: 600, color: "var(--pp-ink)", outline: "none" }}
+                    data-testid="notif-group-select"
                   >
-                    الأحدث
-                  </button>
-                  <Num>
-                    {page * PAGE_SIZE + 1}–{Math.min(total, (page + 1) * PAGE_SIZE)} / {total}
-                  </Num>
-                  <button
-                    type="button"
-                    disabled={(page + 1) * PAGE_SIZE >= total}
-                    onClick={() => setPage((p) => p + 1)}
-                    className="min-h-[44px] rounded-full bg-[#E6F4FD] px-4 font-semibold text-[#0B6FA8] disabled:opacity-40"
-                  >
-                    الأقدم
-                  </button>
-                </span>
-              ) : null}
+                    <option value="all">كل الأنواع</option>
+                    {(Object.keys(PUBLISHER_NOTIFICATION_GROUPS) as PublisherNotificationGroup[]).map((g) => (
+                      <option key={g} value={g}>
+                        {PUBLISHER_NOTIFICATION_GROUPS[g].label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <SearchBox value={search} onChange={setSearch} placeholder="ابحث عن وكالة" testId="notif-search" width={240} />
+              </div>
             </div>
-          </section>
-        </div>
+
+            <div data-testid="notif-table">
+              {isLoading ? (
+                <div className="pp-grp"><div className="pp-empty">جارٍ التحميل…</div></div>
+              ) : isError ? (
+                <div className="pp-grp"><div className="pp-empty" style={{ color: "var(--pp-r)" }}>تعذر جلب السجل. حدّث الصفحة.</div></div>
+              ) : entries.length === 0 ? (
+                <div className="pp-grp">
+                  <div className="pp-empty">
+                    {status !== "all" || group !== "all" || q ? "لا إشعارات تطابق هذا الاختيار." : "لم يُرسل أي إشعار لوكالة خلال آخر 180 يومًا."}
+                  </div>
+                </div>
+              ) : (
+                days.map((d) => (
+                  <div key={d.label}>
+                    <div className="pp-sec" style={{ marginTop: 4 }}>
+                      <h3 style={{ fontSize: 14, color: "var(--pp-ink2)" }}>{d.label}</h3>
+                    </div>
+                    <div className="pp-grp">
+                      {d.items.map((r) => {
+                        const mail = emailChip(r);
+                        const bell = bellChipShort(r);
+                        return (
+                          <div key={r.id} className="pp-row" style={{ alignItems: "flex-start" }} data-pp-target={`notif-${r.id}`} data-testid="notif-row">
+                            <b className="pp-num" style={{ width: 46, color: "var(--pp-ink2)", fontSize: 14, paddingTop: 2 }}>
+                              {riyadhTime(r.createdAt)}
+                            </b>
+                            <div className="pp-tx">
+                              <b style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                                {r.title}
+                                <KindChip kind={r.kind} />
+                              </b>
+                              <small>
+                                <Link href={`/dashboard/admin/publisher-notifications/${r.publisherId}`} style={{ color: "var(--pp-link)", fontWeight: 600 }}>
+                                  {r.agencyName}
+                                </Link>{" "}
+                                · {r.body}
+                              </small>
+                            </div>
+                            <div className="pp-end" style={{ flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                                <span title={emailNote(r)}>
+                                  <StatusChip tone={mail.tone}>
+                                    <Mail className="h-3.5 w-3.5" /> {mail.label}
+                                  </StatusChip>
+                                </span>
+                                <span title={bellNote(r)}>
+                                  <StatusChip tone={bell.tone}>
+                                    <Bell className="h-3.5 w-3.5" /> {bell.label}
+                                  </StatusChip>
+                                </span>
+                              </div>
+                              <small style={{ fontSize: 12, color: "var(--pp-ink3)" }} title={r.emailError ?? undefined}>
+                                {emailNote(r)}
+                              </small>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))
+              )}
+              <div className="pp-tools" style={{ fontSize: 13, color: "var(--pp-ink3)" }}>
+                <span>الإشعارات قبل تفعيل السجل تظهر من جرس البوابة فقط، بلا حالة بريد.</span>
+                {total > PAGE_SIZE ? (
+                  <span className="pp-chips">
+                    <button type="button" className="pp-btn sm sb" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
+                      الأحدث
+                    </button>
+                    <Num>
+                      {page * PAGE_SIZE + 1}–{Math.min(total, (page + 1) * PAGE_SIZE)} / {total}
+                    </Num>
+                    <button type="button" className="pp-btn sm sb" disabled={(page + 1) * PAGE_SIZE >= total} onClick={() => setPage((p) => p + 1)}>
+                      الأقدم
+                    </button>
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </PortalPage>
+        </PortalRoot>
       </div>
     </DashboardLayout>
   );

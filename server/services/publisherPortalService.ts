@@ -2039,9 +2039,18 @@ export async function listAgencyReviewQueue(opts: { status?: string; page?: numb
         publishedAt: articles.publishedAt,
         authorId: articles.authorId,
         publisherName: publishers.agencyName,
+        // للوحة المعاينة في صفحة المراجعة (تصور 2026-12-15): قراءة فقط
+        publisherId: articles.publisherId,
+        publisherLogoUrl: publishers.logoUrl,
+        publisherReviewNotes: articles.publisherReviewNotes,
+        excerpt: articles.excerpt,
+        contentLead: sql<string | null>`left(regexp_replace(${articles.content}, '<[^>]*>', ' ', 'g'), 600)`,
+        imageUrl: articles.imageUrl,
+        categoryName: categories.nameAr,
       })
       .from(articles)
       .leftJoin(publishers, joinCondition)
+      .leftJoin(categories, eq(articles.categoryId, categories.id))
       .where(where)
       .orderBy(
         sql`case when ${articles.status} = 'draft' and ${articles.publisherStatus} = 'pending' then 0 else 1 end`,
@@ -2056,7 +2065,37 @@ export async function listAgencyReviewQueue(opts: { status?: string; page?: numb
       .where(where),
   ]);
 
-  return { articles: rows, total: Number(count) || 0, page, limit };
+  // المتبقي في باقة كل وكالة في الصفحة: الموافقة تخصم منه خبرًا.
+  const publisherIds = Array.from(new Set(rows.map((r) => r.publisherId).filter((id): id is string => Boolean(id))));
+  const remainingByPublisher = new Map<string, number | "unlimited">();
+  if (publisherIds.length) {
+    const now = new Date();
+    const credits = await db
+      .select({
+        publisherId: publisherCredits.publisherId,
+        isUnlimited: publisherCredits.isUnlimited,
+        remaining: publisherCredits.remainingCredits,
+        expiryDate: publisherCredits.expiryDate,
+      })
+      .from(publisherCredits)
+      .where(and(inArray(publisherCredits.publisherId, publisherIds), eq(publisherCredits.isActive, true)));
+    for (const c of credits) {
+      if (c.expiryDate && new Date(c.expiryDate) < now) continue;
+      const prev = remainingByPublisher.get(c.publisherId);
+      if (c.isUnlimited || prev === "unlimited") remainingByPublisher.set(c.publisherId, "unlimited");
+      else remainingByPublisher.set(c.publisherId, (prev ?? 0) + (Number(c.remaining) || 0));
+    }
+  }
+
+  return {
+    articles: rows.map((r) => ({
+      ...r,
+      creditRemaining: r.publisherId ? remainingByPublisher.get(r.publisherId) ?? 0 : null,
+    })),
+    total: Number(count) || 0,
+    page,
+    limit,
+  };
 }
 
 /**

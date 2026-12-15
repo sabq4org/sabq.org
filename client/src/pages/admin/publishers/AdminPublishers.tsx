@@ -1,38 +1,56 @@
-import { useState } from "react";
+/**
+ * قائمة الناشرين لمسؤول النظام (تصور 2026-12-15، الشاشة 1).
+ * بطاقة رئيسية مع «سَنَد»: نشر الشهر، وشريط صحة الوكالات يعمل فلترًا،
+ * ثم «بانتظار قرارك» والحملات الجارية، ثم صفوف الوكالات بخط نشاط 14 يومًا وشريط الرصيد.
+ */
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useRoleProtection } from "@/hooks/useRoleProtection";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader";
 import { AdminPublisherNav } from "@/components/admin/publishers/AdminPublisherNav";
 import { PublisherRequestsPanel } from "@/components/admin/publishers/PublisherRequestsPanel";
-import { AdminActionQueue, AdminRunningCampaigns } from "@/components/admin/publishers/AdminActionQueue";
-import {
-  HEALTH_FILTERS,
-  getHealthMeta,
-  matchesHealthFilter,
-} from "@/components/admin/publishers/publisherHealth";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { getHealthMeta } from "@/components/admin/publishers/publisherHealth";
 import { CreatePublisherDialog } from "@/components/admin/publishers/CreatePublisherDialog";
-import { formatDateShort, formatNumber, formatRelativeTime } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { campaignPeriod, type CampaignSummary } from "@/components/publisher/campaignTypes";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Plus,
-  Search,
-  Building2,
-  Calendar,
-  Zap,
+  AgencyMark,
+  AsideRow,
+  Chip,
+  Num,
+  PageTop,
+  PortalHero,
+  PortalPage,
+  PortalRoot,
+  SearchBox,
+  Sec,
+  Spark,
+  todayLong,
+  waitAge,
+} from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
+import { formatDateShort, formatNumber, formatRelativeTime } from "@/lib/format";
+import { ACTION_KIND_LABELS, type ActionQueueItem } from "@shared/publisherCampaigns";
+import {
+  ChevronLeft,
+  Clock,
   FileText,
-  BellRing,
-  AlertTriangle,
   Infinity as InfinityIcon,
+  Plus,
+  RefreshCw,
+  Send,
+  Share2,
+  UserPlus,
+  Undo2,
+  CheckCircle2,
 } from "lucide-react";
+
+interface AgencyPulse {
+  publishedThisMonth: number;
+  publishedPreviousPeriod: number;
+  last14Days: number[];
+}
 
 interface RichPublisher {
   id: string;
@@ -61,6 +79,7 @@ interface RichPublisher {
   publishedArticles: number;
   lastActivityAt: string | null;
   openRequests: number;
+  pulse?: AgencyPulse;
 }
 
 interface PublishersSummary {
@@ -74,426 +93,508 @@ interface PublishersSummary {
   openRequests: number;
 }
 
+/** أربع مجموعات صحة يفهمها المسؤول بنظرة، وكل حالة من الخادم تقع في واحدة. */
+const HEALTH_GROUPS = [
+  { key: "ok", label: "تعمل", color: "#22B07D", states: ["healthy"] },
+  { key: "warn", label: "تحتاج انتباه", color: "#F0A92E", states: ["expiring_soon", "credits_out", "package_expired", "window_ended"] },
+  { key: "none", label: "بلا باقة", color: "#9BB6CC", states: ["no_package"] },
+  { key: "off", label: "موقوفة", color: "#C6D0DA", states: ["suspended"] },
+] as const;
+type GroupKey = "all" | (typeof HEALTH_GROUPS)[number]["key"];
+
+const groupOf = (health: string): GroupKey =>
+  (HEALTH_GROUPS.find((g) => (g.states as readonly string[]).includes(health))?.key ?? "none") as GroupKey;
+
 const daysUntil = (date: string | null) =>
   date ? Math.ceil((new Date(date).getTime() - Date.now()) / 86_400_000) : null;
 
-/**
- * شارة التاريخ لا تُلوَّن بعدد الأيام وحده: وكالة موقوفة أو منتهية النافذة
- * كانت تعرض «الباقة: بعد ٣٠٠ يوم» بالأخضر وكأن كل شيء بخير.
- */
-function ExpiryChip({ label, date, operational }: { label: string; date: string | null; operational: boolean }) {
-  const days = daysUntil(date);
-  if (days === null || !date) return null;
+const KIND_ICON: Record<string, { icon: typeof FileText; tone: string }> = {
+  article_review: { icon: FileText, tone: "c-a" },
+  agency_tweet: { icon: Share2, tone: "c-v" },
+  request_open: { icon: RefreshCw, tone: "c-b" },
+  renewal_accepted: { icon: CheckCircle2, tone: "c-g" },
+  article_returned: { icon: Undo2, tone: "c-n" },
+  offer_sent: { icon: Send, tone: "c-n" },
+};
 
-  const tone = !operational
-    ? "border-border bg-muted text-muted-foreground"
-    : days <= 7
-      ? "border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
-      : days <= 30
-        ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
-        : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200";
-
-  const text = days < 0
-    ? `${label}: انتهت ${formatDateShort(date)}`
-    : `${label}: ${formatDateShort(date)} · ${formatNumber(days)} يوم`;
-
+function QueueLink({ href, primary, children }: { href: string; primary: boolean; children: React.ReactNode }) {
+  const [path, hash] = href.split("#");
+  const cls = `pp-btn sm ${primary ? "p" : "sb"}`;
+  if (hash && typeof window !== "undefined" && window.location.pathname === path) {
+    return (
+      <a
+        href={href}
+        className={cls}
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById(hash)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
   return (
-    <span className={cn("inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium", tone)}>
-      <Calendar className="h-3 w-3" aria-hidden="true" />
-      {text}
-    </span>
+    <Link href={href} className={cls}>
+      {children}
+    </Link>
   );
 }
 
-interface SummaryTileProps {
-  label: string;
-  value: number;
-  tone?: string;
-  active?: boolean;
-  onClick?: () => void;
-  testId: string;
+function expiryTag(p: RichPublisher): { text: string; tone: string } {
+  if (!p.isActive) return { text: "موقوفة", tone: "t-n" };
+  const date = p.activeCredit?.expiryDate ?? p.publishingEndsAt;
+  if (!p.activeCredit) {
+    if (p.lastPackage) {
+      return {
+        text: `${p.lastPackage.cancelled ? "أُلغيت" : "انتهت"} الباقة${p.lastPackage.expiryDate ? ` ${formatDateShort(p.lastPackage.expiryDate)}` : ""}`,
+        tone: "t-r",
+      };
+    }
+    return { text: "لم تُضف باقة", tone: "t-n" };
+  }
+  const days = daysUntil(date);
+  if (days === null) return { text: "بلا تاريخ انتهاء", tone: "t-n" };
+  if (days < 0) return { text: `انتهت ${formatDateShort(date)}`, tone: "t-r" };
+  return { text: `تنتهي بعد ${formatNumber(days)} يومًا`, tone: days <= 7 ? "t-r" : days <= 30 ? "t-a" : "t-n" };
 }
 
-function SummaryTile({ label, value, tone, active, onClick, testId }: SummaryTileProps) {
+function CreditCell({ p }: { p: RichPublisher }) {
+  const c = p.activeCredit;
+  if (!c) return <div style={{ width: 130, fontSize: 12.5, color: "var(--pp-ink3)" }}>بلا باقة نشطة</div>;
+  if (c.isUnlimited) {
+    return (
+      <div style={{ width: 130 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: "var(--pp-ink2)" }}>
+          <span style={{ display: "flex", gap: 4, alignItems: "center", color: "var(--pp-link)", fontWeight: 600 }}>
+            <InfinityIcon className="h-4 w-4" aria-hidden="true" />
+            مفتوحة
+          </span>
+          <Num>{formatNumber(c.usedCredits)} نُشر</Num>
+        </div>
+        <div className="pp-bar" style={{ marginTop: 6, background: "#D6ECFB" }} />
+      </div>
+    );
+  }
+  const low = c.remainingCredits <= 2;
+  const pct = c.totalCredits > 0 ? (c.usedCredits / c.totalCredits) * 100 : 0;
   return (
-    <Card
-      className={cn(
-        "border-border/60 shadow-none transition-colors",
-        onClick && "cursor-pointer hover:border-primary/40",
-        active && "border-primary/60 bg-primary/5",
-      )}
-      onClick={onClick}
-      data-testid={testId}
-    >
-      <CardContent className="p-4">
-        <p className="text-xs text-muted-foreground">{label}</p>
-        <p className={cn("mt-1 text-2xl font-bold tracking-tight tabular-nums", tone ?? "text-foreground")}>
-          {formatNumber(value)}
-        </p>
-      </CardContent>
-    </Card>
+    <div style={{ width: 130 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: "var(--pp-ink2)" }}>
+        <span>
+          متبقٍ <b className="pp-num" style={{ color: low ? "var(--pp-a)" : "var(--pp-ink)" }}>{formatNumber(c.remainingCredits)}</b>
+        </span>
+        <Num>
+          {formatNumber(c.usedCredits)}/{formatNumber(c.totalCredits)}
+        </Num>
+      </div>
+      <div className="pp-bar" style={{ marginTop: 6 }}>
+        <i style={{ width: `${Math.min(100, pct)}%`, background: low ? "#F0A92E" : "#1E9BE6" }} />
+      </div>
+    </div>
   );
 }
 
 export default function AdminPublishers() {
   useRoleProtection("admin");
+  const [, navigate] = useLocation();
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended">("all");
-  const [healthFilter, setHealthFilter] = useState("all");
+  const [group, setGroup] = useState<GroupKey>("all");
+  const [side, setSide] = useState<"sabq" | "agency">("sabq");
+  const [showAllQueue, setShowAllQueue] = useState(false);
   const [page, setPage] = useState(1);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
 
-  const isActiveParam = statusFilter === "all" ? undefined : statusFilter === "active";
-
-  const { data: listData, isLoading } = useQuery<{
-    publishers: RichPublisher[];
-    total: number;
-    limit: number;
-  }>({
-    queryKey: ["/api/admin/publishers/rich-list", { page, limit: 24, isActive: isActiveParam }],
+  const { data: listData, isLoading } = useQuery<{ publishers: RichPublisher[]; total: number; limit: number }>({
+    queryKey: ["/api/admin/publishers/rich-list", { page, limit: 60 }],
   });
   const publishers = Array.isArray(listData?.publishers) ? listData!.publishers : [];
   const total = Number(listData?.total) || 0;
-  const limit = Number(listData?.limit) || 24;
+  const limit = Number(listData?.limit) || 60;
   const totalPages = Math.max(1, Math.ceil(total / limit));
 
   const { data: summary } = useQuery<PublishersSummary>({
     queryKey: ["/api/admin/publishers/summary"],
     refetchInterval: 120_000,
   });
-
-  const needsAttention = summary?.needsAttention ?? 0;
-  const operational = Math.max(0, (summary?.active ?? 0) - needsAttention);
-
-  const filtered = publishers.filter((publisher) => {
-    if (search && !publisher.agencyName.toLowerCase().includes(search.toLowerCase())) return false;
-    return matchesHealthFilter(publisher.health, healthFilter);
+  const { data: queue, isLoading: queueLoading } = useQuery<{ sabq: ActionQueueItem[]; agency: ActionQueueItem[] }>({
+    queryKey: ["/api/admin/publishers/action-queue"],
+    refetchInterval: 60_000,
+  });
+  const { data: campaignsData } = useQuery<{ campaigns: CampaignSummary[] }>({
+    queryKey: ["/api/admin/publishers/campaigns"],
+  });
+  const { data: applications } = useQuery<{ counts: { pending: number } }>({
+    queryKey: ["/api/admin/publisher-applications?status=pending"],
   });
 
-  const resetToFirstPage = () => setPage(1);
+  const sabqQueue = Array.isArray(queue?.sabq) ? queue!.sabq : [];
+  const agencyQueue = Array.isArray(queue?.agency) ? queue!.agency : [];
+  const campaigns = Array.isArray(campaignsData?.campaigns) ? campaignsData!.campaigns : [];
+  const pendingApplications = Number(applications?.counts?.pending) || 0;
+  const queueItems = side === "sabq" ? sabqQueue : agencyQueue;
+
+  const groupCounts = useMemo(() => {
+    const counts: Record<string, number> = { ok: 0, warn: 0, none: 0, off: 0 };
+    for (const p of publishers) counts[groupOf(p.health)] += 1;
+    return counts;
+  }, [publishers]);
+
+  const monthPublished = publishers.reduce((n, p) => n + (p.pulse?.publishedThisMonth ?? 0), 0);
+  const prevPublished = publishers.reduce((n, p) => n + (p.pulse?.publishedPreviousPeriod ?? 0), 0);
+  const hasPulse = publishers.some((p) => p.pulse);
+  const delta = prevPublished > 0 ? Math.round(((monthPublished - prevPublished) / prevPublished) * 100) : null;
+  const agencyTotal = summary?.total ?? total;
+
+  const filtered = publishers.filter((p) => {
+    if (search && !p.agencyName.toLowerCase().includes(search.toLowerCase())) return false;
+    return group === "all" || groupOf(p.health) === group;
+  });
+
+  const oldest = sabqQueue[0];
+  const oldestAge = oldest ? waitAge(oldest.waitingSince) : null;
+  const firstRequest = sabqQueue.findIndex((i) => i.kind === "request_open" || i.kind === "renewal_accepted");
+
+  const tips: PortalTip[] = [];
+  if (oldest) {
+    tips.push({
+      say: (
+        <>
+          أقدم ما ينتظرك {ACTION_KIND_LABELS[oldest.kind]} من «{oldest.agencyName}» {oldestAge?.text}.
+        </>
+      ),
+      target: "queue-0",
+      action: { label: oldest.action, run: () => navigate(oldest.href.split("#")[0] || oldest.href) },
+    });
+  }
+  if (groupCounts.warn > 0) {
+    tips.push({
+      say: (
+        <>
+          <Num>{groupCounts.warn}</Num> {groupCounts.warn === 1 ? "وكالة تحتاج" : "وكالات تحتاج"} انتباهًا: باقة تنتهي قريبًا أو نفدت موادها.
+        </>
+      ),
+      target: "health",
+      action: { label: "اعرضها", run: () => setGroup("warn") },
+    });
+  }
+  if (firstRequest > 0 && firstRequest < 3) {
+    const r = sabqQueue[firstRequest];
+    tips.push({
+      say: <>«{r.agencyName}» تنتظر ردك على طلبها {waitAge(r.waitingSince).text}.</>,
+      target: `queue-${firstRequest}`,
+      action: { label: r.action, run: () => document.getElementById("requests")?.scrollIntoView({ behavior: "smooth" }) },
+    });
+  }
+  if (!tips.length && !queueLoading) {
+    tips.push({ say: <>لا شيء ينتظر قرارك الآن. أخبرك هنا حين يصل خبر أو طلب جديد.</>, home: true });
+  }
+
+  const shownQueue = showAllQueue ? queueItems : queueItems.slice(0, 3);
 
   return (
     <DashboardLayout>
-      <div className="mx-auto max-w-[1600px] space-y-5 pb-10" dir="rtl">
-        <DashboardPageHeader
-          icon={Building2}
-          title="إدارة الناشرين"
-          description="صحة الباقات، النشاط، والطلبات المفتوحة من الوكالات."
-          titleTestId="text-page-title"
-          actions={
-            <Button onClick={() => setShowCreateDialog(true)} data-testid="button-add-publisher">
-              <Plus className="ml-2 h-4 w-4" />
-              إضافة ناشر جديد
-            </Button>
-          }
-        />
-
-        <AdminPublisherNav />
-
-        <AdminActionQueue />
-
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <SummaryTile
-            label="إجمالي الوكالات"
-            value={summary?.total ?? total}
-            testId="tile-total"
-          />
-          <SummaryTile
-            label="تعمل الآن"
-            value={operational}
-            tone="text-emerald-700 dark:text-emerald-300"
-            testId="tile-operational"
-          />
-          <SummaryTile
-            label="تحتاج انتباه"
-            value={needsAttention}
-            tone="text-orange-700 dark:text-orange-300"
-            active={healthFilter === "attention"}
-            onClick={() => {
-              setHealthFilter(healthFilter === "attention" ? "all" : "attention");
-              setStatusFilter("all");
-              resetToFirstPage();
-            }}
-            testId="tile-attention"
-          />
-          <SummaryTile
-            label="طلبات مفتوحة"
-            value={summary?.openRequests ?? 0}
-            tone="text-amber-700 dark:text-amber-300"
-            testId="tile-requests"
-          />
-        </div>
-
-        {(summary?.expiringSoon ?? 0) > 0 && (
-          <div
-            className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-2.5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100"
-            data-testid="banner-expiring-soon"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              {formatNumber(summary!.expiringSoon)} وكالة تنتهي باقتها أو نافذتها خلال أسبوع
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-auto p-0 text-amber-900 underline hover:bg-transparent dark:text-amber-100"
-              onClick={() => {
-                setHealthFilter("expiring_soon");
-                setStatusFilter("all");
-                resetToFirstPage();
-              }}
-            >
-              عرضها
-            </Button>
-          </div>
-        )}
-
-        <AdminRunningCampaigns />
-
-        <div id="requests" className="scroll-mt-24">
-          <PublisherRequestsPanel openCount={summary?.openRequests ?? 0} />
-        </div>
-
-        <div className="flex flex-col gap-3 rounded-2xl border bg-card p-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
-            <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <Input
-              placeholder="ابحث باسم الوكالة..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="border-0 bg-muted/40 pr-10 shadow-none focus-visible:ring-1"
-              dir="rtl"
-              data-testid="input-search"
+      <div className="mx-auto max-w-[1400px] pb-10" dir="rtl">
+        <PortalRoot>
+          <PortalPage bot="sanad" tips={tips} pageKey="admin-publishers-list">
+            <PageTop
+              crumb={
+                <>
+                  الرئيسية <ChevronLeft className="h-3.5 w-3.5" /> الأعمال والاشتراكات <ChevronLeft className="h-3.5 w-3.5" /> الناشرون
+                </>
+              }
+              title="إدارة الناشرين"
+              sub="الوكالات التي تنشر في سبق: باقاتها، وموادها، وما ينتظر قرارك."
+              actions={
+                <button type="button" className="pp-btn p" onClick={() => setShowCreateDialog(true)} data-testid="button-add-publisher">
+                  <Plus className="h-[18px] w-[18px]" />
+                  إضافة ناشر
+                </button>
+              }
             />
-          </div>
-          <Select
-            value={healthFilter}
-            onValueChange={(value) => {
-              setHealthFilter(value);
-              resetToFirstPage();
-            }}
-          >
-            <SelectTrigger className="w-full sm:w-48" data-testid="select-health-filter">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {HEALTH_FILTERS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={statusFilter}
-            onValueChange={(v: "all" | "active" | "suspended") => {
-              setStatusFilter(v);
-              resetToFirstPage();
-            }}
-          >
-            <SelectTrigger className="w-full sm:w-40" data-testid="select-status-filter">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">كل الحالات</SelectItem>
-              <SelectItem value="active">مفعّلة</SelectItem>
-              <SelectItem value="suspended">موقوفة</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {isLoading ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-52 rounded-2xl" />)}
-          </div>
-        ) : filtered.length === 0 ? (
-          <Card>
-            <CardContent className="py-16 text-center">
-              <Building2 className="mx-auto mb-3 h-8 w-8 text-muted-foreground" aria-hidden="true" />
-              <p className="font-medium">لا توجد وكالات مطابقة</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {search || healthFilter !== "all" || statusFilter !== "all"
-                  ? "جرّب توسيع الفلاتر أو مسح البحث"
-                  : "ابدأ بإضافة وكالة جديدة"}
-              </p>
-            </CardContent>
-          </Card>
-        ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {filtered.map((publisher) => {
-              const health = getHealthMeta(publisher.health);
-              const credit = publisher.activeCredit;
-              const creditPercent =
-                credit && !credit.isUnlimited && credit.totalCredits > 0
-                  ? Math.round((credit.remainingCredits / credit.totalCredits) * 100)
-                  : null;
-
-              return (
-                <Link key={publisher.id} href={`/dashboard/admin/publishers/${publisher.id}`}>
-                  <Card
-                    className={cn(
-                      "group relative h-full cursor-pointer overflow-hidden border-border/70 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md",
-                      !health.operational && "bg-muted/20",
-                    )}
-                    data-testid={`publisher-card-${publisher.id}`}
-                  >
-                    <span
-                      className={cn("absolute inset-y-0 right-0 w-1", health.accentClass)}
-                      aria-hidden="true"
-                    />
-                    <CardContent className="flex h-full flex-col gap-3 p-4 pr-5">
-                      <div className="flex items-start gap-3">
-                        {publisher.logoUrl ? (
-                          <img
-                            src={publisher.logoUrl}
-                            alt=""
-                            className={cn(
-                              "h-12 w-12 shrink-0 rounded-xl border bg-white object-contain p-0.5",
-                              !health.operational && "opacity-60 grayscale",
-                            )}
-                          />
-                        ) : (
-                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border bg-muted">
-                            <Building2 className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-                          </div>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-bold leading-tight">{publisher.agencyName}</p>
-                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                            {publisher.contactPerson}
-                          </p>
-                        </div>
-                        <Badge
-                          variant="outline"
-                          className={cn("shrink-0", health.badgeClass)}
-                          data-testid={`publisher-health-${publisher.id}`}
-                        >
-                          {health.label}
-                        </Badge>
-                      </div>
-
-                      {(publisher.autoPublish || publisher.openRequests > 0) && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {publisher.autoPublish && (
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                "gap-1",
-                                health.operational
-                                  ? "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
-                                  : "border-border bg-muted text-muted-foreground",
-                              )}
-                            >
-                              <Zap className="h-3 w-3" aria-hidden="true" />
-                              نشر فوري
-                            </Badge>
-                          )}
-                          {publisher.openRequests > 0 && (
-                            <Badge
-                              variant="outline"
-                              className="gap-1 border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
-                            >
-                              <BellRing className="h-3 w-3" aria-hidden="true" />
-                              {formatNumber(publisher.openRequests)} طلب
-                            </Badge>
-                          )}
-                        </div>
-                      )}
-
-                      {credit ? (
-                        <div className="rounded-xl bg-muted/40 p-3">
-                          <div className="flex items-center justify-between gap-2 text-sm">
-                            <span className="truncate text-muted-foreground">{credit.packageName}</span>
-                            <span className="inline-flex shrink-0 items-center gap-1 font-bold tabular-nums">
-                              {credit.isUnlimited ? (
-                                <>
-                                  مفتوح
-                                  <InfinityIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                                </>
-                              ) : (
-                                `${formatNumber(credit.remainingCredits)} / ${formatNumber(credit.totalCredits)}`
-                              )}
-                            </span>
-                          </div>
-                          {creditPercent !== null && (
-                            <Progress value={creditPercent} className="mt-2 h-1.5" />
-                          )}
-                        </div>
-                      ) : (
-                        <div className="rounded-xl border border-dashed px-3 py-2 text-sm text-muted-foreground">
-                          {publisher.lastPackage
-                            ? `${publisher.lastPackage.cancelled ? "أُلغيت" : "انتهت"} باقة «${publisher.lastPackage.packageName}»${
-                                publisher.lastPackage.expiryDate
-                                  ? ` — ${formatDateShort(publisher.lastPackage.expiryDate)}`
-                                  : ""
-                              }`
-                            : "لم تُضف باقة لهذه الوكالة بعد"}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {credit && (
-                          <ExpiryChip label="الباقة" date={credit.expiryDate} operational={health.operational} />
-                        )}
-                        {/* النافذة تتبع الباقة؛ تظهر وحدها فقط حين تختلف (باقة تجديد لاحقة، أو لا باقة) */}
-                        {!(credit?.expiryDate && publisher.publishingEndsAt &&
-                          new Date(credit.expiryDate).toDateString() === new Date(publisher.publishingEndsAt).toDateString()) && (
-                          <ExpiryChip
-                            label="النافذة"
-                            date={publisher.publishingEndsAt}
-                            operational={health.operational}
-                          />
-                        )}
-                      </div>
-
-                      <div className="mt-auto flex items-center justify-between border-t pt-2.5 text-xs text-muted-foreground">
-                        <span className="inline-flex items-center gap-1">
-                          <FileText className="h-3 w-3" aria-hidden="true" />
-                          {formatNumber(publisher.publishedArticles)} منشور من{" "}
-                          {formatNumber(publisher.totalArticles)}
-                        </span>
-                        <span>
-                          آخر نشاط:{" "}
-                          {publisher.lastActivityAt ? formatRelativeTime(publisher.lastActivityAt) : "—"}
-                        </span>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </Link>
-              );
-            })}
-          </div>
-        )}
-
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-muted-foreground">
-              صفحة {formatNumber(page)} من {formatNumber(totalPages)} · إجمالي {formatNumber(total)} وكالة
-            </p>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page === 1}
-              >
-                السابق
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page >= totalPages}
-              >
-                التالي
-              </Button>
+            <div style={{ marginBottom: 18 }}>
+              <AdminPublisherNav />
             </div>
-          </div>
-        )}
 
-        <CreatePublisherDialog
-          open={showCreateDialog}
-          onOpenChange={setShowCreateDialog}
-          mode="create"
-        />
+            <PortalHero
+              testId="publishers-hero"
+              eyebrow={
+                <>
+                  <span className="pp-pulse" />
+                  {todayLong()}
+                </>
+              }
+              big={
+                <>
+                  <Num>{formatNumber(groupCounts.ok + groupCounts.warn)}</Num> وكالة تعمل
+                </>
+              }
+              unit={`من ${formatNumber(agencyTotal)}`}
+              say={
+                <>
+                  {hasPulse ? (
+                    <>
+                      نشرت الوكالات <b className="pp-num">{formatNumber(monthPublished)}</b> خبرًا هذا الشهر
+                      {delta !== null ? (
+                        <>
+                          ، {delta >= 0 ? "أعلى" : "أقل"} من الفترة نفسها في الشهر الماضي بـ <b className="pp-num">{Math.abs(delta)}%</b>
+                        </>
+                      ) : null}
+                      .{" "}
+                    </>
+                  ) : null}
+                  {sabqQueue.length ? (
+                    <>
+                      أمامك <b className="pp-num">{formatNumber(sabqQueue.length)}</b> {sabqQueue.length === 1 ? "أمر" : "أمور"} اليوم
+                      {oldest ? (
+                        <>
+                          ، أقدمها من «{oldest.agencyName}» {oldestAge?.text}
+                        </>
+                      ) : null}
+                      .
+                    </>
+                  ) : (
+                    <>لا شيء ينتظر قرارك الآن.</>
+                  )}
+                </>
+              }
+              extra={
+                <>
+                  <div className="pp-health" data-pp-target="health" role="group" aria-label="صحة الوكالات">
+                    {HEALTH_GROUPS.filter((g) => groupCounts[g.key] > 0).map((g) => (
+                      <button
+                        key={g.key}
+                        type="button"
+                        title={`${g.label}: ${groupCounts[g.key]}`}
+                        aria-label={`${g.label}: ${groupCounts[g.key]}`}
+                        style={{ flex: groupCounts[g.key], background: g.color }}
+                        className={group !== "all" && group !== g.key ? "dim" : ""}
+                        onClick={() => setGroup(group === g.key ? "all" : g.key)}
+                        data-testid={`health-bar-${g.key}`}
+                      />
+                    ))}
+                  </div>
+                  <div className="pp-legend">
+                    <button type="button" className={group === "all" ? "on" : ""} onClick={() => setGroup("all")}>
+                      الكل <Num>{formatNumber(publishers.length)}</Num>
+                    </button>
+                    {HEALTH_GROUPS.map((g) => (
+                      <button
+                        key={g.key}
+                        type="button"
+                        className={group === g.key ? "on" : ""}
+                        onClick={() => setGroup(group === g.key ? "all" : g.key)}
+                        data-testid={`health-legend-${g.key}`}
+                      >
+                        <i style={{ background: g.color }} />
+                        {g.label} <Num>{formatNumber(groupCounts[g.key])}</Num>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              }
+              aside={
+                <>
+                  <AsideRow label="بانتظار سبق" value={<Num>{formatNumber(sabqQueue.length)}</Num>} />
+                  <AsideRow label="بانتظار الوكالات" value={<Num>{formatNumber(agencyQueue.length)}</Num>} />
+                  <AsideRow label="حملات جارية" value={<Num>{formatNumber(campaigns.length)}</Num>} />
+                  <AsideRow label="طلبات انضمام" value={<Num>{formatNumber(pendingApplications)}</Num>} />
+                </>
+              }
+            />
+
+            <div className="pp-grid2">
+              <div>
+                <div className="pp-sec">
+                  <h3>بانتظار قرارك</h3>
+                  <div className="pp-chips">
+                    <Chip on={side === "sabq"} onClick={() => setSide("sabq")} count={sabqQueue.length} testId="queue-tab-sabq">
+                      عند سبق
+                    </Chip>
+                    <Chip on={side === "agency"} onClick={() => setSide("agency")} count={agencyQueue.length} testId="queue-tab-agency">
+                      عند الوكالات
+                    </Chip>
+                  </div>
+                </div>
+                <div className="pp-cards" data-testid="admin-action-queue">
+                  {queueLoading ? (
+                    <Skeleton className="h-24 rounded-2xl" />
+                  ) : shownQueue.length === 0 ? (
+                    <div className="pp-card">
+                      <div className="pp-empty" style={{ width: "100%" }}>
+                        {side === "sabq" ? "لا شيء ينتظر سبق الآن." : "لا شيء ينتظر الوكالات الآن."}
+                      </div>
+                    </div>
+                  ) : (
+                    shownQueue.map((item, i) => {
+                      const k = KIND_ICON[item.kind] ?? KIND_ICON.article_review;
+                      const Icon = k.icon;
+                      const age = waitAge(item.waitingSince);
+                      return (
+                        <div
+                          key={`${item.kind}-${item.id}`}
+                          className="pp-card"
+                          data-pp-target={side === "sabq" ? `queue-${i}` : undefined}
+                          data-testid={`queue-item-${item.id}`}
+                        >
+                          <div className={`pp-ico ${k.tone}`}>
+                            <Icon />
+                          </div>
+                          <div className="pp-tx">
+                            <b>
+                              {ACTION_KIND_LABELS[item.kind]}: «{item.agencyName}»
+                            </b>
+                            <small>{item.title}</small>
+                            <div className="pp-meta">
+                              <span className={`pp-age ${age.tone}`}>{age.text}</span>
+                              {item.detail ? <span>{item.detail}</span> : null}
+                              {side === "agency" ? <span>الدور على: {item.owner}</span> : null}
+                            </div>
+                          </div>
+                          <QueueLink href={item.href} primary={side === "sabq" && i === 0}>
+                            {item.action}
+                          </QueueLink>
+                        </div>
+                      );
+                    })
+                  )}
+                  {pendingApplications > 0 && side === "sabq" ? (
+                    <div className="pp-card">
+                      <div className="pp-ico c-v">
+                        <UserPlus />
+                      </div>
+                      <div className="pp-tx">
+                        <b>
+                          {pendingApplications === 1 ? "طلب انضمام جديد" : `${formatNumber(pendingApplications)} طلبات انضمام`}
+                        </b>
+                        <small>وكالات تريد النشر في سبق، بياناتها كاملة في صفحة الطلبات.</small>
+                      </div>
+                      <Link href="/dashboard/admin/publisher-applications" className="pp-btn sm sb">
+                        افتح الطلبات
+                      </Link>
+                    </div>
+                  ) : null}
+                  {queueItems.length > 3 ? (
+                    <button type="button" className="pp-btn sm s" style={{ alignSelf: "flex-start" }} onClick={() => setShowAllQueue((v) => !v)}>
+                      {showAllQueue ? "أقل" : `كل ما ينتظر (${formatNumber(queueItems.length)})`}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div>
+                <Sec title="الحملات الجارية" aside="كل ملفات الوكالات" />
+                <div className="pp-grp" style={{ margin: 0 }} data-testid="admin-running-campaigns">
+                  {campaigns.length === 0 ? (
+                    <div className="pp-empty">لا حملات جارية الآن.</div>
+                  ) : (
+                    campaigns.slice(0, 5).map((c) => {
+                      const pct = c.counts.total > 0 ? (c.counts.published / c.counts.total) * 100 : 0;
+                      return (
+                        <Link key={c.id} href={`/dashboard/admin/publisher-campaigns/${c.id}`} className="pp-row">
+                          <div className="pp-tx">
+                            <b>{c.name}</b>
+                            <small>
+                              {[c.agencyName, c.clientName ? `العميل: ${c.clientName}` : null, campaignPeriod(c.startsOn, c.endsOn)]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </small>
+                            <div className="pp-bar" style={{ marginTop: 8 }}>
+                              <i style={{ width: `${pct}%` }} />
+                            </div>
+                            <div className="pp-meta">
+                              <Num>
+                                {formatNumber(c.counts.published)} منشورة من {formatNumber(c.counts.total)}
+                              </Num>
+                              {c.counts.withSabq ? <span>{formatNumber(c.counts.withSabq)} عند المحرر</span> : null}
+                            </div>
+                          </div>
+                          <div className="pp-end" style={{ flexDirection: "column", alignItems: "flex-end", gap: 0 }}>
+                            <b className="pp-num" style={{ fontSize: 18 }}>
+                              {formatNumber(c.views)}
+                            </b>
+                            <small style={{ color: "var(--pp-ink3)", fontSize: 12 }}>قراءة</small>
+                          </div>
+                        </Link>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="pp-tools">
+              <div className="pp-sec" style={{ margin: 0 }}>
+                <h3>الوكالات</h3>
+                <small>{group === "all" ? "كل الحالات" : HEALTH_GROUPS.find((g) => g.key === group)?.label}</small>
+              </div>
+              <SearchBox value={search} onChange={setSearch} placeholder="ابحث باسم الوكالة" testId="input-search" />
+            </div>
+            <div className="pp-grp" data-testid="agency-list">
+              {isLoading ? (
+                <div style={{ padding: 16 }}>
+                  <Skeleton className="h-48 rounded-2xl" />
+                </div>
+              ) : filtered.length === 0 ? (
+                <div className="pp-empty">{search || group !== "all" ? "لا وكالات تطابق هذا الاختيار." : "ابدأ بإضافة وكالة جديدة."}</div>
+              ) : (
+                filtered.map((p) => {
+                  const health = getHealthMeta(p.health);
+                  const exp = expiryTag(p);
+                  return (
+                    <Link key={p.id} href={`/dashboard/admin/publishers/${p.id}`} className="pp-row" data-testid={`publisher-card-${p.id}`}>
+                      <div style={{ opacity: p.isActive ? 1 : 0.6 }}>
+                        <AgencyMark name={p.agencyName} logoUrl={p.logoUrl} />
+                      </div>
+                      <div className="pp-tx">
+                        <b>{p.agencyName}</b>
+                        <div className="pp-meta">
+                          <span className={`pp-tag ${p.autoPublish ? "t-v" : "t-n"}`}>{p.autoPublish ? "نشر فوري" : "بمراجعة التحرير"}</span>
+                          <span className={`pp-tag ${exp.tone}`} data-testid={`publisher-health-${p.id}`} title={health.label}>
+                            {exp.text}
+                          </span>
+                          {p.openRequests > 0 ? <span className="pp-tag t-a">{formatNumber(p.openRequests)} طلب مفتوح</span> : null}
+                          <span>آخر نشاط {p.lastActivityAt ? formatRelativeTime(p.lastActivityAt) : "—"}</span>
+                        </div>
+                      </div>
+                      <div className="pp-end">
+                        {p.pulse ? <Spark values={p.pulse.last14Days} color={health.operational ? "#1E9BE6" : "#C6D0DA"} /> : null}
+                        <CreditCell p={p} />
+                        <ChevronLeft className="h-[18px] w-[18px]" style={{ color: "#B5C1CD" }} />
+                      </div>
+                    </Link>
+                  );
+                })
+              )}
+              <div className="pp-foot">
+                <Clock className="h-[15px] w-[15px] shrink-0" />
+                الخط الصغير نشاط آخر 14 يومًا (اليوم على اليسار). الشريط رصيد الباقة، والمفتوحة بلا حد تظهر بعلامة ∞.
+              </div>
+            </div>
+
+            {totalPages > 1 ? (
+              <div className="pp-tools">
+                <small style={{ color: "var(--pp-ink3)" }}>
+                  صفحة <Num>{page}</Num> من <Num>{totalPages}</Num> · <Num>{formatNumber(total)}</Num> وكالة
+                </small>
+                <div className="pp-chips">
+                  <button type="button" className="pp-btn sm s" disabled={page === 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                    السابق
+                  </button>
+                  <button type="button" className="pp-btn sm s" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+                    التالي
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <div id="requests" className="scroll-mt-24">
+              <PublisherRequestsPanel openCount={summary?.openRequests ?? 0} />
+            </div>
+          </PortalPage>
+        </PortalRoot>
+
+        <CreatePublisherDialog open={showCreateDialog} onOpenChange={setShowCreateDialog} mode="create" />
       </div>
     </DashboardLayout>
   );
