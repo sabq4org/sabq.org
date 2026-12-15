@@ -66,7 +66,11 @@ export async function getArticlesByKeyword(keyword: string): Promise<KeywordPayl
     db.execute(sql`
       ${ARTICLE_COLUMNS}
       WHERE a.status = 'published'
-        AND (a.seo -> 'keywords') @> to_jsonb(${keyword}::text)
+        AND ((a.seo -> 'keywords') @> to_jsonb(${keyword}::text)
+          -- وسم بمعرّف لاتيني (iran) واسم عربي (إيران): كلمات الأخبار تحمل الاسم العربي.
+          OR (a.seo -> 'keywords') @> to_jsonb((
+            SELECT t.name_ar FROM tags t WHERE t.slug = ${keyword} AND t.status = 'active' LIMIT 1
+          )))
       ORDER BY a.published_at DESC
       LIMIT 20
     `),

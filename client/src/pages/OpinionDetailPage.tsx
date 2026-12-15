@@ -320,7 +320,7 @@ export default function OpinionDetailPage() {
     triggerAdsWhenReady();
   }, [article?.id]);
 
-  const { rules: entityLinkRules } = useEntityLinkRules();
+  const { rules: entityLinkRules, tagRules: tagLinkRules } = useEntityLinkRules();
   const sanitizedArticleHtml = useMemo(() => {
     if (!article?.content) return "";
     const sanitized = sanitizeArticleBodyHtml(article.content, {
@@ -337,8 +337,8 @@ export default function OpinionDetailPage() {
       ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     });
     // أول ذكر لخادم الحرمين الشريفين أو ولي العهد، ثم للشخصيات والمدن والجهات، يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
-    return linkLeaderMentions(transformArticleHtml(sanitized), entityLinkRules);
-  }, [article?.content, entityLinkRules]);
+    return linkLeaderMentions(transformArticleHtml(sanitized), entityLinkRules, tagLinkRules);
+  }, [article?.content, entityLinkRules, tagLinkRules]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
   useInteractiveEmbedHeights();

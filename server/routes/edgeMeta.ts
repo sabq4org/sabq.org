@@ -88,6 +88,8 @@ import { serviceLinkForArticle, withServiceLinkHtml } from "@shared/servicePages
 import { linkLeaderMentions } from "@shared/leaderLinks";
 import { ENTITY_KIND_LABELS, entityPath } from "@shared/entityPages";
 import { getEntityIndex, getEntityLinkRules, getEntityPage } from "../services/entityPagesService";
+import { getTagLinkRules } from "../services/tagLinksService";
+import { getArticlesByKeyword } from "../services/keywordService";
 import { SERVICE_PAGES } from "@shared/servicePages/catalog";
 import { getEnHeroImageText } from "@shared/enArticleImageText";
 import { archivePage, archiveHref, normalizeSeoPath, SEO_ARCHIVE_PAGE_SIZE } from "../utils/seoArchive";
@@ -1290,51 +1292,47 @@ interface RouteHandler {
  * indexable pages. Title prefers the real tag name when content exists.
  */
 async function buildKeywordMeta(slug: string, isEn: boolean) {
-  const [row] = await db
-    .select({
-      id: tags.id,
-      nameAr: tags.nameAr,
-      nameEn: tags.nameEn,
-      publishedCount: sql<number>`count(${articles.id})::int`,
-    })
-    .from(articleTags)
-    .innerJoin(tags, eq(tags.id, articleTags.tagId))
-    .innerJoin(articles, eq(articles.id, articleTags.articleId))
-    .where(and(
-      eq(tags.slug, slug),
-      eq(tags.status, "active"),
-      eq(articles.status, "published"),
-    ))
-    .groupBy(tags.id, tags.nameAr, tags.nameEn)
+  const [tag] = await db
+    .select({ id: tags.id, nameAr: tags.nameAr, nameEn: tags.nameEn })
+    .from(tags)
+    .where(and(eq(tags.slug, slug), eq(tags.status, "active")))
     .limit(1);
+  // الأخبار تصل الوسم من طريقين: article_tags، أو اسمه في كلمات الخبر (seo.keywords)
+  // كما في صفحة الوسم نفسها (keywordService). للعربية يُحسب الطريقان، والإنجليزية كما كانت.
+  const keywordValues = tag && !isEn ? [...new Set([tag.nameAr, slug].filter((v): v is string => Boolean(v)))] : [];
+  const countRows = tag
+    ? await db.execute(sql`
+        SELECT count(*)::int AS n FROM (
+          SELECT a.id FROM article_tags at JOIN articles a ON a.id = at.article_id
+          WHERE at.tag_id = ${tag.id} AND a.status = 'published'
+          ${sql.join(keywordValues.map((v) => sql`UNION SELECT a.id FROM articles a WHERE a.status = 'published' AND (a.seo -> 'keywords') @> to_jsonb(${v}::text)`), sql` `)}
+          LIMIT 50
+        ) x
+      `)
+    : null;
+  const publishedCount = Number(((countRows as any)?.rows ?? countRows ?? [])[0]?.n || 0);
+  const row = tag ? { ...tag, publishedCount } : undefined;
   const minPublishedArticles =
     TOPIC_HUBS.find((hub) => hub.slug === slug)?.minPublishedArticles ?? 3;
-  const publishedCount = row?.publishedCount || 0;
   const hasContent = publishedCount >= minPublishedArticles;
   const display =
     (isEn ? row?.nameEn : row?.nameAr) ||
     slug.replace(/[-_]+/g, " ");
   let semanticHtml: string | undefined;
   if (hasContent && row?.id) {
-    const latestRows = await db
-      .select({
-        slug: articles.slug,
-        englishSlug: articles.englishSlug,
-        title: articles.title,
-      })
-      .from(articleTags)
-      .innerJoin(tags, eq(tags.id, articleTags.tagId))
-      .innerJoin(articles, eq(articles.id, articleTags.articleId))
-      .where(and(
-        eq(tags.id, row.id),
-        eq(tags.status, "active"),
-        eq(articles.status, "published"),
-      ))
-      .orderBy(desc(articles.publishedAt))
-      .limit(20);
+    const latestRows = isEn
+      ? await db
+          .select({ slug: articles.slug, englishSlug: articles.englishSlug, title: articles.title })
+          .from(articleTags)
+          .innerJoin(tags, eq(tags.id, articleTags.tagId))
+          .innerJoin(articles, eq(articles.id, articleTags.articleId))
+          .where(and(eq(tags.id, row.id), eq(tags.status, "active"), eq(articles.status, "published")))
+          .orderBy(desc(articles.publishedAt))
+          .limit(20)
+      : (await getArticlesByKeyword(slug)).articles;
     semanticHtml = buildLinkListHtml(
       isEn ? `Latest ${display} articles` : `أحدث أخبار ${display}`,
-      latestRows.map((article) => ({
+      latestRows.map((article: { slug: string; englishSlug: string | null; title: string | null }) => ({
         href: `/article/${article.englishSlug || article.slug}`,
         title: article.title || "",
       })),
@@ -3444,7 +3442,9 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
     }
 
     const seoData = (row.seo as any) || {};
-    const entityRules = lang === "ar" ? await getEntityLinkRules().catch(() => []) : [];
+    const [entityRules, tagRules] = lang === "ar"
+      ? await Promise.all([getEntityLinkRules().catch(() => []), getTagLinkRules().catch(() => [])])
+      : [[], []];
 
     return res.json({
       lang,
@@ -3458,7 +3458,7 @@ router.get("/api/articles/:slug/seo-bundle", seoProjectionCacheMiddleware, async
               title: row.title,
               categorySlug: "categorySlug" in row ? row.categorySlug : null,
               articleType: "articleType" in row ? row.articleType : null,
-            }), [...clubLinkRules(row.content || "", "categorySlug" in row ? row.categorySlug : null), ...entityRules])
+            }), [...clubLinkRules(row.content || "", "categorySlug" in row ? row.categorySlug : null), ...entityRules], tagRules)
           : stripUnsafeHtml(row.content || ""),
       imageUrl: abs(row.imageUrl),
       ...("articleType" in row ? { articleType: row.articleType, imageAlt: row.imageAlt,
