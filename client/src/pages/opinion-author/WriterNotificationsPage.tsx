@@ -68,7 +68,7 @@ export default function WriterNotificationsPage() {
               onClick={() => setFilter(f.key)}
               className={cn(
                 "h-9 shrink-0 rounded-full px-4 text-sm",
-                active ? "bg-[#1E9BE6] font-semibold text-white" : "bg-card text-foreground shadow-[inset_0_0_0_1px_#DCE4EC] dark:shadow-none",
+                active ? "bg-[#E6F4FD] font-semibold text-[#0B6FA8] dark:bg-primary/15 dark:text-primary" : "bg-card text-foreground shadow-[inset_0_0_0_1px_#DCE4EC] dark:shadow-none",
               )}
               data-testid={`filter-notifications-${f.key}`}
             >

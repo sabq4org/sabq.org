@@ -592,8 +592,16 @@ export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpe
                         </Link>
                       </Button>
                       {activeOpinionPipelineArticle && (
-                        <p className="px-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300" data-testid="sidebar-quick-create-article-pipeline-busy">
-                          {opinionPipelineBlockedReason}
+                        // سطر هادئ بدل الفقرة البرتقالية (2026-12-16): الحالة الكاملة في أول صف من «مقالاتي».
+                        <p
+                          className="flex items-start gap-1.5 px-1.5 text-xs leading-relaxed text-muted-foreground"
+                          title={opinionPipelineBlockedReason}
+                          data-testid="sidebar-quick-create-article-pipeline-busy"
+                        >
+                          <span aria-hidden="true" className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+                          <span className="line-clamp-2">
+                            الإرسال التالي بعد نشر «{activeOpinionPipelineArticle.title}»، والحفظ كمسودة متاح الآن
+                          </span>
                         </p>
                       )}
                     </div>

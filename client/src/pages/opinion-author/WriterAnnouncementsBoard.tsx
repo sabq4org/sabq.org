@@ -334,7 +334,7 @@ function FeedbackFormCard() {
   );
 }
 
-export function WriterAnnouncementsBoard() {
+export function WriterAnnouncementsBoard({ compact = false }: { compact?: boolean } = {}) {
   const qc = useQueryClient();
   const { meeting } = useUpcomingMeeting();
   const { data } = useQuery<{ announcements: WriterAnnouncement[]; isWriter: boolean } | null>({
@@ -378,20 +378,28 @@ export function WriterAnnouncementsBoard() {
   return (
     <section
       aria-labelledby="writer-board-title"
-      className="flex flex-col gap-3.5 rounded-[22px] border border-white bg-gradient-to-br from-[#E2F2FD] to-[#EEF1FE] p-4 sm:p-5"
+      className={cn(
+        "flex flex-col",
+        compact
+          ? "gap-2"
+          : "gap-3.5 rounded-[22px] border border-white bg-gradient-to-br from-[#E2F2FD] to-[#EEF1FE] p-4 sm:p-5",
+      )}
       dir="rtl"
       data-testid="writer-announcements-board"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className={cn("flex items-center justify-between gap-3", compact && "px-1")}>
         <div className="flex items-baseline gap-2.5">
-          <h2 id="writer-board-title" className="m-0 text-lg font-bold text-[#1B2B3A] sm:text-xl">
+          <h2
+            id="writer-board-title"
+            className={cn("m-0", compact ? "text-[13px] font-medium text-[#55667A]" : "text-lg font-bold text-[#1B2B3A] sm:text-xl")}
+          >
             إعلانات مهمة
           </h2>
           {pending > 0 ? <span className="text-[13px] font-semibold text-[#0B6FA8]">{pending} بانتظارك</span> : null}
         </div>
-        <span className="hidden text-xs text-[#55667A] sm:inline">من إدارة مقالات الرأي</span>
+        {compact ? null : <span className="hidden text-xs text-[#55667A] sm:inline">من إدارة مقالات الرأي</span>}
       </div>
-      <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]">
+      <div className={cn("grid gap-3", compact ? "grid-cols-1 gap-2.5" : "[grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]")}>
         <MeetingCard />
         {announcements.map((a) =>
           a.kind === "file" ? (

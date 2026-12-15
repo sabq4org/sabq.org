@@ -452,8 +452,8 @@ export default function WriterVoicePage() {
   return (
     <WriterPageFrame
       icon={Mic}
-      title={step === "home" && status === "ready" ? "صوتي" : "سجّل صوتك مرة واحدة، ليكون جاهزًا لقراءة مقالاتك"}
-      description={step === "home" && status === "ready" ? "صوتك المستنسخ لقراءة مقالاتك" : "قراءة مقالاتك بصوتك للقراء ميزة قادمة. صوتك لمقالاتك أنت فقط، وباختيارك"}
+      title="صوتي"
+      description={step === "home" && status === "ready" ? "صوتك المستنسخ لقراءة مقالاتك" : "سجّل صوتك مرة واحدة ليكون جاهزًا لقراءة مقالاتك. صوتك لمقالاتك أنت فقط، وباختيارك"}
       titleTestId="writer-voice-title"
     >
       <div className="max-w-[720px]">{content}</div>

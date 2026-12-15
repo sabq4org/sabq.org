@@ -202,7 +202,7 @@ export default function OpinionTicketsList({ selectedId }: { selectedId?: string
                   className={cn(
                     "h-9 rounded-full px-4 text-[13px] transition",
                     filter === k
-                      ? "bg-[#1E9BE6] font-semibold text-white"
+                      ? "bg-[#E6F4FD] font-semibold text-[#0B6FA8] dark:bg-primary/15 dark:text-primary"
                       : "bg-card text-foreground shadow-[inset_0_0_0_1px_#DCE4EC] hover:bg-[#F7F9FB]",
                   )}
                   data-testid={`filter-tickets-${k}`}

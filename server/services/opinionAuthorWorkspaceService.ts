@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { aiGateway } from "../ai/gateway";
 import { memoryCache } from "../memoryCache";
@@ -102,17 +102,40 @@ function deskNextAction(status: string, reviewStatus: string | null): string {
 /** حالات مقترح التغريدة التي تمنع مقترحًا جديدًا لنفس المقال. */
 const WRITER_LIVE_SOCIAL_STATUSES = ["scheduled", "processing", "published"];
 
-async function getWriterLiveSocialArticleIds(userId: string, articleIds: string[]): Promise<Set<string>> {
-  if (articleIds.length === 0) return new Set();
+/**
+ * مقترحات الكاتب لكل مقال: «live» = جُدولت أو نُشرت، «pending» = أرسلها الكاتب
+ * وتنتظر قرار المحرر (status=draft + requestedAt، بلا ناشر). الحالتان تخفيان زر
+ * «مقترح تغريدة»؛ قبل هذا كان المقترح المعلّق يُبقي الزر ظاهرًا فيظن الكاتب أنه لم يُرسل.
+ */
+async function getWriterSocialProposalState(
+  userId: string,
+  articleIds: string[],
+): Promise<{ live: Set<string>; pending: Set<string> }> {
+  const live = new Set<string>();
+  const pending = new Set<string>();
+  if (articleIds.length === 0) return { live, pending };
   const rows = await db
-    .select({ articleId: socialPosts.articleId })
+    .select({ articleId: socialPosts.articleId, status: socialPosts.status })
     .from(socialPosts)
     .where(and(
       inArray(socialPosts.articleId, articleIds),
       eq(socialPosts.createdByUserId, userId),
-      inArray(socialPosts.status, WRITER_LIVE_SOCIAL_STATUSES),
+      or(
+        inArray(socialPosts.status, WRITER_LIVE_SOCIAL_STATUSES),
+        and(
+          eq(socialPosts.status, "draft"),
+          isNull(socialPosts.publisherId),
+          isNotNull(socialPosts.requestedAt),
+        ),
+      ),
     ));
-  return new Set(rows.map((row) => row.articleId).filter((id): id is string => Boolean(id)));
+  for (const row of rows) {
+    if (!row.articleId) continue;
+    if (WRITER_LIVE_SOCIAL_STATUSES.includes(row.status)) live.add(row.articleId);
+    else pending.add(row.articleId);
+  }
+  for (const id of live) pending.delete(id);
+  return { live, pending };
 }
 
 export async function getOpinionAuthorWorkspace(userId: string, options: WriterWorkspaceOptions = {}) {
@@ -230,9 +253,9 @@ export async function getOpinionAuthorWorkspace(userId: string, options: WriterW
     trackingTotal = row?.count ?? 0;
   }
 
-  // مقالات نُشر مقترح تغريدتها (أو جُدول): زر «اقتراح منشور X» يختفي عنها،
+  // مقالات لها مقترح تغريدة معلّق أو مجدول أو منشور: زر «مقترح تغريدة» يختفي عنها،
   // فالخادم يرفض مقترحًا ثانيًا لها بـ409 (submitOpinionAuthorSocialProposal).
-  const socialLiveIds = await getWriterLiveSocialArticleIds(
+  const socialState = await getWriterSocialProposalState(
     userId,
     trackingRows.filter((article) => article.status === "published").map((article) => article.id),
   );
@@ -266,7 +289,9 @@ export async function getOpinionAuthorWorkspace(userId: string, options: WriterW
       reviewedAt: article.reviewedAt,
       updatedAt: article.updatedAt || article.createdAt,
       createdAt: article.createdAt,
-      socialPostLive: socialLiveIds.has(article.id),
+      // التطبيقات المثبتة تقرأ socialPostLive فقط: المقترح المعلّق يخفي زرها أيضًا.
+      socialPostLive: socialState.live.has(article.id) || socialState.pending.has(article.id),
+      socialPostPending: socialState.pending.has(article.id),
     })),
     // حقل إضافي اختياري: العملاء الحاليون يتجاهلونه ويستلمون القائمة كاملة.
     trackingPage: {

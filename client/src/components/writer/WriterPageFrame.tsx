@@ -1,13 +1,14 @@
 // إطار صفحات لوحة الكاتب (المرحلة 0 من خطة التطوير):
-// عرض واحد يملأ المساحة بجانب القائمة حتى 1200 بكسل، ورأس موحّد بلا بطاقة.
+// عرض واحد حتى 1100 بكسل، ورأس موحّد بلا بطاقة (سطر «مساحة الكاتب» + عنوان + أداة واحدة).
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { cn } from "@/lib/utils";
 
 type WriterPageFrameProps = {
-  /** أيقونة الصفحة داخل مربع أزرق فاتح بجانب العنوان (نفس أيقونة القائمة الجانبية). */
+  /** لم يعد يُرسم منذ تصور 2026-12-15؛ باقٍ حتى لا تنكسر الصفحات التي تمرره. */
   icon?: LucideIcon;
+  /** السطر الصغير فوق العنوان؛ الافتراضي «مساحة الكاتب». */
   eyebrow?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
@@ -18,12 +19,12 @@ type WriterPageFrameProps = {
 };
 
 /**
- * رأس الصفحة (الخيار «ب» المعتمد 2026-11-24): أيقونة في مربع أزرق فاتح، وعنوان
- * كبير، ووصف سطر واحد، على خلفية الصفحة نفسها بلا شريط أبيض ولا مسار تنقل
- * (DashboardLayout fullBleed)، والأفعال على السطر نفسه يسارًا.
+ * رأس الصفحة (تصور لوحة الكاتب المعتمد 2026-12-15): سطر صغير رمادي «مساحة الكاتب»،
+ * ثم عنوان كبير، ثم وصف سطر واحد اختياري، والأداة الواحدة على السطر نفسه يسارًا.
+ * بلا مربع أيقونة (`icon` باقٍ في الواجهة للتوافق ولا يُرسم)، وعلى خلفية الصفحة نفسها
+ * (DashboardLayout fullBleed).
  */
 export function WriterPageFrame({
-  icon: Icon,
   eyebrow,
   title,
   description,
@@ -35,28 +36,20 @@ export function WriterPageFrame({
   return (
     <DashboardLayout fullBleed>
       <div className="min-h-full text-[#1B2B3A] dark:text-foreground" dir="rtl">
-        <div className={cn("w-full max-w-[1200px] space-y-7 px-4 pb-16 pt-7 sm:px-8 sm:pt-9", className)}>
-          <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-            <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-              {Icon ? (
-                <span
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-[#EAF5FD] text-[#1E9BE6] dark:bg-primary/10 dark:text-primary sm:h-[52px] sm:w-[52px] sm:rounded-2xl"
-                  aria-hidden
-                >
-                  <Icon className="h-5 w-5 sm:h-[22px] sm:w-[22px]" strokeWidth={1.8} />
-                </span>
+        <div className={cn("w-full max-w-[1100px] space-y-6 px-4 pb-16 pt-7 sm:px-8 sm:pt-9", className)}>
+          <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
+            <div className="min-w-0">
+              <p className="text-[13px] text-[#5B6B7B] dark:text-muted-foreground" data-testid="text-writer-frame-crumb">
+                {eyebrow ?? "مساحة الكاتب"}
+              </p>
+              <h1 className="mt-0.5 text-[26px] font-bold leading-snug sm:text-[28px]" data-testid={titleTestId}>
+                {title}
+              </h1>
+              {description ? (
+                <p className="mt-1 max-w-[640px] text-[13px] leading-6 text-[#5B6B7B] dark:text-muted-foreground sm:text-sm">
+                  {description}
+                </p>
               ) : null}
-              <div className="min-w-0 space-y-0.5">
-                {eyebrow ? (
-                  <p className="text-[13px] font-medium text-[#0B6FA8] dark:text-primary">{eyebrow}</p>
-                ) : null}
-                <h1 className="text-2xl font-bold leading-snug sm:text-[28px]" data-testid={titleTestId}>
-                  {title}
-                </h1>
-                {description ? (
-                  <p className="text-[13px] leading-6 text-[#55667A] dark:text-muted-foreground sm:text-sm">{description}</p>
-                ) : null}
-              </div>
             </div>
             {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
           </header>

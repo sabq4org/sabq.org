@@ -108,14 +108,17 @@ suite("writer workspace — actual local PostgreSQL, one rolled-back transaction
       FROM generate_series(1,60) n`);
     await client.query(`INSERT INTO world_days VALUES ('d1','اليوم الوطني',9,23,'national',true)`);
     // مقترحات تغريدة على مقالات منشورة: منشورة للكاتب (w-0002) ومجدولة (w-0003)،
-    // مسودة (w-0006)، ومنشورة لمستخدم آخر (w-0009): الزر يختفي للأوليين فقط.
+    // مقترح أرسله الكاتب وينتظر المحرر (w-0006: draft + requested_at)، ومسودة للكاتب
+    // لم تُرسل ومنشورة لمستخدم آخر (w-0009): الزر يختفي عن الثلاثة الأولى فقط.
     await client.query(`CREATE TEMP TABLE social_posts (
-      id varchar PRIMARY KEY, article_id varchar, created_by_user_id varchar, status text NOT NULL
+      id varchar PRIMARY KEY, article_id varchar, created_by_user_id varchar, status text NOT NULL,
+      publisher_id varchar, requested_at timestamp
     )`);
     await client.query(`INSERT INTO social_posts VALUES
-      ('s1','w-0002','${WRITER}','published'), ('s2','w-0003','${WRITER}','scheduled'),
-      ('s3','w-0006','${WRITER}','draft'), ('s4','w-0009','editor-1','published'),
-      ('s5','w-0002','${WRITER}','canceled')`);
+      ('s1','w-0002','${WRITER}','published',NULL,NULL), ('s2','w-0003','${WRITER}','scheduled',NULL,NULL),
+      ('s3','w-0006','${WRITER}','draft',NULL,now()), ('s4','w-0009','editor-1','published',NULL,NULL),
+      ('s5','w-0002','${WRITER}','canceled',NULL,NULL), ('s6','w-0009','${WRITER}','draft',NULL,NULL),
+      ('s7','w-0002','${WRITER}','draft',NULL,now())`);
 
     // عدّاد الاستعلامات وحجم الصفوف العائدة (JSON) لكل استعلام.
     const query = client.query.bind(client) as any;
@@ -166,14 +169,16 @@ suite("writer workspace — actual local PostgreSQL, one rolled-back transaction
     expect(ws.trackingPage).toEqual({ total: rows.length, offset: 0, limit: null, hasMore: false });
   });
 
-  it("marks published articles whose own tweet proposal is published or scheduled", async () => {
+  it("hides the tweet proposal button while the writer's own proposal is pending, scheduled or published", async () => {
     const ws = await getOpinionAuthorWorkspace(WRITER);
     const live = ws.tracking.filter((a) => a.socialPostLive).map((a) => a.id).sort();
-    expect(live).toEqual(["w-0002", "w-0003"]);
+    expect(live).toEqual(["w-0002", "w-0003", "w-0006"]);
     for (const id of ["w-0002", "w-0003", "w-0006", "w-0009"]) {
       expect(ws.tracking.find((a) => a.id === id)?.status).toBe("published");
     }
-    expect(ws.tracking.find((a) => a.id === "w-0006")?.socialPostLive).toBe(false);
+    // «قيد المراجعة» فقط حين لا يوجد مقترح منشور أو مجدول للمقال نفسه.
+    const pending = ws.tracking.filter((a) => a.socialPostPending).map((a) => a.id);
+    expect(pending).toEqual(["w-0006"]);
     expect(ws.tracking.find((a) => a.id === "w-0009")?.socialPostLive).toBe(false);
   });
 

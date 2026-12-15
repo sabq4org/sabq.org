@@ -151,6 +151,7 @@ export default function MyServicesPage() {
   return (
     <WriterPageFrame
       icon={Briefcase}
+      eyebrow={isReporter ? "مساحة المراسل" : "مساحة الكاتب"}
       title="ملفي وخدماتي"
       description="كل ما يخصك في مكان واحد: حسابك، وكيف يراك القارئ، وأوراقك الرسمية."
       titleTestId="text-my-services-title"
