@@ -1,1366 +1,596 @@
+/**
+ * «كتّاب الرأي» في لوحة التحكم (تصور 2026-12-15، البوت مِداد).
+ * أسبوع النشر يومًا بيوم، ما ينتظر قرار المسؤول، والتزام كل كاتب في آخر 12 أسبوعًا.
+ * القائمة من /api/admin/opinion-writers، والأسبوع والسلسلة من /api/admin/opinion-writers/pulse.
+ */
 import { useMemo, useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { format } from "date-fns";
-import { ar } from "date-fns/locale";
-import { queryClient, apiRequest, apiUrl } from "@/lib/queryClient";
-import { useToast } from "@/hooks/use-toast";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { DashboardPageShell } from "@/components/dashboard/DashboardPageShell";
-import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  AlertTriangle,
-  BadgeCheck,
-  Briefcase,
-  CalendarClock,
-  Clock,
-  ExternalLink,
-  Eye,
-  FileText,
-  Loader2,
-  MessageSquare,
-  PenTool,
-  RefreshCcw,
-  Search,
-  ThumbsUp,
-  Users,
-  X,
-} from "lucide-react";
-import { VerificationChips, VerificationSummary } from "@/components/account/VerificationChips";
-import { cn } from "@/lib/utils";
-import { MediaLicenseAdminActions } from "@/components/MediaLicenseAdminActions";
+  AsideRow,
+  Chip,
+  Num,
+  PageTop,
+  PortalHero,
+  PortalPage,
+  PortalRoot,
+  SearchBox,
+  Sec,
+} from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 import { OPINION_WRITERS_PER_DAY_CAP } from "@shared/opinionWriterConstants";
+import {
+  agoAr,
+  dateAr,
+  formatCompact,
+  formatCount,
+  Ico,
+  LICENSE_META,
+  licenseKey,
+  PersonMark,
+  remindedRecently,
+  TEAM_CSS,
+  useRemind,
+  usePendingApplications,
+} from "@/components/team-pages/teamUi";
+import {
+  COMMIT_META,
+  commitLabel,
+  slotText,
+  useScheduleSave,
+  WEEK_META,
+  WEEKDAYS,
+  WriterFile,
+  WRITERS_KEY,
+  WRITERS_PULSE_KEY,
+  type Commitment,
+  type WriterPulse,
+  type WriterSummary,
+} from "@/components/team-pages/WriterFile";
 import { OpinionSlotChangePanel } from "./OpinionSlotChangePanel";
 
-const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
-
-type WriterSummary = {
+type Decision = {
   id: string;
-  name: string;
-  email: string | null;
-  emailVerified?: boolean;
-  phoneNumber?: string | null;
-  phoneVerified?: boolean;
-  profileImageUrl: string | null;
-  jobTitle: string | null;
-  gender: string | null;
-  schedule: { weekday: number; publishTime: string; active: boolean; notes: string | null } | null;
-  publishedCount: number;
-  pendingCount: number;
-  totalViews: number;
-  lastArticle: { id: string; title: string; slug: string | null; publishedAt: string } | null;
-  nextScheduled: { id: string; title: string; scheduledAt: string } | null;
-  nextSlot: string | null;
-  commitment: "ok" | "due_soon" | "late" | "awaiting_first" | "unassigned";
-  mediaLicense: {
-    hasLicense: boolean;
-    expired: boolean;
-    expiringSoon: boolean;
-    needsCorrection: boolean;
-    pendingReview: boolean;
-    adminNote: string | null;
-    number: string | null;
-    submittedAt: string | null;
-    expiresAt: string | null;
-    hasFile: boolean;
-  };
+  writer: WriterSummary;
+  kind: "late" | "due" | "assign" | "license";
+  icon: string;
+  tone: string;
+  title: string;
+  line: string;
+  age: { text: string; tone: string };
 };
 
-type LicenseFilter =
-  | "all"
-  | "licensed"
-  | "expired"
-  | "missing"
-  | "needs_correction"
-  | "pending_review";
-
-type CommitmentFilter = "all" | WriterSummary["commitment"];
-
-type WriterArticlesResponse = {
-  writer: { id: string; name: string; profileImageUrl: string | null } | null;
-  articles: Array<{
-    id: string;
-    title: string;
-    slug: string | null;
-    status: string;
-    reviewStatus: string | null;
-    publishedAt: string | null;
-    scheduledAt: string | null;
-    createdAt: string | null;
-    views: number;
-    likes: number;
-    comments: number;
-  }>;
-  totals: { totalArticles: number; totalViews: number; totalLikes: number; totalComments: number };
-  pagination: { page: number; limit: number; total: number };
-};
-
-const COMMITMENT_BADGE: Record<
-  WriterSummary["commitment"],
-  { label: string; labelF?: string; className: string }
-> = {
-  ok: {
-    label: "ملتزم",
-    labelF: "ملتزمة",
-    className:
-      "border border-emerald-500/25 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 px-2.5 py-0.5 text-xs font-semibold",
-  },
-  due_soon: {
-    label: "موعده قريب ولم يرسل",
-    labelF: "موعدها قريب ولم ترسل",
-    className:
-      "border border-amber-500/25 bg-amber-500/15 text-amber-800 dark:text-amber-300 px-2.5 py-0.5 text-xs font-semibold",
-  },
-  late: {
-    label: "متأخر عن موعده",
-    labelF: "متأخرة عن موعدها",
-    className:
-      "border border-red-500/25 bg-red-500/15 text-red-800 dark:text-red-300 px-2.5 py-0.5 text-xs font-semibold",
-  },
-  awaiting_first: {
-    label: "بانتظار أول مقالة",
-    className: "border border-border/70 bg-muted text-muted-foreground px-2.5 py-0.5 text-xs font-medium",
-  },
-  unassigned: {
-    label: "بلا يوم محدد",
-    className: "border border-border/70 bg-muted text-muted-foreground px-2.5 py-0.5 text-xs font-medium",
-  },
-};
-
-function formatDate(iso: string | null | undefined, withTime = true) {
-  if (!iso) return "—";
-  try {
-    return format(new Date(iso), withTime ? "EEEE d MMMM yyyy — h:mm a" : "EEEE d MMMM yyyy", {
-      locale: ar,
-    });
-  } catch {
-    return "—";
-  }
-}
-
-function ArticleStatusBadge({ status, reviewStatus }: { status: string; reviewStatus: string | null }) {
-  if (status === "published")
-    return (
-      <Badge className="border border-emerald-500/25 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 px-2.5 py-0.5 text-xs">
-        منشورة
-      </Badge>
-    );
-  if (status === "scheduled")
-    return (
-      <Badge className="border border-blue-500/25 bg-blue-500/15 text-blue-800 dark:text-blue-300 px-2.5 py-0.5 text-xs">
-        مجدولة
-      </Badge>
-    );
-  if (reviewStatus === "pending_review")
-    return (
-      <Badge className="border border-amber-500/25 bg-amber-500/15 text-amber-800 dark:text-amber-300 px-2.5 py-0.5 text-xs">
-        بانتظار المراجعة
-      </Badge>
-    );
-  if (reviewStatus === "needs_changes")
-    return (
-      <Badge className="border border-orange-500/25 bg-orange-500/15 text-orange-800 dark:text-orange-300 px-2.5 py-0.5 text-xs">
-        تحتاج تعديلات
-      </Badge>
-    );
-  if (reviewStatus === "rejected")
-    return (
-      <Badge className="border border-red-500/25 bg-red-500/15 text-red-800 dark:text-red-300 px-2.5 py-0.5 text-xs">
-        مرفوضة
-      </Badge>
-    );
-  return (
-    <Badge variant="outline" className="px-2.5 py-0.5 text-xs">
-      مسودة
-    </Badge>
+const COMMIT_ORDER: Commitment[] = ["ok", "due_soon", "late", "awaiting_first", "unassigned"];
+const riyadhWeekday = () =>
+  ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(
+    new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "Asia/Riyadh" }).format(new Date()),
   );
-}
 
 export default function OpinionWritersPage() {
+  const [, navigate] = useLocation();
   const { toast } = useToast();
-  const [selectedWriterId, setSelectedWriterId] = useState<string | null>(null);
-  const [licenseFilter, setLicenseFilter] = useState<LicenseFilter>("all");
-  const [commitmentFilter, setCommitmentFilter] = useState<CommitmentFilter>("all");
+  const [filter, setFilter] = useState<Commitment | "all">("all");
   const [search, setSearch] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [openTab, setOpenTab] = useState<"commit" | "arts" | "sched">("commit");
+  const [showSlotPanel, setShowSlotPanel] = useState(false);
+  const [allCards, setAllCards] = useState(false);
 
-  const {
-    data: writersData,
-    isLoading,
-    isFetching,
-    isError: writersError,
-    error: writersErrorDetail,
-    refetch: refetchWriters,
-  } = useQuery<{ writers: WriterSummary[] }>({
-    queryKey: ["/api/admin/opinion-writers"],
-  });
-  const writers = Array.isArray(writersData?.writers)
-    ? writersData.writers
-    : Array.isArray(writersData)
-      ? (writersData as unknown as WriterSummary[])
-      : [];
+  const listQ = useQuery<{ writers: WriterSummary[] }>({ queryKey: [WRITERS_KEY] });
+  const pulseQ = useQuery<{ weekStart: string; writers: Record<string, WriterPulse> }>({ queryKey: [WRITERS_PULSE_KEY] });
+  const writers = Array.isArray(listQ.data?.writers) ? listQ.data.writers : [];
+  const pulse = pulseQ.data?.writers ?? {};
+  const weekStart = pulseQ.data?.weekStart;
+  const pendingApps = usePendingApplications("/api/admin/opinion-author-applications");
+  const remind = useRemind(WRITERS_PULSE_KEY);
+  const save = useScheduleSave();
+  const today = riyadhWeekday();
+  const p = (id: string): WriterPulse | undefined => pulse[id];
 
-  const { data: writerArticles, isLoading: articlesLoading } = useQuery<WriterArticlesResponse>({
-    queryKey: [`/api/admin/opinion-writers/${selectedWriterId}/articles`],
-    enabled: Boolean(selectedWriterId),
-  });
-  const writerArticlesList = Array.isArray(writerArticles?.articles)
-    ? writerArticles.articles
-    : [];
-
-  const scheduleMutation = useMutation({
-    mutationFn: async ({
-      writerId,
-      weekday,
-      publishTime,
-      active,
-    }: {
-      writerId: string;
-      weekday: number;
-      publishTime?: string;
-      active?: boolean;
-    }) =>
-      apiRequest(`/api/admin/opinion-writers/${writerId}/schedule`, {
-        method: "PUT",
+  const approve = useMutation({
+    mutationFn: async (w: WriterSummary) =>
+      apiRequest(`/api/admin/opinion-writers/${w.id}/media-license-approve`, {
+        method: "POST",
+        body: "{}",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ weekday, publishTime, active }),
       }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/opinion-writers"] });
-      toast({ title: "تم حفظ يوم النشر" });
+    onSuccess: (_d, w) => {
+      queryClient.invalidateQueries({ queryKey: [WRITERS_KEY] });
+      toast({ title: `اعتُمد ترخيص ${w.name}` });
     },
-    onError: (error: Error) => {
-      toast({
-        title: "تعذر حفظ يوم النشر",
-        description: error.message || undefined,
-        variant: "destructive",
-      });
-    },
+    onError: (e: Error) => toast({ title: "تعذر الاعتماد", description: e.message, variant: "destructive" }),
   });
 
-  const todayWeekday = new Date().getDay();
-
-  const kpis = useMemo(() => {
-    const now = Date.now();
-    const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
-    const twoMonthsAgo = now - 60 * 24 * 60 * 60 * 1000;
-    const licensed = writers.filter((w) => w.mediaLicense?.hasLicense).length;
-    const expiredLicense = writers.filter((w) => w.mediaLicense?.expired).length;
-    const needsCorrection = writers.filter((w) => w.mediaLicense?.needsCorrection).length;
-    const pendingReview = writers.filter((w) => w.mediaLicense?.pendingReview).length;
-    const missingLicense = writers.filter(
-      (w) =>
-        !w.mediaLicense?.hasLicense &&
-        !w.mediaLicense?.expired &&
-        !w.mediaLicense?.needsCorrection &&
-        !w.mediaLicense?.pendingReview,
-    ).length;
-    return {
-      total: writers.length,
-      publishedThisWeek: writers.filter(
-        (w) => w.lastArticle && new Date(w.lastArticle.publishedAt).getTime() >= weekAgo,
-      ).length,
-      dueSoon: writers.filter((w) => w.commitment === "due_soon").length,
-      late: writers.filter((w) => w.commitment === "late").length,
-      chosePublishDay: writers.filter((w) => w.schedule?.active).length,
-      inactiveTwoMonths: writers.filter(
-        (w) =>
-          !w.lastArticle || new Date(w.lastArticle.publishedAt).getTime() < twoMonthsAgo,
-      ).length,
-      licensed,
-      expiredLicense,
-      needsCorrection,
-      pendingReview,
-      missingLicense,
-    };
+  const byDay = useMemo(() => {
+    const m: WriterSummary[][] = Array.from({ length: 7 }, () => []);
+    for (const w of writers) if (w.schedule?.active && w.schedule.weekday >= 0 && w.schedule.weekday < 7) m[w.schedule.weekday].push(w);
+    for (const d of m) d.sort((a, b) => (a.schedule!.publishTime || "").localeCompare(b.schedule!.publishTime || ""));
+    return m;
   }, [writers]);
+  const dayCounts = byDay.map((d) => d.length);
 
-  const filteredWriters = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const filtered = writers.filter((w) => {
-      if (licenseFilter === "licensed" && !w.mediaLicense?.hasLicense) return false;
-      if (licenseFilter === "expired" && !w.mediaLicense?.expired) return false;
-      if (licenseFilter === "needs_correction" && !w.mediaLicense?.needsCorrection)
-        return false;
-      if (licenseFilter === "pending_review" && !w.mediaLicense?.pendingReview)
-        return false;
-      if (
-        licenseFilter === "missing" &&
-        (w.mediaLicense?.hasLicense ||
-          w.mediaLicense?.expired ||
-          w.mediaLicense?.needsCorrection ||
-          w.mediaLicense?.pendingReview)
-      )
-        return false;
-      if (commitmentFilter !== "all" && w.commitment !== commitmentFilter) return false;
-      if (!q) return true;
-      return (
-        w.name.toLowerCase().includes(q) ||
-        (w.email?.toLowerCase().includes(q) ?? false) ||
-        (w.jobTitle?.toLowerCase().includes(q) ?? false) ||
-        (w.mediaLicense?.number?.toLowerCase().includes(q) ?? false)
-      );
-    });
-
-    // الأولوية: تحت المراجعة → منتهٍ → يحتاج تصحيحاً → جدّد → بدون → ساري
-    const licenseRank = (w: WriterSummary) => {
-      if (w.mediaLicense?.pendingReview) return 0;
-      if (w.mediaLicense?.expired) return 1;
-      if (w.mediaLicense?.needsCorrection) return 2;
-      if (w.mediaLicense?.expiringSoon) return 3;
-      if (!w.mediaLicense?.hasLicense) return 4;
-      return 5;
-    };
-    const expiresMs = (w: WriterSummary) => {
-      const raw = w.mediaLicense?.expiresAt;
-      if (!raw) return Number.POSITIVE_INFINITY;
-      const t = new Date(raw).getTime();
-      return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
-    };
-
-    return filtered.sort((a, b) => {
-      const rankDiff = licenseRank(a) - licenseRank(b);
-      if (rankDiff !== 0) return rankDiff;
-      const expDiff = expiresMs(a) - expiresMs(b);
-      if (expDiff !== 0) return expDiff;
-      return a.name.localeCompare(b.name, "ar");
-    });
-  }, [writers, licenseFilter, commitmentFilter, search]);
-
-  const byWeekday = useMemo(() => {
-    const map: WriterSummary[][] = Array.from({ length: 7 }, () => []);
+  const stats = useMemo(() => {
+    const active = writers.filter((w) => w.schedule?.active);
+    const st = { published: 0, scheduled: 0, review: 0, waiting: 0, late: 0 };
+    let month = 0;
+    let hits = 0;
+    const avgs: number[] = [];
     for (const w of writers) {
-      if (w.schedule?.active && w.schedule.weekday >= 0 && w.schedule.weekday < 7) {
-        map[w.schedule.weekday].push(w);
+      const x = pulse[w.id];
+      if (!x) continue;
+      month += x.monthPublished;
+      if (x.avgViews > 0) avgs.push(x.avgViews);
+      if (w.schedule?.active) {
+        if (x.thisWeek !== "none") st[x.thisWeek] += 1;
+        hits += x.weeks12.slice(0, 11).filter((n) => n > 0).length;
       }
     }
-    return map;
-  }, [writers]);
+    const avg = avgs.length ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : 0;
+    return {
+      expected: active.length,
+      arrived: st.published + st.scheduled + st.review,
+      st,
+      month,
+      avg,
+      topAvg: avgs.length ? Math.max(...avgs) : 0,
+      commitPct: active.length ? Math.round((hits / (active.length * 11)) * 100) : 0,
+      unassigned: writers.filter((w) => !w.schedule?.active).length,
+    };
+  }, [writers, pulse]);
 
-  const handleDayChange = (writer: WriterSummary, value: string) => {
-    if (value === "none") {
-      if (writer.schedule) {
-        scheduleMutation.mutate({
-          writerId: writer.id,
-          weekday: writer.schedule.weekday,
-          active: false,
+  const quietDay = useMemo(() => {
+    let best = 0;
+    for (let i = 1; i < 7; i++) if (dayCounts[i] < dayCounts[best]) best = i;
+    return best;
+  }, [dayCounts]);
+
+  const decisions: Decision[] = useMemo(() => {
+    const out: Decision[] = [];
+    for (const w of writers) {
+      const x = p(w.id);
+      const slot = w.schedule?.active ? `${WEEKDAYS[w.schedule.weekday]} ${w.schedule.publishTime}` : "";
+      if (w.schedule?.active && x?.thisWeek === "late") {
+        const missed = x.weeks12.slice(-5, -1).filter((n) => n === 0).length;
+        out.push({
+          id: `l-${w.id}`,
+          writer: w,
+          kind: "late",
+          icon: "clock",
+          tone: "c-r",
+          title: `${w.name} متأخر عن موعد ${WEEKDAYS[w.schedule.weekday]}`,
+          line: `لم تصل مقالته هذا الأسبوع${missed ? `، وفاته ${missed} من آخر 4 أسابيع` : ""}.`,
+          age: { text: slot, tone: "t-r" },
+        });
+      } else if (w.schedule?.active && (w.commitment === "due_soon" || (x?.thisWeek === "waiting" && w.schedule.weekday - today <= 1 && w.schedule.weekday >= today))) {
+        out.push({
+          id: `d-${w.id}`,
+          writer: w,
+          kind: "due",
+          icon: "pen",
+          tone: "c-a",
+          title: `موعد ${w.name} ${w.schedule.weekday === today ? "اليوم" : "غدًا"} ${w.schedule.publishTime}`,
+          line: "لم يرسل مقالته بعد.",
+          age: { text: WEEKDAYS[w.schedule.weekday], tone: "t-a" },
         });
       }
-      return;
+      if (!w.schedule?.active) {
+        out.push({
+          id: `u-${w.id}`,
+          writer: w,
+          kind: "assign",
+          icon: "cal",
+          tone: "c-n",
+          title: `${w.name} بلا يوم نشر`,
+          line: `أقل الأيام ازدحامًا ${WEEKDAYS[quietDay]}، بـ ${dayCounts[quietDay]} ${dayCounts[quietDay] === 1 ? "كاتب" : "كتّاب"}.`,
+          age: { text: w.lastArticle ? `آخر مقالة ${agoAr(w.lastArticle.publishedAt)}` : "لم ينشر بعد", tone: "t-n" },
+        });
+      }
+      if (licenseKey(w.mediaLicense) === "rev") {
+        out.push({
+          id: `c-${w.id}`,
+          writer: w,
+          kind: "license",
+          icon: "shield",
+          tone: "c-b",
+          title: `${w.name} رفع ترخيصًا جديدًا`,
+          line: `${w.mediaLicense.number ? `${w.mediaLicense.number}. ` : ""}اطّلع على الملف ثم اعتمده.`,
+          age: { text: agoAr(w.mediaLicense.submittedAt).replace("قبل", "منذ"), tone: "t-a" },
+        });
+      }
     }
-    scheduleMutation.mutate({
-      writerId: writer.id,
-      weekday: parseInt(value, 10),
-      publishTime: writer.schedule?.publishTime ?? "06:00",
-      active: true,
-    });
+    const rank = { late: 0, due: 1, license: 2, assign: 3 };
+    return out.sort((a, b) => rank[a.kind] - rank[b.kind]);
+  }, [writers, pulse, quietDay, today]);
+  const shownDecisions = allCards ? decisions : decisions.slice(0, 4);
+
+  const counts = useMemo(() => {
+    const c = Object.fromEntries(COMMIT_ORDER.map((k) => [k, 0])) as Record<Commitment, number>;
+    for (const w of writers) c[w.commitment] += 1;
+    return c;
+  }, [writers]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const rank: Record<Commitment, number> = { late: 0, due_soon: 1, awaiting_first: 2, unassigned: 3, ok: 4 };
+    return writers
+      .filter((w) => {
+        if (filter !== "all" && w.commitment !== filter) return false;
+        if (!q) return true;
+        return (
+          w.name.toLowerCase().includes(q) ||
+          (w.jobTitle?.toLowerCase().includes(q) ?? false) ||
+          (w.email?.toLowerCase().includes(q) ?? false)
+        );
+      })
+      .sort(
+        (a, b) =>
+          rank[a.commitment] - rank[b.commitment] ||
+          (a.schedule?.active ? a.schedule.weekday : 9) - (b.schedule?.active ? b.schedule.weekday : 9) ||
+          a.name.localeCompare(b.name, "ar"),
+      );
+  }, [writers, filter, search]);
+
+  const open = openId ? writers.find((w) => w.id === openId) : undefined;
+  const openFile = (id: string, tab: "commit" | "arts" | "sched" = "commit") => {
+    setOpenTab(tab);
+    setOpenId(id);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleTimeChange = (writer: WriterSummary, publishTime: string) => {
-    if (!writer.schedule?.active || !publishTime) return;
-    if (publishTime === writer.schedule.publishTime) return;
-    scheduleMutation.mutate({
-      writerId: writer.id,
-      weekday: writer.schedule.weekday,
-      publishTime,
-      active: true,
-    });
-  };
+  const weekDates = Array.from({ length: 7 }, (_, i) =>
+    weekStart ? new Date(new Date(weekStart).getTime() + i * 24 * 60 * 60 * 1000) : null,
+  );
 
-  const hasActiveFilters =
-    licenseFilter !== "all" || commitmentFilter !== "all" || Boolean(search.trim());
+  const lateDay = byDay.findIndex((d) => d.some((w) => p(w.id)?.thisWeek === "late"));
+  const tips: PortalTip[] = [];
+  const firstLate = decisions.findIndex((d) => d.kind === "late");
+  if (firstLate >= 0) {
+    const d = decisions[firstLate];
+    tips.push({
+      say: <>{d.writer.name} لم يرسل مقالة {WEEKDAYS[d.writer.schedule!.weekday]}. أقترح تذكيره اليوم لا انتظار الأسبوع القادم.</>,
+      target: lateDay >= 0 ? `day-${lateDay}` : `decide-${firstLate}`,
+      action: remindedRecently(p(d.writer.id)?.lastRemindedAt)
+        ? { label: "افتح ملفه", run: () => openFile(d.writer.id) }
+        : { label: "ذكّره", run: () => remind.mutate({ url: `/api/admin/opinion-writers/${d.writer.id}/remind`, name: d.writer.name }) },
+    });
+  }
+  const firstAssign = decisions.findIndex((d) => d.kind === "assign");
+  if (firstAssign >= 0 && firstAssign < 4) {
+    const d = decisions[firstAssign];
+    tips.push({
+      say: <>{d.writer.name} بلا يوم ثابت. {WEEKDAYS[quietDay]} أقل الأيام ازدحامًا.</>,
+      target: `decide-${firstAssign}`,
+      action: {
+        label: `خصّص ${WEEKDAYS[quietDay]}`,
+        run: () => save.mutate({ writerId: d.writer.id, weekday: quietDay, publishTime: "06:00", active: true, name: d.writer.name }),
+      },
+    });
+  }
+  if (!tips.length && !listQ.isLoading) {
+    tips.push({
+      say: stats.expected ? <>الأسبوع يسير كما يجب. أخبرك هنا إن تأخر كاتب عن موعده.</> : <>لا كتّاب بمواعيد بعد.</>,
+      home: true,
+    });
+  }
+
+  const lateNames = writers.filter((w) => w.schedule?.active && p(w.id)?.thisWeek === "late").map((w) => w.name);
+  const waitingNames = writers.filter((w) => w.schedule?.active && p(w.id)?.thisWeek === "waiting").length;
+
+  const pageTop = (
+    <PageTop
+      title="كتّاب الرأي"
+      sub="موعد كل كاتب في الأسبوع، والتزامه، وتراخيصه."
+      actions={
+        <>
+          <button
+            type="button"
+            className={`pp-btn ${showSlotPanel ? "sb" : "s"}`}
+            onClick={() => setShowSlotPanel(!showSlotPanel)}
+            aria-expanded={showSlotPanel}
+            data-testid="button-slot-change"
+          >
+            <Ico name="cal" />
+            فرصة تغيير الموعد
+          </button>
+          <button type="button" className="pp-btn s" onClick={() => navigate("/dashboard/opinion-author-applications")} data-testid="button-writer-requests">
+            <Ico name="users" />
+            طلبات الكتّاب
+            {pendingApps ? <span className="pp-cnt pp-num">{pendingApps}</span> : null}
+          </button>
+        </>
+      }
+    />
+  );
 
   return (
     <DashboardLayout>
-      <DashboardPageShell
-        maxWidthClassName="max-w-[1400px]"
-        contentClassName="px-4 pb-12 sm:px-6 space-y-6"
-      >
-        <div dir="rtl" className="space-y-6">
-          <DashboardPageHeader
-            icon={PenTool}
-            title="كتّاب الرأي"
-            description="إدارة التراخيص المهنية، جدول النشر الأسبوعي، مؤشرات الالتزام، وإحصائيات مقالات كتّاب الرأي"
-            titleTestId="text-opinion-writers-title"
-            className="p-4 sm:p-5"
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                {hasActiveFilters && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setLicenseFilter("all");
-                      setCommitmentFilter("all");
-                      setSearch("");
-                    }}
-                    className="no-min-touch-size h-9 gap-1.5 rounded-xl text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    <span>مسح الفلاتر</span>
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void refetchWriters()}
-                  disabled={isFetching}
-                  className="no-min-touch-size h-9 gap-1.5 rounded-xl border-border/80 text-xs font-medium"
-                >
-                  <RefreshCcw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
-                  <span>تحديث القائمة</span>
-                </Button>
-              </div>
-            }
-          />
-
-          {writersError ? (
-            <Card className="rounded-2xl border-destructive/40 bg-destructive/5">
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-                <p className="text-sm text-destructive">
-                  تعذر جلب قائمة الكتّاب
-                  {writersErrorDetail instanceof Error && writersErrorDetail.message
-                    ? `: ${writersErrorDetail.message}`
-                    : ""}
-                </p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="no-min-touch-size rounded-xl"
-                  onClick={() => void refetchWriters()}
-                >
-                  إعادة المحاولة
-                </Button>
-              </CardContent>
-            </Card>
+      <div className="mx-auto max-w-[1400px] pb-10" dir="rtl">
+        <PortalRoot>
+          <style>{TEAM_CSS}</style>
+          {pageTop}
+          {showSlotPanel ? (
+            <div className="pp-panel" data-testid="slot-change-panel">
+              <OpinionSlotChangePanel />
+            </div>
           ) : null}
-
-          {/* شريط المؤشرات الرئيسية (4 بطاقات KPI واضحة مع تفاصيل فرعية شاملة) */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {/* 1. إجمالي الكتّاب ونشاط الأسبوع */}
-            <Card
-              className="cursor-pointer rounded-2xl border-border/80 bg-card/95 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md group"
-              onClick={() => {
-                setLicenseFilter("all");
-                setCommitmentFilter("all");
-              }}
-            >
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                    كاتباً نشطاً
-                  </span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/20 transition-transform group-hover:scale-105">
-                    <Users className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-foreground">
-                  {kpis.total}
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-                  <span>نشروا خلال آخر ٧ أيام</span>
-                  <span className="font-bold tabular-nums text-foreground">
-                    {kpis.publishedThisWeek}
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 2. التراخيص المهنية السارية وحالاتها */}
-            <Card
-              className="cursor-pointer rounded-2xl border-emerald-500/25 bg-card/95 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md group"
-              onClick={() => setLicenseFilter("licensed")}
-            >
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                    ترخيص ساري
-                  </span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 transition-transform group-hover:scale-105">
-                    <BadgeCheck className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-emerald-700 dark:text-emerald-300">
-                  {kpis.licensed}
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setLicenseFilter("expired");
-                    }}
-                    className="no-min-touch-size hover:underline text-rose-600 dark:text-rose-400 font-medium"
-                  >
-                    ترخيص منتهٍ: <b className="tabular-nums">{kpis.expiredLicense}</b>
-                  </button>
-                  <span>·</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setLicenseFilter("missing");
-                    }}
-                    className="no-min-touch-size hover:underline text-amber-600 dark:text-amber-400 font-medium"
-                  >
-                    بدون ترخيص بعد: <b className="tabular-nums">{kpis.missingLicense}</b>
-                  </button>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 3. جدول النشر الأسبوعي */}
-            <Card
-              className="cursor-pointer rounded-2xl border-primary/25 bg-card/95 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md group"
-              onClick={() => setCommitmentFilter("ok")}
-            >
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                    اختاروا يوم النشر
-                  </span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/20 transition-transform group-hover:scale-105">
-                    <CalendarClock className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-primary">
-                  {kpis.chosePublishDay}
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setCommitmentFilter("due_soon");
-                    }}
-                    className="no-min-touch-size hover:underline text-amber-600 dark:text-amber-400 font-medium"
-                  >
-                    موعدهم قريب ولم يرسلوا
-                  </button>
-                  <span className="font-bold tabular-nums text-amber-600 dark:text-amber-400">
-                    {kpis.dueSoon}
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 4. متابعة الالتزام والانقطاع */}
-            <Card
-              className="cursor-pointer rounded-2xl border-red-500/25 bg-card/95 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md group"
-              onClick={() => setCommitmentFilter("late")}
-            >
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                    متأخرون عن مواعيدهم
-                  </span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/20 transition-transform group-hover:scale-105">
-                    <AlertTriangle className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-red-600 dark:text-red-400">
-                  {kpis.late}
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-                  <span>بلا نشاط أكثر من شهرين</span>
-                  <span className="font-bold tabular-nums text-foreground">
-                    {kpis.inactiveTwoMonths}
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <OpinionSlotChangePanel />
-
-          {/* Weekly distribution — stacked on mobile, 7-column grid on md+ */}
-          <Card className="rounded-2xl border-border/80 shadow-sm overflow-hidden">
-            <CardHeader className="pb-3 border-b border-border/50 bg-muted/20">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardTitle className="text-base font-bold flex items-center gap-2">
-                  <CalendarClock className="h-4 w-4 text-primary" />
-                  <span>توزيع الكتّاب على أيام الأسبوع</span>
-                </CardTitle>
-                <Badge variant="outline" className="py-0.5 text-xs font-medium text-muted-foreground">
-                  الحد الأقصى: {OPINION_WRITERS_PER_DAY_CAP} كتّاب لكل يوم
-                </Badge>
-              </div>
-            </CardHeader>
-            <CardContent className="p-4">
-              {/* Mobile: one day per row, full names, wrap chips */}
-              <div className="space-y-2.5 md:hidden">
-                {WEEKDAYS.map((day, i) => {
-                  const writersForDay = byWeekday[i];
-                  const isToday = i === todayWeekday;
-                  const isFull = writersForDay.length >= OPINION_WRITERS_PER_DAY_CAP;
-                  return (
-                    <div
-                      key={day}
-                      className={cn(
-                        "rounded-xl border p-3 transition-colors",
-                        isFull
-                          ? "border-amber-300/70 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/30"
-                          : isToday
-                            ? "border-primary/35 bg-primary/5"
-                            : "border-border bg-muted/30",
-                      )}
-                      data-testid={`weekday-mobile-${i}`}
-                    >
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <div
-                          className={cn(
-                            "text-sm font-bold",
-                            isFull
-                              ? "text-amber-800 dark:text-amber-300"
-                              : isToday
-                                ? "text-primary"
-                                : "text-foreground",
-                          )}
-                        >
-                          {day}
-                          {isToday && !isFull && (
-                            <span className="ms-1.5 text-xs font-semibold text-primary">(اليوم)</span>
-                          )}
-                        </div>
-                        <Badge
-                          variant="secondary"
-                          className={cn(
-                            "py-0.5 text-[11px] font-semibold",
-                            isFull && "bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200",
-                          )}
-                        >
-                          {writersForDay.length} من {OPINION_WRITERS_PER_DAY_CAP} كتّاب
-                        </Badge>
-                      </div>
-                      {isFull && (
-                        <p
-                          className="mb-2 text-xs font-semibold text-amber-800 dark:text-amber-300"
-                          data-testid={`weekday-full-mobile-${i}`}
-                        >
-                          غير متاح للنشر — اكتمل العدد
-                        </p>
-                      )}
-                      {writersForDay.length === 0 ? (
-                        <p className="text-xs italic text-muted-foreground">شاغر</p>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {writersForDay.map((w) => (
-                            <button
-                              key={w.id}
-                              type="button"
-                              onClick={() =>
-                                setSelectedWriterId(selectedWriterId === w.id ? null : w.id)
-                              }
-                              className={cn(
-                                "no-min-touch-size rounded-lg border px-2.5 py-1 text-xs leading-snug transition-colors",
-                                selectedWriterId === w.id
-                                  ? "border-primary bg-primary/10 text-primary font-semibold"
-                                  : "border-border bg-card text-foreground hover:border-primary/40"
-                              )}
-                            >
-                              {w.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Desktop / tablet: 7-column board */}
-              <div className="hidden grid-cols-7 gap-2.5 md:grid">
-                {WEEKDAYS.map((day, i) => {
-                  const count = byWeekday[i].length;
-                  const isFull = count >= OPINION_WRITERS_PER_DAY_CAP;
-                  const isToday = i === todayWeekday;
-                  return (
-                    <div
-                      key={day}
-                      className={cn(
-                        "rounded-xl border p-2.5 transition-colors",
-                        isFull
-                          ? "border-amber-300/70 bg-amber-50/90 dark:border-amber-800/50 dark:bg-amber-950/30"
-                          : isToday
-                            ? "border-primary/40 bg-primary/5"
-                            : "border-border/60 bg-muted/20",
-                      )}
-                      data-testid={`weekday-desktop-${i}`}
-                    >
-                      <div
-                        className={cn(
-                          "mb-1.5 flex items-center justify-between border-b-2 pb-1.5 text-xs font-bold",
-                          isFull
-                            ? "border-amber-400 text-amber-800 dark:text-amber-300"
-                            : isToday
-                              ? "border-primary text-primary"
-                              : "border-border text-foreground",
-                        )}
-                      >
-                        <span>
-                          {day}
-                          {isToday && !isFull && " (اليوم)"}
-                        </span>
-                      </div>
-                      <div
-                        className={cn(
-                          "mb-2 text-[11px] font-semibold leading-snug",
-                          isFull ? "text-amber-800 dark:text-amber-300" : "text-muted-foreground",
-                        )}
-                      >
-                        {count} من {OPINION_WRITERS_PER_DAY_CAP} كتّاب
-                      </div>
-                      {isFull && (
-                        <p
-                          className="mb-2 text-[10px] font-semibold leading-snug text-amber-800 dark:text-amber-300"
-                          data-testid={`weekday-full-desktop-${i}`}
-                        >
-                          غير متاح للنشر
-                        </p>
-                      )}
-                      {count === 0 ? (
-                        <div className="py-3 text-center text-xs italic text-muted-foreground">
-                          شاغر
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          {byWeekday[i].map((w) => (
-                            <button
-                              key={w.id}
-                              type="button"
-                              onClick={() =>
-                                setSelectedWriterId(selectedWriterId === w.id ? null : w.id)
-                              }
-                              className={cn(
-                                "no-min-touch-size block w-full text-right truncate rounded-lg border px-2 py-1 text-xs transition-colors",
-                                selectedWriterId === w.id
-                                  ? "border-primary bg-primary/15 text-primary font-semibold"
-                                  : "border-border/60 bg-card hover:border-primary/40 text-foreground"
-                              )}
-                              title={w.name}
-                            >
-                              {w.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Writers directory (responsive cards on mobile, structured table on desktop) */}
-          <Card className="rounded-2xl border-border/80 shadow-sm overflow-hidden">
-            <CardHeader className="space-y-3.5 pb-4 border-b border-border/60 bg-card">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <CardTitle className="text-base sm:text-lg font-bold flex items-center gap-2">
-                    <span>جدول الكتّاب</span>
-                    <Badge variant="outline" className="py-0.5 text-xs font-bold tabular-nums text-muted-foreground">
-                      {filteredWriters.length.toLocaleString("en-US")}
-                    </Badge>
-                  </CardTitle>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    إدارة التراخيص، تحديد يوم ووقت النشر الأسبوعي، واستعراض مقالات كل كاتب
-                  </p>
-                </div>
-
-                <div className="relative w-full sm:w-72">
-                  <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-                  <Input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="بحث بالاسم، التخصص، البريد، أو الترخيص..."
-                    className="pr-9 pl-8 h-9 text-xs rounded-xl"
-                    data-testid="input-writers-search"
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      onClick={() => setSearch("")}
-                      className="no-min-touch-size absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      title="مسح البحث"
-                    >
-                      <X className="h-3.5 w-3.5" />
+          {open ? (
+            <WriterFile
+              key={open.id}
+              writer={open}
+              pulse={p(open.id)}
+              weekStart={weekStart}
+              dayCounts={dayCounts}
+              teamAvg={stats.avg}
+              topAvg={stats.topAvg}
+              initialTab={openTab}
+              onBack={() => setOpenId(null)}
+            />
+          ) : (
+            <PortalPage bot="midad" tips={tips} pageKey="admin-opinion-writers">
+              {listQ.isError ? (
+                <div className="pp-grp">
+                  <div className="pp-empty">
+                    تعذر جلب قائمة الكتّاب.{" "}
+                    <button type="button" className="pp-btn sm sb" onClick={() => listQ.refetch()}>
+                      أعد المحاولة
                     </button>
-                  )}
+                  </div>
                 </div>
+              ) : null}
+              <PortalHero
+                testId="writers-hero"
+                eyebrow={
+                  <>
+                    <span className="pp-pulse" />
+                    {weekDates[0] && weekDates[6] ? (
+                      <>
+                        أسبوع {dateAr(weekDates[0])} إلى {dateAr(weekDates[6])}
+                      </>
+                    ) : (
+                      "هذا الأسبوع"
+                    )}
+                  </>
+                }
+                big={
+                  <>
+                    <Num>{pulseQ.data ? stats.arrived : "—"}</Num> من <Num>{stats.expected}</Num>
+                  </>
+                }
+                unit="مقالات هذا الأسبوع وصلت"
+                say={
+                  pulseQ.isLoading ? (
+                    "…"
+                  ) : (
+                    <>
+                      {stats.st.published ? <><b className="pp-num">{stats.st.published}</b> نُشرت في وقتها</> : "لم تُنشر مقالة بعد"}
+                      {stats.st.scheduled ? <>، و<b className="pp-num">{stats.st.scheduled}</b> مجدولة</> : null}
+                      {stats.st.review ? <>، و<b className="pp-num">{stats.st.review}</b> عند المحرر</> : null}.{" "}
+                      {waitingNames ? <><b className="pp-num">{waitingNames}</b> لم تصل بعد ومواعيدها لم تأتِ. </> : null}
+                      {lateNames.length ? (
+                        <>
+                          <b>متأخر:</b> {lateNames.slice(0, 3).join("، ")}
+                          {lateNames.length > 3 ? ` و${lateNames.length - 3} غيرهم` : ""}.
+                        </>
+                      ) : null}
+                    </>
+                  )
+                }
+                extra={
+                  <div className="pp-eyebrow" style={{ marginTop: 10, gap: 14 }}>
+                    {Object.entries(WEEK_META).map(([k, v]) => (
+                      <span key={k} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                        <i style={{ width: 9, height: 9, borderRadius: "50%", background: v.color, display: "inline-block" }} />
+                        {v.label}
+                      </span>
+                    ))}
+                  </div>
+                }
+                aside={
+                  <>
+                    <AsideRow label="مقالات هذا الشهر" value={<Num>{pulseQ.data ? stats.month : "—"}</Num>} />
+                    <AsideRow label="متوسط قراءة المقالة" value={<Num>{pulseQ.data ? formatCount(stats.avg) : "—"}</Num>} />
+                    <AsideRow label="نسبة الالتزام" value={<Num>{pulseQ.data ? `${stats.commitPct}%` : "—"}</Num>} />
+                    <AsideRow label="كتّاب بلا يوم" value={<Num>{stats.unassigned}</Num>} />
+                  </>
+                }
+              />
+
+              <Sec title="أسبوع النشر" aside="اضغط اسم كاتب لفتح ملفه، والإطار الأزرق اليوم" />
+              <div className="pp-wk" data-testid="week-board">
+                {WEEKDAYS.map((d, i) => {
+                  const ws = byDay[i];
+                  return (
+                    <div key={d} className={`pp-day${i === today ? " today" : ""}`} data-pp-target={`day-${i}`} data-testid={`week-day-${i}`}>
+                      <h5>
+                        {d}
+                        <small>{weekDates[i] ? dateAr(weekDates[i]) : ""}</small>
+                      </h5>
+                      {ws.slice(0, 6).map((w) => {
+                        const st = p(w.id)?.thisWeek;
+                        const meta = st && st !== "none" ? WEEK_META[st] : null;
+                        return (
+                          <button
+                            key={w.id}
+                            type="button"
+                            className="pp-pill"
+                            onClick={() => openFile(w.id)}
+                            title={meta?.label}
+                            data-testid={`week-pill-${w.id}`}
+                          >
+                            <i style={{ background: meta?.color ?? "#C6D0DA" }} />
+                            <span>{w.name}</span>
+                          </button>
+                        );
+                      })}
+                      {ws.length > 6 ? (
+                        <button type="button" className="pp-pill" style={{ justifyContent: "center", color: "var(--pp-ink3)" }} onClick={() => setFilter("all")}>
+                          و<Num>{ws.length - 6}</Num> غيرهم
+                        </button>
+                      ) : null}
+                      {ws.length === 0 ? <div style={{ fontSize: 12.5, color: "var(--pp-ink3)" }}>لا كاتب</div> : null}
+                      <div className="foot">
+                        <Num>{ws.length}</Num> من <Num>{OPINION_WRITERS_PER_DAY_CAP}</Num>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              <VerificationSummary users={writers} />
-
-              {/* شريط فلاتر حالة الترخيص المهني + الالتزام */}
-              <div className="flex flex-col gap-2.5 pt-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold text-muted-foreground ml-1">الترخيص:</span>
-                  {(
-                    [
-                      { id: "all" as const, label: "الكل" },
-                      { id: "licensed" as const, label: `ساري (${kpis.licensed})` },
-                      {
-                        id: "pending_review" as const,
-                        label: `تحت المراجعة (${kpis.pendingReview})`,
-                      },
-                      { id: "expired" as const, label: `منتهٍ (${kpis.expiredLicense})` },
-                      {
-                        id: "needs_correction" as const,
-                        label: `يحتاج تصحيحاً (${kpis.needsCorrection})`,
-                      },
-                      { id: "missing" as const, label: `بدون ترخيص (${kpis.missingLicense})` },
-                    ] as const
-                  ).map((tab) => (
-                    <Button
-                      key={tab.id}
-                      size="sm"
-                      variant={licenseFilter === tab.id ? "default" : "outline"}
-                      onClick={() => setLicenseFilter(tab.id)}
-                      className="no-min-touch-size h-8 rounded-xl px-3 text-xs font-semibold"
-                      data-testid={`filter-license-${tab.id}`}
-                    >
-                      {tab.label}
-                    </Button>
-                  ))}
+              <Sec title="بانتظار قرارك" aside={decisions.length ? "الأهم أولًا" : undefined} />
+              {shownDecisions.length === 0 ? (
+                <div className="pp-grp">
+                  <div className="pp-empty">{listQ.isLoading ? "جارٍ التحميل…" : "لا شيء ينتظر قرارك الآن."}</div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold text-muted-foreground ml-1">الالتزام:</span>
-                  {(
-                    [
-                      { id: "all" as const, label: "كل الحالات" },
-                      { id: "ok" as const, label: "ملتزم" },
-                      { id: "due_soon" as const, label: `موعده قريب (${kpis.dueSoon})` },
-                      { id: "late" as const, label: `متأخر (${kpis.late})` },
-                      { id: "unassigned" as const, label: "بلا يوم محدد" },
-                    ] as const
-                  ).map((pill) => {
-                    const active = commitmentFilter === pill.id;
+              ) : (
+                <div className="pp-decide" data-testid="writers-decisions">
+                  {shownDecisions.map((d, i) => {
+                    const w = d.writer;
+                    const reminded = remindedRecently(p(w.id)?.lastRemindedAt);
                     return (
-                      <button
-                        key={pill.id}
-                        type="button"
-                        onClick={() => setCommitmentFilter(pill.id)}
-                        className={cn(
-                          "no-min-touch-size inline-flex items-center rounded-xl border px-2.5 py-1 text-xs font-semibold transition-all",
-                          active
-                            ? "border-primary bg-primary/15 text-primary shadow-xs"
-                            : "border-border/70 bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                        )}
-                      >
-                        {pill.label}
-                      </button>
+                      <div key={d.id} className="pp-card" data-pp-target={`decide-${i}`} data-testid={`decision-${d.id}`}>
+                        <div className={`pp-ico ${d.tone}`}>
+                          <Ico name={d.icon} />
+                        </div>
+                        <div className="pp-tx">
+                          <b>{d.title}</b>
+                          <small>{d.line}</small>
+                          <div className="pp-meta">
+                            <span className={`pp-age ${d.age.tone}`}>
+                              <Num>{d.age.text}</Num>
+                            </span>
+                          </div>
+                        </div>
+                        <div className="pp-end">
+                          {d.kind === "late" || d.kind === "due" ? (
+                            <button
+                              type="button"
+                              className={`pp-btn sm ${d.kind === "late" ? "p" : "sb"}`}
+                              disabled={reminded || remind.isPending}
+                              onClick={() => remind.mutate({ url: `/api/admin/opinion-writers/${w.id}/remind`, name: w.name })}
+                              data-testid={`button-remind-${w.id}`}
+                            >
+                              <Ico name="mail" />
+                              {reminded ? `ذُكّر ${agoAr(p(w.id)?.lastRemindedAt)}` : d.kind === "late" ? "ذكّره" : "ذكّره الآن"}
+                            </button>
+                          ) : d.kind === "assign" ? (
+                            <button
+                              type="button"
+                              className="pp-btn sm sb"
+                              disabled={save.isPending}
+                              onClick={() => save.mutate({ writerId: w.id, weekday: quietDay, publishTime: "06:00", active: true, name: w.name })}
+                              data-testid={`button-assign-${w.id}`}
+                            >
+                              خصّص {WEEKDAYS[quietDay]}
+                            </button>
+                          ) : (
+                            <>
+                              <button type="button" className="pp-btn sm s" onClick={() => openFile(w.id, "sched")}>
+                                <Ico name="file" />
+                                الملف
+                              </button>
+                              <button
+                                type="button"
+                                className="pp-btn sm p"
+                                disabled={approve.isPending || !w.mediaLicense.hasFile}
+                                onClick={() => approve.mutate(w)}
+                                data-testid={`button-approve-${w.id}`}
+                              >
+                                <Ico name="check" />
+                                اعتمد
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
-              </div>
-            </CardHeader>
-
-            <CardContent className="p-0">
-              {isLoading ? (
-                <div className="flex flex-col items-center justify-center py-16 gap-2">
-                  <Loader2 className="h-7 w-7 animate-spin text-primary" />
-                  <p className="text-xs text-muted-foreground">جاري تحميل بيانات كتّاب الرأي…</p>
-                </div>
-              ) : writersError ? (
-                <div className="py-12 text-center text-sm text-destructive">
-                  فشل تحميل البيانات — استخدم «إعادة المحاولة» أعلاه
-                </div>
-              ) : filteredWriters.length === 0 ? (
-                <div className="py-14 text-center text-muted-foreground text-sm space-y-2">
-                  <p>{writers.length === 0 ? "لا يوجد كتّاب رأي بعد" : "لا نتائج مطابقة للفلتر أو البحث"}</p>
-                  {hasActiveFilters && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="no-min-touch-size rounded-xl text-xs"
-                      onClick={() => {
-                        setLicenseFilter("all");
-                        setCommitmentFilter("all");
-                        setSearch("");
-                      }}
-                    >
-                      إعادة ضبط الفلاتر
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <div className="md:overflow-x-auto">
-                  <table className="block md:table w-full text-sm">
-                    <thead className="hidden md:table-header-group">
-                      <tr className="border-b bg-muted/50 text-xs text-muted-foreground">
-                        <th className="text-right font-bold px-4 py-3">الكاتب والتخصص</th>
-                        <th className="text-right font-bold px-4 py-3">الترخيص المهني</th>
-                        <th className="text-right font-bold px-4 py-3">اليوم المخصص</th>
-                        <th className="text-right font-bold px-4 py-3">وقت النشر</th>
-                        <th className="text-right font-bold px-4 py-3">المقالات المنشورة</th>
-                        <th className="text-right font-bold px-4 py-3">آخر مقالة</th>
-                        <th className="text-right font-bold px-4 py-3">الحالة</th>
-                        <th className="text-right font-bold px-4 py-3">المشاهدات</th>
-                      </tr>
-                    </thead>
-                    <tbody className="block md:table-row-group p-3 md:p-0 space-y-3 md:space-y-0">
-                      {filteredWriters.map((writer) => {
-                        const badge = COMMITMENT_BADGE[writer.commitment] ?? COMMITMENT_BADGE.unassigned;
-                        const badgeLabel =
-                          writer.gender === "female" && badge.labelF ? badge.labelF : badge.label;
-                        const license = writer.mediaLicense;
-                        const specialization =
-                          writer.jobTitle ||
-                          (writer.gender === "female" ? "كاتبة رأي" : "كاتب رأي");
-
-                        return (
-                          <tr
-                            key={writer.id}
-                            className={cn(
-                              "block md:table-row rounded-2xl border border-border/80 bg-card p-4 shadow-xs transition-colors md:rounded-none md:border-0 md:border-b md:p-0 md:shadow-none md:hover:bg-muted/30 last:border-0",
-                              selectedWriterId === writer.id && "bg-primary/5 border-primary/40"
-                            )}
-                          >
-                            {/* 1. الكاتب والصورة والتخصص */}
-                            <td className="block md:table-cell pb-3 md:pb-3 md:px-4 md:py-3.5 border-b border-border/50 md:border-0">
-                              <div className="flex items-start justify-between gap-3 md:justify-start">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <Avatar className="h-11 w-11 md:h-10 md:w-10 ring-2 ring-border/60 shrink-0">
-                                    <AvatarImage src={writer.profileImageUrl ?? undefined} />
-                                    <AvatarFallback className="font-bold bg-primary/10 text-primary">
-                                      {writer.name.charAt(0)}
-                                    </AvatarFallback>
-                                  </Avatar>
-                                  <div className="min-w-0 space-y-1">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span className="font-bold text-foreground whitespace-nowrap">
-                                        {writer.name}
-                                      </span>
-                                      <Badge
-                                        variant="secondary"
-                                        className="px-2 py-0.5 text-[10px] font-medium gap-1 text-muted-foreground"
-                                      >
-                                        <Briefcase className="h-2.5 w-2.5 opacity-70" />
-                                        {specialization}
-                                      </Badge>
-                                    </div>
-                                    {writer.email && (
-                                      <div className="text-xs text-muted-foreground truncate" dir="ltr">
-                                        {writer.email}
-                                      </div>
-                                    )}
-                                    <div className="pt-0.5">
-                                      <VerificationChips user={writer} idForTest={writer.id} />
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {/* شارة اليوم الأسبوعي السريعة على الجوال */}
-                                {writer.schedule?.active && (
-                                  <Badge
-                                    variant="outline"
-                                    className="md:hidden shrink-0 border-primary/30 bg-primary/10 text-primary px-2 py-0.5 text-[11px] font-semibold"
-                                  >
-                                    {WEEKDAYS[writer.schedule.weekday]} · {writer.schedule.publishTime}
-                                  </Badge>
-                                )}
-                              </div>
-                            </td>
-
-                            {/* 2. الترخيص المهني */}
-                            <td className="block md:table-cell py-2.5 md:px-4 md:py-3.5 align-middle border-b border-border/40 md:border-0">
-                              <div className="flex items-center justify-between gap-2 md:block">
-                                <span className="text-xs font-semibold text-muted-foreground md:hidden">
-                                  الترخيص المهني:
-                                </span>
-                                <div className="flex max-w-[14rem] flex-col items-end md:items-start gap-1">
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    {license?.pendingReview ? (
-                                      <Badge
-                                        className="gap-1 border-0 bg-sky-100 text-sky-950 hover:bg-sky-100 dark:bg-sky-900/40 dark:text-sky-100 px-2.5 py-0.5"
-                                        title="أعاد رفع الملف — اطّلع ثم اعتمد أو ارفض"
-                                        data-testid={`badge-pending-review-${writer.id}`}
-                                      >
-                                        تحت المراجعة
-                                      </Badge>
-                                    ) : license?.needsCorrection ? (
-                                      <Badge
-                                        className="gap-1 border-0 bg-amber-100 text-amber-950 hover:bg-amber-100 dark:bg-amber-900/40 dark:text-amber-100 px-2.5 py-0.5"
-                                        title={license.adminNote || "مطلوب إعادة رفع ملف الترخيص"}
-                                        data-testid={`badge-needs-correction-${writer.id}`}
-                                      >
-                                        يحتاج تصحيحاً
-                                      </Badge>
-                                    ) : license?.hasLicense || license?.expired ? (
-                                      license.expired ? (
-                                        <Badge
-                                          className="gap-1 border-0 bg-rose-100 text-rose-900 hover:bg-rose-100 dark:bg-rose-900/40 dark:text-rose-200 px-2.5 py-0.5"
-                                          data-testid={`badge-expired-license-${writer.id}`}
-                                        >
-                                          منتهٍ
-                                        </Badge>
-                                      ) : license.expiringSoon ? (
-                                        <Badge
-                                          className="gap-1 border-0 bg-red-600 text-white hover:bg-red-600 px-2.5 py-0.5"
-                                          title="أقل من شهرين — يجب التجديد للاستمرار"
-                                          data-testid={`badge-expiring-license-${writer.id}`}
-                                        >
-                                          جدّد الترخيص
-                                        </Badge>
-                                      ) : (
-                                        <Badge className="gap-1 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 px-2.5 py-0.5">
-                                          <BadgeCheck className="h-3 w-3" />
-                                          مرخّص
-                                        </Badge>
-                                      )
-                                    ) : (
-                                      <Badge
-                                        className="gap-1 border-0 bg-amber-100 text-amber-900 hover:bg-amber-100 dark:bg-amber-900/40 dark:text-amber-200 px-2.5 py-0.5"
-                                        data-testid={`badge-unlicensed-${writer.id}`}
-                                      >
-                                        غير مرخّص
-                                      </Badge>
-                                    )}
-                                    {license?.hasFile && (
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="no-min-touch-size h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
-                                        title="عرض ملف الترخيص"
-                                        onClick={() =>
-                                          window.open(
-                                            apiUrl(
-                                              `/api/admin/opinion-writers/${writer.id}/media-license-file`,
-                                            ),
-                                            "_blank",
-                                            "noopener",
-                                          )
-                                        }
-                                        data-testid={`button-view-license-${writer.id}`}
-                                      >
-                                        <FileText className="h-3.5 w-3.5" />
-                                      </Button>
-                                    )}
-                                    <MediaLicenseAdminActions
-                                      personName={writer.name}
-                                      invalidateQueryKey={["/api/admin/opinion-writers"]}
-                                      correctionEndpoint={`/api/admin/opinion-writers/${writer.id}/media-license-correction`}
-                                      approveEndpoint={`/api/admin/opinion-writers/${writer.id}/media-license-approve`}
-                                      rejectEndpoint={`/api/admin/opinion-writers/${writer.id}/media-license-reject`}
-                                      existingNote={license?.adminNote}
-                                      needsCorrection={license?.needsCorrection}
-                                      pendingReview={license?.pendingReview}
-                                      hasFile={license?.hasFile}
-                                      testIdPrefix={writer.id}
-                                    />
-                                  </div>
-                                  {(license?.hasLicense ||
-                                    license?.expired ||
-                                    license?.needsCorrection ||
-                                    license?.pendingReview) && (
-                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                      <div
-                                        className={cn(
-                                          "text-[11px] tabular-nums leading-none",
-                                          !license?.expiresAt ||
-                                            license?.expiringSoon ||
-                                            license?.expired
-                                            ? "font-semibold text-red-700 dark:text-red-300"
-                                            : "text-muted-foreground",
-                                        )}
-                                      >
-                                        {license?.expiresAt
-                                          ? `حتى ${format(new Date(license.expiresAt), "d/M/yyyy", { locale: ar })}`
-                                          : "بلا تاريخ انتهاء"}
-                                      </div>
-                                      {license?.number && (
-                                        <div
-                                          className="truncate text-[11px] tabular-nums text-muted-foreground leading-none"
-                                          dir="ltr"
-                                          title={license.number}
-                                        >
-                                          #{license.number}
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-
-                            {/* 3. اليوم المخصص */}
-                            <td className="block md:table-cell py-2 md:px-4 md:py-3.5">
-                              <div className="flex items-center justify-between gap-2 md:block">
-                                <span className="text-xs font-semibold text-muted-foreground md:hidden">
-                                  اليوم المخصص:
-                                </span>
-                                <Select
-                                  value={
-                                    writer.schedule?.active
-                                      ? String(writer.schedule.weekday)
-                                      : "none"
-                                  }
-                                  onValueChange={(v) => handleDayChange(writer, v)}
-                                  disabled={scheduleMutation.isPending}
-                                >
-                                  <SelectTrigger className="w-[140px] md:w-[130px] h-9 rounded-xl text-xs">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="none">بدون يوم</SelectItem>
-                                    {WEEKDAYS.map((day, i) => {
-                                      const count = byWeekday[i].length;
-                                      const isCurrent =
-                                        writer.schedule?.active && writer.schedule.weekday === i;
-                                      const isFull =
-                                        count >= OPINION_WRITERS_PER_DAY_CAP && !isCurrent;
-                                      return (
-                                        <SelectItem key={i} value={String(i)} disabled={isFull}>
-                                          {day} — {count} من {OPINION_WRITERS_PER_DAY_CAP} كتّاب
-                                          {isFull ? " (غير متاح)" : ""}
-                                        </SelectItem>
-                                      );
-                                    })}
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                            </td>
-
-                            {/* 4. وقت النشر */}
-                            <td className="block md:table-cell py-2 md:px-4 md:py-3.5 border-b border-border/40 md:border-0">
-                              <div className="flex items-center justify-between gap-2 md:block">
-                                <span className="text-xs font-semibold text-muted-foreground md:hidden">
-                                  وقت النشر:
-                                </span>
-                                <Input
-                                  type="time"
-                                  className="w-[140px] md:w-[110px] h-9 rounded-xl text-xs"
-                                  defaultValue={writer.schedule?.publishTime ?? "06:00"}
-                                  disabled={!writer.schedule?.active || scheduleMutation.isPending}
-                                  onBlur={(e) => handleTimeChange(writer, e.target.value)}
-                                />
-                              </div>
-                            </td>
-
-                            {/* 5. المقالات المنشورة */}
-                            <td className="block md:table-cell py-2 md:px-4 md:py-3.5">
-                              <div className="flex items-center justify-between gap-2 md:block">
-                                <span className="text-xs font-semibold text-muted-foreground md:hidden">
-                                  المقالات:
-                                </span>
-                                <div>
-                                  <Button
-                                    variant="ghost"
-                                    className="no-min-touch-size h-auto px-2 py-1 font-extrabold tabular-nums text-primary underline underline-offset-4 hover:text-primary/80 hover:bg-primary/10 rounded-lg"
-                                    onClick={() =>
-                                      setSelectedWriterId(
-                                        selectedWriterId === writer.id ? null : writer.id,
-                                      )
-                                    }
-                                  >
-                                    {writer.publishedCount} مقالة
-                                  </Button>
-                                  {writer.pendingCount > 0 && (
-                                    <div className="mt-0.5">
-                                      <Badge className="bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/25 px-2 py-0.5 text-[10px] font-semibold">
-                                        {writer.pendingCount} بانتظار المراجعة
-                                      </Badge>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-
-                            {/* 6. آخر مقالة */}
-                            <td className="block md:table-cell py-2 md:px-4 md:py-3.5 md:max-w-[220px]">
-                              <div className="flex items-start justify-between gap-2 md:block">
-                                <span className="text-xs font-semibold text-muted-foreground md:hidden shrink-0">
-                                  آخر مقالة:
-                                </span>
-                                {writer.lastArticle ? (
-                                  <div className="min-w-0 text-left md:text-right">
-                                    <div
-                                      className="font-medium text-xs text-foreground truncate max-w-[220px]"
-                                      title={writer.lastArticle.title}
-                                    >
-                                      {writer.lastArticle.title}
-                                    </div>
-                                    <div className="text-[11px] text-muted-foreground flex items-center justify-end md:justify-start gap-1 mt-0.5">
-                                      <Clock className="h-3 w-3 opacity-60 shrink-0" />
-                                      <span>{formatDate(writer.lastArticle.publishedAt, false)}</span>
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <span className="text-muted-foreground text-xs">لا يوجد</span>
-                                )}
-                              </div>
-                            </td>
-
-                            {/* 7. الحالة والالتزام */}
-                            <td className="block md:table-cell py-2 md:px-4 md:py-3.5">
-                              <div className="flex items-center justify-between gap-2 md:block">
-                                <span className="text-xs font-semibold text-muted-foreground md:hidden">
-                                  الالتزام:
-                                </span>
-                                <div className="text-left md:text-right">
-                                  <Badge className={badge.className}>{badgeLabel}</Badge>
-                                  {writer.nextScheduled && (
-                                    <div className="text-[11px] text-muted-foreground mt-1">
-                                      مجدولة: {formatDate(writer.nextScheduled.scheduledAt, false)}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-
-                            {/* 8. المشاهدات */}
-                            <td className="block md:table-cell pt-2 md:px-4 md:py-3.5 tabular-nums font-semibold">
-                              <div className="flex items-center justify-between gap-2 md:justify-start">
-                                <span className="text-xs font-semibold text-muted-foreground md:hidden">
-                                  إجمالي المشاهدات:
-                                </span>
-                                <span className="inline-flex items-center gap-1 text-foreground">
-                                  <Eye className="h-3.5 w-3.5 text-muted-foreground" />
-                                  {writer.totalViews.toLocaleString("en-US")}
-                                </span>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
               )}
-            </CardContent>
-          </Card>
+              {decisions.length > 4 ? (
+                <button type="button" className="pp-btn sm s" style={{ marginTop: -8, marginBottom: 18 }} onClick={() => setAllCards(!allCards)}>
+                  {allCards ? "اعرض أقل" : `اعرض الكل (${decisions.length})`}
+                </button>
+              ) : null}
 
-          {/* Writer articles drill-down */}
-          {selectedWriterId && (
-            <Card className="rounded-2xl border-primary/30 shadow-md overflow-hidden animate-in fade-in duration-200">
-              <CardHeader className="pb-3 flex flex-row items-center justify-between space-y-0 border-b border-border/60 bg-primary/5">
-                <CardTitle className="text-base font-bold flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-primary" />
-                  <span>
-                    مقالات {writerArticles?.writer?.name ?? "الكاتب"}
-                    {writerArticles && (
-                      <span className="text-muted-foreground font-normal tabular-nums">
-                        {" "}
-                        ({writerArticles.totals?.totalArticles ?? 0})
-                      </span>
-                    )}
-                  </span>
-                </CardTitle>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="no-min-touch-size h-8 w-8 rounded-xl"
-                  onClick={() => setSelectedWriterId(null)}
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </CardHeader>
-              <CardContent className="p-0">
-                {articlesLoading ? (
-                  <div className="flex items-center justify-center py-12">
-                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                  </div>
+              <div className="pp-tools">
+                <div className="pp-chips">
+                  <Chip on={filter === "all"} onClick={() => setFilter("all")} count={writers.length} testId="filter-all">
+                    الكل
+                  </Chip>
+                  {COMMIT_ORDER.filter((k) => counts[k] > 0 || k === "late").map((k) => (
+                    <Chip key={k} on={filter === k} onClick={() => setFilter(k)} count={counts[k]} testId={`filter-${k}`}>
+                      {COMMIT_META[k].label}
+                    </Chip>
+                  ))}
+                </div>
+                <SearchBox value={search} onChange={setSearch} placeholder="الاسم أو التخصص" testId="input-search-writers" />
+              </div>
+              <div className="pp-grp" data-testid="writers-list">
+                {listQ.isLoading ? (
+                  <div className="pp-empty">جارٍ التحميل…</div>
+                ) : filtered.length === 0 ? (
+                  <div className="pp-empty">لا كتّاب بهذا الاختيار.</div>
                 ) : (
-                  <>
-                    {writerArticles && (
-                      <div className="flex flex-wrap gap-x-6 gap-y-2 px-4 py-3 border-b bg-muted/20 text-sm text-muted-foreground">
-                        <span className="flex items-center gap-1.5">
-                          <Eye className="h-4 w-4 text-primary" />
-                          <b className="text-foreground tabular-nums">
-                            {(writerArticles.totals?.totalViews ?? 0).toLocaleString("en-US")}
-                          </b>{" "}
-                          مشاهدة
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <ThumbsUp className="h-4 w-4 text-emerald-600" />
-                          <b className="text-foreground tabular-nums">
-                            {(writerArticles.totals?.totalLikes ?? 0).toLocaleString("en-US")}
-                          </b>{" "}
-                          إعجاباً
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <MessageSquare className="h-4 w-4 text-sky-600" />
-                          <b className="text-foreground tabular-nums">
-                            {(writerArticles.totals?.totalComments ?? 0).toLocaleString("en-US")}
-                          </b>{" "}
-                          تعليقاً
-                        </span>
-                      </div>
-                    )}
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm min-w-[680px]">
-                        <thead>
-                          <tr className="border-b bg-muted/50 text-xs text-muted-foreground">
-                            <th className="text-right font-bold px-4 py-3">العنوان</th>
-                            <th className="text-right font-bold px-4 py-3">الحالة</th>
-                            <th className="text-right font-bold px-4 py-3">التاريخ</th>
-                            <th className="text-right font-bold px-4 py-3">المشاهدات</th>
-                            <th className="text-right font-bold px-4 py-3">الإعجابات</th>
-                            <th className="text-right font-bold px-4 py-3">التعليقات</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {writerArticlesList.map((a) => (
-                            <tr key={a.id} className="border-b last:border-0 hover:bg-muted/30">
-                              <td className="px-4 py-3 max-w-[320px]">
-                                {a.status === "published" && a.slug ? (
-                                  <a
-                                    href={`/opinion/${a.slug}`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="no-min-touch-size font-semibold text-foreground hover:text-primary hover:underline inline-flex items-center gap-1 max-w-full"
-                                    title={a.title}
-                                  >
-                                    <span className="truncate">{a.title}</span>
-                                    <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
-                                  </a>
-                                ) : (
-                                  <span className="font-medium truncate block" title={a.title}>
-                                    {a.title}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-4 py-3">
-                                <ArticleStatusBadge status={a.status} reviewStatus={a.reviewStatus} />
-                              </td>
-                              <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
-                                {formatDate(a.publishedAt ?? a.scheduledAt ?? a.createdAt)}
-                              </td>
-                              <td className="px-4 py-3 tabular-nums font-medium">
-                                {a.views.toLocaleString("en-US")}
-                              </td>
-                              <td className="px-4 py-3 tabular-nums">
-                                {a.likes.toLocaleString("en-US")}
-                              </td>
-                              <td className="px-4 py-3 tabular-nums">
-                                {a.comments.toLocaleString("en-US")}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
+                  filtered.map((w) => {
+                    const x = p(w.id);
+                    const lk = licenseKey(w.mediaLicense);
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        className="pp-row btn"
+                        style={{ width: "100%", border: 0, background: "none", textAlign: "right" }}
+                        onClick={() => openFile(w.id)}
+                        data-pp-target={`ow-${w.id}`}
+                        data-testid={`writer-row-${w.id}`}
+                      >
+                        <PersonMark name={w.name} img={w.profileImageUrl} />
+                        <div className="pp-tx">
+                          <b>{w.name}</b>
+                          <div className="pp-meta">
+                            {w.jobTitle ? <span className="pp-tag t-n">{w.jobTitle}</span> : null}
+                            <span>
+                              <Num>{slotText(w)}</Num>
+                            </span>
+                            <span className={`pp-tag ${COMMIT_META[w.commitment].tone}`}>{commitLabel(w)}</span>
+                            {lk !== "ok" ? <span className={`pp-tag ${LICENSE_META[lk].tone}`}>ترخيص: {LICENSE_META[lk].label}</span> : null}
+                          </div>
+                        </div>
+                        <div className="pp-end">
+                          {x ? (
+                            <div className="pp-spark desk" style={{ width: "auto", height: "auto" }} title="آخر 12 أسبوعًا">
+                              <div className="pp-streak">
+                                {x.weeks12.map((n, i) => (
+                                  <i key={i} className={n > 0 ? "on" : i === 11 ? "" : "miss"} />
+                                ))}
+                              </div>
+                              <div style={{ fontSize: 11.5, color: "var(--pp-ink3)", marginTop: 3 }}>آخر 12 أسبوعًا</div>
+                            </div>
+                          ) : null}
+                          <div style={{ minWidth: 80, textAlign: "left" }}>
+                            <b className="pp-num" style={{ fontSize: 17 }}>
+                              {x ? formatCompact(x.avgViews) : "—"}
+                            </b>
+                            <div style={{ fontSize: 12, color: "var(--pp-ink3)" }}>قراءة للمقالة</div>
+                          </div>
+                          <Ico name="chev" size={16} style={{ color: "var(--pp-ink3)" }} />
+                        </div>
+                      </button>
+                    );
+                  })
                 )}
-              </CardContent>
-            </Card>
+                <div className="pp-foot">
+                  <Ico name="clock" size={15} />
+                  المربعات: آخر 12 أسبوعًا، الأخضر وصلت فيه مقالة والوردي بلا مقالة، والأخير هذا الأسبوع.
+                </div>
+              </div>
+            </PortalPage>
           )}
-        </div>
-      </DashboardPageShell>
+        </PortalRoot>
+      </div>
     </DashboardLayout>
   );
 }
-

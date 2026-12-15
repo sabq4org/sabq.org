@@ -8,6 +8,12 @@ import {
   getReporterMediaLicenseFileKey,
   listReporters,
 } from "../services/reportersAdminService";
+import {
+  getReporterPerformance,
+  getReportersPulse,
+  ReminderError,
+  sendReporterLicenseReminder,
+} from "../services/teamPulseService";
 
 const router = Router();
 const reportersAdminAuth = [
@@ -23,6 +29,49 @@ router.get("/api/admin/reporters", ...reportersAdminAuth, async (_req: Request, 
     res.status(500).json({ message: "تعذر جلب قائمة المراسلين" });
   }
 });
+
+// نبض المراسلين: إنتاج الشهر، آخر 14 يومًا، المعلّق، وآخر تذكير — منفصل عن القائمة لتبقى سريعة
+router.get("/api/admin/reporters/pulse", ...reportersAdminAuth, async (_req: Request, res: Response) => {
+  try {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(await getReportersPulse());
+  } catch (error) {
+    console.error("[reporters] pulse failed:", error);
+    res.status(500).json({ message: "تعذر جلب نشاط المراسلين" });
+  }
+});
+
+router.get(
+  "/api/admin/reporters/:reporterId/performance",
+  ...reportersAdminAuth,
+  async (req: Request, res: Response) => {
+    try {
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(await getReporterPerformance(req.params.reporterId));
+    } catch (error) {
+      console.error("[reporters] performance failed:", error);
+      res.status(500).json({ message: "تعذر جلب أداء المراسل" });
+    }
+  },
+);
+
+// «ذكّره بالتجديد»: بريد واحد يرسله المسؤول بضغطة، لا إرسال آلي
+router.post(
+  "/api/admin/reporters/:reporterId/remind",
+  ...reportersAdminAuth,
+  async (req: Request, res: Response) => {
+    try {
+      const adminId = (req.user as { id: string }).id;
+      res.json(await sendReporterLicenseReminder(req.params.reporterId, adminId));
+    } catch (error) {
+      if (error instanceof ReminderError) {
+        return res.status(error.status).json({ message: error.message });
+      }
+      console.error("[reporters] remind failed:", error);
+      res.status(500).json({ message: "تعذر إرسال التذكير" });
+    }
+  },
+);
 
 router.get(
   "/api/admin/reporters/:reporterId/articles",

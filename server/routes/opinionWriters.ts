@@ -31,6 +31,11 @@ import {
   selfAssignWriterSchedule,
   upsertWriterSchedule,
 } from "../services/opinionWritersService";
+import {
+  getOpinionWritersPulse,
+  ReminderError,
+  sendOpinionWriterReminder,
+} from "../services/teamPulseService";
 
 const router = Router();
 
@@ -48,6 +53,40 @@ router.get(
     } catch (error) {
       console.error("[opinion-writers] list failed:", error);
       res.status(500).json({ message: "تعذر جلب قائمة الكتّاب" });
+    }
+  },
+);
+
+// نبض الكتّاب: حالة هذا الأسبوع، سلسلة 12 أسبوعًا، متوسط القراءة، وآخر تذكير
+router.get(
+  "/api/admin/opinion-writers/pulse",
+  requireAuth,
+  requirePermission(PERMISSION_CODES.OPINION_REVIEW),
+  async (_req: Request, res: Response) => {
+    try {
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(await getOpinionWritersPulse());
+    } catch (error) {
+      console.error("[opinion-writers] pulse failed:", error);
+      res.status(500).json({ message: "تعذر جلب نشاط الكتّاب" });
+    }
+  },
+);
+
+// «ذكّره بموعده»: بريد واحد يرسله المسؤول بضغطة، لا إرسال آلي
+router.post(
+  "/api/admin/opinion-writers/:writerId/remind",
+  requireAuth,
+  requirePermission(PERMISSION_CODES.OPINION_REVIEW),
+  async (req: Request, res: Response) => {
+    try {
+      res.json(await sendOpinionWriterReminder(req.params.writerId, requestUserId(req)));
+    } catch (error) {
+      if (error instanceof ReminderError) {
+        return res.status(error.status).json({ message: error.message });
+      }
+      console.error("[opinion-writers] remind failed:", error);
+      res.status(500).json({ message: "تعذر إرسال التذكير" });
     }
   },
 );
