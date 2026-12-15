@@ -131,6 +131,10 @@ export type EntityLinkRuleInput = {
 /** قاعدة جاهزة للدالة linkEntityMentions في shared/leaderLinks.ts. */
 export type EntityLinkRule = {
   href: string;
+  /** صنف الرابط في المتن: entity-link (الافتراضي) أو keyword-link للوسوم. */
+  className?: string;
+  /** كلمات قبل الاسم تجعله جزءًا من اسم جهة أخرى فلا يُربط. */
+  prefixWords?: readonly string[];
   patterns: RegExp[];
   skipWords?: string[];
   /** نص سابق للذكر يمنع الربط ولو فصله وسم تنسيق («نائب <strong>أمير…</strong>»). */
@@ -166,4 +170,32 @@ export function buildEntityLinkRules(inputs: EntityLinkRuleInput[]): EntityLinkR
       notAfter: input.phrases.some((ph) => /^[أإآا]مير\s/.test(ph.trim())) ? /نائب\s*$/u : undefined,
     }))
     .filter((rule) => rule.patterns.length > 0);
+}
+
+// ===== روابط الوسوم (صفحات /keyword) =====
+
+/** وسم مرتب نشط له أخبار كافية لتُفهرس صفحته (server/services/tagLinksService.ts). */
+export type TagLinkRuleInput = { slug: string; name: string };
+
+/** كلمات قبل اسم الوسم تجعله جزءًا من اسم جهة: «وزارة التعليم» ليست وسم «التعليم». */
+const TAG_PREFIX_WORDS = [
+  "وزارة", "وزير", "هيئة", "أمانة", "إمارة", "إدارة", "مركز", "جامعة", "مجلس", "صندوق",
+  "برنامج", "مؤسسة", "جمعية", "شركة", "مدينة", "نادي", "منتخب", "كأس", "مطار", "مستشفى",
+  "كلية", "معهد", "اتحاد", "رابطة", "بنك", "سفارة", "قنصلية", "محافظة", "بلدية",
+];
+
+export function keywordPath(slug: string): string {
+  return `/keyword/${encodeURIComponent(slug)}`;
+}
+
+/** قواعد ربط أول ذكر لاسم الوسم بصفحته. تأتي بعد الكيانات وتتقاسم معها الحد الأقصى. */
+export function buildTagLinkRules(inputs: TagLinkRuleInput[]): EntityLinkRule[] {
+  return inputs
+    .filter((t) => t.slug && (t.name || "").trim().length >= 3 && !/^[\d\s]+$/.test(t.name))
+    .map((t) => ({
+      href: keywordPath(t.slug),
+      className: "keyword-link",
+      patterns: [phrasePattern(t.name)],
+      prefixWords: TAG_PREFIX_WORDS,
+    }));
 }

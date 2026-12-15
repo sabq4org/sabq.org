@@ -180,7 +180,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
   );
   useHeroPreload(!isVideoTemplate && heroImageUrl ? heroImageUrl : null, ARTICLE_HERO_QUALITY, ARTICLE_HERO_FALLBACK_WIDTH);
 
-  const { rules: entityLinkRules } = useEntityLinkRules();
+  const { rules: entityLinkRules, tagRules: tagLinkRules } = useEntityLinkRules();
   const sanitizedArticleHtml = useMemo(() => {
     if (!article?.content) return "";
     const sanitized = sanitizeArticleBodyHtml(article.content, {
@@ -199,10 +199,10 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
     // أول ذكر لخادم الحرمين الشريفين أو ولي العهد، ثم للشخصيات والمدن والجهات، يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
     const html = transformArticleHtml(sanitized);
     // أسماء أندية روشن في الأخبار الرياضية تُربط بصفحاتها قبل بقية الكيانات («الرياض» النادي لا المدينة).
-    const linked = linkLeaderMentions(html, [...clubLinkRules(html, article.category?.slug), ...entityLinkRules]);
+    const linked = linkLeaderMentions(html, [...clubLinkRules(html, article.category?.slug), ...entityLinkRules], tagLinkRules);
     // صور النص بلا وصف: يقرأ قارئ الشاشة رابطها، فنعطيها تعليقها أو سطرًا يسمي الخبر.
     return fillMissingImageAlts(linked, article.title || "");
-  }, [article?.content, article?.title, article?.category?.slug, entityLinkRules]);
+  }, [article?.content, article?.title, article?.category?.slug, entityLinkRules, tagLinkRules]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
   useInteractiveEmbedHeights();

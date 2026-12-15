@@ -37,6 +37,7 @@ import {
   updateGuideSection,
 } from "../services/publisherPortalService";
 import { loadAgencyPulses } from "../services/staffPublisherPulse";
+import { getAgencyFile } from "../services/publisherAgencyFileService";
 import { getPublisherAnalytics, type AnalyticsRange } from "../services/publisherAnalyticsService";
 import {
   getPortalArticleReport,
@@ -253,6 +254,16 @@ router.get(
     }
   },
 );
+
+// «ملف الوكالة» للإدارة (تصور 2026-12-15): أرقام الأداء وعدّاد الحالات. قراءة فقط.
+router.get("/api/admin/publishers/:id/file", requireAuth, requirePublisherManagement, async (req, res) => {
+  try {
+    res.json(await getAgencyFile(req.params.id));
+  } catch (error) {
+    console.error("[Publisher Portal] agency file failed:", error);
+    res.status(500).json({ message: "تعذر جلب أداء الوكالة" });
+  }
+});
 
 const addMemberSchema = z.discriminatedUnion("mode", [
   z.object({
@@ -736,7 +747,9 @@ router.get("/api/admin/publishers/articles", requireAuth, requirePublisherManage
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
     const rawState = String(req.query.reviewState ?? "");
     const reviewState = rawState === "pending" || rawState === "needs_changes" ? rawState : undefined;
-    res.json(await listAgencyReviewQueue({ page, limit, status: req.query.status as string | undefined, reviewState }));
+    const rawArticle = typeof req.query.articleId === "string" ? req.query.articleId.trim() : "";
+    const articleId = rawArticle && rawArticle.length <= 64 ? rawArticle : undefined;
+    res.json(await listAgencyReviewQueue({ page, limit, status: req.query.status as string | undefined, reviewState, articleId }));
   } catch (error) {
     console.error("[Publisher Portal] review queue failed:", error);
     res.status(500).json({ message: "تعذر جلب طابور المراجعة" });
