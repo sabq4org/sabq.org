@@ -288,7 +288,7 @@ export function WriterFile({
               <small>مقالات هذا الشهر</small>
               <b className="pp-num">{pulse?.monthPublished ?? 0}</b>
               <em style={{ color: "var(--pp-ink3)" }}>
-                {writer.pendingCount ? <>و<Num>{writer.pendingCount}</Num> عند المحرر</> : "لا شيء عند المحرر"}
+                {writer.pendingCount ? <>و<Num>{writer.pendingCount}</Num> بانتظار المراجعة</> : "لا شيء بانتظار المراجعة"}
               </em>
             </div>
             <div>

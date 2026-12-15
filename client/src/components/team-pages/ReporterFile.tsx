@@ -232,9 +232,9 @@ export function ReporterFile({
               </em>
             </div>
             <div>
-              <small>عند المحرر</small>
+              <small>بانتظار المراجعة</small>
               <b className="pp-num">{perf?.pending ?? pulse?.pending ?? 0}</b>
-              <em style={{ color: "var(--pp-ink3)" }}>بانتظار المراجعة</em>
+              <em style={{ color: "var(--pp-ink3)" }}>لدى هيئة التحرير</em>
             </div>
           </div>
           <div className="pp-grid2">
