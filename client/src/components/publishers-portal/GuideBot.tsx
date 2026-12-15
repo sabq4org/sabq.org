@@ -6,13 +6,16 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
-export type PortalBotKey = "sanad" | "hibr" | "atlas" | "bea";
+export type PortalBotKey = "sanad" | "hibr" | "atlas" | "bea" | "rahhal" | "midad";
 
 export const PORTAL_BOTS: Record<PortalBotKey, { name: string; img: string }> = {
   sanad: { name: "سَنَد", img: "/desk-assets/mascots/scout.webp" },
   hibr: { name: "حِبر", img: "/desk-assets/mascots/zip.webp" },
   atlas: { name: "أطلس", img: "/desk-assets/mascots/atlas.webp" },
   bea: { name: "محاسب سبق", img: "/desk-assets/mascots/bea.webp" },
+  // مرشدا صفحتي المراسلين وكتّاب الرأي (نفس بوتَي صفحتي التسجيل)
+  rahhal: { name: "رحّال", img: "/desk-assets/mascots/nugget.webp" },
+  midad: { name: "مِداد", img: "/desk-assets/mascots/romy.webp" },
 };
 
 export interface PortalTip {
