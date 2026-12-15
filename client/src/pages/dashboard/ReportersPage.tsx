@@ -9,19 +9,18 @@ import { useLocation } from "wouter";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import {
   AsideRow,
-  Chip,
   Num,
   PageTop,
   PortalHero,
   PortalPage,
   PortalRoot,
-  SearchBox,
   Sec,
   Spark,
   todayLong,
 } from "@/components/publishers-portal/PortalUi";
 import type { PortalTip } from "@/components/publishers-portal/GuideBot";
 import { apiRequest, apiUrl, queryClient } from "@/lib/queryClient";
+import { isInstitutionalMediaByline } from "@shared/mediaLicense";
 import { useToast } from "@/hooks/use-toast";
 import {
   agoAr,
@@ -31,11 +30,13 @@ import {
   LICENSE_META,
   LICENSE_ORDER,
   licenseKey,
+  LicenseDot,
   licenseLine,
-  LicenseTag,
   PersonMark,
   remindedRecently,
   TEAM_CSS,
+  ToolSearch,
+  ToolTab,
   useRemind,
   usePendingApplications,
   type LicenseKey,
@@ -49,6 +50,8 @@ import {
 } from "@/components/team-pages/ReporterFile";
 
 type SortBy = "active" | "login" | "city";
+/** المراسل | المدينة | الترخيص | آخر خبر | آخر 14 يومًا | هذا الشهر | › */
+const REPORTER_COLS = "minmax(200px,1.4fr) minmax(110px,1fr) minmax(110px,.9fr) minmax(100px,.8fr) minmax(130px,1fr) minmax(120px,.9fr) 30px";
 const INACTIVE_DAYS = 30;
 
 type Decision = {
@@ -104,7 +107,8 @@ export default function ReportersPage() {
     let published = 0;
     for (const r of reporters) {
       const x = pulse[r.id];
-      if (!x) continue;
+      // «صحيفة سبق» حساب مؤسسي: لا يدخل أرقام المراسلين الميدانيين ولا ترتيبهم
+      if (!x || isInstitutionalMediaByline(r.id)) continue;
       month += x.monthPublished;
       views += x.monthViews;
       pending += x.pending;
@@ -139,7 +143,10 @@ export default function ReportersPage() {
   const silentCities = cities.filter((c) => c.n === 0 && c.name !== "بلا مدينة");
 
   const top = useMemo(
-    () => [...reporters].sort((a, b) => (p(b.id)?.monthPublished ?? 0) - (p(a.id)?.monthPublished ?? 0))[0],
+    () =>
+      reporters
+        .filter((r) => !isInstitutionalMediaByline(r.id))
+        .sort((a, b) => (p(b.id)?.monthPublished ?? 0) - (p(a.id)?.monthPublished ?? 0))[0],
     [reporters, pulse],
   );
 
@@ -205,6 +212,8 @@ export default function ReportersPage() {
     });
     const t = (iso: string | null | undefined) => (iso ? new Date(iso).getTime() : 0);
     return list.sort((a, b) => {
+      const inst = Number(isInstitutionalMediaByline(b.id)) - Number(isInstitutionalMediaByline(a.id));
+      if (inst) return inst;
       if (sortBy === "login") return t(b.lastLoginAt) - t(a.lastLoginAt);
       if (sortBy === "city") return (a.city || "ي").localeCompare(b.city || "ي", "ar") || a.name.localeCompare(b.name, "ar");
       return (
@@ -289,7 +298,7 @@ export default function ReportersPage() {
 
   return (
     <DashboardLayout>
-      <div className="mx-auto max-w-[1400px] pb-10" dir="rtl">
+      <div className="tp-kpis mx-auto max-w-[1240px] pb-10" dir="rtl">
         <PortalRoot>
           <style>{TEAM_CSS}</style>
           {open ? (
@@ -525,35 +534,48 @@ export default function ReportersPage() {
                 </div>
               </div>
 
-              <div className="pp-tools">
-                <Sec
-                  title="كل المراسلين"
-                  aside={
-                    <small>
-                      {licFilter !== "all" ? LICENSE_META[licFilter].label : sortBy === "active" ? "الأنشط أولًا" : sortBy === "login" ? "آخر دخول أولًا" : "حسب المدينة"}
-                      {city ? ` · ${city}` : ""}
-                    </small>
-                  }
-                />
-                <div className="pp-chips">
-                  <Chip on={sortBy === "active"} onClick={() => setSortBy("active")} testId="sort-active">
+              <div className="tp-tools">
+                <div className="tp-tabs">
+                  <ToolTab on={sortBy === "active" && licFilter === "all"} onClick={() => { setSortBy("active"); setLicFilter("all"); }} count={reporters.length} testId="sort-active">
                     الأنشط
-                  </Chip>
-                  <Chip on={sortBy === "login"} onClick={() => setSortBy("login")} testId="sort-login">
+                  </ToolTab>
+                  <ToolTab on={sortBy === "login" && licFilter === "all"} onClick={() => { setSortBy("login"); setLicFilter("all"); }} testId="sort-login">
                     آخر دخول
-                  </Chip>
-                  <Chip on={sortBy === "city"} onClick={() => setSortBy("city")} testId="sort-city">
+                  </ToolTab>
+                  <ToolTab on={sortBy === "city" && licFilter === "all"} onClick={() => { setSortBy("city"); setLicFilter("all"); }} testId="sort-city">
                     المدينة
-                  </Chip>
+                  </ToolTab>
+                  {LICENSE_ORDER.some((k) => k !== "ok" && licCounts[k] > 0) ? <span className="tp-sep" /> : null}
+                  {LICENSE_ORDER.filter((k) => k !== "ok" && licCounts[k] > 0).map((k) => (
+                    <ToolTab
+                      key={k}
+                      on={licFilter === k}
+                      onClick={() => setLicFilter(licFilter === k ? "all" : k)}
+                      count={licCounts[k]}
+                      dot={LICENSE_META[k].color}
+                      testId={`lic-filter-${k}`}
+                    >
+                      {LICENSE_META[k].label}
+                    </ToolTab>
+                  ))}
                   {city ? (
-                    <Chip on onClick={() => setCity(null)}>
+                    <ToolTab on onClick={() => setCity(null)}>
                       {city} <Ico name="x" size={14} />
-                    </Chip>
+                    </ToolTab>
                   ) : null}
-                  <SearchBox value={search} onChange={setSearch} placeholder="الاسم أو المدينة أو رقم الترخيص" testId="input-search-reporters" />
                 </div>
+                <ToolSearch value={search} onChange={setSearch} placeholder="الاسم أو المدينة أو رقم الترخيص" testId="input-search-reporters" />
               </div>
-              <div className="pp-grp" data-testid="reporters-list">
+              <div className="tp-tbl" style={{ ["--tp-cols" as string]: REPORTER_COLS }} data-testid="reporters-list">
+                <div className="tp-head" aria-hidden="true">
+                  <span>المراسل</span>
+                  <span>المدينة</span>
+                  <span>الترخيص</span>
+                  <span>آخر خبر</span>
+                  <span>آخر 14 يومًا</span>
+                  <span>هذا الشهر</span>
+                  <span />
+                </div>
                 {listQ.isLoading ? (
                   <div className="pp-empty">جارٍ التحميل…</div>
                 ) : filtered.length === 0 ? (
@@ -574,51 +596,60 @@ export default function ReportersPage() {
                 ) : (
                   filtered.map((r) => {
                     const x = p(r.id);
+                    const inst = isInstitutionalMediaByline(r.id);
                     const d = (x?.monthPublished ?? 0) - (x?.prevMonthPublished ?? 0);
+                    const last = x?.lastPublishedAt ? agoAr(x.lastPublishedAt) : x ? "لم ينشر بعد" : "—";
                     return (
                       <button
                         key={r.id}
                         type="button"
-                        className="pp-row btn"
-                        style={{ width: "100%", border: 0, background: "none", textAlign: "right" }}
+                        className={`tp-tr${inst ? " pin" : ""}`}
                         onClick={() => openFile(r.id)}
                         data-pp-target={`rep-${r.id}`}
                         data-testid={`reporter-row-${r.id}`}
                       >
-                        <PersonMark name={r.name} img={r.profileImageUrl} />
-                        <div className="pp-tx">
-                          <b>{r.name}</b>
-                          <div className="pp-meta">
-                            <span style={{ display: "flex", gap: 3, alignItems: "center" }}>
-                              <Ico name="pin" size={14} />
-                              {r.city || "بلا مدينة"}
-                            </span>
-                            <LicenseTag ml={r.mediaLicense} />
-                            <span>{x?.lastPublishedAt ? `آخر خبر ${agoAr(x.lastPublishedAt)}` : x ? "لم ينشر بعد" : ""}</span>
+                        <div className="tp-who">
+                          <PersonMark name={r.name} img={r.profileImageUrl} />
+                          <div style={{ minWidth: 0 }}>
+                            <b style={inst ? { color: "var(--pp-ink2)" } : undefined}>{r.name}</b>
+                            <small>{inst ? "حساب مؤسسي، خارج الترتيب" : `آخر خبر ${last}`}</small>
                           </div>
                         </div>
-                        <div className="pp-end">
-                          {x ? <Spark values={x.last14} color={x.monthPublished ? "#1E9BE6" : "#C6D0DA"} /> : null}
-                          <div style={{ minWidth: 104, textAlign: "left" }}>
-                            <b className="pp-num" style={{ fontSize: 18 }}>
-                              {x ? x.monthPublished : "—"}
-                            </b>{" "}
-                            <small style={{ color: "var(--pp-ink3)" }}>{(x?.monthPublished ?? 0) > 10 || !x?.monthPublished ? "خبرًا" : "أخبار"}</small>
-                            {x ? (
-                              <div style={{ fontSize: 12, color: d > 0 ? "var(--pp-g)" : d < 0 ? "var(--pp-r)" : "var(--pp-ink3)" }}>
-                                <Num>{d > 0 ? `+${d}` : d}</Num> عن الشهر الماضي
-                              </div>
-                            ) : null}
-                          </div>
-                          <Ico name="chev" size={16} style={{ color: "var(--pp-ink3)" }} />
+                        <div className="tp-cell">
+                          <Ico name="pin" size={14} />
+                          {r.city || "بلا مدينة"}
+                        </div>
+                        <div>{inst ? <span className="tp-st" style={{ color: "var(--pp-ink3)" }}>لا يحتاج</span> : <LicenseDot ml={r.mediaLicense} />}</div>
+                        <div className="tp-cell">{last}</div>
+                        <div className="tp-strip">{x ? <Spark values={x.last14} color={x.monthPublished ? "#1E9BE6" : "#C6D0DA"} deskOnly={false} /> : null}</div>
+                        <div className="tp-num" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span className="tp-n pp-num">{x ? formatCount(x.monthPublished) : "—"}</span>
+                          <small style={{ color: "var(--pp-ink3)", fontSize: 12 }}>{(x?.monthPublished ?? 0) > 10 || !x?.monthPublished ? "خبرًا" : "أخبار"}</small>
+                          {x && !inst ? (
+                            <span className={`tp-delta pp-num${d > 0 ? " up" : ""}`} title="الفرق عن الشهر الماضي">
+                              {d > 0 ? `+${d}` : d}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="tp-go">
+                          <Ico name="chev" size={16} />
+                        </div>
+                        <div className="tp-meta">
+                          <span style={{ display: "inline-flex", gap: 3, alignItems: "center", color: "var(--pp-ink3)" }}>
+                            <Ico name="pin" size={13} />
+                            {r.city || "بلا مدينة"}
+                          </span>
+                          {inst ? null : <LicenseDot ml={r.mediaLicense} />}
                         </div>
                       </button>
                     );
                   })
                 )}
-                <div className="pp-foot">
-                  <Ico name="clock" size={15} />
-                  الخط الصغير أخباره المنشورة آخر 14 يومًا، والرقم ما نشره هذا الشهر.
+                <div className="tp-foot">
+                  <span>الخط الصغير: أخباره المنشورة آخر 14 يومًا. الرقم ما نشره هذا الشهر، وبجانبه الفرق عن الشهر الماضي.</span>
+                  <span>
+                    عرض <Num>{filtered.length}</Num> من <Num>{reporters.length}</Num>
+                  </span>
                 </div>
               </div>
             </PortalPage>
