@@ -1,22 +1,21 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { ExternalLink, Share2 } from "lucide-react";
 import { usePublisherAccess } from "@/hooks/usePublisherAccess";
 import { PublisherLayout } from "@/components/publisher/PublisherLayout";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { formatDateTime } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { formatNumber } from "@/lib/format";
+import type { VsUsual } from "@/components/publisher/ArticleInsights";
+import { Num, PageTop, PortalHero, PortalPage, Sec } from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
+import { Thumb, ratioText, shortDateTime } from "@/components/publishers-portal/agencyUi";
 
 interface AgencySocialPost {
   id: string;
   articleId: string | null;
   articleTitle: string | null;
+  articleImageUrl?: string | null;
   status: string;
   text: string;
   includeLink: boolean;
@@ -33,13 +32,23 @@ interface AgencySocialPost {
   note: string | null;
 }
 
-const STATUS: Record<string, { label: string; className: string }> = {
-  draft: { label: "بانتظار الموافقة", className: "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200" },
-  scheduled: { label: "مجدولة", className: "bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200" },
-  processing: { label: "قيد النشر", className: "bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200" },
-  published: { label: "نُشرت", className: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200" },
-  failed: { label: "تعذر النشر", className: "bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-200" },
-  canceled: { label: "مرفوضة", className: "bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-200" },
+interface PublishedArticle {
+  id: string;
+  title: string;
+  imageUrl?: string | null;
+  views: number | null;
+  publishedAt: string | null;
+  vsUsual?: VsUsual | null;
+  socialPostLive?: boolean;
+}
+
+const STATUS: Record<string, [string, string]> = {
+  draft: ["بانتظار الموافقة", "t-a"],
+  scheduled: ["مجدولة", "t-b"],
+  processing: ["قيد النشر", "t-b"],
+  published: ["نُشرت", "t-g"],
+  failed: ["تعذر النشر", "t-r"],
+  canceled: ["مرفوضة", "t-r"],
 };
 
 function mediaLabel(p: AgencySocialPost) {
@@ -56,14 +65,26 @@ function mediaLabel(p: AgencySocialPost) {
   return `${media} · ${p.includeLink ? "برابط" : "بدون رابط"}`;
 }
 
-/** كل تغريدات الوكالة وحالتها: بانتظار الموافقة، مجدولة، منشورة، مرفوضة. */
+const hoursLeft = (publishedAt: string | null) => {
+  if (!publishedAt) return null;
+  const left = 72 * 3600_000 - (Date.now() - new Date(publishedAt).getTime());
+  return left > 0 ? Math.max(1, Math.ceil(left / 3600_000)) : null;
+};
+
+/** تغريدات الوكالة على حساب سبق، والأخبار التي ما زال يمكن طلب تغريدة لها. */
 export default function PublisherSocialPosts() {
   usePublisherAccess();
   const { toast } = useToast();
-  const { data, isLoading } = useQuery<{ posts: AgencySocialPost[] }>({
-    queryKey: ["/api/publisher/portal/social/posts"],
-  });
+  const [, navigate] = useLocation();
+  const { data, isLoading } = useQuery<{ posts: AgencySocialPost[] }>({ queryKey: ["/api/publisher/portal/social/posts"] });
   const posts = Array.isArray(data?.posts) ? data!.posts : [];
+  const { data: published } = useQuery<{ articles: PublishedArticle[] }>({
+    queryKey: ["/api/publisher/portal/articles", { status: "published", page: 1, limit: 30 }],
+  });
+  const eligible = (Array.isArray(published?.articles) ? published!.articles : [])
+    .map((a) => ({ a, left: hoursLeft(a.publishedAt) }))
+    .filter((x) => x.left !== null && !x.a.socialPostLive)
+    .sort((x, y) => (y.a.vsUsual?.ratio ?? 0) - (x.a.vsUsual?.ratio ?? 0));
 
   const withdraw = useMutation({
     mutationFn: (id: string) => apiRequest(`/api/publisher/portal/social/posts/${id}/withdraw`, { method: "POST" }),
@@ -74,119 +95,158 @@ export default function PublisherSocialPosts() {
     onError: (err: Error) => toast({ variant: "destructive", title: "تعذر السحب", description: err.message }),
   });
 
+  const monthKey = new Date().toISOString().slice(0, 7);
+  const thisMonth = posts.filter((p) => (p.requestedAt || p.createdAt || "").slice(0, 7) === monthKey && !p.withdrawn);
+  const waiting = posts.filter((p) => p.status === "draft" && !p.withdrawn).length;
+
+  const tips: PortalTip[] = [];
+  if (eligible[0]) {
+    tips.push({
+      say: <>أبدأ بهذا الخبر؟ أجهّز التغريدة من عنوانه وصورته، وتعدّلونها قبل الإرسال. باقٍ {formatNumber(eligible[0].left ?? 0)} ساعة.</>,
+      target: `tw-${eligible[0].a.id}`,
+      action: { label: "جهّز التغريدة", run: () => navigate(`/dashboard/publisher/articles/${eligible[0].a.id}/social`) },
+    });
+  }
+  const rejected = posts.find((p) => p.status === "canceled" && !p.withdrawn && p.articleId);
+  if (rejected) {
+    tips.push({
+      say: <>رُفضت هذه التغريدة{rejected.note ? " وتحتها ملاحظة سبق" : ""}. عدّلوها وأعيدوا الإرسال.</>,
+      target: `post-${rejected.id}`,
+      action: { label: "أعد الإرسال", run: () => navigate(`/dashboard/publisher/articles/${rejected.articleId}/social`) },
+    });
+  }
+  if (!tips.length) {
+    tips.push({ say: <>يمكن طلب تغريدة لأي خبر منشور خلال 72 ساعة من نشره، من هنا أو من «أخباري».</>, home: true });
+  }
+
   return (
     <PublisherLayout>
-      <div className="w-full space-y-5" dir="rtl">
-        <div>
-          <h1 className="text-3xl font-bold" data-testid="text-page-title">
-            النشر الاجتماعي
-          </h1>
-          <p className="mt-1 text-muted-foreground">
-            تغريدات أخباركم على حساب سبق في X. لطلب تغريدة جديدة اضغطوا «نشر اجتماعي» بجانب الخبر في قائمة أخباري.
-          </p>
+      <PortalPage bot="atlas" tips={tips} pageKey="agency-social">
+        <PageTop crumb="النشر الاجتماعي" title="النشر الاجتماعي" sub="تغريدات أخباركم على حساب سبق في إكس." />
+
+        <PortalHero
+          compact
+          eyebrow="حساب سبق على إكس"
+          big={
+            <>
+              <Num>{formatNumber(thisMonth.length)}</Num> {thisMonth.length >= 3 && thisMonth.length <= 10 ? "تغريدات" : "تغريدة"}
+            </>
+          }
+          unit={
+            <>
+              هذا الشهر · <Num>{formatNumber(waiting)}</Num> بانتظار الموافقة
+            </>
+          }
+          say={
+            eligible.length ? (
+              <>
+                {eligible.length === 1 ? "خبر واحد" : `${formatNumber(eligible.length)} أخبار`} ما زال يمكن طلب تغريدة له.
+                {eligible[0].a.vsUsual && eligible[0].a.vsUsual.ratio >= 1.5 ? <> الأقوى قُرئ {ratioText(eligible[0].a.vsUsual.ratio)} المعتاد، أقترح البدء به.</> : null}
+              </>
+            ) : (
+              <>لا أخبار داخل مهلة الـ72 ساعة الآن. انشروا خبرًا ثم اطلبوا له تغريدة.</>
+            )
+          }
+        />
+
+        <Sec title="أخبار يمكن طلب تغريدة لها" aside="خلال 72 ساعة من النشر" />
+        <div className="pp-cards" style={{ marginBottom: 18 }}>
+          {eligible.length === 0 ? (
+            <div className="pp-grp" style={{ margin: 0 }}>
+              <div className="pp-empty">لا أخبار داخل المهلة الآن.</div>
+            </div>
+          ) : (
+            eligible.slice(0, 6).map(({ a, left }) => (
+              <div key={a.id} className="pp-card" data-pp-target={`tw-${a.id}`}>
+                <Thumb src={a.imageUrl} />
+                <div className="pp-tx">
+                  <b>{a.title}</b>
+                  <div className="pp-meta">
+                    <span className="pp-num">{formatNumber(a.views ?? 0)} قراءة</span>
+                    {a.vsUsual ? <span className="pp-num">{ratioText(a.vsUsual.ratio)} المعتاد</span> : null}
+                  </div>
+                </div>
+                <span className="pp-cnt">باقٍ {formatNumber(left ?? 0)} س</span>
+                <Link href={`/dashboard/publisher/articles/${a.id}/social`} className="pp-btn sm p" data-testid={`button-request-tweet-${a.id}`}>
+                  <Share2 size={16} />
+                  اطلب تغريدة
+                </Link>
+              </div>
+            ))
+          )}
         </div>
 
-        {isLoading ? (
-          <Skeleton className="h-64 w-full rounded-xl" />
-        ) : posts.length === 0 ? (
-          <Card>
-            <CardContent className="flex flex-col items-center gap-3 py-12 text-center text-muted-foreground">
-              <Share2 className="h-8 w-8 opacity-60" />
-              <p>لا توجد تغريدات بعد. يمكنكم طلب تغريدة لأي خبر خلال 72 ساعة من نشره.</p>
-              <Link href="/dashboard/publisher/articles">
-                <Button variant="outline">أخباري</Button>
-              </Link>
-            </CardContent>
-          </Card>
-        ) : (
-          <Card>
-            <CardContent className="overflow-x-auto p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="text-right">التغريدة</TableHead>
-                    <TableHead className="text-right">الحالة</TableHead>
-                    <TableHead className="text-right">الموعد</TableHead>
-                    <TableHead className="text-right">أرسلها</TableHead>
-                    <TableHead />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {posts.map((p) => {
-                    const status = p.withdrawn
-                      ? { label: "سحبتموها", className: "bg-muted text-muted-foreground" }
-                      : STATUS[p.status] ?? STATUS.draft;
-                    const when =
-                      p.status === "published" && p.publishedAt
-                        ? formatDateTime(p.publishedAt)
-                        : p.status === "scheduled" && p.scheduledAt
-                          ? formatDateTime(p.scheduledAt)
-                          : p.status === "draft"
-                            ? p.requestedAt
-                              ? `تطلبون ${formatDateTime(p.requestedAt)}`
-                              : "بعد الموافقة"
-                            : "—";
-                    return (
-                      <TableRow key={p.id} data-testid={`row-social-${p.id}`}>
-                        <TableCell className="min-w-[260px] max-w-[420px] align-top">
-                          <p className="line-clamp-2 font-medium">{p.text}</p>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {p.articleTitle ? `${p.articleTitle} · ` : ""}
-                            {mediaLabel(p)}
-                          </p>
-                          {p.note ? <p className="mt-1 text-xs text-red-700 dark:text-red-300">ملاحظة سبق: {p.note}</p> : null}
-                        </TableCell>
-                        <TableCell className="align-top">
-                          <Badge variant="outline" className={cn("border-0 font-semibold", status.className)}>
-                            {status.label}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap align-top text-sm">{when}</TableCell>
-                        <TableCell className="whitespace-nowrap align-top text-sm">{p.createdByName ?? "—"}</TableCell>
-                        <TableCell className="whitespace-nowrap align-top">
-                          {p.status === "published" && p.externalPostUrl ? (
-                            <a href={p.externalPostUrl} target="_blank" rel="noreferrer">
-                              <Button variant="ghost" size="sm" className="gap-1">
-                                <ExternalLink className="h-3.5 w-3.5" />
-                                عرض على X
-                              </Button>
-                            </a>
-                          ) : null}
-                          {p.status === "draft" && p.articleId ? (
-                            <Link href={`/dashboard/publisher/articles/${p.articleId}/social`}>
-                              <Button variant="ghost" size="sm">
-                                تعديل
-                              </Button>
-                            </Link>
-                          ) : null}
-                          {p.status === "scheduled" ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={withdraw.isPending}
-                              onClick={() => withdraw.mutate(p.id)}
-                              data-testid={`button-withdraw-${p.id}`}
-                            >
-                              إلغاء
-                            </Button>
-                          ) : null}
-                          {p.status === "canceled" && !p.withdrawn && p.articleId ? (
-                            <Link href={`/dashboard/publisher/articles/${p.articleId}/social`}>
-                              <Button variant="ghost" size="sm">
-                                أعد الإرسال
-                              </Button>
-                            </Link>
-                          ) : null}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        )}
-      </div>
+        <Sec title="تغريداتكم" />
+        <div className="pp-grp">
+          {isLoading ? (
+            <div className="pp-empty">جارٍ التحميل…</div>
+          ) : posts.length === 0 ? (
+            <div className="pp-empty">لا توجد تغريدات بعد.</div>
+          ) : (
+            posts.map((p) => {
+              const [label, tone] = p.withdrawn ? ["سحبتموها", "t-n"] : STATUS[p.status] ?? STATUS.draft;
+              const when =
+                p.status === "published" && p.publishedAt
+                  ? `نُشرت ${shortDateTime(p.publishedAt)}`
+                  : p.status === "scheduled" && p.scheduledAt
+                    ? `مجدولة ${shortDateTime(p.scheduledAt)}`
+                    : p.status === "draft" && p.requestedAt
+                      ? `طُلبت ${shortDateTime(p.requestedAt)}`
+                      : null;
+              const img = p.mediaKind === "image" ? p.mediaUrls[0] : p.articleImageUrl ?? null;
+              return (
+                <div key={p.id} className="pp-row" style={{ alignItems: "flex-start" }} data-pp-target={`post-${p.id}`} data-testid={`row-social-${p.id}`}>
+                  <Thumb src={img} size={{ w: 64, h: 64 }} />
+                  <div className="pp-tw">
+                    <div className="x">
+                      <b style={{ color: "var(--pp-ink)" }}>صحيفة سبق</b>
+                      <span dir="ltr">@sabqorg</span>
+                    </div>
+                    {p.text}
+                    <div className="pp-meta">
+                      {p.articleTitle ? <span>{p.articleTitle}</span> : null}
+                      <span>{mediaLabel(p)}</span>
+                      {when ? <span className="pp-num">{when}</span> : null}
+                      {p.createdByName ? <span>{p.createdByName}</span> : null}
+                    </div>
+                    {p.note ? <div className="pp-meta" style={{ color: "var(--pp-r)" }}>ملاحظة سبق: {p.note}</div> : null}
+                  </div>
+                  <div className="pp-end" style={{ flexDirection: "column", alignItems: "flex-end" }}>
+                    <span className={`pp-tag ${tone}`}>{label}</span>
+                    {p.status === "published" && p.externalPostUrl ? (
+                      <a className="pp-btn sm s" href={p.externalPostUrl} target="_blank" rel="noreferrer">
+                        <ExternalLink size={15} />
+                        عرض على إكس
+                      </a>
+                    ) : null}
+                    {p.status === "draft" && p.articleId && !p.withdrawn ? (
+                      <Link href={`/dashboard/publisher/articles/${p.articleId}/social`} className="pp-btn sm s">
+                        تعديل
+                      </Link>
+                    ) : null}
+                    {p.status === "scheduled" ? (
+                      <button
+                        type="button"
+                        className="pp-btn sm s"
+                        disabled={withdraw.isPending}
+                        onClick={() => withdraw.mutate(p.id)}
+                        data-testid={`button-withdraw-${p.id}`}
+                      >
+                        إلغاء
+                      </button>
+                    ) : null}
+                    {p.status === "canceled" && !p.withdrawn && p.articleId ? (
+                      <Link href={`/dashboard/publisher/articles/${p.articleId}/social`} className="pp-btn sm sb">
+                        أعد الإرسال
+                      </Link>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </PortalPage>
     </PublisherLayout>
   );
 }

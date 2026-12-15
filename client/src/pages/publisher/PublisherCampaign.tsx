@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
 import { Archive, ArchiveRestore, ArrowRight, FolderKanban, Pencil, Plus, Printer, Search } from "lucide-react";
@@ -134,6 +134,16 @@ export default function PublisherCampaign() {
 
   const key = [`/api/publisher/portal/campaigns/${id}`];
   const { data: report, isLoading, error, refetch } = useQuery<CampaignReport>({ queryKey: key, enabled: !!id });
+
+  // أزرار قائمة الحملات «أضف خبرًا» و«تقرير العميل» تفتح الملف على فعلها مباشرة
+  const intentDone = useRef(false);
+  useEffect(() => {
+    if (!report || intentDone.current) return;
+    intentDone.current = true;
+    const intent = new URLSearchParams(window.location.search);
+    if (intent.get("add") === "1") setAdding(true);
+    else if (intent.get("print") === "1") setTimeout(printCampaignReport, 400);
+  }, [report]);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: key });

@@ -373,6 +373,7 @@ export async function listAgencySocialPosts(publisher: Publisher) {
     .select({
       post: socialPosts,
       articleTitle: articles.title,
+      articleImageUrl: articles.imageUrl,
       creatorFirst: creator.firstName,
       creatorLast: creator.lastName,
     })
@@ -383,12 +384,13 @@ export async function listAgencySocialPosts(publisher: Publisher) {
     .orderBy(desc(socialPosts.createdAt))
     .limit(100);
   const memberIds = new Set(((await listPublisherMembers(publisher.id)) ?? []).map((m) => m.id));
-  return rows.map(({ post, articleTitle, creatorFirst, creatorLast }) => {
+  return rows.map(({ post, articleTitle, articleImageUrl, creatorFirst, creatorLast }) => {
     const withdrawn = post.status === "canceled" && Boolean(post.canceledByUserId && memberIds.has(post.canceledByUserId));
     return {
       ...toAgencyPostView(post),
       articleId: post.articleId,
       articleTitle,
+      articleImageUrl: articleImageUrl ?? null,
       createdAt: post.createdAt,
       createdByName: [creatorFirst, creatorLast].filter(Boolean).join(" ") || null,
       withdrawn,

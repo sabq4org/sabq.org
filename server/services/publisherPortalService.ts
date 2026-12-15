@@ -201,7 +201,16 @@ export async function getPortalArticles(
   const limit = Math.min(100, Math.max(1, opts.limit ?? 20));
 
   const conditions: any[] = [publisherArticlesCondition(publisher)];
-  if (opts.status && opts.status !== "all") conditions.push(eq(articles.status, opts.status));
+  // حالات البوابة كما تراها الوكالة (تصور 2026-12-15)، إضافة إلى قيم status الخام
+  if (opts.status === "needs_changes") {
+    conditions.push(and(eq(articles.status, "draft"), eq(articles.publisherStatus, "needs_changes")));
+  } else if (opts.status === "pending") {
+    conditions.push(and(eq(articles.status, "draft"), eq(articles.publisherStatus, "pending")));
+  } else if (opts.status === "rejected") {
+    conditions.push(or(eq(articles.status, "archived"), eq(articles.publisherStatus, "rejected")));
+  } else if (opts.status && opts.status !== "all") {
+    conditions.push(eq(articles.status, opts.status));
+  }
   if (opts.searchQuery?.trim()) {
     conditions.push(sql`${articles.title} ILIKE ${"%" + opts.searchQuery.trim() + "%"}`);
   }
@@ -874,13 +883,15 @@ async function buildPortalOverview(publisher: Publisher) {
     action?: { kind: "request"; requestType: string; label: string } | { kind: "link"; href: string; label: string };
   }> = [];
 
-  const [renewal, benchmark, recentCompared] = await Promise.all([
+  const [renewal, benchmark, recentCompared, topCompared] = await Promise.all([
     getPortalRenewal(publisher, now),
     getPublisherBenchmark(publisher).catch((err) => {
       console.error("[Publisher Portal] benchmark failed:", err);
       return null;
     }),
     withUsualComparison(recentArticles).catch(() => recentArticles.map((a) => ({ ...a, vsUsual: null }))),
+    // «× المعتاد» بجانب الأعلى قراءة في لوحة الوكالة (تصور 2026-12-15) — إضافة فقط
+    withUsualComparison(topArticles).catch(() => topArticles.map((a) => ({ ...a, vsUsual: null }))),
   ]);
 
   const needsChangesCount = Number(stats?.needsChanges) || 0;
@@ -1040,7 +1051,7 @@ async function buildPortalOverview(publisher: Publisher) {
       ...a,
       authorName: formatAuthorName(authorFirstName, authorLastName),
     })),
-    topArticles,
+    topArticles: topCompared,
     monthlyPublishing: monthlyPublishing.map((m) => ({
       month: m.month,
       published: Number(m.published) || 0,
@@ -1930,6 +1941,43 @@ export async function listPublishersRich(opts: { page?: number; limit?: number; 
 }
 
 /**
+ * عدّ حالات صحة كل الوكالات (لا الصفحة الحالية) لشريط الصحة في ترويسة
+ * «قائمة الناشرين». نفس منطق listPublishersRich: أول باقة صالحة + آخر باقة.
+ */
+export async function getPublisherHealthCounts(): Promise<Record<string, number>> {
+  const now = new Date();
+  const [rows, credits] = await Promise.all([
+    db
+      .select({ id: publishers.id, isActive: publishers.isActive, publishingEndsAt: publishers.publishingEndsAt })
+      .from(publishers),
+    db
+      .select()
+      .from(publisherCredits)
+      .orderBy(desc(publisherCredits.isUnlimited), desc(publisherCredits.createdAt)),
+  ]);
+  const creditsByPublisher = new Map<string, Array<typeof credits[number]>>();
+  for (const credit of credits) {
+    const list = creditsByPublisher.get(credit.publisherId) ?? [];
+    list.push(credit);
+    creditsByPublisher.set(credit.publisherId, list);
+  }
+  const counts: Record<string, number> = {};
+  for (const publisher of rows) {
+    const list = creditsByPublisher.get(publisher.id) ?? [];
+    const active = list.find((c) => c.isActive && (!c.expiryDate || new Date(c.expiryDate) >= now)) ?? null;
+    const health = derivePublisherHealth({
+      isActive: publisher.isActive,
+      publishingEndsAt: effectivePublishingEndsAt(publisher.publishingEndsAt, list, now),
+      activeCredit: active,
+      hadPackageBefore: list.length > 0,
+      now,
+    });
+    counts[health] = (counts[health] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/**
  * أرقام الترويسة على كل الوكالات لا على الصفحة الحالية — البطاقات القديمة
  * كانت تقول «نشطة (الصفحة)» وهو رقم لا يعني شيئاً للإدارة.
  */
@@ -2013,7 +2061,9 @@ export async function getPublishersSummary() {
  * طابور مراجعة مواد الوكالات (كل الناشرين): كان الواجهة تستدعي مساراً
  * غير موجود. المعلقة أولاً (الأقدم إرسالاً في الصدارة لعدالة SLA).
  */
-export async function listAgencyReviewQueue(opts: { status?: string; page?: number; limit?: number } = {}) {
+export async function listAgencyReviewQueue(
+  opts: { status?: string; reviewState?: "pending" | "needs_changes"; page?: number; limit?: number } = {},
+) {
   const page = Math.max(1, opts.page ?? 1);
   const limit = Math.min(100, Math.max(1, opts.limit ?? 20));
 
@@ -2021,6 +2071,8 @@ export async function listAgencyReviewQueue(opts: { status?: string; page?: numb
     or(sql`${articles.publisherId} IS NOT NULL`, sql`${articles.publisherStatus} IS NOT NULL`),
   ];
   if (opts.status && opts.status !== "all") conditions.push(eq(articles.status, opts.status));
+  // حالة المراجعة تُرشَّح في الخادم قبل الحدّ، كي لا تُخفي المواد المعلّقة المعادةَ للوكالة.
+  if (opts.reviewState) conditions.push(eq(articles.publisherStatus, opts.reviewState));
   const where = and(...conditions);
 
   const joinCondition = eq(articles.publisherId, publishers.id);
@@ -2039,9 +2091,18 @@ export async function listAgencyReviewQueue(opts: { status?: string; page?: numb
         publishedAt: articles.publishedAt,
         authorId: articles.authorId,
         publisherName: publishers.agencyName,
+        // للوحة المعاينة في صفحة المراجعة (تصور 2026-12-15): قراءة فقط
+        publisherId: articles.publisherId,
+        publisherLogoUrl: publishers.logoUrl,
+        publisherReviewNotes: articles.publisherReviewNotes,
+        excerpt: articles.excerpt,
+        contentLead: sql<string | null>`left(regexp_replace(${articles.content}, '<[^>]*>', ' ', 'g'), 600)`,
+        imageUrl: articles.imageUrl,
+        categoryName: categories.nameAr,
       })
       .from(articles)
       .leftJoin(publishers, joinCondition)
+      .leftJoin(categories, eq(articles.categoryId, categories.id))
       .where(where)
       .orderBy(
         sql`case when ${articles.status} = 'draft' and ${articles.publisherStatus} = 'pending' then 0 else 1 end`,
@@ -2056,7 +2117,37 @@ export async function listAgencyReviewQueue(opts: { status?: string; page?: numb
       .where(where),
   ]);
 
-  return { articles: rows, total: Number(count) || 0, page, limit };
+  // المتبقي في باقة كل وكالة في الصفحة: الموافقة تخصم منه خبرًا.
+  const publisherIds = Array.from(new Set(rows.map((r) => r.publisherId).filter((id): id is string => Boolean(id))));
+  const remainingByPublisher = new Map<string, number | "unlimited">();
+  if (publisherIds.length) {
+    const now = new Date();
+    const credits = await db
+      .select({
+        publisherId: publisherCredits.publisherId,
+        isUnlimited: publisherCredits.isUnlimited,
+        remaining: publisherCredits.remainingCredits,
+        expiryDate: publisherCredits.expiryDate,
+      })
+      .from(publisherCredits)
+      .where(and(inArray(publisherCredits.publisherId, publisherIds), eq(publisherCredits.isActive, true)));
+    for (const c of credits) {
+      if (c.expiryDate && new Date(c.expiryDate) < now) continue;
+      const prev = remainingByPublisher.get(c.publisherId);
+      if (c.isUnlimited || prev === "unlimited") remainingByPublisher.set(c.publisherId, "unlimited");
+      else remainingByPublisher.set(c.publisherId, (prev ?? 0) + (Number(c.remaining) || 0));
+    }
+  }
+
+  return {
+    articles: rows.map((r) => ({
+      ...r,
+      creditRemaining: r.publisherId ? remainingByPublisher.get(r.publisherId) ?? 0 : null,
+    })),
+    total: Number(count) || 0,
+    page,
+    limit,
+  };
 }
 
 /**
