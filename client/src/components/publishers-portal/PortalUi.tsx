@@ -262,7 +262,9 @@ export function waitAge(iso: string | null | undefined): { text: string; tone: s
   if (mins < 60) return { text: `منذ ${mins} د`, tone };
   const hours = Math.round(mins / 60);
   if (hours < 48) return { text: `منذ ${hours} س`, tone };
-  return { text: `منذ ${Math.round(hours / 24)} يوم`, tone };
+  const d = Math.round(hours / 24);
+  const unit = d === 2 ? "يومين" : d <= 10 ? `${d} أيام` : `${d} يومًا`;
+  return { text: `منذ ${unit}`, tone };
 }
 
 /** «الثلاثاء 15 ديسمبر 2026» بتقويم ميلادي وأرقام لاتينية. */

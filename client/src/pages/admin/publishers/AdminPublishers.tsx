@@ -298,11 +298,6 @@ export default function AdminPublishers() {
         <PortalRoot>
           <PortalPage bot="sanad" tips={tips} pageKey="admin-publishers-list">
             <PageTop
-              crumb={
-                <>
-                  الرئيسية <ChevronLeft className="h-3.5 w-3.5" /> الأعمال والاشتراكات <ChevronLeft className="h-3.5 w-3.5" /> الناشرون
-                </>
-              }
               title="إدارة الناشرين"
               sub="الوكالات التي تنشر في سبق: باقاتها، وموادها، وما ينتظر قرارك."
               actions={

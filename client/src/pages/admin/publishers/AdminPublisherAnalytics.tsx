@@ -24,7 +24,7 @@ import {
   Sec,
 } from "@/components/publishers-portal/PortalUi";
 import type { PortalTip } from "@/components/publishers-portal/GuideBot";
-import { ChevronLeft, Clock } from "lucide-react";
+import { Clock } from "lucide-react";
 
 type Range = "month" | "30d" | "all";
 
@@ -103,11 +103,6 @@ export default function AdminPublisherAnalytics() {
         <PortalRoot>
           <PortalPage bot="sanad" tips={tips} pageKey="admin-publishers-analytics">
             <PageTop
-              crumb={
-                <>
-                  الرئيسية <ChevronLeft className="h-3.5 w-3.5" /> الأعمال والاشتراكات <ChevronLeft className="h-3.5 w-3.5" /> الناشرون
-                </>
-              }
               title="إدارة الناشرين"
               sub="الوكالات التي تنشر في سبق: باقاتها، وموادها، وما ينتظر قرارك."
             />

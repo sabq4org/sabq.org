@@ -15,6 +15,7 @@ interface AgencySocialPost {
   id: string;
   articleId: string | null;
   articleTitle: string | null;
+  articleImageUrl?: string | null;
   status: string;
   text: string;
   includeLink: boolean;
@@ -192,7 +193,7 @@ export default function PublisherSocialPosts() {
                     : p.status === "draft" && p.requestedAt
                       ? `طُلبت ${shortDateTime(p.requestedAt)}`
                       : null;
-              const img = p.mediaKind === "image" ? p.mediaUrls[0] : null;
+              const img = p.mediaKind === "image" ? p.mediaUrls[0] : p.articleImageUrl ?? null;
               return (
                 <div key={p.id} className="pp-row" style={{ alignItems: "flex-start" }} data-pp-target={`post-${p.id}`} data-testid={`row-social-${p.id}`}>
                   <Thumb src={img} size={{ w: 64, h: 64 }} />

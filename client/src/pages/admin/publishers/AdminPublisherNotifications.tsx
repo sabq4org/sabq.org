@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { AlertTriangle, Bell, ChevronLeft, Mail } from "lucide-react";
+import { AlertTriangle, Bell, Mail } from "lucide-react";
 import { useRoleProtection } from "@/hooks/useRoleProtection";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { AdminPublisherNav } from "@/components/admin/publishers/AdminPublisherNav";
@@ -184,11 +184,6 @@ export default function AdminPublisherNotifications() {
         <PortalRoot>
           <PortalPage bot="sanad" tips={tips} pageKey="admin-publishers-notifications">
             <PageTop
-              crumb={
-                <>
-                  الرئيسية <ChevronLeft className="h-3.5 w-3.5" /> الأعمال والاشتراكات <ChevronLeft className="h-3.5 w-3.5" /> الناشرون
-                </>
-              }
               title="إدارة الناشرين"
               sub="الوكالات التي تنشر في سبق: باقاتها، وموادها، وما ينتظر قرارك."
             />

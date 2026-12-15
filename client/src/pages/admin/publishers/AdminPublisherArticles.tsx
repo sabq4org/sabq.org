@@ -24,7 +24,7 @@ import {
   waitAge,
 } from "@/components/publishers-portal/PortalUi";
 import type { PortalTip } from "@/components/publishers-portal/GuideBot";
-import { Check, ChevronLeft, CreditCard, ExternalLink, Loader2, Undo2 } from "lucide-react";
+import { Check, CreditCard, ExternalLink, Loader2, Undo2 } from "lucide-react";
 
 interface QueueArticle {
   id: string;
@@ -310,11 +310,6 @@ export default function AdminPublisherArticles() {
         <PortalRoot>
           <PortalPage bot="hibr" tips={tips} pageKey={`admin-publishers-review-${selected?.id ?? "none"}`}>
             <PageTop
-              crumb={
-                <>
-                  الرئيسية <ChevronLeft className="h-3.5 w-3.5" /> الأعمال والاشتراكات <ChevronLeft className="h-3.5 w-3.5" /> الناشرون
-                </>
-              }
               title="إدارة الناشرين"
               sub="الوكالات التي تنشر في سبق: باقاتها، وموادها، وما ينتظر قرارك."
             />
