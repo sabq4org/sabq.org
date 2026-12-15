@@ -272,9 +272,19 @@ export default function AdminPublisherDetails() {
   const now = Date.now();
   const sortedCredits = [...credits].sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime());
   const liveCredits = sortedCredits.filter((c) => isLive(c, now));
-  const unlimited = liveCredits.find((c) => c.isUnlimited);
-  const current = unlimited ?? liveCredits.find((c) => new Date(c.startDate).getTime() <= now) ?? liveCredits[0] ?? null;
-  const remaining = liveCredits.filter((c) => !c.isUnlimited).reduce((s, c) => s + (c.remainingCredits || 0), 0);
+  // نفس شروط getActivePublisherCredit في الخادم: بدأت، وفيها رصيد أو مفتوحة، والمفتوحة
+  // أولًا ثم الأقرب انتهاءً. باقة تجديد لم تبدأ أو محدودة نفد رصيدها ليست «الحالية».
+  const current =
+    liveCredits
+      .filter((c) => new Date(c.startDate).getTime() <= now && (c.isUnlimited || (c.remainingCredits ?? 0) > 0))
+      .sort((a, b) => {
+        if (a.isUnlimited !== b.isUnlimited) return a.isUnlimited ? -1 : 1;
+        const ea = a.expiryDate ? new Date(a.expiryDate).getTime() : Infinity;
+        const eb = b.expiryDate ? new Date(b.expiryDate).getTime() : Infinity;
+        return ea - eb;
+      })[0] ?? null;
+  const unlimited = current?.isUnlimited ? current : null;
+  const remaining = liveCredits.filter((c) => !c.isUnlimited && new Date(c.startDate).getTime() <= now).reduce((s, c) => s + (c.remainingCredits || 0), 0);
   const expiry = current?.expiryDate ?? null;
   const daysLeft = expiry ? Math.ceil((new Date(expiry).getTime() - now) / DAY_MS) : null;
   const totalDays =
@@ -606,7 +616,7 @@ export default function AdminPublisherDetails() {
                                 اعرض الخبر
                               </a>
                             ) : m.key === "pending" ? (
-                              <button type="button" className="pp-btn sm p" onClick={() => navigate("/dashboard/admin/publisher-articles")}>
+                              <button type="button" className="pp-btn sm p" onClick={() => navigate(`/dashboard/admin/publisher-articles?article=${encodeURIComponent(a.id)}`)}>
                                 <Eye className="h-4 w-4" />
                                 راجعه
                               </button>

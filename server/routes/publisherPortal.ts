@@ -747,7 +747,9 @@ router.get("/api/admin/publishers/articles", requireAuth, requirePublisherManage
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
     const rawState = String(req.query.reviewState ?? "");
     const reviewState = rawState === "pending" || rawState === "needs_changes" ? rawState : undefined;
-    res.json(await listAgencyReviewQueue({ page, limit, status: req.query.status as string | undefined, reviewState }));
+    const rawArticle = typeof req.query.articleId === "string" ? req.query.articleId.trim() : "";
+    const articleId = rawArticle && rawArticle.length <= 64 ? rawArticle : undefined;
+    res.json(await listAgencyReviewQueue({ page, limit, status: req.query.status as string | undefined, reviewState, articleId }));
   } catch (error) {
     console.error("[Publisher Portal] review queue failed:", error);
     res.status(500).json({ message: "تعذر جلب طابور المراجعة" });

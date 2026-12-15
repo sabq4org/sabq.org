@@ -2063,7 +2063,7 @@ export async function getPublishersSummary() {
  * غير موجود. المعلقة أولاً (الأقدم إرسالاً في الصدارة لعدالة SLA).
  */
 export async function listAgencyReviewQueue(
-  opts: { status?: string; reviewState?: "pending" | "needs_changes"; page?: number; limit?: number } = {},
+  opts: { status?: string; reviewState?: "pending" | "needs_changes"; articleId?: string; page?: number; limit?: number } = {},
 ) {
   const page = Math.max(1, opts.page ?? 1);
   const limit = Math.min(100, Math.max(1, opts.limit ?? 20));
@@ -2074,6 +2074,8 @@ export async function listAgencyReviewQueue(
   if (opts.status && opts.status !== "all") conditions.push(eq(articles.status, opts.status));
   // حالة المراجعة تُرشَّح في الخادم قبل الحدّ، كي لا تُخفي المواد المعلّقة المعادةَ للوكالة.
   if (opts.reviewState) conditions.push(eq(articles.publisherStatus, opts.reviewState));
+  // فتح خبر بعينه من ملف الوكالة («راجعه»)، حتى لو كان خارج الصفحة المحمّلة
+  if (opts.articleId) conditions.push(eq(articles.id, opts.articleId));
   const where = and(...conditions);
 
   const joinCondition = eq(articles.publisherId, publishers.id);
