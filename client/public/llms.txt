@@ -16,6 +16,8 @@
 - [صفحة التعريف العامة](https://sabq.org/ai/news): طريقة قراءة الأخبار المنشورة المؤهلة ومراجع دليل الخدمات للمساعدات، دون إعادة نشر النص الكامل.
 - [OpenAPI](https://api.sabq.org/api/newsroom/openapi.json): عقد JSON للقراءات العامة تحت `/v1`، بما فيها الملخصات والروابط والتواريخ.
 - [موصل MCP](https://api.sabq.org/api/newsroom/mcp): أدوات القراءة العامة عبر Streamable HTTP، ولا يحتاج إلى حساب أو جلسة.
+- [بطاقة MCP](https://sabq.org/.well-known/mcp/server-card.json)
+- نمط Markdown: `https://sabq.org/md/articles/YYYY/MM/{slug}.md` (وللنسختين `/en/md/` و`/ur/md/`).
 - نسخة Markdown للخبر `https://api.sabq.org/api/newsroom/v1/article.md?lang=ar&slug={slug}`: استخدم الـslug من نتيجة القائمة، وتحقق من الحالة الحالية قبل الاستشهاد.
 - نسخة Markdown للدليل `https://api.sabq.org/api/newsroom/v1/guide.md?slug={slug}`: مراجع دليل الخدمات العربي وتاريخ مراجعته.
 - تعاد ملخصات قصيرة مع رابط الخبر الأصلي وإسناد «سبق»؛ لا توفر الخدمة النص الكامل للأخبار ولا تضمن إتاحة كل خبر أو أي أهلية شخصية.
