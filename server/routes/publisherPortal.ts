@@ -55,6 +55,11 @@ import {
 } from "../services/publisherSocialService";
 import { SocialPublishValidationError } from "../services/socialPublishing/socialPublishingService";
 import {
+  agencyFreeTweetMode,
+  getAgencyFreeTweetStatus,
+  saveAgencyFreeTweet,
+} from "../services/publisherFreeTweetService";
+import {
   activateRenewal,
   defaultRenewalStart,
   getPortalRenewal,
@@ -544,7 +549,8 @@ function socialError(res: Response, error: unknown, fallback: string) {
 }
 
 router.get("/api/publisher/portal/social/settings", async (req, res) => {
-  res.json({ mode: agencySocialMode((req as any).publisher) });
+  const publisher = (req as any).publisher;
+  res.json({ mode: agencySocialMode(publisher), freeTweetMode: agencyFreeTweetMode(publisher) });
 });
 
 router.get("/api/publisher/portal/social/posts", async (req, res) => {
@@ -609,10 +615,50 @@ router.post("/api/publisher/portal/social/posts/:id/withdraw", async (req, res) 
   }
 });
 
+// التغريدة المفردة (بلا خبر): يفعّلها فريق سبق لكل وكالة
+router.get("/api/publisher/portal/social/free", async (req, res) => {
+  try {
+    const postId = typeof req.query.post === "string" && req.query.post ? req.query.post : null;
+    res.json(await getAgencyFreeTweetStatus((req as any).publisher, postId));
+  } catch (error) {
+    socialError(res, error, "تعذر جلب إعداد التغريدات المفردة");
+  }
+});
+
+const agencyFreeTweetSchema = z.object({
+  postId: z.string().min(1).max(100).nullish(),
+  text: z.string().trim().min(1, "نص التغريدة مطلوب").max(2000, "النص طويل جدًا"),
+  linkUrl: z.string().trim().max(2000).nullish(),
+  media: z.enum(["none", "images", "video"]),
+  mediaUrls: z.array(z.string().min(1).max(2000)).max(4).default([]),
+  requestedAt: z.string().datetime({ offset: true }).nullish(),
+  action: z.enum(["submit", "publish_now", "schedule"]),
+});
+
+router.post("/api/publisher/portal/social/free", async (req, res) => {
+  try {
+    const parsed = agencyFreeTweetSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "بيانات غير صحيحة" });
+    }
+    const { requestedAt, postId, linkUrl, ...input } = parsed.data;
+    const result = await saveAgencyFreeTweet(
+      (req as any).publisher,
+      requestUserId(req),
+      { ...input, linkUrl: linkUrl ?? null, requestedAt: requestedAt ? new Date(requestedAt) : null },
+      postId ?? null,
+    );
+    res.status(result.outcome === "submitted" ? 201 : 200).json(result);
+  } catch (error) {
+    socialError(res, error, "تعذر حفظ التغريدة");
+  }
+});
+
 // رابط رفع موقّع لفيديو التغريدة، نفس مسار صفحة النشر الاجتماعي
 router.post("/api/publisher/portal/social/media/upload-url", async (req, res) => {
   try {
-    if (agencySocialMode((req as any).publisher) === "off") {
+    const publisher = (req as any).publisher;
+    if (agencySocialMode(publisher) === "off" && agencyFreeTweetMode(publisher) === "off") {
       return res.status(403).json({ message: "النشر الاجتماعي غير مفعّل لوكالتكم" });
     }
     const { ObjectStorageService } = await import("../objectStorage");

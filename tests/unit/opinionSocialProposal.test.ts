@@ -491,7 +491,7 @@ describe("opinionAuthorSocialProposal — إشعارات حالة المقترح
     // 1) select post + article
     mockDb.select.mockReturnValueOnce({
       from: () => ({
-        innerJoin: () => ({
+        leftJoin: () => ({
           where: () => ({
             limit: () => Promise.resolve([{ post: postData, article: articleData }]),
           }),
@@ -565,7 +565,7 @@ describe("opinionAuthorSocialProposal — إشعارات حالة المقترح
 
     mockDb.select.mockReturnValueOnce({
       from: () => ({
-        innerJoin: () => ({
+        leftJoin: () => ({
           where: () => ({
             limit: () => Promise.resolve([{ post: postData, article: articleData }]),
           }),
@@ -629,7 +629,7 @@ describe("opinionAuthorSocialProposal — إشعارات حالة المقترح
 
     mockDb.select.mockReturnValueOnce({
       from: () => ({
-        innerJoin: () => ({
+        leftJoin: () => ({
           where: () => ({
             limit: () => Promise.resolve([{ post: postData, article: articleData }]),
           }),
@@ -697,7 +697,7 @@ describe("opinionAuthorSocialProposal — إشعارات حالة المقترح
 
     mockDb.select.mockReturnValueOnce({
       from: () => ({
-        innerJoin: () => ({
+        leftJoin: () => ({
           where: () => ({
             limit: () => Promise.resolve([{ post: postData, article: articleData }]),
           }),

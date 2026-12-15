@@ -426,19 +426,20 @@ export async function notifyAuthorOfSocialPostStatus(
         article: articles,
       })
       .from(socialPosts)
-      .innerJoin(articles, eq(socialPosts.articleId, articles.id))
+      .leftJoin(articles, eq(socialPosts.articleId, articles.id))
       .where(eq(socialPosts.id, postId))
       .limit(1);
 
-    if (!row || !row.article || !row.post) return;
+    if (!row || !row.post) return;
 
     const { post, article } = row;
-    // تغريدة طلبتها وكالة: يصل الإشعار لأعضاء الوكالة بنصها، لا بنص كاتب الرأي
+    // تغريدة طلبتها وكالة (لخبرها أو تغريدة مفردة بلا خبر): يصل الإشعار لأعضاء الوكالة
     if (post.publisherId) {
       const { notifyAgencyOfSocialPost } = await import("./publisherSocialService");
-      await notifyAgencyOfSocialPost(post, article.title, event, options?.reviewerNote ?? null);
+      await notifyAgencyOfSocialPost(post, article?.title ?? null, event, options?.reviewerNote ?? null);
       return;
     }
+    if (!article) return;
     const authorUserId = post.createdByUserId;
 
     // نتأكد أن المنشور تم اقتراحه بواسطة كاتب أو مدخل المقال

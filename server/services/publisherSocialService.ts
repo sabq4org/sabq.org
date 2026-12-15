@@ -192,6 +192,68 @@ const AGENCY_REQUESTS_URL = "https://sabq.org/dashboard/social-publishing?filter
 /** نسخة بريدية من تنبيه تغريدات الوكالات (طلب الإدارة، 6 أكتوبر 2026). */
 export const AGENCY_SOCIAL_ALERT_EMAIL = AGENCY_SOCIAL_DEFAULT_ALERT_EMAIL;
 
+export const riyadhTime = (d: Date) =>
+  d.toLocaleString("ar-SA-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", dateStyle: "medium", timeStyle: "short" });
+
+/**
+ * تنبيهات فريق سبق بتغريدة وكالة (واتساب رئيس التحرير، Webhook المكتب، البريد).
+ * لا ينتظرها الطلب، وفشلها لا يُفشل التغريدة. articleTitle فارغ = تغريدة مفردة.
+ */
+export function sendAgencySocialAlerts(input: {
+  publisher: Publisher;
+  postId: string;
+  text: string;
+  articleTitle: string | null;
+  articleUrl: string | null;
+  headline: string;
+  now: Date;
+}) {
+  const { publisher, postId, text, articleTitle, articleUrl, headline, now } = input;
+  const subjectLine = articleTitle ? `الخبر: ${articleTitle}` : "تغريدة مفردة (بلا خبر)";
+  void sendEditorWhatsAppNotice(
+    `${headline}\nالوكالة: ${publisher.agencyName}\n${subjectLine}\nالتغريدة: ${text.slice(0, 200)}\n${AGENCY_REQUESTS_URL}`,
+  ).catch((err) => console.error("[Agency Social] WhatsApp notice failed:", err));
+
+  const emailPayload = buildDeskSocialProposalAlertEmail({
+    postId,
+    proposalKind: "agency",
+    senderName: publisher.agencyName,
+    senderRole: "agency",
+    text,
+    articleTitle,
+    articleUrl,
+    dashboardUrl: AGENCY_REQUESTS_URL,
+    headline: `${headline.replace(/^\S+\s/, "")} · ${publisher.agencyName}`,
+    isUpdate: false,
+    occurredAt: now,
+  });
+  void sendDeskAlertWebhook(
+    {
+      type: "social_proposal",
+      id: postId,
+      title: articleTitle?.trim() || clipDeskAlertExcerpt(text || "", 120),
+      author: publisher.agencyName?.trim() || null,
+      url: AGENCY_REQUESTS_URL,
+      sentAt: now,
+    },
+    { logPrefix: "[Agency Social]" },
+  ).catch((err) => console.warn("[Agency Social] webhook notice failed:", err));
+  const immediateRecipients = resolveAgencySocialAlertRecipients();
+  const send = (to: string) =>
+    void sendEmailNotification({
+      to,
+      subject: emailPayload.subject,
+      text: emailPayload.text,
+      html: emailPayload.html,
+    }).catch((err) => console.error("[Agency Social] email notice failed:", err));
+  for (const to of immediateRecipients) send(to);
+  void loadDeskBotSettingEmails()
+    .then((settingEmails) => {
+      for (const to of settingEmails.filter((e) => !immediateRecipients.includes(e))) send(to);
+    })
+    .catch(() => undefined);
+}
+
 /**
  * إنشاء أو تعديل تغريدة الوكالة لخبرها، ثم إرسالها للموافقة أو نشرها
  * حسب إعداد الوكالة. تغريدة واحدة حية لكل خبر.
@@ -259,61 +321,16 @@ export async function saveAgencySocialPost(
     });
   }
 
-  const riyadh = (d: Date) =>
-    d.toLocaleString("ar-SA-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", dateStyle: "medium", timeStyle: "short" });
-  // واتساب رئيس التحرير ونسخة بالبريد: لا ينتظرهما الطلب، وفشلهما لا يُفشل التغريدة
-  const whatsapp = (headline: string) => {
-    void sendEditorWhatsAppNotice(
-      `${headline}\nالوكالة: ${publisher.agencyName}\nالخبر: ${status.article.title}\nالتغريدة: ${text.slice(0, 200)}\n${AGENCY_REQUESTS_URL}`,
-    ).catch((err) => console.error("[Agency Social] WhatsApp notice failed:", err));
-
-    const emailPayload = buildDeskSocialProposalAlertEmail({
+  const whatsapp = (headline: string) =>
+    sendAgencySocialAlerts({
+      publisher,
       postId: post.id,
-      proposalKind: "agency",
-      senderName: publisher.agencyName,
-      senderRole: "agency",
       text,
       articleTitle: status.article.title,
       articleUrl: status.article.url,
-      dashboardUrl: AGENCY_REQUESTS_URL,
-      headline: `${headline.replace(/^\S+\s/, "")} · ${publisher.agencyName}`,
-      isUpdate: false,
-      occurredAt: now,
+      headline,
+      now,
     });
-    void sendDeskAlertWebhook(
-      {
-        type: "social_proposal",
-        id: post.id,
-        title: status.article.title?.trim() || clipDeskAlertExcerpt(text || "", 120),
-        author: publisher.agencyName?.trim() || null,
-        url: AGENCY_REQUESTS_URL,
-        sentAt: now,
-      },
-      { logPrefix: "[Agency Social]" },
-    ).catch((err) => console.warn("[Agency Social] webhook notice failed:", err));
-    const immediateRecipients = resolveAgencySocialAlertRecipients();
-    for (const to of immediateRecipients) {
-      void sendEmailNotification({
-        to,
-        subject: emailPayload.subject,
-        text: emailPayload.text,
-        html: emailPayload.html,
-      }).catch((err) => console.error("[Agency Social] email notice failed:", err));
-    }
-    void loadDeskBotSettingEmails()
-      .then((settingEmails) => {
-        const extra = settingEmails.filter((e) => !immediateRecipients.includes(e));
-        for (const to of extra) {
-          void sendEmailNotification({
-            to,
-            subject: emailPayload.subject,
-            text: emailPayload.text,
-            html: emailPayload.html,
-          }).catch((err) => console.error("[Agency Social] email notice failed:", err));
-        }
-      })
-      .catch(() => undefined);
-  };
 
   if (input.action === "publish_now") {
     const claimed = await claimPostForImmediatePublish(post.id);
@@ -327,7 +344,7 @@ export async function saveAgencySocialPost(
   }
   if (input.action === "schedule") {
     const scheduled = await schedulePost(post.id, requestedAt!, { actorUserId: userId });
-    whatsapp(`🗓️ وكالة جدولت تغريدة على حساب سبق (${riyadh(requestedAt!)})`);
+    whatsapp(`🗓️ وكالة جدولت تغريدة على حساب سبق (${riyadhTime(requestedAt!)})`);
     return { outcome: "scheduled", post: scheduled };
   }
 
@@ -340,7 +357,7 @@ export async function saveAgencySocialPost(
       body: `«${status.article.title}» · ${when}`,
       deeplink: "/dashboard/social-publishing?filter=agency",
     });
-    whatsapp(`🐦 طلب تغريدة من وكالة بانتظار موافقتك${askedAt ? ` (موعد مطلوب: ${riyadh(askedAt)})` : ""}`);
+    whatsapp(`🐦 طلب تغريدة من وكالة بانتظار موافقتك${askedAt ? ` (موعد مطلوب: ${riyadhTime(askedAt)})` : ""}`);
   }
   try {
     await notifyStaffDeskOfSocialProposal({
@@ -389,6 +406,9 @@ export async function listAgencySocialPosts(publisher: Publisher) {
     return {
       ...toAgencyPostView(post),
       articleId: post.articleId,
+      // تغريدة مفردة: كتبتها الوكالة بلا خبر
+      free: !post.articleId,
+      linkUrl: post.linkUrl ?? null,
       articleTitle,
       articleImageUrl: articleImageUrl ?? null,
       createdAt: post.createdAt,
@@ -424,7 +444,7 @@ const arDateTime = (d: Date | string) =>
 /** إشعار أعضاء الوكالة بقرار فريق سبق على تغريدتهم (من مسار النشر الاجتماعي). */
 export async function notifyAgencyOfSocialPost(
   post: SocialPost,
-  articleTitle: string,
+  articleTitle: string | null,
   event: "social_published" | "social_scheduled" | "social_rejected",
   reviewerNote: string | null,
 ) {
@@ -434,19 +454,7 @@ export async function notifyAgencyOfSocialPost(
     // سحب الوكالة لتغريدتها ليس قرارًا يحتاج إشعارًا
     if (event === "social_rejected" && post.canceledByUserId && members.some((m) => m.id === post.canceledByUserId)) return;
 
-    const title = articleTitle;
-    const payload =
-      event === "social_published"
-        ? { title: "نُشرت تغريدة خبركم على X", body: `«${title}»` }
-        : event === "social_scheduled"
-          ? {
-              title: "جُدولت تغريدة خبركم على X",
-              body: post.scheduledAt ? `«${title}» · تُنشر ${arDateTime(post.scheduledAt)}` : `«${title}»`,
-            }
-          : {
-              title: "اعتذر فريق سبق عن تغريدة خبركم",
-              body: reviewerNote ? `«${title}» · ${reviewerNote}` : `«${title}»`,
-            };
+    const payload = agencySocialNoticePayload(post, articleTitle, event, reviewerNote);
     await notifyPublisherMembers(post.publisherId, { ...payload, deeplink: "/dashboard/publisher/social" });
 
     if (event === "social_scheduled") return;
@@ -458,7 +466,7 @@ export async function notifyAgencyOfSocialPost(
       subject: `سبق | ${payload.title}`,
       html: emailShell(`
         <h3 style="margin:0 0 8px;color:#0f172a">${escapeHtml(payload.title)}</h3>
-        <p>«${escapeHtml(title)}»</p>
+        <p>«${escapeHtml(payload.subject)}»</p>
         ${event === "social_rejected" && reviewerNote ? `<p>ملاحظة فريق سبق: ${escapeHtml(reviewerNote)}</p>` : ""}
         ${event === "social_published" && post.externalPostUrl ? button(post.externalPostUrl, "عرض التغريدة") : button("https://sabq.org/dashboard/publisher/social", "منشوراتي الاجتماعية")}
         <p>فريق النشر في صحيفة سبق</p>`),
@@ -466,4 +474,32 @@ export async function notifyAgencyOfSocialPost(
   } catch (err) {
     console.error("[Publisher Social] notify failed:", err);
   }
+}
+
+/**
+ * نص إشعار الوكالة. تغريدة الخبر تُذكر بعنوان الخبر، والتغريدة المفردة
+ * بمقتطف من نصها (لا خبر لها).
+ */
+export function agencySocialNoticePayload(
+  post: Pick<SocialPost, "text" | "scheduledAt">,
+  articleTitle: string | null,
+  event: "social_published" | "social_scheduled" | "social_rejected",
+  reviewerNote: string | null,
+) {
+  const free = !articleTitle;
+  const subject = articleTitle || clipDeskAlertExcerpt(post.text || "", 90);
+  const what = free ? "تغريدتكم المفردة" : "تغريدة خبركم";
+  if (event === "social_published") return { title: `نُشرت ${what} على X`, body: `«${subject}»`, subject };
+  if (event === "social_scheduled") {
+    return {
+      title: `جُدولت ${what} على X`,
+      body: post.scheduledAt ? `«${subject}» · تُنشر ${arDateTime(post.scheduledAt)}` : `«${subject}»`,
+      subject,
+    };
+  }
+  return {
+    title: `اعتذر فريق سبق عن ${what}`,
+    body: reviewerNote ? `«${subject}» · ${reviewerNote}` : `«${subject}»`,
+    subject,
+  };
 }

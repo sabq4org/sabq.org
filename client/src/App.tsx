@@ -483,6 +483,7 @@ const PublisherArticleReport = lazy(() => retryImport(() => import("@/pages/publ
 const PublisherReports = lazy(() => retryImport(() => import("@/pages/publisher/PublisherReports")));
 const PublisherSocialCompose = lazy(() => retryImport(() => import("@/pages/publisher/PublisherSocialCompose")));
 const PublisherSocialPosts = lazy(() => retryImport(() => import("@/pages/publisher/PublisherSocialPosts")));
+const PublisherFreeTweetCompose = lazy(() => retryImport(() => import("@/pages/publisher/PublisherFreeTweetCompose")));
 const PublisherCampaigns = lazy(() => retryImport(() => import("@/pages/publisher/PublisherCampaigns")));
 const PublisherCampaign = lazy(() => retryImport(() => import("@/pages/publisher/PublisherCampaign")));
 const AdminPublisherCampaign = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherCampaign")));
@@ -1240,6 +1241,7 @@ function Router() {
         <Route path="/dashboard/publisher/articles/:id/report">{() => <LazyRoute component={PublisherArticleReport} />}</Route>
         <Route path="/dashboard/publisher/reports">{() => <LazyRoute component={PublisherReports} />}</Route>
         <Route path="/dashboard/publisher/articles/:id/social">{() => <LazyRoute component={PublisherSocialCompose} />}</Route>
+        <Route path="/dashboard/publisher/social/new">{() => <LazyRoute component={PublisherFreeTweetCompose} />}</Route>
         <Route path="/dashboard/publisher/social">{() => <LazyRoute component={PublisherSocialPosts} />}</Route>
         <Route path="/dashboard/publisher/article/new">{() => <LazyRoute component={PublisherArticleEditor} />}</Route>
         <Route path="/dashboard/publisher/article/:id/edit">{() => <LazyRoute component={PublisherArticleEditor} />}</Route>

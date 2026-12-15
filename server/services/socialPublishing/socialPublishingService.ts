@@ -498,7 +498,7 @@ export async function schedulePost(
     throw new SocialPublishValidationError("تعذرت الجدولة — تحقق من حالة المنشور", 409);
   }
   void recordTweetScheduledEvent(updated, opts?.actorUserId);
-  if (updated.articleId) {
+  if (updated.articleId || updated.publisherId) {
     void notifyAuthorOfSocialPostStatus(updated.id, "social_scheduled").catch((err) => {
       console.error(`${LOG_PREFIX} فشل إشعار الكاتب بجدولة X:`, err);
     });
@@ -546,7 +546,7 @@ export async function cancelPost(
       409,
     );
   }
-  if (updated.articleId) {
+  if (updated.articleId || updated.publisherId) {
     void notifyAuthorOfSocialPostStatus(updated.id, "social_rejected", {
       reviewerNote: reason,
     }).catch((err) => {
@@ -998,7 +998,7 @@ export async function publishClaimedPost(
     console.log(`${LOG_PREFIX} نُشر ${claimed.id} → ${result.externalPostUrl}`);
     if (updated) void recordTweetPublishedEvent(updated, actorUserId);
 
-    if (updated?.articleId) {
+    if (updated?.articleId || updated?.publisherId) {
       void notifyAuthorOfSocialPostStatus(updated.id, "social_published").catch((err) => {
         console.error(`${LOG_PREFIX} فشل إشعار الكاتب بالنشر على X:`, err);
       });

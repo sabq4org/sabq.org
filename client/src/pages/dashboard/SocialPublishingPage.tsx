@@ -1090,7 +1090,7 @@ export default function SocialPublishingPage() {
                             </span>
                             {!p.articleId && (
                               <Badge variant="outline" className="text-[10px] px-1.5 py-0.5 font-medium">
-                                تغريدة مستقلة
+                                تغريدة مفردة
                               </Badge>
                             )}
                           </div>

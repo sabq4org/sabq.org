@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Share2 } from "lucide-react";
+import { PenLine, Share2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
@@ -27,7 +27,8 @@ export function PublisherSocialModeCard({
 }: {
   publisherId: string;
   mode: string | null | undefined;
-  variant?: "card" | "portal";
+  /** row = صف داخل مجموعة «النشر على حساب سبق في إكس» في ملف الوكالة */
+  variant?: "card" | "portal" | "row";
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -46,6 +47,28 @@ export function PublisherSocialModeCard({
     },
     onError: () => toast({ title: "خطأ", description: "تعذر حفظ الإعداد", variant: "destructive" }),
   });
+
+  if (variant === "row") {
+    const label = current === "direct" ? "فوري" : current === "approval" ? "بموافقة" : "مغلق";
+    const hint =
+      current === "direct"
+        ? "منشورات أخبارها على حساب سبق تخرج دون مراجعة. غيّرها إلى «بموافقة» لتمر على أطلس أولًا."
+        : current === "approval"
+          ? "كل منشور لخبر من أخبارها ينتظر موافقتكم قبل أن يخرج."
+          : "لا يظهر للوكالة زر طلب تغريدة لأخبارها.";
+    return (
+      <div className="pp-row" style={{ flexWrap: "wrap" }} data-pp-target="social">
+        <div className="pp-ico c-b">
+          <Share2 className="h-[18px] w-[18px]" />
+        </div>
+        <div className="pp-tx" style={{ minWidth: 200 }}>
+          <b>تغريدات أخبار الوكالة: {label}</b>
+          <small>{hint}</small>
+        </div>
+        <ModeSeg value={current} disabled={save.isPending} onPick={(m) => save.mutate(m)} label="تغريدات أخبار الوكالة" testPrefix="radio-social" />
+      </div>
+    );
+  }
 
   if (variant === "portal") {
     const label = current === "direct" ? "فوري" : current === "approval" ? "بموافقة" : "مغلق";
@@ -121,5 +144,87 @@ export function PublisherSocialModeCard({
         </RadioGroup>
       </CardContent>
     </Card>
+  );
+}
+
+function ModeSeg({
+  value,
+  disabled,
+  onPick,
+  label,
+  testPrefix,
+}: {
+  value: Mode;
+  disabled: boolean;
+  onPick: (m: Mode) => void;
+  label: string;
+  testPrefix: string;
+}) {
+  return (
+    <div className="pp-pseg" role="radiogroup" aria-label={label}>
+      {(["off", "approval", "direct"] as const).map((m) => (
+        <button
+          key={m}
+          type="button"
+          role="radio"
+          aria-checked={value === m}
+          className={value === m ? "on" : ""}
+          disabled={disabled}
+          onClick={() => value !== m && onPick(m)}
+          data-testid={`${testPrefix}-${m}`}
+        >
+          {m === "direct" ? "فوري" : m === "approval" ? "بموافقة" : "مغلق"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * إعداد «التغريدات المفردة» للوكالة (تغريدة لا ترتبط بخبر)، مستقل عن تغريدات
+ * الأخبار. الافتراضي لكل الوكالات: مغلق.
+ */
+export function PublisherFreeTweetModeRow({ publisherId, mode }: { publisherId: string; mode: string | null | undefined }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const current: Mode = mode === "approval" || mode === "direct" ? mode : "off";
+
+  const save = useMutation({
+    mutationFn: (next: Mode) =>
+      apiRequest(`/api/admin/publishers/${publisherId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ freeTweetMode: next }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [`/api/admin/publishers/${publisherId}`] });
+      toast({ title: "حُفظ إعداد التغريدات المفردة" });
+    },
+    onError: () => toast({ title: "خطأ", description: "تعذر حفظ الإعداد", variant: "destructive" }),
+  });
+
+  const label = current === "direct" ? "فوري" : current === "approval" ? "بموافقة" : "مغلق";
+  const hint =
+    current === "off"
+      ? "لا يظهر للوكالة زر «تغريدة جديدة». تبقى تغريدات أخبارها كما هي."
+      : current === "approval"
+        ? "تكتب الوكالة تغريدة لا تخص خبرًا، وتصلكم في «النشر الاجتماعي» بوسم «تغريدة مفردة» لتوافقوا أو تعتذروا."
+        : "تكتب الوكالة تغريدة لا تخص خبرًا وتنشرها أو تجدولها على حساب سبق دون مراجعة. تبقى في سجل النشر الاجتماعي.";
+  return (
+    <div className="pp-row" style={{ flexWrap: "wrap" }} data-pp-target="free-tweets">
+      <div className="pp-ico c-v">
+        <PenLine className="h-[18px] w-[18px]" />
+      </div>
+      <div className="pp-tx" style={{ minWidth: 200 }}>
+        <b>
+          التغريدات المفردة: {label}
+          <span className="pp-tag t-v" style={{ marginInlineStart: 6 }}>
+            جديد
+          </span>
+        </b>
+        <small>{hint}</small>
+      </div>
+      <ModeSeg value={current} disabled={save.isPending} onPick={(m) => save.mutate(m)} label="التغريدات المفردة" testPrefix="radio-free-tweet" />
+    </div>
   );
 }
