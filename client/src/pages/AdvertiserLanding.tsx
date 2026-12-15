@@ -192,8 +192,11 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     }
   }, [d]);
 
+  const { data: profile, isFetched: profileChecked } = useAdvertiserProfile();
+  // المفتاح مربوط بالحساب الحالي: بعد الخروج لا تبقى أسعار الجلسة السابقة في الكاش.
   const packages = useQuery<{ data: OrderPackage[]; paymentMethod?: "bank" | "tap"; locked?: boolean }>({
-    queryKey: ["/api/sabq-ads/public/packages"],
+    queryKey: ["/api/sabq-ads/public/packages", profile?.id ?? "anon"],
+    enabled: profileChecked,
     queryFn: async () => {
       const r = await fetch(apiUrl("/api/sabq-ads/public/packages"), { credentials: "same-origin" });
       // 403 = لم يسجّل بعد: الأسعار للمعلن المسجل دخوله فقط.
@@ -205,8 +208,7 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     retry: 1,
   });
   const locked = packages.data?.locked === true;
-  const signedIn = Boolean(packages.data) && !locked;
-  const { data: profile } = useAdvertiserProfile();
+  const signedIn = Boolean(profile) && Boolean(packages.data) && !locked;
   const pkgs = Array.isArray(packages.data?.data) ? packages.data!.data : [];
   // بلا دفع إلكتروني: المعلن يرسل طلبه، والفريق يرسل بيانات التحويل (shared/sabqAdsTransfer.ts).
   const bankMode = packages.data?.paymentMethod !== "tap";
