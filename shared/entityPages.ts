@@ -139,6 +139,8 @@ export type EntityLinkRule = {
   skipWords?: string[];
   /** نص سابق للذكر يمنع الربط ولو فصله وسم تنسيق («نائب <strong>أمير…</strong>»). */
   notAfter?: RegExp;
+  /** لا يُربط إن تلته صفة دولة أخرى («وزارة الخارجية المصرية»). */
+  foreignGuard?: boolean;
 };
 
 const L = "[\\p{L}\\p{M}]";
@@ -168,6 +170,7 @@ export function buildEntityLinkRules(inputs: EntityLinkRuleInput[]): EntityLinkR
         .map(phrasePattern),
       skipWords: input.skipWords?.length ? input.skipWords : undefined,
       notAfter: input.phrases.some((ph) => /^[أإآا]مير\s/.test(ph.trim())) ? /نائب\s*$/u : undefined,
+      foreignGuard: true,
     }))
     .filter((rule) => rule.patterns.length > 0);
 }

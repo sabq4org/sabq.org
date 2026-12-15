@@ -13,7 +13,7 @@ const START = `(?<!${L})`;
 const END = `(?!${L})`;
 const ABDULAZIZ = "عبد ?العزيز";
 
-type Rule = { href: string; patterns: RegExp[]; skipWords?: string[]; className?: string; prefixWords?: readonly string[]; notAfter?: RegExp; requireAfter?: RegExp };
+type Rule = { href: string; patterns: RegExp[]; skipWords?: string[]; className?: string; prefixWords?: readonly string[]; notAfter?: RegExp; requireAfter?: RegExp; foreignGuard?: boolean };
 
 // الأطول أولًا: الاسم الكامل قبل المختصر.
 const RULES: Rule[] = [
@@ -68,6 +68,37 @@ function nearSkipWord(rule: Rule, context: string, text: string, index: number, 
   return rule.skipWords.some((w) => around.includes(w));
 }
 
+// صفة دولة أخرى بعد الاسم: «وزارة الخارجية الأمريكية»، «وزارة الخارجية والهجرة المصرية»،
+// «وزارة الخارجية والهجرة وشؤون المصريين بالخارج». الاسم هنا جهة أجنبية لا الكيان السعودي.
+const FOREIGN_NATIONALITY = new RegExp(
+  "^(?:ال|لل|بال)(?:" +
+    [
+      "مصري", "[أا]مري?كي", "[إا]يراني", "[إا]ماراتي", "قطري", "كويتي", "بحريني", "عماني",
+      "يمني", "عراقي", "سوري", "لبناني", "[أا]ردني", "فلسطيني", "[إا]سرائيلي", "تركي",
+      "روسي", "صيني", "فرنسي", "بريطاني", "[أا]لماني", "[إا]يطالي", "[إا]سباني", "ياباني",
+      "هندي", "باكستاني", "[أا]وكراني", "سوداني", "ليبي", "تونسي", "جزائري", "مغربي",
+      "موريتاني", "صومالي", "[إا]ثيوبي", "كوري", "كندي", "[أا]سترالي", "برازيلي",
+      "[إا]ندونيسي", "ماليزي", "[أا]فغاني", "نيجيري", "سويسري", "هولندي", "بلجيكي",
+      "يوناني", "بولندي", "سويدي", "نرويجي", "[أا]رجنتيني", "مكسيكي", "[إا]ريتري", "جيبوتي",
+    ].join("|") +
+    ")(?:ة|ين|ون|تان|تين)?$",
+  "u",
+);
+
+/** ما بعد الاسم يدل على جهة دولة أخرى: صفة الدولة مباشرة، أو بعد تتمة للاسم بالواو. */
+export function followedByForeignNationality(after: string): boolean {
+  const clause = after.split(/[.،,؛;:!؟?()«»"\n]/)[0] ?? "";
+  const words = clause.trim().split(/\s+/).slice(0, 4);
+  for (const raw of words) {
+    const word = raw.replace(/[^\p{L}\p{M}]/gu, "");
+    if (!word) return false;
+    if (FOREIGN_NATIONALITY.test(word)) return true;
+    // «والهجرة»، «وشؤون»: تتمة لاسم جهة أطول. غير ذلك («الهجوم الإيراني») فعل أو مفعول، لا الاسم.
+    if (!word.startsWith("و")) return false;
+  }
+  return false;
+}
+
 function findMention(text: string, rule: Rule, context: string): { index: number; length: number } | null {
   let best: { index: number; length: number } | null = null;
   for (const pattern of rule.patterns) {
@@ -78,6 +109,7 @@ function findMention(text: string, rule: Rule, context: string): { index: number
       if (rule.notAfter?.test(before)) continue;
       // اسم بمعنى عام لا يُربط إلا بعد كلمة دالة، ولو فصلها عنه وسم تنسيق («مهاجم <strong>الشباب</strong>»).
       if (rule.requireAfter && !rule.requireAfter.test(before)) continue;
+      if (rule.foreignGuard && followedByForeignNationality(text.slice(m.index + m[0].length))) continue;
       if (!isEntityName(before, rule.prefixWords) && !nearSkipWord(rule, context, text, m.index, m[0].length)) {
         if (!best || m.index < best.index) best = { index: m.index, length: m[0].length };
         break;
