@@ -425,6 +425,7 @@
         "client/src/components/publisher/**",
         "client/src/components/publishers-portal/**",
         "server/services/publisherAnalyticsService.ts",
+        "server/services/publisherAgencyFileService.ts",
         "server/services/articleSlugService.ts",
         "tests/unit/articleSlugService.test.ts",
         "docs/editorial/**",

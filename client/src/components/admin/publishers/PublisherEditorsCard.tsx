@@ -47,7 +47,15 @@ async function fetchJson<T>(url: string): Promise<{ ok: true; data: T } | { ok: 
  * يرون الوكالة في حقل «الناشر» عند كتابة الخبر (اللوحة و«نشر سبق»).
  * يختلفون عن «مستخدمو الوكالة»: لا يدخلون بوابتها، وأخبارهم لسبق تبقى لسبق.
  */
-export function PublisherEditorsCard({ publisherId, publisherName }: { publisherId: string; publisherName: string }) {
+export function PublisherEditorsCard({
+  publisherId,
+  publisherName,
+  variant = "card",
+}: {
+  publisherId: string;
+  publisherName: string;
+  variant?: "card" | "portal";
+}) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const editorsKey = [`/api/admin/publishers/${publisherId}/editors`];
@@ -97,6 +105,94 @@ export function PublisherEditorsCard({ publisherId, publisherName }: { publisher
     },
     onError: (error: Error) => toast({ title: "تعذرت الإزالة", description: error.message, variant: "destructive" }),
   });
+
+  if (variant === "portal") {
+    return (
+      <div className="pp-grp" style={{ margin: 0 }} data-pp-target="editors" data-testid="card-publisher-editors">
+        <div className="pp-sec" style={{ margin: "14px 18px 4px" }}>
+          <h3>محررو سبق المسموح لهم بالنشر لها</h3>
+        </div>
+        {notReady ? (
+          <div className="pp-empty">القائمة تنتظر تنفيذ ملف SQL على قاعدة الإنتاج.</div>
+        ) : (
+          <>
+            <div style={{ padding: "4px 18px 8px" }}>
+              <label className="pp-search" style={{ width: "100%" }}>
+                <Search className="h-4 w-4" aria-hidden="true" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="اكتب اسم الزميل من فريق سبق"
+                  aria-label="ابحث عن زميل لإضافته"
+                  data-testid="input-editor-search"
+                />
+              </label>
+            </div>
+            {debounced.length >= 2 ? (
+              <div data-testid="editor-candidates" style={{ background: "var(--pp-bg)", margin: "0 18px 8px", borderRadius: 16 }}>
+                {candidatesQuery.isLoading ? (
+                  <div className="pp-empty" style={{ padding: 14 }}>جارٍ البحث…</div>
+                ) : candidates.length === 0 ? (
+                  <div className="pp-empty" style={{ padding: 14 }}>لا يوجد زميل بهذا الاسم.</div>
+                ) : (
+                  candidates.map((c) => (
+                    <div key={c.id} className="pp-row" style={{ padding: "9px 14px" }}>
+                      <Avatar className="h-8 w-8">
+                        {c.profileImageUrl && <AvatarImage src={c.profileImageUrl} alt="" />}
+                        <AvatarFallback style={{ background: "var(--pp-soft)", color: "var(--pp-link)", fontSize: 12 }}>{initials(c.name)}</AvatarFallback>
+                      </Avatar>
+                      <div className="pp-tx"><b style={{ fontSize: 14 }}>{c.name}</b></div>
+                      {c.alreadyAdded ? (
+                        <small style={{ color: "var(--pp-ink3)" }}>مضاف</small>
+                      ) : (
+                        <button type="button" className="pp-btn sm p" disabled={grant.isPending} onClick={() => grant.mutate(c.id)} data-testid={`button-grant-${c.id}`}>
+                          إضافة
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : null}
+            {editors.map((e) => (
+              <div key={e.id} className="pp-row" data-testid={`editor-row-${e.id}`}>
+                <Avatar className="h-10 w-10">
+                  {e.profileImageUrl && <AvatarImage src={e.profileImageUrl} alt="" />}
+                  <AvatarFallback style={{ background: "var(--pp-soft)", color: "var(--pp-link)", fontWeight: 700 }}>{initials(e.name)}</AvatarFallback>
+                </Avatar>
+                <div className="pp-tx">
+                  <b style={{ fontSize: 14 }}>{e.name}</b>
+                  <small>
+                    {e.publisherCount === 1 ? "له هذا الناشر فقط" : `مسموح له بـ ${e.publisherCount} ناشرين`} · أُضيف {formatDay(e.grantedAt)} ·{" "}
+                    <bdi>{e.publishedThisMonth}</bdi> أخبار هذا الشهر
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="pp-btn sm t"
+                  aria-label={`إزالة ${e.name}`}
+                  disabled={revoke.isPending}
+                  onClick={() => revoke.mutate(e.id)}
+                  data-testid={`button-revoke-${e.id}`}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+            <div className="pp-row">
+              <div className="pp-ico c-b">
+                <ShieldCheck className="h-[18px] w-[18px]" aria-hidden="true" />
+              </div>
+              <div className="pp-tx">
+                <b style={{ fontSize: 14 }}>مسؤولو النظام</b>
+                <small>يرون كل الناشرين تلقائيًا، لا حاجة لإضافتهم</small>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <Card className="border-border/60 shadow-none" data-testid="card-publisher-editors">

@@ -101,7 +101,11 @@ export default function AdminPublisherArticles() {
     return "pending";
   });
   const [search, setSearch] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // ?article=<id> من «راجعه» في ملف الوكالة: يفتح ذلك الخبر بعينه
+  const [focusId] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("article"),
+  );
+  const [selectedId, setSelectedId] = useState<string | null>(focusId);
   const [note, setNote] = useState<{ mode: "return" | "reject"; text: string } | null>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
 
@@ -137,7 +141,17 @@ export default function AdminPublisherArticles() {
     });
   }, [data, filter, search]);
 
-  const selected = list.find((a) => a.id === selectedId) ?? list[0] ?? null;
+  const { data: focusData } = useQuery<{ articles: QueueArticle[] }>({
+    queryKey: ["/api/admin/publishers/articles", { page: 1, limit: 1, articleId: focusId }],
+    enabled: Boolean(focusId),
+  });
+  const focusArticle = focusId && Array.isArray(focusData?.articles) ? focusData!.articles[0] ?? null : null;
+
+  const selected =
+    list.find((a) => a.id === selectedId) ??
+    (focusArticle && focusArticle.id === selectedId ? focusArticle : null) ??
+    list[0] ??
+    null;
   useEffect(() => {
     setNote(null);
     setConfirmApprove(false);

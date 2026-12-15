@@ -37,6 +37,13 @@ interface Member {
   role: string | null;
   status: string | null;
   isOwner: boolean;
+  lastLoginAt?: string | null;
+}
+
+function lastLoginText(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("ar-SA-u-ca-gregory-nu-latn", { day: "numeric", month: "long", year: "numeric" });
 }
 
 const memberName = (m: Member) =>
@@ -46,7 +53,7 @@ const memberName = (m: Member) =>
  * مستخدمو الوكالة: المالك + الموظفون المرتبطون عبر linkedPublisherId.
  * أي موظف مرتبط يدخل بوابة الناشر وتُنسب مواده للوكالة ويُخصم نشره من رصيدها.
  */
-export function PublisherMembersCard({ publisherId }: { publisherId: string }) {
+export function PublisherMembersCard({ publisherId, variant = "card" }: { publisherId: string; variant?: "card" | "portal" }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const membersKey = [`/api/admin/publishers/${publisherId}/members`];
@@ -119,71 +126,8 @@ export function PublisherMembersCard({ publisherId }: { publisherId: string }) {
       && createForm.firstName.trim().length >= 2
       && createForm.lastName.trim().length >= 2;
 
-  return (
-    <Card className="border-border/60 shadow-none" data-testid="card-publisher-members">
-      <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Users className="h-4 w-4 text-muted-foreground" />
-          مستخدمو الوكالة
-          {members.length > 0 && <Badge variant="secondary">{members.length}</Badge>}
-        </CardTitle>
-        <Button size="sm" onClick={() => setAddOpen(true)} data-testid="button-add-member">
-          <UserPlus className="ml-2 h-4 w-4" />
-          إضافة موظف
-        </Button>
-      </CardHeader>
-      <CardContent>
-        {isLoading ? (
-          <div className="space-y-2">
-            {[...Array(2)].map((_, i) => <Skeleton key={i} className="h-12" />)}
-          </div>
-        ) : members.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">لا يوجد مستخدمون مرتبطون بالوكالة</p>
-        ) : (
-          <div className="divide-y divide-border/60 rounded-xl border border-border/60">
-            {members.map((member) => (
-              <div
-                key={member.id}
-                className="flex items-center gap-3 px-3.5 py-2.5"
-                data-testid={`member-row-${member.id}`}
-              >
-                <Avatar className="h-9 w-9 shrink-0">
-                  {member.profileImageUrl && <AvatarImage src={member.profileImageUrl} alt={memberName(member)} />}
-                  <AvatarFallback className="text-xs font-medium">{memberName(member).slice(0, 1)}</AvatarFallback>
-                </Avatar>
-                <div className="min-w-0 flex-1 text-right">
-                  <p className="truncate text-sm font-medium">{memberName(member)}</p>
-                  <p className="truncate text-right text-xs text-muted-foreground">
-                    <span dir="ltr" className="inline-block">{member.email}</span>
-                  </p>
-                </div>
-                {member.isOwner ? (
-                  <Badge className="gap-1 border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" variant="outline">
-                    <Crown className="h-3 w-3" />
-                    مالك الحساب
-                  </Badge>
-                ) : (
-                  <>
-                    <Badge variant="secondary">موظف</Badge>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 shrink-0"
-                      onClick={() => setRemoveTarget(member)}
-                      disabled={removeMutation.isPending}
-                      title="فك الربط عن الوكالة"
-                      data-testid={`button-remove-member-${member.id}`}
-                    >
-                      <UserMinus className="h-4 w-4 text-red-600" />
-                    </Button>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </CardContent>
-
+  const dialogs = (
+    <>
       {/* حوار الإضافة */}
       <Dialog open={addOpen} onOpenChange={(open) => { setAddOpen(open); if (!open) resetAddState(); }}>
         <DialogContent className="sm:max-w-[480px]" data-testid="dialog-add-member">
@@ -297,6 +241,133 @@ export function PublisherMembersCard({ publisherId }: { publisherId: string }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </>
+  );
+
+  if (variant === "portal") {
+    return (
+      <div className="pp-grp" style={{ margin: 0 }} data-pp-target="members" data-testid="card-publisher-members">
+        <div className="pp-sec" style={{ margin: "14px 18px 4px" }}>
+          <h3>
+            مستخدمو الوكالة
+            {members.length > 0 ? <em className="pp-num" style={{ fontStyle: "normal", color: "var(--pp-ink3)" }}>{members.length}</em> : null}
+          </h3>
+          <button type="button" className="pp-btn sm p" onClick={() => setAddOpen(true)} data-testid="button-add-member">
+            <UserPlus className="h-4 w-4" />
+            أضف موظفًا
+          </button>
+        </div>
+        {isLoading ? (
+          <div className="pp-empty">جارٍ التحميل…</div>
+        ) : members.length === 0 ? (
+          <div className="pp-empty">لا يوجد مستخدمون مرتبطون بالوكالة.</div>
+        ) : (
+          members.map((member) => (
+            <div key={member.id} className="pp-row" data-testid={`member-row-${member.id}`}>
+              <Avatar className="h-10 w-10 shrink-0">
+                {member.profileImageUrl && <AvatarImage src={member.profileImageUrl} alt="" />}
+                <AvatarFallback style={{ background: "var(--pp-soft)", color: "var(--pp-link)", fontWeight: 700 }}>
+                  {memberName(member).slice(0, 2)}
+                </AvatarFallback>
+              </Avatar>
+              <div className="pp-tx">
+                <b style={{ fontSize: 14 }}>{memberName(member)}</b>
+                <small>
+                  آخر دخول: {member.lastLoginAt ? lastLoginText(member.lastLoginAt) : "لم يدخل بعد"}
+                </small>
+              </div>
+              {member.isOwner ? (
+                <span className="pp-tag t-a">مالك الحساب</span>
+              ) : (
+                <>
+                  <span className="pp-tag t-n">موظف</span>
+                  <button
+                    type="button"
+                    className="pp-btn sm t"
+                    onClick={() => setRemoveTarget(member)}
+                    disabled={removeMutation.isPending}
+                    title="فك الربط عن الوكالة"
+                    aria-label={`فك ربط ${memberName(member)}`}
+                    data-testid={`button-remove-member-${member.id}`}
+                  >
+                    <UserMinus className="h-4 w-4" />
+                  </button>
+                </>
+              )}
+            </div>
+          ))
+        )}
+        {dialogs}
+      </div>
+    );
+  }
+
+  return (
+    <Card className="border-border/60 shadow-none" data-testid="card-publisher-members">
+      <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Users className="h-4 w-4 text-muted-foreground" />
+          مستخدمو الوكالة
+          {members.length > 0 && <Badge variant="secondary">{members.length}</Badge>}
+        </CardTitle>
+        <Button size="sm" onClick={() => setAddOpen(true)} data-testid="button-add-member">
+          <UserPlus className="ml-2 h-4 w-4" />
+          إضافة موظف
+        </Button>
+      </CardHeader>
+      <CardContent>
+        {isLoading ? (
+          <div className="space-y-2">
+            {[...Array(2)].map((_, i) => <Skeleton key={i} className="h-12" />)}
+          </div>
+        ) : members.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">لا يوجد مستخدمون مرتبطون بالوكالة</p>
+        ) : (
+          <div className="divide-y divide-border/60 rounded-xl border border-border/60">
+            {members.map((member) => (
+              <div
+                key={member.id}
+                className="flex items-center gap-3 px-3.5 py-2.5"
+                data-testid={`member-row-${member.id}`}
+              >
+                <Avatar className="h-9 w-9 shrink-0">
+                  {member.profileImageUrl && <AvatarImage src={member.profileImageUrl} alt={memberName(member)} />}
+                  <AvatarFallback className="text-xs font-medium">{memberName(member).slice(0, 1)}</AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1 text-right">
+                  <p className="truncate text-sm font-medium">{memberName(member)}</p>
+                  <p className="truncate text-right text-xs text-muted-foreground">
+                    <span dir="ltr" className="inline-block">{member.email}</span>
+                  </p>
+                </div>
+                {member.isOwner ? (
+                  <Badge className="gap-1 border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" variant="outline">
+                    <Crown className="h-3 w-3" />
+                    مالك الحساب
+                  </Badge>
+                ) : (
+                  <>
+                    <Badge variant="secondary">موظف</Badge>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 shrink-0"
+                      onClick={() => setRemoveTarget(member)}
+                      disabled={removeMutation.isPending}
+                      title="فك الربط عن الوكالة"
+                      data-testid={`button-remove-member-${member.id}`}
+                    >
+                      <UserMinus className="h-4 w-4 text-red-600" />
+                    </Button>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+
+      {dialogs}
     </Card>
   );
 }
