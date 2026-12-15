@@ -21,7 +21,7 @@
       "id": "sabq-newsroom",
       "kind": "public-news-connector",
       "access": "public-get-and-mcp",
-      "semantics": "Current public Sabq news summaries and Arabic service-guide references with attribution and original links; full article text is not provided.",
+      "semantics": "Current public Sabq news summaries and Arabic service-guide references with attribution and original links; the full article text is returned when a single article is read (get_article, article.md, /md/articles) for inference and citation under the AI-use policy, not for republication.",
       "endpoints": [
         { "id": "openapi", "url": "https://api.sabq.org/api/newsroom/openapi.json", "format": "application/json", "method": "GET" },
         { "id": "server-card", "url": "https://sabq.org/.well-known/mcp/server-card.json", "format": "application/json", "method": "GET" },

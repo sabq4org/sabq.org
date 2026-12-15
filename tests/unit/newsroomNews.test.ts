@@ -112,21 +112,46 @@ describe("newsroom public news data layer", () => {
     expect(query.params).toContain("%\\%\\%\\%%");
   });
 
-  it("only includes a cleaned body when the exact flag is enabled", async () => {
+  it("includes a cleaned body by default and drops it only for include_body=false or the kill switch", async () => {
     const original = process.env.PUBLIC_MCP_FULL_BODY;
     try {
-      state.rows = [row({ content: '<p>خبر منشور</p><script>alert(1)</script><p>اقرأ أيضاً: إعلان</p><p>تفاصيل الخبر</p>' })];
+      state.rows = [row({ content: '<p>خبر منشور</p><script>alert(1)<\/script><p>اقرأ أيضاً: إعلان</p><h2>عنوان فرعي</h2><p>تفاصيل الخبر</p>' })];
       delete process.env.PUBLIC_MCP_FULL_BODY;
-      expect(await getArticle({ lang: "ar", slug: "canonical-slug" })).not.toHaveProperty("body");
-      process.env.PUBLIC_MCP_FULL_BODY = "true";
-      expect(await getArticle({ lang: "ar", slug: "canonical-slug", include_body: false })).not.toHaveProperty("body");
       const result = await getArticle({ lang: "ar", slug: "canonical-slug" });
       expect(result?.body).toContain("تفاصيل الخبر");
+      expect(result?.body).toContain("## عنوان فرعي");
       expect(result?.body).not.toMatch(/script|alert|اقرأ/);
       expect(result?.wordCount).toBeGreaterThan(0);
+      expect(await getArticle({ lang: "ar", slug: "canonical-slug", include_body: false })).not.toHaveProperty("body");
+      process.env.PUBLIC_MCP_FULL_BODY = "true";
+      expect(await getArticle({ lang: "ar", slug: "canonical-slug" })).toHaveProperty("body");
+      process.env.PUBLIC_MCP_FULL_BODY = "false";
+      expect(await getArticle({ lang: "ar", slug: "canonical-slug" })).not.toHaveProperty("body");
     } finally {
       if (original === undefined) delete process.env.PUBLIC_MCP_FULL_BODY; else process.env.PUBLIC_MCP_FULL_BODY = original;
     }
+  });
+
+  it("never adds the body to list or search results", async () => {
+    delete process.env.PUBLIC_MCP_FULL_BODY;
+    state.rows = [row({ content: "<p>متن كامل</p>" })];
+    const items = await listNews({ lang: "ar", limit: 5 });
+    expect(items[0]).not.toHaveProperty("body");
+  });
+
+  it("lists every active English section once, even when the category join fans out", async () => {
+    state.rows = [
+      { slug: "saudi", name: "saudi", nameAr: "محليات", nameEn: "Saudi" },
+      { slug: "saudi", name: "saudi", nameAr: "محليات", nameEn: "Saudi" },
+      { slug: "world", name: "world", nameAr: "العالم", nameEn: "World" },
+      { slug: "business", name: "business", nameAr: null, nameEn: null },
+      { slug: "sports", name: "sports", nameAr: "رياضة", nameEn: "Sports" },
+      { slug: "tourism", name: "tourism", nameAr: "سياحة", nameEn: "Tourism" },
+    ];
+    const sections = await listSections({ lang: "en" });
+    expect(sections.map(item => item.slug)).toEqual(["saudi", "world", "business", "sports", "tourism"]);
+    expect(sections[0]).toMatchObject({ path: "saudi", name: "محليات", nameEn: "Saudi", url: "https://sabq.org/en/category/saudi" });
+    expect(sections[2]).toMatchObject({ name: "business", nameEn: "business" });
   });
 
 });

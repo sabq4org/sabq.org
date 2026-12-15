@@ -30,7 +30,7 @@ function markdown(item: NewsArticle | GuideDetail) {
     if (item.author) lines.push("By: " + item.author);
   }
   if (item.updatedAt) lines.push("Updated: " + item.updatedAt);
-  lines.push("", item.summary);
+  lines.push("", "body" in item && item.body && !("sources" in item) ? item.body : item.summary);
   if ("sources" in item) {
     lines.push("", item.body, ...item.sources.map(source => "- [" + source.title + "](" + source.url + ")"));
   }

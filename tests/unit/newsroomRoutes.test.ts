@@ -68,6 +68,17 @@ describe("public newsroom HTTP contract", () => {
     expect(await md.text()).toContain(result.data.sources[0].url);
   });
 
+  it("serves the full body in article.md when the article carries one", async () => {
+    vi.mocked(getArticle).mockResolvedValueOnce({
+      slug: "full-body-md", title: "خبر كامل", url: "https://sabq.org/article/full-body-md", summary: "ملخص قصير",
+      body: "الفقرة الأولى\n\nالفقرة الثانية", wordCount: 4, lang: "ar", author: null, section: null, breaking: false, markdownUrl: "",
+      publishedAt: "2026-12-12", updatedAt: "2026-12-13",
+    } as never);
+    const text = await (await fetch(base + "/v1/article.md?slug=full-body-md")).text();
+    expect(text).toContain("الفقرة الثانية");
+    expect(text).not.toContain("ملخص قصير");
+  });
+
   it("rechecks withdrawn summaries and never serves a prior version on failure", async () => {
     vi.mocked(getArticle).mockResolvedValueOnce({
       slug: "one", title: "خبر", url: "https://sabq.org/article/one", summary: "ملخص الخبر",
