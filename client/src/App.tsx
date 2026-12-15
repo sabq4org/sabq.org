@@ -277,6 +277,7 @@ const MuqtarabReview = lazy(() => retryImport(() => import("@/pages/dashboard/Mu
 
 // === LAZY IMPORTS (Smart Features) ===
 const SmartLinksManagement = lazy(() => retryImport(() => import("@/pages/dashboard/SmartLinksManagement")));
+const EntityPagesDashboard = lazy(() => retryImport(() => import("@/pages/dashboard/EntityPagesDashboard")));
 const TermDetail = lazy(() => retryImport(() => import("@/pages/TermDetail")));
 const EntityPage = lazy(() => retryImport(() => import("@/pages/entity/EntityPage")));
 const EntitiesIndexPage = lazy(() => retryImport(() => import("@/pages/entity/EntitiesIndexPage")));
@@ -1405,6 +1406,7 @@ function Router() {
         {/* Coming Soon Pages - Routes defined in nav.config.ts but not implemented yet */}
         <Route path="/dashboard/tags">{() => <LazyRoute component={TagsManagement} />}</Route>
         <Route path="/dashboard/smart-links">{() => <LazyRoute component={SmartLinksManagement} />}</Route>
+        <Route path="/dashboard/entity-pages">{() => <LazyRoute component={EntityPagesDashboard} />}</Route>
         <Route path="/dashboard/ai-moderation">{() => <LazyRoute component={AIModerationDashboard} />}</Route>
         <Route path="/dashboard/sentiment-insights">{() => <LazyRoute component={SentimentInsights} />}</Route>
         <Route path="/admin/comments/suspicious-words">{() => <LazyRoute component={SuspiciousWordsManagement} />}</Route>

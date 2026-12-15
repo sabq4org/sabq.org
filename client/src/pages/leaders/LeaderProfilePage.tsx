@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useEntityPageView } from "@/hooks/useEntityPageView";
 import { Link, useParams } from "wouter";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
@@ -269,6 +270,7 @@ function LeaderView({ p }: { p: LeaderProfile }) {
 export default function LeaderProfilePage() {
   const params = useParams<{ slug: string }>();
   const p = params.slug === "king-salman" || params.slug === "crown-prince" ? LEADERS[params.slug] : null;
+  useEntityPageView(p ? p.slug : null);
   if (!p) return <NotFound />;
   return <LeaderView p={p} />;
 }

@@ -113,7 +113,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
     labelKey: "nav.workspace_site",
     icon: PanelsTopLeft,
     subsections: [
-      { label: "التصنيف والروابط", itemIds: ["categories", "tags", "smart_links"] },
+      { label: "التصنيف والروابط", itemIds: ["categories", "tags", "smart_links", "entity_pages"] },
       {
         label: "البلوكات",
         itemIds: ["smart_blocks", "quad_categories_block", "hajj_block", "national_day_block", "sahraa_tv_block"],
