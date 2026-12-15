@@ -254,6 +254,7 @@ export function WriterPriorityRail({
   onMarkAllRead,
   markingAll,
   onStartWriting,
+  hideRoutineSchedule = false,
 }: {
   notifications: EditorialNotification[];
   onOpenNotification: (notification: EditorialNotification) => void;
@@ -261,6 +262,11 @@ export function WriterPriorityRail({
   markingAll: boolean;
   /** زر «اكتب مقالك» داخل بطاقة الموعد — يظهر فقط إن لم يكن هناك قفل ترخيص */
   onStartWriting?: () => void;
+  /**
+   * لوحة الويب (2026-12-16): الموعد الاعتيادي وحالة المقالة الجارية ظاهران في بطاقة الموعد
+   * وأول صف في «مقالاتي»، فلا يتكرران هنا. يبقى ما يطلب فعلًا: الترخيص، فات/اقترب الموعد، اختيار اليوم.
+   */
+  hideRoutineSchedule?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const { createBlocked, createBlockedReason, pendingReview, openMediaLicenseForm } = useMediaLicenseGate();
@@ -331,7 +337,9 @@ export function WriterPriorityRail({
         notification: n,
       });
     }
-    if (activeArticle) {
+    if (hideRoutineSchedule) {
+      // لا شيء: الموعد الاعتيادي في بطاقة الموعد، والمقالة الجارية أول صف في «مقالاتي».
+    } else if (activeArticle) {
       list.push({
         key: "schedule-ok",
         kind: "schedule_ok",
@@ -358,7 +366,7 @@ export function WriterPriorityRail({
       });
     }
     return list.sort((a, b) => KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind]);
-  }, [banner, activeArticle, canChoose, notifications, createBlocked, createBlockedReason, pendingReview]);
+  }, [banner, activeArticle, canChoose, notifications, createBlocked, createBlockedReason, pendingReview, hideRoutineSchedule]);
 
   if (items.length === 0) return null;
 

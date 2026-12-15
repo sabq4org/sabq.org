@@ -23,9 +23,8 @@ import {
   editorialNotificationStyle,
   type ScheduleBannerData,
 } from "./WriterPriorityRail";
-import { MyServicesHomeLink } from "@/components/staff/MyServicesHomeLink";
 import { WriterAnnouncementsBoard } from "./WriterAnnouncementsBoard";
-import { WriterHomeHeader, WriterArticleNowStrip, WriterUnsentDraftStrip, WriterWeeklySlotCard, WriterTabPills, ArticleStatusChips, filterTrackedArticles, type ArticleStatusFilter } from "./WriterHomeParts";
+import { WriterHomeHeader, WriterWeeklySlotCard, WriterTabPills, WriterPipelineSteps, ArticleStatusChips, filterTrackedArticles, type ArticleStatusFilter } from "./WriterHomeParts";
 import {
   ContributorStatsRow,
   PerformanceChart,
@@ -52,8 +51,10 @@ import {
   Clock3,
   Edit3,
   Feather,
+  FolderOpen,
   FileCheck2,
   Lightbulb,
+  Mic,
   PenLine,
   Plus,
   RefreshCw,
@@ -128,8 +129,10 @@ type TrackingArticle = {
   reviewedAt: string | null;
   updatedAt: string;
   createdAt: string;
-  /** نُشر مقترح التغريدة أو جُدول: لا مقترح آخر لهذا المقال. */
+  /** للمقال مقترح تغريدة معلّق أو مجدول أو منشور: لا مقترح آخر له. */
   socialPostLive?: boolean;
+  /** أرسل الكاتب مقترح تغريدة وينتظر قرار المحرر. */
+  socialPostPending?: boolean;
 };
 
 type WriterIdea = {
@@ -164,6 +167,9 @@ type ReviewResult = {
 
 type EditorialNotification = import("./WriterPriorityRail").EditorialNotification;
 
+/** «مقالاتي» تعرض أول 6 مقالات، و«عرض أقدم» يضيف 10 كل مرة. */
+const ARTICLES_PAGE = 6;
+
 const EMPTY_COMPARISON = { viewsThisMonth: 0, viewsLastMonth: 0, likesThisMonth: 0, likesLastMonth: 0 };
 
 function greeting(): string {
@@ -178,8 +184,9 @@ export default function WriterWorkspacePage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const { createBlocked, createBlockedReason, openMediaLicenseForm } = useMediaLicenseGate();
-  const [activeTab, setActiveTab] = useState("today");
-  const [articleFilter, setArticleFilter] = useState<ArticleStatusFilter>("active");
+  const [activeTab, setActiveTab] = useState("articles");
+  const [articleFilter, setArticleFilter] = useState<ArticleStatusFilter>("all");
+  const [visibleCount, setVisibleCount] = useState(ARTICLES_PAGE);
   const [ideaInput, setIdeaInput] = useState("");
   const [coachResult, setCoachResult] = useState<CoachResult | null>(null);
   const [reviewResult, setReviewResult] = useState<ReviewResult | null>(null);
@@ -280,15 +287,6 @@ export default function WriterWorkspacePage() {
     return null;
   }, [scheduleQuery.data?.activeArticle, trackedArticles]);
 
-  // أحدث مسودة لم تُرسل للتحرير (حالة «مسودة» بلا حالة مراجعة): تظهر في شريط أعلى اللوحة.
-  const unsentDraft = useMemo(() => {
-    const drafts = trackedArticles.filter((a) => a.status === "draft" && !a.reviewStatus);
-    if (drafts.length === 0) return null;
-    return [...drafts].sort(
-      (a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime(),
-    )[0];
-  }, [trackedArticles]);
-
   const pipelineBlockReason = activePipelineArticle
     ? activePipelineArticle.stage === "scheduled"
       ? `يوجد لديك مقال مجدول للنشر حالياً («${activePipelineArticle.title}»). يمكنك حفظ مسودة، لكن لا يمكن إرسالها حتى يُنشر المقال الحالي.`
@@ -383,8 +381,9 @@ export default function WriterWorkspacePage() {
       return;
     }
     setActiveTab("articles");
-    // الفرز الافتراضي قد يخفي المقال المقصود (منشور أو مرفوض) — نعرض الكل قبل الانتقال إليه
+    // الفرز أو حد العرض قد يخفيان المقال المقصود — نعرض الكل قبل الانتقال إليه
     setArticleFilter("all");
+    setVisibleCount(500);
     if (notification.articleId) {
       window.setTimeout(() => {
         document.getElementById(`writer-article-${notification.articleId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -406,10 +405,65 @@ export default function WriterWorkspacePage() {
   const effectiveArticleFilter: ArticleStatusFilter =
     articleFilter === "active" && trackingCounts.active === 0 ? "all" : articleFilter;
 
+  // التنبيه يظهر مرة واحدة داخل صف مقاله في «مقالاتي» (2026-12-16). ما لا صف له
+  // (دعوة استطلاع، مقال خارج القائمة) يبقى في «خطوتك التالية».
+  const trackedIds = useMemo(() => new Set(trackedArticles.map((article) => article.id)), [trackedArticles]);
+  const updatesByArticle = useMemo(() => {
+    const map = new Map<string, EditorialNotification[]>();
+    for (const notification of unreadNotifications) {
+      if (!notification.articleId || !trackedIds.has(notification.articleId)) continue;
+      const list = map.get(notification.articleId) ?? [];
+      list.push(notification);
+      map.set(notification.articleId, list);
+    }
+    map.forEach((list) => list.sort((x, y) => new Date(y.createdAt).getTime() - new Date(x.createdAt).getTime()));
+    return map;
+  }, [unreadNotifications, trackedIds]);
+  const railNotifications = unreadNotifications.filter(
+    (notification) => !notification.articleId || !trackedIds.has(notification.articleId),
+  );
+  const viewsByArticle = useMemo(
+    () => new Map((analytics?.articles ?? []).map((article) => [article.id, article.views] as const)),
+    [analytics?.articles],
+  );
+  // ترتيب «مقالاتي»: ما يطلب يدك أولاً، ثم ما في المسار، ثم ما عليه تحديث جديد، ثم البقية بترتيب الخادم.
+  const orderedArticles = useMemo(() => {
+    const rank = (article: TrackingArticle) => {
+      if (isOpenInPipeline(article) && article.reviewStatus === "needs_changes") return 0;
+      if (article.id === activePipelineArticle?.id) return 1;
+      if (article.status === "draft" && !article.reviewStatus) return 2;
+      if (isOpenInPipeline(article) && article.reviewStatus !== "rejected") return 3;
+      if (updatesByArticle.has(article.id)) return 4;
+      return 5;
+    };
+    return filterTrackedArticles(trackedArticles, effectiveArticleFilter)
+      .map((article, index) => ({ article, index }))
+      .sort((x, y) => rank(x.article) - rank(y.article) || x.index - y.index)
+      .map(({ article }) => article);
+  }, [trackedArticles, effectiveArticleFilter, activePipelineArticle?.id, updatesByArticle]);
+  const visibleArticles = orderedArticles.slice(0, visibleCount);
+  const hiddenArticles = orderedArticles.length - visibleArticles.length;
+
+  const openArticleUpdate = (notification: EditorialNotification) => {
+    markNotificationReadMutation.mutate(notification.id);
+    if (notification.type === "draft_reminder" && notification.articleId) {
+      navigate(`/dashboard/articles/${notification.articleId}/edit`);
+      return;
+    }
+    if (notification.type === "social_published" && notification.deepLink?.startsWith("https://")) {
+      window.open(notification.deepLink, "_blank", "noopener");
+    }
+  };
+
+  const runIdeaCoach = () => {
+    setActiveTab("ideas");
+    coachMutation.mutate();
+  };
+
   return (
     <DashboardLayout>
       <div className="relative min-h-full w-full text-right" dir="rtl" style={{ direction: "rtl" }}>
-        <div className="w-full space-y-3 p-1 sm:space-y-5 sm:p-0" dir="rtl">
+        <div className="w-full space-y-4 p-1 sm:space-y-5 sm:p-0" dir="rtl">
           <WriterHomeHeader
             greeting={greeting()}
             name={[user?.firstName, user?.lastName].filter(Boolean).join(" ") || firstName}
@@ -419,92 +473,102 @@ export default function WriterWorkspacePage() {
             onStartWriting={startWriting}
             onOpenGuide={() => navigate("/dashboard/opinion-author/guide")}
           />
-          <WriterAnnouncementsBoard />
           <WriterSlotChangeCard />
-          {activePipelineArticle && (
-            <WriterArticleNowStrip
-              article={activePipelineArticle}
-              onOpen={() => {
-                setActiveTab("articles");
-                setArticleFilter("all");
-                window.setTimeout(() => {
-                  document
-                    .getElementById(`writer-article-${activePipelineArticle.id}`)
-                    ?.scrollIntoView({ behavior: "smooth", block: "center" });
-                }, 120);
-              }}
-            />
-          )}
-
-          {!activePipelineArticle && unsentDraft ? (
-            <WriterUnsentDraftStrip
-              article={unsentDraft}
-              onOpen={() => navigate(`/dashboard/articles/${unsentDraft.id}/edit`)}
-              onSend={() => navigate(`/dashboard/articles/${unsentDraft.id}/edit?send=1`)}
-            />
-          ) : null}
-
           <WriterPriorityRail
-            notifications={unreadNotifications}
+            notifications={railNotifications}
             onOpenNotification={openEditorialNotification}
             onMarkAllRead={() => markAllNotificationsReadMutation.mutate()}
             markingAll={markAllNotificationsReadMutation.isPending}
             onStartWriting={startWriting}
+            hideRoutineSchedule
           />
 
-          <Tabs value={activeTab} onValueChange={setActiveTab} dir="rtl">
+          {/* الجوال والشاشات المتوسطة: الموعد فوق «مقالاتي» كما في النموذج؛ الشاشة الواسعة: في العمود الجانبي */}
+          <div className="xl:hidden">
+            <WriterWeeklySlotCard
+              compact
+              banner={scheduleQuery.data?.banner ?? null}
+              onRequestChange={() => navigate("/dashboard/opinion-author/tickets?new=schedule")}
+            />
+          </div>
+
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]" data-testid="writer-home-grid">
+          <Tabs value={activeTab} onValueChange={setActiveTab} dir="rtl" className="min-w-0">
             <WriterTabPills
               value={activeTab}
               onChange={setActiveTab}
               articlesBadge={unreadNotificationsCount}
             />
 
-            <TabsContent value="today" className="mt-3 space-y-3 sm:mt-5 sm:space-y-4">
-              <div className="flex flex-wrap gap-4">
-                <section className="flex min-w-0 flex-[999_1_520px] flex-col gap-3 rounded-[22px] bg-white p-5 shadow-[0_1px_3px_rgba(27,43,58,0.06)]">
-                  <h2 className="m-0 text-[17px] font-bold">ما الذي يشغلك اليوم؟</h2>
-                  <label htmlFor="writer-idea-seed" className="text-[13px] text-[#55667A]">اكتب بذرة الفكرة، ونساعدك بالأسئلة دون أن نكتب عنك</label>
-                  <Textarea id="writer-idea-seed" value={ideaInput} onChange={(event) => setIdeaInput(event.target.value)} placeholder="مثال: أفكر في الكتابة عن أثر العمل عن بعد على الأحياء السكنية…" className="min-h-24 resize-none rounded-2xl border-[#EEF2F6] bg-[#F9FBFD] text-[15px]" />
-                  <div className="flex flex-wrap gap-2">
-                    <Button disabled={ideaInput.trim().length < 12 || coachMutation.isPending} onClick={() => coachMutation.mutate()} className="h-11 gap-2 rounded-full px-5 font-bold">
-                      {coachMutation.isPending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <WandSparkles className="h-4 w-4" />}
-                      تحدّث مع فكرتك
-                    </Button>
-                    <Button variant="ghost" className="h-11 gap-1.5 rounded-full bg-[#F4F7FB] px-4 text-[#1B2B3A] hover:bg-[#EAF0F6]" onClick={() => { setActiveTab("ideas"); requestIdeas(); }}>
-                      <Lightbulb className="h-4 w-4 text-primary" /> ساعدني في اختيار فكرة
-                    </Button>
-                  </div>
-                  {coachResult && <CoachResultView result={coachResult} compact onStartWriting={startWriting} writingDisabled={false} />}
-                </section>
-
-                <section className="flex-[1_1_300px] rounded-[22px] bg-white py-1.5 shadow-[0_1px_3px_rgba(27,43,58,0.06)]">
-                  <h2 className="mx-5 mb-1.5 mt-3.5 text-[13px] font-medium text-[#55667A]">موجزك هذا الشهر</h2>
-                  <div className="flex items-center justify-between border-b border-[#EEF2F6] px-5 py-3">
-                    <span className="text-sm">قراءات مقالاتك</span>
-                    <span className="text-2xl font-bold tabular-nums text-[#1E9BE6]">{(workspace?.monthlyBrief?.views ?? 0).toLocaleString("en-US")}</span>
-                  </div>
-                  <div className="flex items-center justify-between border-b border-[#EEF2F6] px-5 py-3">
-                    <span className="text-sm">مقالات منشورة</span>
-                    <span className="text-[17px] font-semibold tabular-nums">{workspace?.monthlyBrief?.publishedCount ?? 0}</span>
-                  </div>
-                  {workspace?.monthlyBrief?.message ? (
-                    <p className="m-0 border-b border-[#EEF2F6] px-5 py-3 text-[13px] leading-6 text-[#55667A]">{workspace.monthlyBrief.message}</p>
-                  ) : null}
-                  <button type="button" onClick={() => navigate("/dashboard/opinion-author/voice")} className="flex w-full items-center justify-between border-b border-[#EEF2F6] px-5 py-3 text-sm">
-                    <span>صوتي</span>
-                    <span className="flex items-center gap-1 text-[13px] text-[#0B6FA8]">سجّل صوتك لمقالاتك <ArrowLeft className="h-4 w-4" /></span>
+            <TabsContent value="articles" className="mt-3 space-y-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="min-w-0 flex-1">
+                  <ArticleStatusChips
+                    value={effectiveArticleFilter}
+                    onChange={(value) => {
+                      setArticleFilter(value);
+                      setVisibleCount(ARTICLES_PAGE);
+                    }}
+                    counts={trackingCounts}
+                  />
+                </div>
+                {unreadNotifications.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => markAllNotificationsReadMutation.mutate()}
+                    disabled={markAllNotificationsReadMutation.isPending}
+                    className="inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-[#0B6FA8] hover:underline disabled:opacity-60"
+                    data-testid="button-writer-mark-all-read"
+                  >
+                    <CheckCheck className="h-4 w-4" /> تحديد الكل كمقروء
                   </button>
-                  <button type="button" onClick={() => navigate("/dashboard/opinion-author/files")} className="flex w-full items-center justify-between px-5 py-3 text-sm">
-                    <span>ملفاتي</span>
-                    <span className="flex items-center gap-1 text-[13px] text-[#0B6FA8]">الملفات والمحاضر <ArrowLeft className="h-4 w-4" /></span>
+                )}
+              </div>
+              <div className="flex flex-col gap-2.5">
+                {workspaceQuery.isLoading
+                  ? [0, 1, 2].map((item) => <div key={item} className="h-24 animate-pulse rounded-[18px] bg-white/70" />)
+                  : visibleArticles.map((article) => (
+                      <WriterTrackingCard
+                        key={article.id}
+                        article={article}
+                        pipelineStage={article.id === activePipelineArticle?.id ? activePipelineArticle.stage : null}
+                        views={viewsByArticle.get(article.id)}
+                        updates={updatesByArticle.get(article.id)}
+                        onOpenUpdate={openArticleUpdate}
+                        onEdit={() => navigate(`/dashboard/articles/${article.id}/edit`)}
+                        onView={() => navigate(`/article/${article.id}`)}
+                        onReview={() => reviewMutation.mutate(article)}
+                        onSocialProposal={setSocialProposalArticle}
+                        editRequests={editRequests.byArticle.get(article.id)}
+                        onRequestEdit={() => setRequestEditArticleId(article.id)}
+                        onOpenEditRequest={setReviewRequestId}
+                        reviewPending={reviewMutation.isPending}
+                        submitPending={submitReviewMutation.isPending}
+                        onSubmit={(id) => submitReviewMutation.mutate(id)}
+                      />
+                    ))}
+                {!workspaceQuery.isLoading && hiddenArticles > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((count) => count + 10)}
+                    className="min-h-11 rounded-full text-[13px] font-semibold text-[#0B6FA8] hover:bg-white"
+                    data-testid="button-writer-more-articles"
+                  >
+                    عرض {Math.min(hiddenArticles, 10)} {hiddenArticles === 1 ? "مقالة أقدم" : "مقالات أقدم"}
                   </button>
-                </section>
+                )}
+                {!workspaceQuery.isLoading && trackedArticles.length === 0 && (
+                  <EmptyState icon={Feather} title="هنا تبدأ الحكاية" text="أنشئ مقالك الأول، وسنرافقك من الفكرة حتى النشر." />
+                )}
+                {!workspaceQuery.isLoading && trackedArticles.length > 0 && orderedArticles.length === 0 && (
+                  <EmptyState icon={CheckCircle2} title="لا مقالات في هذا الفرز" text="اختر فرزاً آخر من الأعلى." />
+                )}
               </div>
             </TabsContent>
 
-            <TabsContent value="ideas" className="mt-3 space-y-3 sm:mt-5 sm:space-y-5">
-              <div className="grid gap-3 sm:gap-5 lg:grid-cols-3">
-                <Card className="border-border shadow-none lg:col-span-2">
+            <TabsContent value="ideas" className="mt-3 space-y-3 sm:space-y-5">
+              <div className="grid gap-3 sm:gap-5 2xl:grid-cols-3">
+                <Card className="border-border shadow-none 2xl:col-span-2">
                   <CardHeader className="p-3 sm:p-6">
                     <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                       <span className="rounded-md bg-primary/10 p-1"><BrainCircuit className="h-4 w-4 text-primary" /></span>
@@ -602,54 +666,21 @@ export default function WriterWorkspacePage() {
               </div>
             </TabsContent>
 
-            <TabsContent value="articles" className="mt-3 space-y-3 sm:mt-5 sm:space-y-5">
-              {unreadNotifications.length > 0 && <EditorialAlertsPanel notifications={unreadNotifications} onOpen={openEditorialNotification} onMarkAll={() => markAllNotificationsReadMutation.mutate()} markingAll={markAllNotificationsReadMutation.isPending} />}
-              <WriterWeeklySlotCard
-                banner={scheduleQuery.data?.banner ?? null}
-                onRequestChange={() => navigate("/dashboard/opinion-author/tickets?new=schedule")}
-              />
-              <ArticleStatusChips value={effectiveArticleFilter} onChange={setArticleFilter} counts={trackingCounts} />
-              {needsChanges.length > 0 && (
-                <Card className="border-warning/40 bg-warning/10 shadow-none">
-                  <CardHeader className="p-3 sm:p-6">
-                    <CardTitle className="text-base text-warning sm:text-lg">مقالات تحتاج لمستك ({needsChanges.length})</CardTitle>
-                    <CardDescription>ملاحظات التحرير ظاهرة أسفل كل مقال ويمكنك العودة للتعديل مباشرة.</CardDescription>
-                  </CardHeader>
-                </Card>
-              )}
-              <div className="space-y-3">
-                {workspaceQuery.isLoading
-                  ? [0, 1, 2].map((item) => <div key={item} className="h-24 animate-pulse rounded-xl bg-muted sm:h-36" />)
-                  : filterTrackedArticles(trackedArticles, effectiveArticleFilter).map((article) => (
-                      <WriterTrackingCard
-                        key={article.id}
-                        article={article}
-                        onEdit={() => navigate(`/dashboard/articles/${article.id}/edit`)}
-                        onView={() => navigate(`/article/${article.id}`)}
-                        onReview={() => reviewMutation.mutate(article)}
-                        onSocialProposal={setSocialProposalArticle}
-                        editRequests={editRequests.byArticle.get(article.id)}
-                        onRequestEdit={() => setRequestEditArticleId(article.id)}
-                        onOpenEditRequest={setReviewRequestId}
-                        reviewPending={reviewMutation.isPending}
-                        submitPending={submitReviewMutation.isPending}
-                        onSubmit={(id) => submitReviewMutation.mutate(id)}
-                      />
-                    ))}
-                {!workspaceQuery.isLoading && trackedArticles.length === 0 && (
-                  <EmptyState icon={Feather} title="هنا تبدأ الحكاية" text="أنشئ مقالك الأول، وسنرافقك من الفكرة حتى النشر." />
-                )}
-                {!workspaceQuery.isLoading && trackedArticles.length > 0 && filterTrackedArticles(trackedArticles, effectiveArticleFilter).length === 0 && (
-                  <EmptyState icon={CheckCircle2} title="لا مقالات في هذا الفرز" text="اختر فرزاً آخر من الأعلى." />
-                )}
-              </div>
-            </TabsContent>
-
-            <TabsContent value="performance" className="mt-3 space-y-3 sm:mt-5 sm:space-y-5">
-              <div className="rounded-xl border border-border bg-card p-3 sm:rounded-2xl sm:p-5">
-                <h2 className="text-lg font-bold sm:text-2xl">أثر كتابتك</h2>
-                <p className="mt-1 hidden text-sm text-muted-foreground sm:block">أرقام مفهومة تساعدك على القرار، لا مجرد لوحة مؤشرات.</p>
-              </div>
+            <TabsContent value="performance" className="mt-3 space-y-3 sm:space-y-5">
+              <section className="grid grid-cols-[2fr_1fr_1fr] overflow-hidden rounded-[22px] bg-white shadow-[0_1px_3px_rgba(27,43,58,0.06)]" data-testid="writer-performance-kpis">
+                <div className="px-4 py-4 sm:px-5">
+                  <p className="m-0 text-[13px] text-[#55667A]">قراءات هذا الشهر</p>
+                  <p className="m-0 text-[28px] font-bold tabular-nums text-[#1E9BE6] sm:text-[34px]">{(analytics?.comparison?.viewsThisMonth ?? workspace?.monthlyBrief?.views ?? 0).toLocaleString("en-US")}</p>
+                </div>
+                <div className="border-r border-[#EEF2F6] px-4 py-4 sm:px-5">
+                  <p className="m-0 text-[13px] text-[#55667A]">منشورة</p>
+                  <p className="m-0 text-[22px] font-bold tabular-nums text-[#1B2B3A]">{analytics?.publishedArticles ?? 0}</p>
+                </div>
+                <div className="border-r border-[#EEF2F6] px-4 py-4 sm:px-5">
+                  <p className="m-0 text-[13px] text-[#55667A]">متابعون</p>
+                  <p className="m-0 text-[22px] font-bold tabular-nums text-[#1B2B3A]">{(analytics?.followers?.count ?? 0).toLocaleString("en-US")}</p>
+                </div>
+              </section>
               <div className="grid gap-3 sm:gap-5 lg:grid-cols-2">
                 <Card className="border-border shadow-none">
                   <CardHeader className="p-3 sm:p-6">
@@ -693,7 +724,59 @@ export default function WriterWorkspacePage() {
             </TabsContent>
           </Tabs>
 
-          <MyServicesHomeLink />
+          <aside className="flex min-w-0 flex-col gap-3" data-testid="writer-home-aside">
+            <div className="hidden xl:block">
+              <WriterWeeklySlotCard
+                compact
+                banner={scheduleQuery.data?.banner ?? null}
+                onRequestChange={() => navigate("/dashboard/opinion-author/tickets?new=schedule")}
+              />
+            </div>
+            <WriterAnnouncementsBoard compact />
+            <section className="overflow-hidden rounded-[22px] bg-white shadow-[0_1px_3px_rgba(27,43,58,0.06)]" data-testid="writer-month-brief">
+              <h2 className="m-0 px-4 pb-1 pt-3 text-[13px] font-medium text-[#55667A]">موجزك هذا الشهر</h2>
+              <div className="flex items-center justify-between px-4 py-2.5">
+                <span className="text-sm text-[#1B2B3A]">قراءات مقالاتك</span>
+                <span className="text-2xl font-bold tabular-nums text-[#1E9BE6]">{(workspace?.monthlyBrief?.views ?? 0).toLocaleString("en-US")}</span>
+              </div>
+              <div className="flex items-center justify-between border-t border-[#EEF2F6] px-4 py-2.5">
+                <span className="text-sm text-[#1B2B3A]">مقالات منشورة</span>
+                <span className="text-[17px] font-bold tabular-nums">{workspace?.monthlyBrief?.publishedCount ?? 0}</span>
+              </div>
+            </section>
+            <section className="rounded-[22px] bg-white px-4 pb-4 pt-3 shadow-[0_1px_3px_rgba(27,43,58,0.06)]" data-testid="writer-idea-seed">
+              <label htmlFor="writer-idea-seed" className="block text-[13px] font-medium text-[#55667A]">ما الذي يشغلك اليوم؟</label>
+              <Textarea
+                id="writer-idea-seed"
+                value={ideaInput}
+                onChange={(event) => setIdeaInput(event.target.value)}
+                placeholder="اكتب بذرة الفكرة…"
+                className="mt-2 min-h-[64px] resize-none rounded-[14px] border-[#DCE4EC] bg-white text-[15px]"
+              />
+              <button
+                type="button"
+                onClick={runIdeaCoach}
+                disabled={ideaInput.trim().length < 12 || coachMutation.isPending}
+                className="mt-2 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full bg-[#E6F4FD] text-sm font-semibold text-[#0B6FA8] hover:bg-[#D8EDFB] disabled:opacity-60"
+              >
+                {coachMutation.isPending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <WandSparkles className="h-4 w-4" />}
+                تحدّث مع فكرتك
+              </button>
+            </section>
+            <nav className="overflow-hidden rounded-[22px] bg-white shadow-[0_1px_3px_rgba(27,43,58,0.06)]" aria-label="روابط الكاتب">
+              <button type="button" onClick={() => navigate("/dashboard/opinion-author/voice")} className="flex min-h-[52px] w-full items-center gap-2.5 px-4 text-sm text-[#1B2B3A] hover:bg-[#F7F9FB]">
+                <span className="grid h-[30px] w-[30px] place-items-center rounded-[10px] bg-[#EEF1FE] text-[#5B5BD6]"><Mic className="h-4 w-4" /></span>
+                صوتي
+                <span className="mr-auto flex items-center gap-1 text-[13px] text-[#617183]">سجّل صوتك <ArrowLeft className="h-3.5 w-3.5" /></span>
+              </button>
+              <button type="button" onClick={() => navigate("/dashboard/opinion-author/files")} className="flex min-h-[52px] w-full items-center gap-2.5 border-t border-[#EEF2F6] px-4 text-sm text-[#1B2B3A] hover:bg-[#F7F9FB]">
+                <span className="grid h-[30px] w-[30px] place-items-center rounded-[10px] bg-[#E8F6EF] text-[#13734E]"><FolderOpen className="h-4 w-4" /></span>
+                ملفاتي
+                <span className="mr-auto flex items-center gap-1 text-[13px] text-[#617183]">المحاضر والتعاميم <ArrowLeft className="h-3.5 w-3.5" /></span>
+              </button>
+            </nav>
+          </aside>
+          </div>
         </div>
       </div>
 
@@ -739,61 +822,6 @@ function EmptyState({ icon: Icon, title, text }: { icon: typeof Feather; title: 
   );
 }
 
-function EditorialAlertsPanel({ notifications, onOpen, onMarkAll, markingAll }: { notifications: EditorialNotification[]; onOpen: (notification: EditorialNotification) => void; onMarkAll: () => void; markingAll: boolean }) {
-  return (
-    <Card className="border-destructive/40 shadow-none">
-      <CardHeader className="p-3 pb-2 sm:p-6 sm:pb-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-              <span className="relative">
-                <BellRing className="h-4 w-4 text-destructive" />
-                <span className="absolute -left-1 -top-1 h-2 w-2 rounded-full bg-destructive ring-2 ring-background" />
-              </span>
-              لديك تحديثات على مقالاتك
-            </CardTitle>
-            <CardDescription className="mt-1 hidden sm:block">افتح التنبيه لعرض المقال والتفاصيل، ولن يختفي قبل قراءته.</CardDescription>
-          </div>
-          <Button variant="ghost" size="sm" onClick={onMarkAll} disabled={markingAll} className="w-full gap-1.5 sm:w-auto">
-            <CheckCheck className="h-4 w-4" /> تحديد الكل كمقروء
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent className="grid gap-2 p-3 pt-0 md:grid-cols-2 sm:p-6 sm:pt-0">
-        {notifications.slice(0, 4).map((notification) => {
-          const style = editorialNotificationStyle(notification.type, notification.articleStatus);
-          const Icon = style.icon;
-          return (
-            <button
-              key={notification.id}
-              type="button"
-              onClick={() => onOpen(notification)}
-              className={`w-full rounded-xl border p-3 text-right transition-colors hover:bg-muted/30 ${style.item}`}
-            >
-              <div className="flex items-start gap-3">
-                <span className="mt-0.5 rounded-md bg-background/80 p-1.5">
-                  <Icon className={`h-3.5 w-3.5 ${style.iconClass}`} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold">{style.label}</span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {formatDistanceToNow(new Date(notification.createdAt), { addSuffix: true, locale: ar })}
-                    </span>
-                  </div>
-                  <p className="mt-1 line-clamp-1 text-sm font-medium">{notification.articleTitle || notification.title}</p>
-                  <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{notification.reviewerNote || notification.body}</p>
-                </div>
-                <ArrowLeft className="mt-2 h-4 w-4 shrink-0 text-muted-foreground" />
-              </div>
-            </button>
-          );
-        })}
-      </CardContent>
-    </Card>
-  );
-}
-
 function trackingState(article: TrackingArticle) {
   if (article.status === "published") return { label: EDITORIAL_STATE_LABELS.published, description: "المقال متاح الآن للقراء.", icon: CheckCircle2, tone: "success" as const, dateLabel: "نُشر في", date: article.publishedAt };
   if (article.status === "scheduled") return { label: EDITORIAL_STATE_LABELS.scheduled, description: "اعتمدت هيئة التحرير المقال وحددت موعد جدولته للنشر.", icon: CalendarClock, tone: "info" as const, dateLabel: "موعد النشر المجدول", date: article.scheduledAt };
@@ -805,8 +833,26 @@ function trackingState(article: TrackingArticle) {
   return { label: "لم تُرسل", description: "المقال محفوظ لديك فقط، ولن تراه هيئة التحرير حتى تضغط «إرسال للمراجعة».", icon: Feather, tone: "warning" as const, dateLabel: "آخر تعديل", date: article.updatedAt };
 }
 
+const STATUS_CHIP = {
+  default: "bg-[#E6F4FD] text-[#0B6FA8]",
+  warning: "bg-[#FFF6E5] text-[#946000]",
+  info: "bg-[#E8F6EF] text-[#13734E]",
+  success: "bg-[#E8F6EF] text-[#13734E]",
+  danger: "bg-[#FDECEC] text-[#BF3038]",
+  muted: "bg-[#F1F3F6] text-[#55667A]",
+} as const;
+
+const ROW_PILL = "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-colors";
+const ROW_PILL_BLUE = `${ROW_PILL} bg-[#E6F4FD] text-[#0B6FA8] hover:bg-[#D8EDFB]`;
+const ROW_PILL_GREY = `${ROW_PILL} bg-[#F3F6F9] text-[#1B2B3A] hover:bg-[#E9EEF3]`;
+
+/** صف مقال في «مقالاتي» (النموذج المعتمد 2026-12-16): العنوان والحالة والتاريخ، مراحل المقالة الجارية، وسطر «جديد» بآخر تنبيه. */
 function WriterTrackingCard({
   article,
+  pipelineStage,
+  views,
+  updates,
+  onOpenUpdate,
   onEdit,
   onView,
   onReview,
@@ -819,6 +865,12 @@ function WriterTrackingCard({
   onSubmit,
 }: {
   article: TrackingArticle;
+  /** المقالة الجارية في المسار: تُعرض مراحلها داخل الصف */
+  pipelineStage: "pending_review" | "approved" | "scheduled" | null;
+  views?: number;
+  /** تنبيهات غير مقروءة لهذا المقال، الأحدث أولاً */
+  updates?: EditorialNotification[];
+  onOpenUpdate: (notification: EditorialNotification) => void;
   onEdit: () => void;
   onView: () => void;
   onReview: () => void;
@@ -832,10 +884,10 @@ function WriterTrackingCard({
 }) {
   const [extrasOpen, setExtrasOpen] = useState(false);
   const state = trackingState(article);
-  const StateIcon = state.icon;
   const isInvalid = state.tone === "danger";
   const needsChanges = article.reviewStatus === "needs_changes";
   const isPlainDraft = article.status === "draft" && !article.reviewStatus;
+  const chipTone = article.status === "archived" ? "muted" : state.tone;
 
   const isActuallyPublished =
     article.status === "published" &&
@@ -848,113 +900,129 @@ function WriterTrackingCard({
   const isWithinSocialWindow =
     isActuallyPublished && elapsedMs >= 0 && elapsedMs <= 72 * 60 * 60 * 1000;
 
-  const toneClasses = {
-    default: "border-border bg-card",
-    warning: "border-warning/50 bg-warning/[0.08] dark:border-border dark:bg-warning/10",
-    info: "border-primary/30 bg-primary/5 dark:border-border dark:bg-primary/10",
-    success: "border-success/40 bg-success/[0.08] dark:border-border dark:bg-success/10",
-    danger: "border-border bg-card",
-  };
-  const badgeClasses = {
-    default: "bg-muted text-foreground",
-    warning: "bg-warning/15 text-warning dark:bg-warning/15 dark:text-warning",
-    info: "bg-primary/10 text-primary dark:bg-primary/15 dark:text-foreground",
-    success: "bg-success/15 text-success dark:bg-success/15 dark:text-success",
-    danger: "bg-destructive/15 text-destructive",
-  };
+  const latest = updates?.[0];
+  const latestStyle = latest ? editorialNotificationStyle(latest.type, latest.articleStatus) : null;
+  const latestQuiet = latest ? ["archived", "rejected", "deleted"].includes(latest.type) || article.status === "archived" : false;
+  const dateText = state.date
+    ? format(new Date(state.date), article.status === "scheduled" ? "d MMMM، h:mm a" : "d MMMM yyyy", { locale: ar })
+    : null;
 
   return (
-    <Card id={`writer-article-${article.id}`} className={toneClasses[state.tone]}>
-      <CardContent className="space-y-4 p-4 md:p-5">
-        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-semibold leading-7">{article.title}</h3>
-              <Badge className={`gap-1.5 border-0 ${badgeClasses[state.tone]}`}>
-                <StateIcon className="h-3.5 w-3.5" />
-                {state.label}
-              </Badge>
-              {onOpenEditRequest && <EditRequestLabel items={editRequests} onOpen={onOpenEditRequest} />}
-            </div>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">{state.description}</p>
-            {state.date && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {state.dateLabel}: {format(new Date(state.date), "d MMMM yyyy، h:mm a", { locale: ar })}
-              </p>
-            )}
-          </div>
-          <div className="flex shrink-0 flex-wrap gap-2">
-            {(article.status === "published" || article.status === "scheduled") && (
-              <Button variant="outline" size="sm" onClick={() => setExtrasOpen(true)} className="gap-1.5" data-testid={`button-opinion-extras-${article.id}`}>
-                <Quote className="h-4 w-4" /> جملة المقال والتصويت
-              </Button>
-            )}
-            {(isPlainDraft || needsChanges) && (
-              <Button variant="outline" size="sm" onClick={onEdit} className="gap-1.5">
-                <Edit3 className="h-4 w-4" /> تعديل المقال
-              </Button>
-            )}
-            {isPlainDraft && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onReview}
-                disabled={reviewPending}
-                className="gap-1.5"
-              >
-                <BrainCircuit className="h-4 w-4" /> قارئ سبق الأول
-              </Button>
-            )}
-            {(isPlainDraft || needsChanges) && (
-              <SubmitRevisionButton
-                article={article}
-                isPending={submitPending}
-                onSubmit={onSubmit}
-              />
-            )}
-            {article.status === "published" && (
-              <>
-                {isWithinSocialWindow && !article.socialPostLive && onSocialProposal && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onSocialProposal(article)}
-                    className="gap-1.5 border-primary/30 text-primary hover:bg-primary/10"
-                    data-testid={`button-writer-social-proposal-${article.id}`}
-                  >
-                    <Share2 className="h-4 w-4" /> اقتراح منشور X
-                  </Button>
-                )}
-                {onRequestEdit && articleAcceptsEditRequests(article) && !editRequests?.some((item) => item.status === "pending") && (
-                  <RequestEditButton onClick={onRequestEdit} />
-                )}
-                <Button variant="outline" size="sm" onClick={onView}>
-                  عرض المقال
-                </Button>
-              </>
-            )}
+    <article
+      id={`writer-article-${article.id}`}
+      className="relative rounded-[18px] bg-white px-4 py-3.5 shadow-[0_1px_3px_rgba(27,43,58,0.06),0_6px_18px_rgba(27,43,58,0.04)] sm:px-[18px] sm:py-4"
+      data-testid={`writer-article-row-${article.id}`}
+    >
+      {latest ? (
+        <span aria-hidden="true" className="absolute -right-[5px] top-6 h-2.5 w-2.5 rounded-full bg-[#1E9BE6] ring-[3px] ring-[#F4F7FB]" />
+      ) : null}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="min-w-0 flex-1">
+          <h3 className="m-0 text-base font-semibold leading-relaxed text-[#1B2B3A]">{article.title || "بلا عنوان"}</h3>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[#55667A]">
+            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_CHIP[chipTone]}`}>{state.label}</span>
+            {dateText ? <span title={state.dateLabel}>{dateText}</span> : null}
+            {article.status === "published" && typeof views === "number" ? (
+              <span className="tabular-nums">{views.toLocaleString("en-US")} قراءة</span>
+            ) : null}
+            {onOpenEditRequest && <EditRequestLabel items={editRequests} onOpen={onOpenEditRequest} />}
           </div>
         </div>
-        {needsChanges && article.reviewNotes && <EditorialChecklist notes={article.reviewNotes} />}
-        <Dialog open={extrasOpen} onOpenChange={setExtrasOpen}>
-          <DialogContent dir="rtl" className="max-w-lg rounded-[24px] p-0">
-            <DialogHeader className="sr-only">
-              <DialogTitle>جملة المقال والتصويت</DialogTitle>
-              <DialogDescription>{article.title}</DialogDescription>
-            </DialogHeader>
-            {extrasOpen ? <OpinionExtrasEditorPanel articleId={article.id} className="border-0" /> : null}
-          </DialogContent>
-        </Dialog>
-        {isInvalid && (
-          <div className="rounded-xl border border-destructive/30 bg-background/70 p-3 dark:border-border">
-            <p className="text-xs font-semibold text-destructive dark:text-destructive">سبب عدم النشر</p>
-            <p className="mt-1 text-sm leading-6 text-destructive/80 dark:text-destructive/80">
-              {article.reviewNotes?.trim() || "لم يسجل فريق التحرير سببًا لهذا القرار. يرجى التواصل عبر الاستفسارات."}
-            </p>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+        <div className="flex shrink-0 flex-wrap gap-1.5">
+          {(isPlainDraft || needsChanges) && (
+            <button type="button" onClick={onEdit} className={ROW_PILL_GREY}>
+              <Edit3 className="h-4 w-4" /> تعديل
+            </button>
+          )}
+          {isPlainDraft && (
+            <button type="button" onClick={onReview} disabled={reviewPending} className={`${ROW_PILL_GREY} disabled:opacity-60`}>
+              <BrainCircuit className="h-4 w-4" /> قارئ سبق الأول
+            </button>
+          )}
+          {(isPlainDraft || needsChanges) && (
+            <SubmitRevisionButton article={article} isPending={submitPending} onSubmit={onSubmit} />
+          )}
+          {(article.status === "published" || article.status === "scheduled") && (
+            <button
+              type="button"
+              onClick={() => setExtrasOpen(true)}
+              className={ROW_PILL_GREY}
+              data-testid={`button-opinion-extras-${article.id}`}
+            >
+              <Quote className="h-4 w-4" /> الجملة والتصويت
+            </button>
+          )}
+          {article.status === "published" && (
+            <>
+              {isWithinSocialWindow && !article.socialPostLive && onSocialProposal && (
+                <button
+                  type="button"
+                  onClick={() => onSocialProposal(article)}
+                  className={ROW_PILL_BLUE}
+                  data-testid={`button-writer-social-proposal-${article.id}`}
+                >
+                  <Share2 className="h-4 w-4" /> مقترح تغريدة
+                </button>
+              )}
+              {article.socialPostPending && (
+                <span
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#F1F5F9] px-3 text-[13px] font-medium text-[#5B6B7B]"
+                  data-testid={`status-writer-social-pending-${article.id}`}
+                >
+                  <Share2 className="h-4 w-4" /> تغريدتك قيد المراجعة
+                </span>
+              )}
+              {onRequestEdit && articleAcceptsEditRequests(article) && !editRequests?.some((item) => item.status === "pending") && (
+                <RequestEditButton onClick={onRequestEdit} />
+              )}
+              <button type="button" onClick={onView} className={ROW_PILL_GREY}>
+                عرض
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {pipelineStage ? <WriterPipelineSteps stage={pipelineStage} /> : null}
+      {isPlainDraft && !latest ? (
+        <p className="m-0 mt-3 rounded-xl bg-[#FFF6E5] px-3 py-2 text-[13px] text-[#7A4B00]">
+          محفوظة عندك فقط، ولن تراها هيئة التحرير حتى ترسلها للمراجعة
+        </p>
+      ) : null}
+      {latest && latestStyle ? (
+        <button
+          type="button"
+          onClick={() => onOpenUpdate(latest)}
+          className={`mt-3 flex min-h-10 w-full items-center gap-2 rounded-xl px-3 py-2 text-right text-[13px] ${latestQuiet ? "bg-[#F5F7FA] text-[#55667A]" : "bg-[#E6F4FD] text-[#0B6FA8]"}`}
+          data-testid={`writer-article-update-${article.id}`}
+        >
+          <b className="shrink-0 font-semibold">جديد:</b>
+          <span className="min-w-0 flex-1 truncate">
+            {latestStyle.label} {formatDistanceToNow(new Date(latest.createdAt), { addSuffix: true, locale: ar })}
+            {latest.reviewerNote && !isInvalid && !needsChanges ? ` · ${latest.reviewerNote}` : ""}
+          </span>
+          {updates && updates.length > 1 ? <span className="shrink-0 text-xs">+{updates.length - 1}</span> : null}
+          <span className="shrink-0 font-semibold">تم الاطلاع</span>
+        </button>
+      ) : null}
+      {needsChanges && article.reviewNotes && <div className="mt-3"><EditorialChecklist notes={article.reviewNotes} /></div>}
+      {isInvalid && (
+        <div className="mt-3 rounded-xl bg-[#FDF3F3] px-3 py-2.5">
+          <p className="m-0 text-xs font-semibold text-[#BF3038]">سبب عدم النشر</p>
+          <p className="m-0 mt-1 text-[13px] leading-6 text-[#8F2A30]">
+            {article.reviewNotes?.trim() || "لم يسجل فريق التحرير سببًا لهذا القرار. يرجى التواصل عبر الاستفسارات."}
+          </p>
+        </div>
+      )}
+      <Dialog open={extrasOpen} onOpenChange={setExtrasOpen}>
+        <DialogContent dir="rtl" className="max-w-lg rounded-[24px] p-0">
+          <DialogHeader className="sr-only">
+            <DialogTitle>جملة المقال والتصويت</DialogTitle>
+            <DialogDescription>{article.title}</DialogDescription>
+          </DialogHeader>
+          {extrasOpen ? <OpinionExtrasEditorPanel articleId={article.id} className="border-0" /> : null}
+        </DialogContent>
+      </Dialog>
+    </article>
   );
 }
 
