@@ -141,15 +141,16 @@ export async function getReportersPulse(now = new Date()): Promise<{
       })
       .from(articles)
       .where(and(awaitingEditorialSql, owner)),
-    db
-      .selectDistinctOn([articles.reporterId], {
-        reporterId: articles.reporterId,
-        title: articles.title,
-        publishedAt: articles.publishedAt,
-      })
-      .from(articles)
-      .where(and(eq(articles.status, "published"), inArray(articles.reporterId, ids)))
-      .orderBy(articles.reporterId, desc(articles.publishedAt)),
+    // آخر خبر منشور بقواعد الإسناد نفسها (مراسل أو كاتب أو مُرسل)، ثم يُختار الأحدث لكل مراسل.
+    Promise.all(
+      [articles.reporterId, articles.authorId, articles.submitterId].map((col) =>
+        db
+          .selectDistinctOn([col], { ownerId: col, title: articles.title, publishedAt: articles.publishedAt })
+          .from(articles)
+          .where(and(eq(articles.status, "published"), inArray(col, ids)))
+          .orderBy(col, desc(articles.publishedAt)),
+      ),
+    ).then((sets) => sets.flat()),
     lastRemindersFor("reporter_license_reminder", ids),
   ]);
 
@@ -176,9 +177,12 @@ export async function getReportersPulse(now = new Date()): Promise<{
     if (id) out[id].pending += 1;
   }
   for (const l of lastAny) {
-    if (!l.reporterId || !out[l.reporterId] || !l.publishedAt) continue;
-    out[l.reporterId].lastPublishedAt = new Date(l.publishedAt).toISOString();
-    out[l.reporterId].lastTitle = l.title;
+    if (!l.ownerId || !out[l.ownerId] || !l.publishedAt) continue;
+    const at = new Date(l.publishedAt).toISOString();
+    const p = out[l.ownerId];
+    if (p.lastPublishedAt && p.lastPublishedAt >= at) continue;
+    p.lastPublishedAt = at;
+    p.lastTitle = l.title;
   }
   reminders.forEach((at, id) => {
     if (out[id]) out[id].lastRemindedAt = at;
