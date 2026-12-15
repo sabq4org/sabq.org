@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, Link } from "wouter";
-import { AlertTriangle, Hourglass, Plus, Send } from "lucide-react";
+import { AlertTriangle, Check, Clock, Hourglass, PenLine, Plus, Send } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { usePublisherAccess } from "@/hooks/usePublisherAccess";
 import { useAuth } from "@/hooks/useAuth";
@@ -10,7 +10,7 @@ import { PublisherRequestDialog, REQUEST_TYPE_LABELS } from "@/components/publis
 import { PublisherRenewalCard } from "@/components/publisher/PublisherRenewalCard";
 import type { VsUsual } from "@/components/publisher/ArticleInsights";
 import { formatCompactNumber, formatNumber } from "@/lib/format";
-import { AsideRow, Bars, Num, PageTop, PortalHero, PortalPage, Sec, waitAge } from "@/components/publishers-portal/PortalUi";
+import { AsideRow, Num, PageTop, PortalHero, PortalPage, Sec, waitAge } from "@/components/publishers-portal/PortalUi";
 import type { PortalTip } from "@/components/publishers-portal/GuideBot";
 import { Thumb, days, greetingWord, monthName, ratioText, shortDateTime, slashDate } from "@/components/publishers-portal/agencyUi";
 
@@ -119,6 +119,19 @@ export default function PublisherDashboard() {
 
   const nowMonth = new Date().toISOString().slice(0, 7);
   const currentMonth = monthly.find((m) => m.month === nowMonth) ?? null;
+  // آخر ستة أشهر دائمًا. القيم = قراءات الأخبار المنشورة في كل شهر (تراكمية)، لا القراءات المسجلة خلاله (الشهر بلا بيانات يظهر خطًا منقطًا بدل فراغ)
+  const shiftMonth = (ym: string, by: number) => {
+    const d = new Date(`${ym}-01T12:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() + by);
+    return d.toISOString().slice(0, 7);
+  };
+  const lastSixMonths = Array.from({ length: 6 }, (_, i) => {
+    const ym = shiftMonth(nowMonth, i - 5);
+    const row = monthly.find((m) => m.month === ym);
+    return { month: ym, views: row?.views ?? 0 };
+  });
+  const sixMax = Math.max(1, ...lastSixMonths.map((m) => m.views));
+  const monthsWithData = lastSixMonths.filter((m) => m.views > 0).length;
   const expiryDays = activeCredit?.expiryDate
     ? Math.ceil((new Date(activeCredit.expiryDate).getTime() - Date.now()) / 86_400_000)
     : null;
@@ -304,17 +317,34 @@ export default function PublisherDashboard() {
           </div>
         ) : null}
 
-        <div className="pp-grid2">
-          <div>
-            <Sec title="ينتظر إجراءك" aside={yours.length ? `${formatNumber(yours.length)} ${yours.length === 1 ? "مادة" : "مواد"}` : "لا شيء الآن"} />
-            <div className="pp-cards" data-testid="portal-action-items">
-              {yours.length === 0 ? (
-                <div className="pp-grp" style={{ margin: 0 }}>
-                  <div className="pp-empty">كل موادكم إما منشورة أو عند المحرر.</div>
-                </div>
-              ) : (
-                yours.slice(0, 4).map((item, i) => (
-                  <div key={item.id} className="pp-card" data-pp-target={`ret-${i}`} data-testid={`action-item-${item.id}`}>
+        <div className="pp-grid2 pp-now-row">
+          <div className="pp-grp pp-now" data-testid="portal-action-items">
+            <div className="pp-now-hd">
+              <h3>موادكم الآن</h3>
+              <small>
+                {yours.length || withSabq.length
+                  ? [
+                      yours.length ? `${formatNumber(yours.length)} تحتاجكم` : null,
+                      withSabq.length ? `${formatNumber(withSabq.length)} عند سبق` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "لا شيء ينتظركم"}
+              </small>
+            </div>
+
+            <div className="pp-ns">
+              <span className={`pp-ns-ic ${yours.length ? "act" : "ok"}`}>{yours.length ? <PenLine size={19} /> : <Check size={19} />}</span>
+              <div className="pp-tx">
+                <b>ينتظر إجراءك</b>
+                <small>{yours.length ? "أعادها المحرر بملاحظة" : "لا مواد أعادها المحرر لكم"}</small>
+              </div>
+              <b className={`pp-num pp-ns-n${yours.length ? " act" : ""}`}>{formatNumber(yours.length)}</b>
+            </div>
+            {yours.length ? (
+              <div className="pp-ns-list">
+                {yours.slice(0, 4).map((item, i) => (
+                  <div key={item.id} className="pp-ns-it" data-pp-target={`ret-${i}`} data-testid={`action-item-${item.id}`}>
                     <div className="pp-tx">
                       <b>{item.title}</b>
                       {item.note ? <small style={{ color: "var(--pp-a)" }}>ملاحظة المحرر: {item.note}</small> : null}
@@ -327,48 +357,88 @@ export default function PublisherDashboard() {
                       افتح للتعديل
                     </Link>
                   </div>
-                ))
-              )}
+                ))}
+              </div>
+            ) : null}
+
+            <div className="pp-ns">
+              <span className="pp-ns-ic wait">
+                <Clock size={19} />
+              </span>
+              <div className="pp-tx">
+                <b>عند سبق الآن</b>
+                <small>{withSabq.length ? "بانتظار مراجعة المحرر" : "لا مواد بانتظار المراجعة"}</small>
+              </div>
+              <b className={`pp-num pp-ns-n${withSabq.length ? " wait" : ""}`}>{formatNumber(withSabq.length)}</b>
             </div>
-            <div style={{ marginTop: 16 }}>
-              <Sec title="عند سبق الآن" aside={withSabq.length ? `${formatNumber(withSabq.length)}` : undefined} />
-            </div>
-            <div className="pp-grp" style={{ margin: 0 }}>
-              {withSabq.length === 0 ? (
-                <div className="pp-empty">لا مواد بانتظار المراجعة الآن.</div>
-              ) : (
-                withSabq.slice(0, 5).map((item) => {
+            {withSabq.length ? (
+              <div className="pp-ns-list">
+                {withSabq.slice(0, 5).map((item) => {
                   const age = waitAge(item.waitingSince);
                   return (
-                    <div key={item.id} className="pp-row">
+                    <div key={item.id} className="pp-ns-it">
                       <div className="pp-tx">
                         <b>{item.title}</b>
                         {item.campaignName ? <small>{item.campaignName}</small> : null}
                       </div>
-                      <div className="pp-end">
-                        <span className={`pp-age ${age.tone}`}>{age.text}</span>
-                      </div>
+                      <span className={`pp-age ${age.tone}`}>{age.text}</span>
                     </div>
                   );
-                })
-              )}
-            </div>
+                })}
+              </div>
+            ) : null}
+
+            {!yours.length && !withSabq.length ? (
+              <div className="pp-calm">
+                <img src="/desk-assets/mascots/scout.webp" alt="" loading="lazy" />
+                <span>كل موادكم منشورة. سَنَد بانتظار خبركم التالي.</span>
+                {publishBlock ? null : (
+                  <Link href="/dashboard/articles/new" data-testid="link-calm-new-article">
+                    + خبر جديد
+                  </Link>
+                )}
+              </div>
+            ) : null}
           </div>
 
-          <div className="pp-grp" style={{ margin: 0 }} data-testid="card-monthly-chart">
-            <div className="pp-sec" style={{ margin: "16px 18px 0" }}>
+          <div className="pp-grp pp-reads" data-testid="card-monthly-chart">
+            <div className="pp-now-hd">
               <h3>القراءات حسب الشهر</h3>
               <small>{monthName(nowMonth)} جارٍ</small>
             </div>
             {monthly.length ? (
-              <Bars
-                data={monthly.slice(-6).map((m) => ({
-                  label: monthName(m.month),
-                  value: m.views,
-                  shown: formatCompactNumber(m.views),
-                  on: m.month === nowMonth,
-                }))}
-              />
+              <>
+                <div className="pp-reads-sum">
+                  <div className="big">
+                    <b className="pp-num">{formatCompactNumber(currentMonth?.views ?? 0)}</b>
+                    <small>قراءة لأخبار {monthName(nowMonth)}</small>
+                  </div>
+                  <div className="chips">
+                    <span>
+                      <b className="pp-num">{formatNumber(currentMonth?.published ?? 0)}</b>
+                      {(currentMonth?.published ?? 0) >= 3 && (currentMonth?.published ?? 0) <= 10 ? "أخبار" : "خبر"}
+                    </span>
+                    {currentMonth && currentMonth.published > 0 ? (
+                      <span>
+                        <b className="pp-num">{formatCompactNumber(Math.round(currentMonth.views / currentMonth.published))}</b>
+                        للخبر
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="pp-reads-bars">
+                  {lastSixMonths.map((m) => (
+                    <div key={m.month} className={`b${m.month === nowMonth ? " on" : ""}${m.views > 0 ? "" : " none"}`}>
+                      <b className="pp-num">{m.views > 0 ? formatCompactNumber(m.views) : "—"}</b>
+                      <i style={m.views > 0 ? { height: `${Math.max(6, (m.views / sixMax) * 100)}%` } : undefined} />
+                      <small>{monthName(m.month)}</small>
+                    </div>
+                  ))}
+                </div>
+                <div className="pp-reads-note">
+                  كل عمود: قراءات الأخبار المنشورة في ذلك الشهر حتى الآن.{monthsWithData < 3 ? " تمتلئ الأشهر تباعًا مع نشر أخباركم." : ""}
+                </div>
+              </>
             ) : (
               <div className="pp-empty">تظهر القراءات بعد نشر أول خبر.</div>
             )}
