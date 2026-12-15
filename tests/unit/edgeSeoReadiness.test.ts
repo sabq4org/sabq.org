@@ -357,13 +357,13 @@ describe('commercial landing pages and home discovery', () => {
     }
   });
 
-  it('projects current public packages as escaped text and counts bonus impressions once', async () => {
-    f.rows = [[{ nameAr: '<عرض>', priceHalalas: 12345, impressions: 2500, bonusImpressions: 100 }]];
+  it('never projects package names or prices to crawlers (prices are for signed-in advertisers only)', async () => {
+    f.rows = [[{ nameAr: 'باقة سرية', priceHalalas: 12345, impressions: 2500, bonusImpressions: 100 }]];
     const { body } = await request('/api/edge/seo-meta', {}, { path: '/advertise' });
-    expect(body.semanticHtml).toContain('&lt;عرض&gt;');
-    expect(body.semanticHtml).toContain('2,600 ظهور مقابل 123.45 ريال');
-    expect(body.semanticHtml).not.toContain('ملايين');
-    expect(body.semanticHtml).toContain('/advertise/create');
+    expect(body.semanticHtml).not.toContain('باقة سرية');
+    expect(body.semanticHtml).not.toContain('123.45');
+    expect(body.semanticHtml).not.toMatch(/ريال|ر\.س/);
+    expect(body.semanticHtml).toContain('/advertise/register');
   });
 
   it('returns the reciprocal language set and preloads the displayed infographic cover', async () => {

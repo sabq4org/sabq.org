@@ -462,6 +462,7 @@ const AdvertiserLanding = lazy(() => retryImport(() => import("@/pages/Advertise
 const SabqAdsPage = lazy(() => retryImport(() => import("@/pages/dashboard/SabqAdsPage")));
 const AdsReportPage = lazy(() => retryImport(() => import("@/pages/AdsReportPage")));
 const AdvertiserCreateStep = lazy(() => retryImport(() => import("@/pages/AdvertiserLanding").then(m => ({ default: m.AdvertiseBuildStep }))));
+const AdvertisePackagesStep = lazy(() => retryImport(() => import("@/pages/AdvertiserLanding").then(m => ({ default: m.AdvertisePackagesStep }))));
 const AdvertiseDonePage = lazy(() => retryImport(() => import("@/pages/AdvertiseDonePage")));
 const AdvertiserLogin = lazy(() => retryImport(() => import("@/pages/AdvertiserLogin")));
 const AdvertiserRegister = lazy(() => retryImport(() => import("@/pages/AdvertiserRegister")));
@@ -907,6 +908,7 @@ function Router() {
         <Route path="/advertise/register">{() => <LazyRoute component={AdvertiserRegister} />}</Route>
         <Route path="/advertise/done">{() => <LazyRoute component={AdvertiseDonePage} />}</Route>
         <Route path="/advertise/create">{() => <LazyRoute component={AdvertiserCreateStep} />}</Route>
+        <Route path="/advertise/packages">{() => <LazyRoute component={AdvertisePackagesStep} />}</Route>
         <Route path="/advertise">{() => <LazyRoute component={AdvertiserLanding} />}</Route>
         <Route path="/ads-report/:token">{() => <LazyRoute component={AdsReportPage} />}</Route>
         

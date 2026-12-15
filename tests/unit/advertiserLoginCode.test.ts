@@ -10,9 +10,23 @@ vi.mock("../../server/services/email", () => ({
     return { success: true };
   },
 }));
+const inserted: Array<Record<string, unknown>> = [];
 vi.mock("../../server/db", () => ({
   db: {
     select: () => ({ from: () => ({ where: () => ({ limit: async () => (profile ? [profile] : []) }) }) }),
+    insert: () => ({
+      values: (v: Record<string, unknown>) => {
+        inserted.push(v);
+        return {
+          onConflictDoNothing: () => ({
+            returning: async () => {
+              profile = { id: "adv-new", name: String(v.name), isActive: true };
+              return [{ id: "adv-new" }];
+            },
+          }),
+        };
+      },
+    }),
   },
 }));
 
@@ -21,6 +35,7 @@ import {
   __resetAdvertiserCodeMemory,
   normalizeAdvertiserEmail,
   sendAdvertiserLoginCode,
+  sendAdvertiserSignupCode,
   verifyAdvertiserLoginCode,
 } from "../../server/services/advertiserLoginCode";
 import { maskChargeRef, receiptNumber, splitReceiptAmounts, weekChangePercent } from "../../shared/advertiserPortal";
@@ -31,6 +46,7 @@ const lastCode = () => emails.at(-1)!.text!.match(/(\d{6})/)![1];
 describe("advertiser login code", () => {
   beforeEach(() => {
     emails.length = 0;
+    inserted.length = 0;
     profile = { id: "adv-1", name: "موطن الحلول", isActive: true };
     __resetAdvertiserCodeMemory();
   });
@@ -111,5 +127,53 @@ describe("advertiser portal helpers", () => {
     expect(receiptNumber("abcdef12-3456", "2026-12-13T10:00:00Z")).toBe("SQ-20261213-ABCDEF");
     expect(maskChargeRef("chg_TS0123456789")).toBe("•••456789");
     expect(maskChargeRef(null)).toBeNull();
+  });
+});
+
+describe("advertiser signup code", () => {
+  const INFO = { name: "عبدالله", company: "شركة مثال", phone: "+966501234567" };
+  beforeEach(() => {
+    emails.length = 0;
+    inserted.length = 0;
+    profile = { id: "adv-1", name: "موطن الحلول", isActive: true };
+    __resetAdvertiserCodeMemory();
+  });
+
+  it("creates the account only after the right code, verified", async () => {
+    profile = null;
+    const sent = await sendAdvertiserSignupCode(EMAIL, INFO);
+    expect(sent.ok).toBe(true);
+    expect(emails).toHaveLength(1);
+    expect(inserted).toHaveLength(0);
+    const wrong = lastCode() === "000000" ? "111111" : "000000";
+    expect((await verifyAdvertiserLoginCode(EMAIL, wrong)).ok).toBe(false);
+    expect(inserted).toHaveLength(0);
+    const r = await verifyAdvertiserLoginCode(EMAIL, lastCode());
+    expect(r).toEqual({ ok: true, advertiserId: "adv-new" });
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toMatchObject({ email: EMAIL, name: "عبدالله", company: "شركة مثال", phone: "+966501234567", isVerified: true });
+  });
+
+  it("an existing email gets a plain login code and no new account", async () => {
+    const sent = await sendAdvertiserSignupCode(EMAIL, INFO);
+    expect(sent.ok).toBe(true);
+    const r = await verifyAdvertiserLoginCode(EMAIL, lastCode());
+    expect(r).toEqual({ ok: true, advertiserId: "adv-1" });
+    expect(inserted).toHaveLength(0);
+  });
+
+  it("a suspended account gets no code, with the same reply", async () => {
+    profile = { id: "adv-1", name: "x", isActive: false };
+    const sent = await sendAdvertiserSignupCode(EMAIL, INFO);
+    expect(sent.ok).toBe(true);
+    expect(emails).toHaveLength(0);
+  });
+
+  it("shares the per-email send limit with login codes", async () => {
+    profile = null;
+    await sendAdvertiserSignupCode(EMAIL, INFO);
+    const again = await sendAdvertiserLoginCode(EMAIL);
+    expect(again.ok).toBe(false);
+    expect(emails).toHaveLength(1);
   });
 });

@@ -510,6 +510,7 @@ function ReceiptsView({ data }: { data: PortalData }) {
     mutationFn: () => send("/api/advertiser/logout", "POST"),
     onSettled: () => {
       queryClient.removeQueries({ queryKey: ["advertiser-portal"] });
+      queryClient.removeQueries({ queryKey: ["/api/sabq-ads/public/packages"] });
       void queryClient.invalidateQueries({ queryKey: ["/api/advertiser/me"] });
       navigate("/advertise/login");
     },

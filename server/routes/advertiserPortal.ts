@@ -1,7 +1,8 @@
 /**
  * حساب المعلن الجديد (النموذج https://claude.ai/artifact/5UC7wY18GGGWfXK5qzSxAU):
  * - POST /api/advertiser/login-code/send     يرسل رمز دخول من 6 أرقام إلى البريد (حد لكل IP وبريد)
- * - POST /api/advertiser/login-code/verify   يتحقق ويفتح جلسة المعلن
+ * - POST /api/advertiser/signup-code/send    تسجيل معلن جديد: رمز على البريد، والحساب يُنشأ بعد التحقق
+ * - POST /api/advertiser/login-code/verify   يتحقق ويفتح جلسة المعلن (للدخول والتسجيل)
  * - GET  /api/advertiser/portal              بيانات اللوحة: الأرقام والإعلانات وآخر 7 أيام
  * - POST /api/advertiser/portal/ads/:id/pause|resume
  * - GET  /api/advertiser/portal/receipts(/:id) إيصالات الدفع
@@ -15,7 +16,13 @@ import { invoiceInputSchema } from "@shared/sabqAdsInvoice";
 import { getSavedInvoice, resolveInvoice, saveProfileInvoice } from "../services/sabqAdsInvoice";
 import { cfKeyGenerator, cfValidate } from "../utils/rateLimiting";
 import { requireAdvertiserAuth } from "./advertiserAuth";
-import { normalizeAdvertiserEmail, sendAdvertiserLoginCode, verifyAdvertiserLoginCode } from "../services/advertiserLoginCode";
+import {
+  normalizeAdvertiserEmail,
+  sendAdvertiserLoginCode,
+  sendAdvertiserSignupCode,
+  verifyAdvertiserLoginCode,
+} from "../services/advertiserLoginCode";
+import { normalizeSaudiMobile } from "@shared/sabqAds";
 import { getPortal, getReceipt, listReceipts, setAdPausedByAdvertiser, updatePortalProfile } from "../services/advertiserPortalService";
 import { SabqAdsError } from "../services/sabqAdsService";
 
@@ -59,6 +66,31 @@ router.post("/api/advertiser/login-code/send", sendLimiter, async (req, res) => 
     return res.json({ ok: r.ok, message: r.message, retryAfterSeconds: r.retryAfterSeconds ?? null });
   } catch (err) {
     return fail(res, err, "send code");
+  }
+});
+
+const signupSchema = z.object({
+  name: z.string().trim().min(2, "اكتب اسمك").max(120),
+  company: z.string().trim().min(2, "اكتب اسم المنشأة").max(120),
+  mobile: z.string().trim().max(20),
+  email: z.string().trim().max(254),
+  // حقل مخفي: يملؤه الروبوت فقط.
+  website: z.string().max(0).optional(),
+});
+
+router.post("/api/advertiser/signup-code/send", sendLimiter, async (req, res) => {
+  noStore(res);
+  const parsed = signupSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "بيانات ناقصة" });
+  const email = normalizeAdvertiserEmail(parsed.data.email);
+  if (!email) return res.status(400).json({ message: "اكتب بريدًا صحيحًا" });
+  const mobile = normalizeSaudiMobile(parsed.data.mobile);
+  if (!mobile) return res.status(400).json({ message: "اكتب رقم جوال سعودي يبدأ بـ 05" });
+  try {
+    const r = await sendAdvertiserSignupCode(email, { name: parsed.data.name, company: parsed.data.company, phone: `+966${mobile}` });
+    return res.json({ ok: r.ok, message: r.message, retryAfterSeconds: r.retryAfterSeconds ?? null });
+  } catch (err) {
+    return fail(res, err, "signup code");
   }
 });
 

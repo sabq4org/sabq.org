@@ -36,6 +36,12 @@ describe.skipIf(!local)("public SEO projections on isolated PostgreSQL", () => {
       INSERT INTO categories (id,slug,english_slug) VALUES ('c','محليات','CWtMvGT');
     `);
     const app = express();
+    // جلسة معلن مصطنعة: الباقات وأسعارها للمعلن المسجل دخوله فقط (2026-12-15).
+    app.use((req, _res, next) => {
+      const id = req.header("x-test-advertiser");
+      (req as unknown as { session: { advertiserId?: string } }).session = id ? { advertiserId: id } : {};
+      next();
+    });
     app.use("/api/advertiser-payments", routes);
     server = app.listen(0, "127.0.0.1");
     await new Promise<void>(resolve => server.once("listening", resolve));
@@ -47,10 +53,20 @@ describe.skipIf(!local)("public SEO projections on isolated PostgreSQL", () => {
     server?.close();
     await pool?.end();
   });
-  it("does not seed a missing catalogue on a public GET", async () => {
+  const signedIn = { headers: { "x-test-advertiser": "adv-1" } };
+  it("hides packages and prices from visitors who are not signed in", async () => {
+    await pool.query(`INSERT INTO advertiser_packages VALUES ('z','مخفية',9900,1,0,1,true,'private')`);
     const response = await fetch(endpoint);
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(JSON.stringify(await response.json())).not.toContain("9900");
+    await pool.query("DELETE FROM advertiser_packages WHERE id = 'z'");
+  });
+  it("does not seed a missing catalogue on a signed-in GET", async () => {
+    memoryCache.delete("advertiser:public-packages:v1");
+    const response = await fetch(endpoint, signedIn);
     expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toContain("max-age=60");
+    expect(response.headers.get("cache-control")).toContain("no-store");
     expect(await response.json()).toEqual({ data: [] });
     expect((await pool.query("SELECT * FROM advertiser_packages")).rowCount).toBe(0);
   });
@@ -59,7 +75,7 @@ describe.skipIf(!local)("public SEO projections on isolated PostgreSQL", () => {
       ('a','نشطة',12000,4500,500,2,true,'private'),
       ('b','معطلة',100,1,0,1,false,'private')`);
     memoryCache.delete("advertiser:public-packages:v1");
-    expect(await (await fetch(endpoint)).json()).toEqual({ data: [
+    expect(await (await fetch(endpoint, signedIn)).json()).toEqual({ data: [
       { nameAr: "نشطة", priceHalalas: 12000, impressions: 4500, bonusImpressions: 500 },
     ] });
   });

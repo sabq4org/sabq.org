@@ -85,6 +85,16 @@ export interface CreateOrderInput {
   sessionAdvertiserId: string | null;
 }
 
+/** بريد المعلن المسجل دخوله: الطلب يُربط بحسابه هو لا ببريد يُكتب في النموذج. */
+export async function getAdvertiserEmail(advertiserId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ email: advertiserProfiles.email, isActive: advertiserProfiles.isActive })
+    .from(advertiserProfiles)
+    .where(eq(advertiserProfiles.id, advertiserId))
+    .limit(1);
+  return row && row.isActive ? row.email : null;
+}
+
 async function findOrCreateAdvertiser(input: CreateOrderInput): Promise<{ id: string; created: boolean }> {
   const email = input.email.toLowerCase();
   const [existing] = await db.select({ id: advertiserProfiles.id, isActive: advertiserProfiles.isActive }).from(advertiserProfiles).where(eq(advertiserProfiles.email, email)).limit(1);
