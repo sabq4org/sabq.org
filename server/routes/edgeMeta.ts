@@ -1329,7 +1329,7 @@ async function buildKeywordMeta(slug: string, isEn: boolean) {
           .where(and(eq(tags.id, row.id), eq(tags.status, "active"), eq(articles.status, "published")))
           .orderBy(desc(articles.publishedAt))
           .limit(20)
-      : (await getArticlesByKeyword(row.nameAr || slug)).articles;
+      : (await getArticlesByKeyword(slug)).articles;
     semanticHtml = buildLinkListHtml(
       isEn ? `Latest ${display} articles` : `أحدث أخبار ${display}`,
       latestRows.map((article: { slug: string; englishSlug: string | null; title: string | null }) => ({
