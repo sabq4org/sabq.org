@@ -35,11 +35,11 @@ describe("public newsroom HTTP contract", () => {
       expect(tool.inputSchema.additionalProperties).toBe(false);
       expect(JSON.stringify(spec.paths)).toContain('"' + tool.name + '"');
     }
-    expect(spec.paths["/search"].get.parameters.find((p: { name: string }) => p.name === "q").required).toBe(true);
+    expect(spec.paths["/search"].get.parameters.find((p: { name: string }) => p.name === "q").required).toBe(false);
   });
 
   it("keeps list limits, language and scope strict across transports", async () => {
-    for (const path of ["latest?limit=0","latest?limit=21","latest?limit=2.5","latest?limit=1&limit=2",
+    for (const path of ["latest?limit=0","latest?limit=51","latest?limit=2.5","latest?limit=1&limit=2",
       "latest?lang=fr","search?q=%25%25","guide?slug=..","sections?author=1","guides?lang=ur"]) {
       expect((await fetch(base + "/v1/" + path)).status, path).toBe(400);
     }
@@ -47,11 +47,11 @@ describe("public newsroom HTTP contract", () => {
     expect(listNews).not.toHaveBeenCalled();
     const topic = "الأهلي";
     expect((await fetch(base + "/v1/search?q=" + encodeURIComponent(topic))).status).toBe(200);
-    expect(listNews).toHaveBeenCalledWith({ lang: "ar", limit: 5, q: topic });
+    expect(listNews).toHaveBeenCalledWith({ lang: "ar", limit: 10, q: topic });
     expect((await fetch(base + "/v1/breaking?limit=2&lang=ur")).status).toBe(200);
     expect(listNews).toHaveBeenCalledWith({ lang: "ur", breaking: true, limit: 2 });
     expect((await fetch(base + "/v1/latest")).status).toBe(200);
-    expect(listNews).toHaveBeenCalledWith({ lang: "ar", limit: 5 });
+    expect(listNews).toHaveBeenCalledWith({ lang: "ar", limit: 10 });
     expect((await fetch(base + "/v1/dashboard")).status).toBe(404);
   });
 
@@ -76,13 +76,18 @@ describe("public newsroom HTTP contract", () => {
     }).mockResolvedValue(null);
     const url = base + "/v1/article.md?slug=one";
     expect(await (await fetch(url)).text()).toContain("ملخص الخبر");
+    expect((await fetch(url)).status).toBe(200); // cached result remains valid for its TTL
+    await new Promise(resolve => setTimeout(resolve, 1));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.advanceTimersByTime(60_001);
     expect((await fetch(url)).status).toBe(404);
     const withdrawn = (await rpc("tools/call", { name: "get_article", arguments: { slug: "one" } })).result;
     expect(withdrawn.isError).toBe(true);
-    expect(withdrawn.content[0].text).toContain("Do not reuse");
+    expect(withdrawn.content[0].text).toBe("Article not found or not published");
     vi.mocked(getArticle).mockRejectedValueOnce(new Error("private detail"));
     const response = await fetch(url);
     expect(response.status).toBe(503);
     expect(await response.text()).not.toContain("private detail");
+    vi.useRealTimers();
   });
 });

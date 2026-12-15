@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { PgDialect } from "drizzle-orm/pg-core";
 
 const state = vi.hoisted(() => ({
   rows: [] as Array<Record<string, unknown>>,
   selectedLimit: 0,
   selectCalls: 0,
+  condition: undefined as unknown,
 }));
 
 vi.mock("../../server/db", () => ({
@@ -14,7 +16,7 @@ vi.mock("../../server/db", () => ({
         const query = {
           from: () => query,
           leftJoin: () => query,
-          where: () => query,
+          where: (condition: unknown) => { state.condition = condition; return query; },
           orderBy: () => query,
           limit: async (value: number) => {
             state.selectedLimit = value;
@@ -66,7 +68,7 @@ describe("newsroom public news data layer", () => {
       lang: "ar",
       publishedAt: "2025-12-13T10:00:00.000Z",
       updatedAt: "2025-12-13T10:00:00.000Z",
-      section: "local",
+      section: { slug: "local", path: "local", name: "محليات", url: "https://sabq.org/category/local" },
       breaking: true,
     });
   });
@@ -75,9 +77,9 @@ describe("newsroom public news data layer", () => {
     state.rows = [row({ excerpt: `<p>${Array.from({ length: 140 }, (_, i) => `كلمة${i}`).join(" ")}</p>` })];
     const article = await getArticle({ lang: "en", slug: "canonical-slug" });
 
-    expect(article?.body).toBeNull();
+    expect(article).not.toHaveProperty("body");
     expect(article?.author).toBe("Ahmad Editor");
-    expect(article?.markdownUrl).toBe("https://api.sabq.org/api/newsroom/v1/article.md?lang=en&slug=canonical-slug");
+    expect(article?.markdownUrl).toBe("https://sabq.org/en/md/articles/2025/12/canonical-slug.md");
     expect(article?.summary.split(/\s+/)).toHaveLength(100);
     expect(article?.summary).not.toContain("<p>");
   });
@@ -96,9 +98,35 @@ describe("newsroom public news data layer", () => {
 
   it("returns active section names with canonical Arabic slugs", async () => {
     state.rows = [
-      { slug: "محليات", englishSlug: "local", name: "محليات" },
+      { slug: "local", englishSlug: "CWtMvGT", name: "محليات" },
       { slug: "", englishSlug: null, name: "" },
     ];
-    await expect(listSections({ lang: "ar" })).resolves.toEqual([{ slug: "local", name: "محليات" }]);
+    await expect(listSections({ lang: "ar" })).resolves.toMatchObject([{ slug: "local", path: "local", name: "محليات", nameEn: "محليات", url: "https://sabq.org/category/local" }]);
   });
+  it("resolves category metadata for search and escapes literal wildcards", async () => {
+    state.rows = [row({ id: "story-id", categorySlug: "saudi", categoryEnglishSlug: "CWtMvGT", categoryName: "محليات", categoryNameEn: "Saudi" })];
+    const items = await listNews({ lang: "ar", limit: 10, q: "%%%" });
+    expect(items[0]).toMatchObject({ id: "story-id", section: { slug: "saudi", name: "محليات", nameEn: "Saudi" } });
+    const query = new PgDialect().sqlToQuery(state.condition as Parameters<PgDialect["sqlToQuery"]>[0]);
+    expect(query.sql).toContain('"articles"."excerpt"');
+    expect(query.params).toContain("%\\%\\%\\%%");
+  });
+
+  it("only includes a cleaned body when the exact flag is enabled", async () => {
+    const original = process.env.PUBLIC_MCP_FULL_BODY;
+    try {
+      state.rows = [row({ content: '<p>خبر منشور</p><script>alert(1)</script><p>اقرأ أيضاً: إعلان</p><p>تفاصيل الخبر</p>' })];
+      delete process.env.PUBLIC_MCP_FULL_BODY;
+      expect(await getArticle({ lang: "ar", slug: "canonical-slug" })).not.toHaveProperty("body");
+      process.env.PUBLIC_MCP_FULL_BODY = "true";
+      expect(await getArticle({ lang: "ar", slug: "canonical-slug", include_body: false })).not.toHaveProperty("body");
+      const result = await getArticle({ lang: "ar", slug: "canonical-slug" });
+      expect(result?.body).toContain("تفاصيل الخبر");
+      expect(result?.body).not.toMatch(/script|alert|اقرأ/);
+      expect(result?.wordCount).toBeGreaterThan(0);
+    } finally {
+      if (original === undefined) delete process.env.PUBLIC_MCP_FULL_BODY; else process.env.PUBLIC_MCP_FULL_BODY = original;
+    }
+  });
+
 });

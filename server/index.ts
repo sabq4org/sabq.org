@@ -49,6 +49,7 @@ import { createServer } from "http";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import cors from "cors";
+import { newsroomCors, newsroomJson } from "./services/newsroom/cors";
 import compression from "compression";
 import cookieParser from "cookie-parser";
 import fs from "fs";
@@ -355,14 +356,12 @@ const previewPattern = process.env.FRONTEND_PREVIEW_PATTERN
   ? new RegExp(process.env.FRONTEND_PREVIEW_PATTERN)
   : null;
 
-// Public MCP clients in the Sabq browser app can send the version header.
-// Remote assistants connect server-to-server. No credentialed CORS grants.
-app.options("/api/newsroom/mcp", cors({
-  origin: ["https://sabq.org", "https://www.sabq.org"],
-  methods: ["GET", "POST"], allowedHeaders: ["Content-Type", "MCP-Protocol-Version", "Accept"],
-}));
+// Public newsroom responses must never inherit credentialed CORS.
+app.use("/api/newsroom", newsroomCors);
 
-app.use(cors({
+app.use((req, res, next) => {
+  if (req.path.startsWith("/api/newsroom")) return next();
+  return cors({
   origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
     // No Origin header at all → same-origin request or server-side call.
     // Allow so curl, health checks, and SSR-internal requests keep working.
@@ -439,7 +438,8 @@ app.use(cors({
   // قراءة جلستك الآن» عن «انتهت جلستك»، فبدونها يُطرد المستخدم إلى صفحة
   // الدخول عند عطل عابر في Redis.
   exposedHeaders: ['X-Session-Degraded'],
-}));
+})(req, res, next);
+});
 
 // Security headers with Helmet.js - 'unsafe-inline' and 'unsafe-eval' needed for Swagger UI
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -540,14 +540,7 @@ app.use(compression({
 
 app.use(cookieParser());
 // Parse only bounded JSON on the public news reader before the global media parser.
-app.use("/api/newsroom", (req, res, next) => {
-  if (req.method !== "POST") return next();
-  if (!req.is("application/json")) return res.status(415).json({ error: "Expected JSON." });
-  express.json({ limit: "16kb" })(req, res, (error?: { status?: number }) => {
-    if (error) return res.status(error.status === 413 ? 413 : 400).json({ error: "Invalid payload." });
-    next();
-  });
-});
+app.use("/api/newsroom", newsroomJson);
 app.use(express.json({
   limit: '25mb', // base64 image uploads from mobile inflate ~33% over the
                  // raw photo, so a couple of phone images need headroom.
@@ -1140,7 +1133,9 @@ if (!(globalThis as any).__sabqServer) {
 
     const { registerRoutes } = await import("./routes");
     // Anonymous, read-only public news. No Passport or dashboard MCP dispatch.
-    app.use("/api/newsroom", (await import("./routes/newsroom")).default);
+    const newsroomRoutes = await import("./routes/newsroom");
+    app.use("/api/newsroom", newsroomRoutes.default);
+    app.use(newsroomRoutes.publicDiscovery);
     const { edgeExistsHandler } = await import("./routes/edgeExistsRoute");
     app.get("/api/edge-exists", edgeExistsHandler);
 

@@ -24,6 +24,8 @@
       "semantics": "Current public Sabq news summaries and Arabic service-guide references with attribution and original links; full article text is not provided.",
       "endpoints": [
         { "id": "openapi", "url": "https://api.sabq.org/api/newsroom/openapi.json", "format": "application/json", "method": "GET" },
+        { "id": "server-card", "url": "https://sabq.org/.well-known/mcp/server-card.json", "format": "application/json", "method": "GET" },
+        { "id": "article-markdown-dated", "url_template": "https://sabq.org/md/articles/{YYYY}/{MM}/{slug}.md", "format": "text/markdown", "method": "GET" },
         { "id": "mcp", "url": "https://api.sabq.org/api/newsroom/mcp", "format": "application/json", "method": "POST" },
         { "id": "news-json", "url": "https://api.sabq.org/api/newsroom/v1/latest", "format": "application/json", "method": "GET" },
         { "id": "article-markdown", "url_template": "https://api.sabq.org/api/newsroom/v1/article.md?lang=ar&slug={slug}", "format": "text/markdown", "method": "GET" },

@@ -27,6 +27,15 @@ beforeEach(() => {
 });
 
 describe("AI readiness at the Pages edge", () => {
+  it.each(["/md/articles/2025/12/a.md", "/en/md/articles/2025/12/a.md", "/ur/md/articles/2025/12/a.md", "/.well-known/mcp/server-card.json"])("proxies discovery path %s to the API", async path => {
+    fetcher.mockResolvedValue(new Response("proxied", { headers: { "Content-Type": "text/plain" } }));
+    const next = vi.fn();
+    const response = await onRequest({ request: new Request(`https://sabq.org${path}`), env: { API_ORIGIN: "https://api.example.test" }, next, waitUntil: vi.fn() });
+    expect(await response.text()).toBe("proxied");
+    expect(next).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalled();
+  });
+
   it.each([
     ["text/markdown", true],
     ["text/markdown;q=0.9, text/html;q=0.8", true],

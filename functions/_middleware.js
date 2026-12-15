@@ -203,6 +203,8 @@ export function isIndexNowKeyPath(p, env = {}) {
 function isProxyPath(p, env = {}) {
   return (
     p.startsWith("/api/") ||
+    p.startsWith("/md/articles/") || p.startsWith("/en/md/") || p.startsWith("/ur/md/") ||
+    p.startsWith("/.well-known/mcp/") ||
     p === "/health" ||
     p === "/ready" ||
     p === "/ads.txt" ||

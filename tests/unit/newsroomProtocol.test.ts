@@ -87,16 +87,23 @@ describe("public Sabq News MCP protocol", () => {
     expect(badVersion.status).toBe(400);
 
     const badAccept = await fetch(endpoint, { method: "POST", headers: { accept: "application/json", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 8, method: "ping" }) });
-    expect(badAccept.status).toBe(406);
+    expect(badAccept.status).toBe(200);
   });
 
-  it("rejects untrusted origins but permits server-to-server requests without Origin", async () => {
+  it("permits arbitrary origins and server-to-server requests", async () => {
     const rejected = await request({ jsonrpc: "2.0", id: 9, method: "ping" }, { origin: "https://evil.example" });
-    expect(rejected.status).toBe(403);
+    expect(rejected.status).toBe(200);
     const nullOrigin = await request({ jsonrpc: "2.0", id: 10, method: "ping" }, { origin: "null" });
-    expect(nullOrigin.status).toBe(403);
+    expect(nullOrigin.status).toBe(200);
     const serverToServer = await request({ jsonrpc: "2.0", id: 11, method: "ping" });
     expect(serverToServer.status).toBe(200);
+  });
+
+  it("returns an event stream when that is the requested response type", async () => {
+    const response = await request({ jsonrpc: "2.0", id: 12, method: "ping" }, { accept: "text/event-stream" });
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    expect(await response.text()).toContain('data: {"jsonrpc":"2.0","id":12,"result":{}}');
+    expect(response.headers.get("set-cookie")).toBeNull();
   });
 
   it("uses the permitted GET fallback contract without opening an SSE stream", async () => {
