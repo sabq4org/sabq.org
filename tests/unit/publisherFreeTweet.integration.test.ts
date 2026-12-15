@@ -31,6 +31,7 @@ import {
   saveAgencyFreeTweet,
   type FreeTweetInput,
 } from "../../server/services/publisherFreeTweetService";
+import { updateEditablePost } from "../../server/services/socialPublishing/socialPublishingService";
 
 const url = process.env.EDITORIAL_LIST_TEST_DATABASE_URL ?? process.env.SESSION_REVOCATION_TEST_URL;
 const local = url && ["localhost", "127.0.0.1", "::1", "[::1]"].includes(new URL(url).hostname);
@@ -167,5 +168,15 @@ const tweet = (over: Partial<FreeTweetInput> = {}): FreeTweetInput => ({
     const [row] = await listAgencySocialPosts(pub);
     expect(row).toMatchObject({ status: "canceled", withdrawn: true, free: true });
     await expect(saveAgencyFreeTweet(pub, "member-1", tweet(), post.id)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("never rewrites a tweet Sabq already scheduled, even if the agency edit raced the approval", async () => {
+    const pub = await agency("approval");
+    const { post } = await saveAgencyFreeTweet(pub, "member-1", tweet());
+    // سبق جدولها بعد أن قرأتها الوكالة: التحديث المقيّد بـ draft/failed يرفض دون أن يكتب شيئًا
+    await pool.query(`UPDATE social_posts SET status = 'scheduled' WHERE id = $1`, [post.id]);
+    await expect(updateEditablePost(post.id, { text: "نص الوكالة الجديد" }, ["draft", "failed"])).rejects.toMatchObject({ status: 409 });
+    const { rows } = await pool.query(`SELECT text, status FROM social_posts WHERE id = $1`, [post.id]);
+    expect(rows[0]).toEqual({ text: tweet().text, status: "scheduled" });
   });
 });

@@ -160,7 +160,7 @@ export async function saveAgencyFreeTweet(
       imageSource: "none",
       imageUrl: null,
       ...media,
-    });
+    }, ["draft", "failed"]);
     const [updated] = await db
       .update(socialPosts)
       .set({ requestedAt: askedAt, updatedAt: new Date() })

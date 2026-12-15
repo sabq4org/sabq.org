@@ -633,13 +633,17 @@ const agencyFreeTweetSchema = z.object({
   mediaUrls: z.array(z.string().min(1).max(2000)).max(4).default([]),
   requestedAt: z.string().datetime({ offset: true }).nullish(),
   action: z.enum(["submit", "publish_now", "schedule"]),
-});
+}).strict();
 
 router.post("/api/publisher/portal/social/free", async (req, res) => {
   try {
     const parsed = agencyFreeTweetSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "بيانات غير صحيحة" });
+      const issue = parsed.error.issues[0];
+      const message = issue?.code === "unrecognized_keys"
+        ? `حقول غير معروفة: ${issue.keys.join("، ")}`
+        : issue?.message ?? "بيانات غير صحيحة";
+      return res.status(400).json({ message });
     }
     const { requestedAt, postId, linkUrl, ...input } = parsed.data;
     const result = await saveAgencyFreeTweet(
