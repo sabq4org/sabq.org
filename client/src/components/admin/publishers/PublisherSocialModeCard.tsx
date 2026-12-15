@@ -20,7 +20,15 @@ const OPTIONS: Array<{ value: Mode; title: string; hint: string }> = [
 ];
 
 /** إعداد النشر الاجتماعي للوكالة: مغلق، أو بموافقة سبق (الافتراضي)، أو نشر مباشر. */
-export function PublisherSocialModeCard({ publisherId, mode }: { publisherId: string; mode: string | null | undefined }) {
+export function PublisherSocialModeCard({
+  publisherId,
+  mode,
+  variant = "card",
+}: {
+  publisherId: string;
+  mode: string | null | undefined;
+  variant?: "card" | "portal";
+}) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const current: Mode = mode === "off" || mode === "direct" ? mode : "approval";
@@ -38,6 +46,45 @@ export function PublisherSocialModeCard({ publisherId, mode }: { publisherId: st
     },
     onError: () => toast({ title: "خطأ", description: "تعذر حفظ الإعداد", variant: "destructive" }),
   });
+
+  if (variant === "portal") {
+    const label = current === "direct" ? "فوري" : current === "approval" ? "بموافقة" : "مغلق";
+    const hint =
+      current === "direct"
+        ? "منشورات الوكالة على حسابات سبق تخرج دون مراجعة. غيّرها إلى «بموافقة» لتمر على أطلس أولًا."
+        : current === "approval"
+          ? "كل منشور للوكالة ينتظر موافقتكم في صفحة النشر الاجتماعي قبل أن يخرج."
+          : "لا يظهر زر النشر الاجتماعي للوكالة.";
+    return (
+      <div className="pp-grp" style={{ marginTop: 16 }} data-pp-target="social">
+        <div className="pp-row" style={{ flexWrap: "wrap" }}>
+          <div className="pp-ico c-b">
+            <Share2 className="h-[18px] w-[18px]" />
+          </div>
+          <div className="pp-tx" style={{ minWidth: 200 }}>
+            <b>النشر الاجتماعي: {label}</b>
+            <small>{hint}</small>
+          </div>
+          <div className="pp-seg" style={{ background: "var(--pp-hair)" }} role="radiogroup" aria-label="النشر الاجتماعي">
+            {(["off", "approval", "direct"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={current === m}
+                className={current === m ? "on" : ""}
+                disabled={save.isPending}
+                onClick={() => current !== m && save.mutate(m)}
+                data-testid={`radio-social-${m}`}
+              >
+                {m === "direct" ? "فوري" : m === "approval" ? "بموافقة" : "مغلق"}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <Card className="border-border/60 shadow-none">

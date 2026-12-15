@@ -37,6 +37,7 @@ import {
   updateGuideSection,
 } from "../services/publisherPortalService";
 import { loadAgencyPulses } from "../services/staffPublisherPulse";
+import { getAgencyFile } from "../services/publisherAgencyFileService";
 import { getPublisherAnalytics, type AnalyticsRange } from "../services/publisherAnalyticsService";
 import {
   getPortalArticleReport,
@@ -253,6 +254,16 @@ router.get(
     }
   },
 );
+
+// «ملف الوكالة» للإدارة (تصور 2026-12-15): أرقام الأداء وعدّاد الحالات. قراءة فقط.
+router.get("/api/admin/publishers/:id/file", requireAuth, requirePublisherManagement, async (req, res) => {
+  try {
+    res.json(await getAgencyFile(req.params.id));
+  } catch (error) {
+    console.error("[Publisher Portal] agency file failed:", error);
+    res.status(500).json({ message: "تعذر جلب أداء الوكالة" });
+  }
+});
 
 const addMemberSchema = z.discriminatedUnion("mode", [
   z.object({

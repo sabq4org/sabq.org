@@ -650,6 +650,7 @@ const memberSelection = {
   profileImageUrl: users.profileImageUrl,
   role: users.role,
   status: users.status,
+  lastLoginAt: users.lastLoginAt,
 };
 
 export async function listPublisherMembers(publisherId: string) {
