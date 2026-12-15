@@ -5,6 +5,7 @@ import { isPubliclyVisible } from "@shared/articleVisibility";
 import { normalizeBylineName, isInstitutionalByline } from "@shared/publicByline";
 import { htmlToPlainText } from "../../utils/newsArticleSchema";
 import { db } from "../../db";
+import { fullBodyEnabled } from "./flags";
 
 export type Language = "ar" | "en" | "ur";
 
@@ -140,8 +141,8 @@ function rowToSummary(row: NewsRow, lang: Language): NewsSummary | null {
   // Arabic categories carry an opaque short id in englishSlug (e.g. "CWtMvGT"
   // for saudi); the public section path is always the category slug.
   const sectionSlug = row.categorySlug;
-  // The AI-use policy permits short summaries with attribution, not article
-  // bodies. Keep this projection metadata-only and cap it at 100 words.
+  // Summaries stay capped at 100 words. The article body is added only by
+  // rowToArticle (get_article), never in list or search results.
   const plainExcerpt = shortSummary(row.excerpt || "");
   return {
     id: row.id || "",
@@ -167,7 +168,7 @@ function rowToSummary(row: NewsRow, lang: Language): NewsSummary | null {
 function rowToArticle(row: NewsRow, lang: Language): NewsArticle | null {
   const summary = rowToSummary(row, lang);
   if (!summary) return null;
-  if (process.env.PUBLIC_MCP_FULL_BODY !== "true" || !row.content) return summary;
+  if (!fullBodyEnabled() || !row.content) return summary;
   const content = row.content.replace(/<(script|style|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
     .replace(/<(?:div|aside|p)\b[^>]*(?:class|id)=["'][^"']*(?:advert|ads|read-also)[^"']*["'][^>]*>[\s\S]*?<\/(?:div|aside|p)>/gi, "")
     .replace(/<h([1-6])\b[^>]*>/gi, (_match, level: string) => `\n\n${"#".repeat(Number(level))} `)
@@ -186,7 +187,7 @@ function searchCondition(title: Parameters<typeof ilike>[0], excerpt: Parameters
   return or(ilike(title, pattern), ilike(excerpt, pattern));
 }
 
-type QueryInput = { q?: string; section?: string; breaking?: boolean; slug?: string; now: Date; limit: number };
+type QueryInput = { q?: string; section?: string; breaking?: boolean; slug?: string; now: Date; limit: number; withBody?: boolean };
 
 type Byline = Record<"firstName" | "lastName" | "firstNameEn" | "lastNameEn", SQLWrapper>;
 function eligibleByline(author: Byline, reporter: Byline) {
@@ -233,7 +234,7 @@ async function queryArabic(input: QueryInput): Promise<NewsRow[]> {
   if (input.slug) conditions.push(or(eq(articles.slug, input.slug), eq(articles.englishSlug, input.slug)));
   if (input.section?.trim()) conditions.push(or(eq(categories.slug, input.section.trim()), eq(categories.englishSlug, input.section.trim())));
   return db.select({
-    id: articles.id, imageUrl: articles.imageUrl, ...(input.slug && process.env.PUBLIC_MCP_FULL_BODY === "true" ? { content: articles.content } : {}), status: articles.status, title: articles.title, slug: articles.slug, englishSlug: articles.englishSlug, excerpt: articles.excerpt,
+    id: articles.id, imageUrl: articles.imageUrl, ...(input.slug && input.withBody !== false && fullBodyEnabled() ? { content: articles.content } : {}), status: articles.status, title: articles.title, slug: articles.slug, englishSlug: articles.englishSlug, excerpt: articles.excerpt,
     publishedAt: articles.publishedAt, updatedAt: articles.updatedAt, newsType: articles.newsType,
     articleType: articles.articleType, categorySlug: categories.slug, categoryEnglishSlug: categories.englishSlug,
     categoryName: categories.nameAr, categoryNameEn: categories.nameEn, authorFirstName: author.firstName, authorLastName: author.lastName,
@@ -264,7 +265,7 @@ async function queryEnglish(input: QueryInput): Promise<NewsRow[]> {
   if (input.slug) conditions.push(or(eq(enArticles.slug, input.slug), eq(enArticles.englishSlug, input.slug))!);
   if (input.section?.trim()) conditions.push(eq(enCategories.slug, input.section.trim()));
   return db.select({
-    id: enArticles.id, imageUrl: enArticles.imageUrl, ...(input.slug && process.env.PUBLIC_MCP_FULL_BODY === "true" ? { content: enArticles.content } : {}), status: enArticles.status, title: enArticles.title, slug: enArticles.slug, englishSlug: enArticles.englishSlug, excerpt: enArticles.excerpt,
+    id: enArticles.id, imageUrl: enArticles.imageUrl, ...(input.slug && input.withBody !== false && fullBodyEnabled() ? { content: enArticles.content } : {}), status: enArticles.status, title: enArticles.title, slug: enArticles.slug, englishSlug: enArticles.englishSlug, excerpt: enArticles.excerpt,
     publishedAt: enArticles.publishedAt, updatedAt: enArticles.updatedAt, newsType: enArticles.newsType,
     articleType: enArticles.articleType, categorySlug: enCategories.slug, categoryName: categories.nameAr, categoryNameEn: enCategories.name,
     authorFirstName: author.firstName, authorLastName: author.lastName, authorFirstNameEn: author.firstNameEn,
@@ -295,7 +296,7 @@ async function queryUrdu(input: QueryInput): Promise<NewsRow[]> {
   if (input.slug) conditions.push(or(eq(urArticles.slug, input.slug), eq(urArticles.englishSlug, input.slug))!);
   if (input.section?.trim()) conditions.push(eq(urCategories.slug, input.section.trim()));
   return db.select({
-    id: urArticles.id, imageUrl: urArticles.imageUrl, ...(input.slug && process.env.PUBLIC_MCP_FULL_BODY === "true" ? { content: urArticles.content } : {}), status: urArticles.status, title: urArticles.title, slug: urArticles.slug, englishSlug: urArticles.englishSlug, excerpt: urArticles.excerpt,
+    id: urArticles.id, imageUrl: urArticles.imageUrl, ...(input.slug && input.withBody !== false && fullBodyEnabled() ? { content: urArticles.content } : {}), status: urArticles.status, title: urArticles.title, slug: urArticles.slug, englishSlug: urArticles.englishSlug, excerpt: urArticles.excerpt,
     publishedAt: urArticles.publishedAt, updatedAt: urArticles.updatedAt, newsType: urArticles.newsType,
     articleType: urArticles.articleType, categorySlug: urCategories.slug, categoryName: categories.nameAr, categoryNameEn: categories.nameEn,
     authorFirstName: author.firstName, authorLastName: author.lastName, authorFirstNameEn: author.firstNameEn,
@@ -326,9 +327,18 @@ export async function getArticle(input: { lang: Language; slug: string; include_
   if (lang !== "ar" && lang !== "en" && lang !== "ur") throw new RangeError("Unsupported language");
   const slug = input.slug.trim();
   if (!slug || slug.length > 300) return null;
-  const queryInput = { now: new Date(), slug, limit: 1 };
+  const queryInput = { now: new Date(), slug, limit: 1, withBody: input.include_body !== false };
   const rows = lang === "ar" ? await queryArabic(queryInput) : lang === "en" ? await queryEnglish(queryInput) : await queryUrdu(queryInput);
   return rows.length ? rowToArticle(input.include_body === false ? { ...rows[0], content: null } : rows[0], lang) : null;
+}
+
+type Section = { slug: string; path: string; name: string; nameEn: string; url: string };
+
+// The category join matches either slug or englishSlug, so one translated
+// category can fan out into several rows. Keep the first row per slug.
+function uniqueSections(items: Section[]): Section[] {
+  const seen = new Set<string>();
+  return items.filter((item) => !seen.has(item.slug) && seen.add(item.slug));
 }
 
 export async function listSections(input: { lang: Language }): Promise<{ slug: string; path: string; name: string; nameEn: string; url: string }[]> {
@@ -344,10 +354,10 @@ export async function listSections(input: { lang: Language }): Promise<{ slug: s
     const rows = await db.select({ slug: enCategories.slug, name: enCategories.name, nameAr: categories.nameAr, nameEn: categories.nameEn }).from(enCategories)
       .leftJoin(categories, or(eq(categories.englishSlug, enCategories.slug), eq(categories.slug, enCategories.slug)))
       .where(eq(enCategories.status, "active")).orderBy(desc(enCategories.displayOrder), enCategories.slug).limit(MAX_LIMIT);
-    return rows.flatMap((row) => row.name.trim() ? [{ slug: row.slug, path: row.slug, name: row.nameAr || row.name.trim(), nameEn: row.nameEn || row.name.trim(), url: `${SITE_ORIGIN}/${lang}/category/${encodeURIComponent(row.slug)}` }] : []);
+    return uniqueSections(rows.flatMap((row) => row.name.trim() ? [{ slug: row.slug, path: row.slug, name: row.nameAr || row.name.trim(), nameEn: row.nameEn || row.name.trim(), url: `${SITE_ORIGIN}/${lang}/category/${encodeURIComponent(row.slug)}` }] : []));
   }
   const rows = await db.select({ slug: urCategories.slug, name: urCategories.name, nameAr: categories.nameAr, nameEn: categories.nameEn }).from(urCategories)
       .leftJoin(categories, or(eq(categories.englishSlug, urCategories.slug), eq(categories.slug, urCategories.slug)))
     .where(eq(urCategories.status, "active")).orderBy(desc(urCategories.displayOrder), urCategories.slug).limit(MAX_LIMIT);
-  return rows.flatMap((row) => row.name.trim() ? [{ slug: row.slug, path: row.slug, name: row.nameAr || row.name.trim(), nameEn: row.nameEn || row.name.trim(), url: `${SITE_ORIGIN}/${lang}/category/${encodeURIComponent(row.slug)}` }] : []);
+  return uniqueSections(rows.flatMap((row) => row.name.trim() ? [{ slug: row.slug, path: row.slug, name: row.nameAr || row.name.trim(), nameEn: row.nameEn || row.name.trim(), url: `${SITE_ORIGIN}/${lang}/category/${encodeURIComponent(row.slug)}` }] : []));
 }

@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { getArticle, listNews, listSections } from "./news";
+import { fullBodyEnabled } from "./flags";
 import { getGuide, listGuides } from "./guides";
 
 export const attribution = {
   publisher: "سبق", policy: "https://sabq.org/ai-policy",
-  citation: "Credit Sabq and link directly to each original URL. Short summaries only. No training.",
+  citation: "Credit Sabq and link directly to each original URL. Full article text may be read to answer and cite; quote at most about 150 words. No training and no republication.",
 };
 const lang = z.enum(["ar", "en", "ur"]).default("ar").describe("News edition. Defaults to Arabic.");
 const limit = z.number().int().min(1).max(50).default(10);
@@ -92,7 +93,7 @@ const operations = [
     const { query: _query, q: _q, ...rest } = input;
     return listNews({ ...rest, q: phrase });
   }),
-  define("get_article", "article", "ملخص الخبر", "Read the current public summary, source URL and dates by Sabq news slug and language. Recheck before citing.", z.strictObject({ lang, slug: slug.optional(), url: z.string().max(500).optional(), include_body: z.boolean().default(true) }), input => {
+  define("get_article", "article", "ملخص الخبر", "Read a published Sabq news article by slug or URL: summary, source URL, dates and, unless include_body is false, the full article text as Markdown in body. Recheck before citing.", z.strictObject({ lang, slug: slug.optional(), url: z.string().max(500).optional(), include_body: z.boolean().default(true) }), input => {
     if (input.url !== undefined) return getArticle({ ...parseArticleUrl(input.url), include_body: input.include_body });
     if (!input.slug) throw new InputError("url: or slug is required");
     return getArticle({ lang: input.lang, slug: input.slug, include_body: input.include_body });
@@ -118,7 +119,7 @@ export async function callTool(name: string, args: unknown) {
     delete normalizedInput.q;
   }
   const normalized = Object.fromEntries(Object.entries(normalizedInput).sort(([a], [b]) => a.localeCompare(b)));
-  const key = JSON.stringify([name, normalized || {}, name === "get_article" && process.env.PUBLIC_MCP_FULL_BODY === "true"]);
+  const key = JSON.stringify([name, normalized || {}, name === "get_article" && fullBodyEnabled()]);
   const hit = cache.get(key);
   if (hit && hit.expires > Date.now()) return hit.value as Awaited<ReturnType<typeof tool.run>>;
   cache.delete(key);
