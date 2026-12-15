@@ -105,18 +105,26 @@ export default function AdminPublisherArticles() {
   const [note, setNote] = useState<{ mode: "return" | "reject"; text: string } | null>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
 
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 50;
   const serverStatus = filter === "pending" || filter === "returned" ? "draft" : filter === "all" ? undefined : filter;
+  const reviewState = filter === "pending" ? "pending" : filter === "returned" ? "needs_changes" : undefined;
   const { data, isLoading } = useQuery<{ articles: QueueArticle[]; total: number; limit: number }>({
-    queryKey: ["/api/admin/publishers/articles", { page: 1, limit: 100, status: serverStatus }],
+    queryKey: ["/api/admin/publishers/articles", { page, limit: PAGE_SIZE, status: serverStatus, reviewState }],
     refetchInterval: 60_000,
   });
-  const { data: draftData } = useQuery<{ articles: QueueArticle[] }>({
-    queryKey: ["/api/admin/publishers/articles", { page: 1, limit: 100, status: "draft" }],
+  // العدّادان من إجمالي الخادم (limit=1) لا من صفحة محمّلة
+  const { data: pendingData } = useQuery<{ total: number }>({
+    queryKey: ["/api/admin/publishers/articles", { page: 1, limit: 1, status: "draft", reviewState: "pending" }],
     refetchInterval: 60_000,
   });
-  const drafts = Array.isArray(draftData?.articles) ? draftData!.articles : [];
-  const pendingCount = drafts.filter((a) => a.publisherStatus === "pending").length;
-  const returnedCount = drafts.filter((a) => a.publisherStatus === "needs_changes").length;
+  const { data: returnedData } = useQuery<{ total: number }>({
+    queryKey: ["/api/admin/publishers/articles", { page: 1, limit: 1, status: "draft", reviewState: "needs_changes" }],
+    refetchInterval: 60_000,
+  });
+  const pendingCount = Number(pendingData?.total ?? 0);
+  const returnedCount = Number(returnedData?.total ?? 0);
+  const totalPages = Math.max(1, Math.ceil(Number(data?.total ?? 0) / PAGE_SIZE));
 
   const list = useMemo(() => {
     const rows = Array.isArray(data?.articles) ? data!.articles : [];
@@ -335,6 +343,7 @@ export default function AdminPublisherArticles() {
                     onClick={() => {
                       setFilter(f.key);
                       setSelectedId(null);
+                      setPage(1);
                     }}
                     count={f.key === "pending" ? pendingCount : f.key === "returned" ? returnedCount : undefined}
                     testId={`filter-${f.key}`}
@@ -381,6 +390,21 @@ export default function AdminPublisherArticles() {
                     );
                   })
                 )}
+                {totalPages > 1 ? (
+                  <div className="pp-row" style={{ justifyContent: "space-between" }}>
+                    <small style={{ color: "var(--pp-ink3)" }} data-testid="text-pagination-info">
+                      صفحة <Num>{page}</Num> من <Num>{totalPages}</Num>
+                    </small>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button type="button" className="pp-btn sm s" onClick={() => { setPage((p) => Math.max(1, p - 1)); setSelectedId(null); }} disabled={page === 1} data-testid="button-prev-page">
+                        السابق
+                      </button>
+                      <button type="button" className="pp-btn sm s" onClick={() => { setPage((p) => Math.min(totalPages, p + 1)); setSelectedId(null); }} disabled={page >= totalPages} data-testid="button-next-page">
+                        التالي
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
               {selected ? (
                 preview(selected)

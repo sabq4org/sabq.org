@@ -228,6 +228,17 @@ export function PublisherLayout({ children }: PublisherLayoutProps) {
               <b style={{ flex: 1, fontSize: 15, minWidth: 0 }}>{agencyName}</b>
               <NotificationBell />
               <div className="pp-av" style={{ width: 34, height: 34, fontSize: 12 }}>{avatar}</div>
+              <button
+                type="button"
+                className="pp-btn sm s"
+                style={{ padding: "0 10px" }}
+                onClick={handleLogout}
+                title="تسجيل الخروج"
+                aria-label="تسجيل الخروج"
+                data-testid="button-logout-mobile"
+              >
+                <LogOut size={18} />
+              </button>
             </div>
             <div className="pp-pnav">
               {items.map((item) => (

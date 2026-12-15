@@ -19,6 +19,7 @@ import {
   notifyAdmins,
   notifyPublisherMembers,
   listAgencyReviewQueue,
+  getPublisherHealthCounts,
   listGuideSectionsAdmin,
   listOwnPublisherRequests,
   listPublisherRequests,
@@ -733,7 +734,9 @@ router.get("/api/admin/publishers/articles", requireAuth, requirePublisherManage
   try {
     const page = Math.max(1, parseInt(req.query.page as string) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
-    res.json(await listAgencyReviewQueue({ page, limit, status: req.query.status as string | undefined }));
+    const rawState = String(req.query.reviewState ?? "");
+    const reviewState = rawState === "pending" || rawState === "needs_changes" ? rawState : undefined;
+    res.json(await listAgencyReviewQueue({ page, limit, status: req.query.status as string | undefined, reviewState }));
   } catch (error) {
     console.error("[Publisher Portal] review queue failed:", error);
     res.status(500).json({ message: "تعذر جلب طابور المراجعة" });
@@ -759,9 +762,14 @@ router.get("/api/admin/publishers/rich-list", requireAuth, requirePublisherManag
     const list = await listPublishersRich({ page, limit, isActive });
     // «نبض» كل وكالة (نشر الشهر + آخر 14 يومًا) لخط النشاط في القائمة. قراءة فقط،
     // وفشله لا يُسقط القائمة: تعود الوكالة بلا نبض.
-    const pulses = await loadAgencyPulses(list.publishers.map((p) => p.id)).catch(() => new Map());
+    const [pulses, healthCounts] = await Promise.all([
+      loadAgencyPulses(list.publishers.map((p) => p.id)).catch(() => new Map()),
+      // شريط الصحة على كل الوكالات لا الصفحة الحالية
+      getPublisherHealthCounts().catch(() => null),
+    ]);
     res.json({
       ...list,
+      healthCounts,
       publishers: list.publishers.map((p) => (pulses.has(p.id) ? { ...p, pulse: pulses.get(p.id) } : p)),
     });
   } catch (error) {

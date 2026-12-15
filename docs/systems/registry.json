@@ -418,6 +418,8 @@
         "shared/publisherApplications.ts",
         "tests/unit/publisherApplications.test.ts",
         "client/src/components/publisher/**",
+        "client/src/components/publishers-portal/**",
+        "server/services/publisherAnalyticsService.ts",
         "server/services/articleSlugService.ts",
         "tests/unit/articleSlugService.test.ts",
         "docs/editorial/**",
@@ -717,7 +719,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-14"
+      "lastReviewed": "2026-12-15"
     },
     {
       "id": "ifox",

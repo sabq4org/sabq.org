@@ -205,7 +205,12 @@ export default function AdminPublishers() {
   const [page, setPage] = useState(1);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
 
-  const { data: listData, isLoading } = useQuery<{ publishers: RichPublisher[]; total: number; limit: number }>({
+  const { data: listData, isLoading } = useQuery<{
+    publishers: RichPublisher[];
+    total: number;
+    limit: number;
+    healthCounts?: Record<string, number> | null;
+  }>({
     queryKey: ["/api/admin/publishers/rich-list", { page, limit: 60 }],
   });
   const publishers = Array.isArray(listData?.publishers) ? listData!.publishers : [];
@@ -213,6 +218,10 @@ export default function AdminPublishers() {
   const limit = Number(listData?.limit) || 60;
   const totalPages = Math.max(1, Math.ceil(total / limit));
 
+  const { data: monthStats } = useQuery<{ published: number; previousPeriod: number | null }>({
+    queryKey: ["/api/admin/publishers/analytics", { range: "month" }],
+    refetchInterval: 300_000,
+  });
   const { data: summary } = useQuery<PublishersSummary>({
     queryKey: ["/api/admin/publishers/summary"],
     refetchInterval: 120_000,
@@ -236,13 +245,20 @@ export default function AdminPublishers() {
 
   const groupCounts = useMemo(() => {
     const counts: Record<string, number> = { ok: 0, warn: 0, none: 0, off: 0 };
-    for (const p of publishers) counts[groupOf(p.health)] += 1;
+    // من الخادم على كل الوكالات؛ وعند غيابه نعدّ الصفحة المحمّلة
+    const all = listData?.healthCounts;
+    if (all) {
+      for (const [state, n] of Object.entries(all)) counts[groupOf(state)] += Number(n) || 0;
+    } else {
+      for (const p of publishers) counts[groupOf(p.health)] += 1;
+    }
     return counts;
-  }, [publishers]);
+  }, [publishers, listData?.healthCounts]);
 
-  const monthPublished = publishers.reduce((n, p) => n + (p.pulse?.publishedThisMonth ?? 0), 0);
-  const prevPublished = publishers.reduce((n, p) => n + (p.pulse?.publishedPreviousPeriod ?? 0), 0);
-  const hasPulse = publishers.some((p) => p.pulse);
+  // إجمالي نشر الشهر لكل الوكالات من مسار التحليلات (لا من صفحة القائمة)
+  const monthPublished = Number(monthStats?.published ?? 0);
+  const prevPublished = Number(monthStats?.previousPeriod ?? 0);
+  const hasPulse = !!monthStats;
   const delta = prevPublished > 0 ? Math.round(((monthPublished - prevPublished) / prevPublished) * 100) : null;
   const agencyTotal = summary?.total ?? total;
 

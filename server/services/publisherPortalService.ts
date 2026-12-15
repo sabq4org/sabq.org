@@ -1941,6 +1941,43 @@ export async function listPublishersRich(opts: { page?: number; limit?: number; 
 }
 
 /**
+ * عدّ حالات صحة كل الوكالات (لا الصفحة الحالية) لشريط الصحة في ترويسة
+ * «قائمة الناشرين». نفس منطق listPublishersRich: أول باقة صالحة + آخر باقة.
+ */
+export async function getPublisherHealthCounts(): Promise<Record<string, number>> {
+  const now = new Date();
+  const [rows, credits] = await Promise.all([
+    db
+      .select({ id: publishers.id, isActive: publishers.isActive, publishingEndsAt: publishers.publishingEndsAt })
+      .from(publishers),
+    db
+      .select()
+      .from(publisherCredits)
+      .orderBy(desc(publisherCredits.isUnlimited), desc(publisherCredits.createdAt)),
+  ]);
+  const creditsByPublisher = new Map<string, Array<typeof credits[number]>>();
+  for (const credit of credits) {
+    const list = creditsByPublisher.get(credit.publisherId) ?? [];
+    list.push(credit);
+    creditsByPublisher.set(credit.publisherId, list);
+  }
+  const counts: Record<string, number> = {};
+  for (const publisher of rows) {
+    const list = creditsByPublisher.get(publisher.id) ?? [];
+    const active = list.find((c) => c.isActive && (!c.expiryDate || new Date(c.expiryDate) >= now)) ?? null;
+    const health = derivePublisherHealth({
+      isActive: publisher.isActive,
+      publishingEndsAt: effectivePublishingEndsAt(publisher.publishingEndsAt, list, now),
+      activeCredit: active,
+      hadPackageBefore: list.length > 0,
+      now,
+    });
+    counts[health] = (counts[health] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/**
  * أرقام الترويسة على كل الوكالات لا على الصفحة الحالية — البطاقات القديمة
  * كانت تقول «نشطة (الصفحة)» وهو رقم لا يعني شيئاً للإدارة.
  */
@@ -2024,7 +2061,9 @@ export async function getPublishersSummary() {
  * طابور مراجعة مواد الوكالات (كل الناشرين): كان الواجهة تستدعي مساراً
  * غير موجود. المعلقة أولاً (الأقدم إرسالاً في الصدارة لعدالة SLA).
  */
-export async function listAgencyReviewQueue(opts: { status?: string; page?: number; limit?: number } = {}) {
+export async function listAgencyReviewQueue(
+  opts: { status?: string; reviewState?: "pending" | "needs_changes"; page?: number; limit?: number } = {},
+) {
   const page = Math.max(1, opts.page ?? 1);
   const limit = Math.min(100, Math.max(1, opts.limit ?? 20));
 
@@ -2032,6 +2071,8 @@ export async function listAgencyReviewQueue(opts: { status?: string; page?: numb
     or(sql`${articles.publisherId} IS NOT NULL`, sql`${articles.publisherStatus} IS NOT NULL`),
   ];
   if (opts.status && opts.status !== "all") conditions.push(eq(articles.status, opts.status));
+  // حالة المراجعة تُرشَّح في الخادم قبل الحدّ، كي لا تُخفي المواد المعلّقة المعادةَ للوكالة.
+  if (opts.reviewState) conditions.push(eq(articles.publisherStatus, opts.reviewState));
   const where = and(...conditions);
 
   const joinCondition = eq(articles.publisherId, publishers.id);
