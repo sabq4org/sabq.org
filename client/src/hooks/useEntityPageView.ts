@@ -46,7 +46,39 @@ function cameFromArticle(path: string): boolean {
   } catch {
     /* تجاهل */
   }
-  return referrerIsArticle(typeof document !== "undefined" ? document.referrer : null);
+  return documentReferrerFromArticle(path);
+}
+
+let referrerConsumed = false;
+
+/** عنوان الصفحة السابقة يصلح فقط لأول صفحة فُتحت في هذه الوثيقة (لا بعد تنقل داخل التطبيق). */
+function documentReferrerFromArticle(path: string): boolean {
+  if (referrerConsumed || typeof document === "undefined") return false;
+  referrerConsumed = true;
+  try {
+    const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    const firstPath = nav?.name ? new URL(nav.name).pathname : null;
+    if (firstPath !== path) return false;
+  } catch {
+    return false;
+  }
+  return referrerIsArticle(document.referrer);
+}
+
+const VISITOR_KEY = "sabq-entity-visitor";
+
+/** معرّف عشوائي للجلسة لمنع تكرار العدّ دون خلط زوار الشبكة الواحدة. */
+function sessionVisitorId(): string | undefined {
+  try {
+    let id = sessionStorage.getItem(VISITOR_KEY);
+    if (!id) {
+      id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID().replace(/-/g, "") : Math.random().toString(36).slice(2) + Date.now().toString(36);
+      sessionStorage.setItem(VISITOR_KEY, id);
+    }
+    return id;
+  } catch {
+    return undefined;
+  }
 }
 
 export function useEntityPageView(slug: string | null | undefined) {
@@ -60,7 +92,7 @@ export function useEntityPageView(slug: string | null | undefined) {
     } catch {
       /* بلا تخزين: يعتمد الخادم على منع التكرار لديه */
     }
-    trackBeacon(`/api/entity-pages/${encodeURIComponent(slug)}/view`, { fromArticle });
+    trackBeacon(`/api/entity-pages/${encodeURIComponent(slug)}/view`, { fromArticle, vid: sessionVisitorId() });
   }, [slug]);
 }
 

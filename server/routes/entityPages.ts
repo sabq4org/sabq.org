@@ -158,8 +158,12 @@ router.patch(
  */
 router.post("/api/entity-pages/:slug/view", async (req, res) => {
   try {
-    const visitorKey = `${req.get("x-sabq-client-ip") || req.get("cf-connecting-ip") || req.ip || ""}|${(req.get("user-agent") || "").slice(0, 120)}`;
-    const body = (req.body && typeof req.body === "object" ? req.body : {}) as { fromArticle?: unknown };
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as { fromArticle?: unknown; vid?: unknown };
+    // معرّف الجلسة العشوائي أولًا (زوار الشبكة الواحدة مختلفون)، ثم IP + المتصفح احتياطًا.
+    const vid = typeof body.vid === "string" && /^[A-Za-z0-9]{12,64}$/.test(body.vid) ? body.vid : null;
+    const visitorKey = vid
+      ? `v:${vid}`
+      : `${req.get("x-sabq-client-ip") || req.get("cf-connecting-ip") || req.ip || ""}|${(req.get("user-agent") || "").slice(0, 120)}`;
     const result = await recordEntityPageView({
       slug: String(req.params.slug || ""),
       fromArticle: body.fromArticle === true,
