@@ -7,7 +7,7 @@ import { activityLogs, articles, users } from "@shared/schema";
 import { logActivity } from "../rbac";
 import { sendEmailNotification } from "./email";
 import { listReporters } from "./reportersAdminService";
-import { awaitingEditorialSql, listOpinionWriters } from "./opinionWritersService";
+import { awaitingEditorialNowSql, listOpinionWriters } from "./opinionWritersService";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RIYADH_OFFSET_MS = 3 * 60 * 60 * 1000;
@@ -140,7 +140,7 @@ export async function getReportersPulse(now = new Date()): Promise<{
         submitterId: articles.submitterId,
       })
       .from(articles)
-      .where(and(awaitingEditorialSql, owner)),
+      .where(and(awaitingEditorialNowSql, owner)),
     // آخر خبر منشور بقواعد الإسناد نفسها (مراسل أو كاتب أو مُرسل)، ثم يُختار الأحدث لكل مراسل.
     Promise.all(
       [articles.reporterId, articles.authorId, articles.submitterId].map((col) =>
@@ -226,7 +226,7 @@ export async function getReporterPerformance(
     db
       .select({ n: sql<number>`count(*)::int` })
       .from(articles)
-      .where(and(awaitingEditorialSql, owner)),
+      .where(and(awaitingEditorialNowSql, owner)),
   ]);
 
   const daily30 = new Array(30).fill(0);

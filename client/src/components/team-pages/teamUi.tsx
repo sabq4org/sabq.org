@@ -26,10 +26,10 @@ export const TEAM_CSS = `
 .pp-day h5{margin:0 0 2px;font-size:13px;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:6px}
 .pp-day h5 small{font-weight:500;color:var(--pp-ink3);font-size:12px}
 .pp-day .foot{margin-top:auto;font-size:12px;color:var(--pp-ink3)}
-.pp-pill{display:flex;align-items:center;gap:6px;font-size:12.5px;border-radius:12px;padding:5px 8px;background:var(--pp-bg);line-height:1.35;border:0;text-align:right;width:100%;color:var(--pp-ink)}
+.pp .pp-pill{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:500;border-radius:10px;padding:5px 7px;background:var(--pp-bg);line-height:1.35;border:0;text-align:right;width:100%;color:var(--pp-ink)}
 .pp-pill:hover{background:var(--pp-soft)}
 .pp-pill i{width:8px;height:8px;border-radius:50%;flex:none}
-.pp-pill span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pp .pp-pill span{font-size:inherit;flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
 .pp-streak{display:flex;gap:4px}
 .pp-streak i{width:12px;height:12px;border-radius:4px;background:var(--pp-hair)}
 .pp-streak i.on{background:#22B07D}.pp-streak i.miss{background:#F3C3C6}
@@ -471,7 +471,7 @@ type ArtState = "published" | "scheduled" | "review" | "changes" | "rejected" | 
 const ART_META: Record<ArtState, { label: string; tone: string }> = {
   published: { label: "منشور", tone: "t-g" },
   scheduled: { label: "مجدول", tone: "t-b" },
-  review: { label: "عند المحرر", tone: "t-v" },
+  review: { label: "بانتظار المراجعة", tone: "t-v" },
   changes: { label: "أُعيد للتعديل", tone: "t-a" },
   rejected: { label: "مرفوض", tone: "t-r" },
   draft: { label: "مسودة", tone: "t-n" },

@@ -367,7 +367,7 @@ export default function OpinionWritersPage() {
                     <>
                       {stats.st.published ? <><b className="pp-num">{stats.st.published}</b> نُشرت في وقتها</> : "لم تُنشر مقالة بعد"}
                       {stats.st.scheduled ? <>، و<b className="pp-num">{stats.st.scheduled}</b> مجدولة</> : null}
-                      {stats.st.review ? <>، و<b className="pp-num">{stats.st.review}</b> عند المحرر</> : null}.{" "}
+                      {stats.st.review ? <>، و<b className="pp-num">{stats.st.review}</b> بانتظار مراجعة هيئة التحرير</> : null}.{" "}
                       {waitingNames ? <><b className="pp-num">{waitingNames}</b> لم تصل بعد ومواعيدها لم تأتِ. </> : null}
                       {lateNames.length ? (
                         <>
