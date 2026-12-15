@@ -1,6 +1,7 @@
-import { type SQLWrapper, and, desc, eq, exists, gte, ilike, inArray, isNotNull, isNull, lte, ne, not, or, sql } from "drizzle-orm";
+import { type SQLWrapper, and, desc, eq, exists, ilike, inArray, isNotNull, isNull, lte, ne, not, or, sql } from "drizzle-orm";
 import { alias as aliasedTable } from "drizzle-orm/pg-core";
 import { articles, categories, enArticles, enCategories, urArticles, urCategories, users } from "@shared/schema";
+import { isPubliclyVisible } from "@shared/articleVisibility";
 import { normalizeBylineName, isInstitutionalByline } from "@shared/publicByline";
 import { htmlToPlainText } from "../../utils/newsArticleSchema";
 import { db } from "../../db";
@@ -15,12 +16,19 @@ export type NewsSummary = {
   publishedAt: string;
   updatedAt: string;
   summary: string;
-  section: string | null;
+  section: { slug: string; path: string; name: string; nameEn: string; url: string } | null;
+  id: string;
+  language: Language;
+  dateModified: string;
+  markdownUrl: string;
+  image: { url: string; alt: string | null } | null;
+  author: string | null;
   breaking: boolean;
 };
 
 export type NewsArticle = NewsSummary & {
-  body: string | null;
+  body?: string | null;
+  wordCount?: number;
   author: string | null;
   markdownUrl: string;
 };
@@ -28,13 +36,15 @@ export type NewsArticle = NewsSummary & {
 type NewsInput = { lang: Language; limit: number; q?: string; section?: string; breaking?: boolean };
 
 const MAX_LIMIT = 100;
-const MAX_QUERY_LENGTH = 80;
+const MAX_QUERY_LENGTH = 100;
 const MIN_QUERY_LENGTH = 3;
-const SEARCH_LOOKBACK_MS = 180 * 24 * 60 * 60 * 1000;
 const SITE_ORIGIN = "https://sabq.org";
-const API_ORIGIN = "https://api.sabq.org";
 
 type NewsRow = {
+  id?: string;
+  content?: string | null;
+  imageUrl?: string | null;
+  categoryNameEn?: string | null;
   title: string | null;
   slug: string | null;
   englishSlug: string | null;
@@ -63,11 +73,8 @@ function boundedLimit(value: number): number {
 }
 
 function cleanQuery(value: string | undefined): string {
-  // Do not allow user supplied LIKE wildcards to alter the query. The title
-  // predicate is deliberately bounded by the caller's limit; slugs use
-  // equality below.
-  const query = (value ?? "").replace(/[\\%_]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_QUERY_LENGTH);
-  return query.length >= MIN_QUERY_LENGTH ? query : "";
+  const query = (value ?? "").trim();
+  return query.length >= MIN_QUERY_LENGTH && query.length <= MAX_QUERY_LENGTH ? query : "";
 }
 
 function iso(value: Date | string | null | undefined, fallback = ""): string {
@@ -86,8 +93,9 @@ function publicUrl(lang: Language, slug: string): string {
   return `${SITE_ORIGIN}${prefix}/${encodeURIComponent(slug)}`;
 }
 
-function markdownUrl(lang: Language, slug: string): string {
-  return `${API_ORIGIN}/api/newsroom/v1/article.md?lang=${lang}&slug=${encodeURIComponent(slug)}`;
+function markdownUrl(lang: Language, slug: string, date: string): string {
+  const prefix = lang === "ar" ? "" : `/${lang}`;
+  return `${SITE_ORIGIN}${prefix}/md/articles/${date.slice(0, 4)}/${date.slice(5, 7)}/${encodeURIComponent(slug)}.md`;
 }
 
 function publicAuthor(row: NewsRow, lang: Language): string | null {
@@ -116,16 +124,28 @@ function shortSummary(value: string): string {
   return words.slice(0, 100).join(" ");
 }
 
+function absoluteImage(value: string | null | undefined): { url: string; alt: null } | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value, SITE_ORIGIN);
+    return ["http:", "https:"].includes(url.protocol) ? { url: url.href, alt: null } : null;
+  } catch { return null; }
+}
+
 function rowToSummary(row: NewsRow, lang: Language): NewsSummary | null {
   const slug = canonicalSlug(row);
   const publishedAt = iso(row.publishedAt);
-  if (row.status !== "published" || !slug || !publishedAt || !row.title?.trim()) return null;
+  if (!isPubliclyVisible(row) || !slug || !publishedAt || !row.title?.trim()) return null;
   if (new Date(publishedAt).getTime() > Date.now()) return null;
-  const sectionSlug = row.categoryEnglishSlug || row.categorySlug;
+  // Arabic categories carry an opaque short id in englishSlug (e.g. "CWtMvGT"
+  // for saudi); the public section path is always the category slug.
+  const sectionSlug = row.categorySlug;
   // The AI-use policy permits short summaries with attribution, not article
   // bodies. Keep this projection metadata-only and cap it at 100 words.
   const plainExcerpt = shortSummary(row.excerpt || "");
   return {
+    id: row.id || "",
+    language: lang,
     title: row.title.trim(),
     slug,
     url: publicUrl(lang, slug),
@@ -133,7 +153,13 @@ function rowToSummary(row: NewsRow, lang: Language): NewsSummary | null {
     publishedAt,
     updatedAt: iso(row.updatedAt, publishedAt),
     summary: plainExcerpt,
-    section: sectionSlug ? sectionSlug.trim() || null : null,
+    section: sectionSlug?.trim() ? { slug: sectionSlug.trim(), path: sectionSlug.trim(),
+      name: row.categoryName || sectionSlug.trim(), nameEn: row.categoryNameEn || row.categoryName || sectionSlug.trim(),
+      url: `${SITE_ORIGIN}${lang === "ar" ? "" : `/${lang}`}/category/${encodeURIComponent(sectionSlug.trim())}` } : null,
+    dateModified: iso(row.updatedAt, publishedAt),
+    markdownUrl: markdownUrl(lang, slug, publishedAt),
+    image: absoluteImage(row.imageUrl),
+    author: publicAuthor(row, lang),
     breaking: row.newsType === "breaking",
   };
 }
@@ -141,22 +167,23 @@ function rowToSummary(row: NewsRow, lang: Language): NewsSummary | null {
 function rowToArticle(row: NewsRow, lang: Language): NewsArticle | null {
   const summary = rowToSummary(row, lang);
   if (!summary) return null;
-  const slug = summary.slug;
-  return {
-    ...summary,
-    body: null,
-    author: publicAuthor(row, lang),
-    markdownUrl: markdownUrl(lang, slug),
-  };
+  if (process.env.PUBLIC_MCP_FULL_BODY !== "true" || !row.content) return summary;
+  const content = row.content.replace(/<(script|style|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(?:div|aside|p)\b[^>]*(?:class|id)=["'][^"']*(?:advert|ads|read-also)[^"']*["'][^>]*>[\s\S]*?<\/(?:div|aside|p)>/gi, "")
+    .replace(/<h([1-6])\b[^>]*>/gi, (_match, level: string) => `\n\n${"#".repeat(Number(level))} `)
+    .replace(/<li\b[^>]*>/gi, "\n- ")
+    .replace(/<\/(?:p|div|h[1-6]|li)>|<br\s*\/?>/gi, "\n");
+  const body = content.split(/\n+/).map(line => htmlToPlainText(line)
+    .replace(/<[^>]*>/g, "").replace(/javascript\s*:/gi, ""))
+    .filter(line => line && !/اقرأ أيضاً|اقرأ أيضا|read also/i.test(line)).join("\n\n");
+  return { ...summary, body, wordCount: body.split(/\s+/).filter(Boolean).length };
 }
 
-function searchCondition(column: Parameters<typeof ilike>[0], value: string | undefined) {
+function searchCondition(title: Parameters<typeof ilike>[0], excerpt: Parameters<typeof ilike>[0], value: string | undefined) {
   const q = cleanQuery(value);
-  return q ? ilike(column, `%${q}%`) : null;
-}
-
-function searchFrom(input: QueryInput): Date | null {
-  return cleanQuery(input.q) ? new Date(input.now.getTime() - SEARCH_LOOKBACK_MS) : null;
+  if (!q) return null;
+  const pattern = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+  return or(ilike(title, pattern), ilike(excerpt, pattern));
 }
 
 type QueryInput = { q?: string; section?: string; breaking?: boolean; slug?: string; now: Date; limit: number };
@@ -200,18 +227,16 @@ async function queryArabic(input: QueryInput): Promise<NewsRow[]> {
   const author = aliasedTable(users, "ar_news_author");
   const reporter = aliasedTable(users, "ar_news_reporter");
   const conditions = [arabicEligibility(author, reporter, input.now)];
-  const search = searchCondition(articles.title, input.q);
+  const search = searchCondition(articles.title, articles.excerpt, input.q);
   if (search) conditions.push(search);
-  const searchDate = searchFrom(input);
-  if (searchDate) conditions.push(gte(articles.publishedAt, searchDate));
   if (input.breaking !== undefined) conditions.push(input.breaking ? eq(articles.newsType, "breaking") : ne(articles.newsType, "breaking"));
   if (input.slug) conditions.push(or(eq(articles.slug, input.slug), eq(articles.englishSlug, input.slug)));
   if (input.section?.trim()) conditions.push(or(eq(categories.slug, input.section.trim()), eq(categories.englishSlug, input.section.trim())));
   return db.select({
-    status: articles.status, title: articles.title, slug: articles.slug, englishSlug: articles.englishSlug, excerpt: articles.excerpt,
+    id: articles.id, imageUrl: articles.imageUrl, ...(input.slug && process.env.PUBLIC_MCP_FULL_BODY === "true" ? { content: articles.content } : {}), status: articles.status, title: articles.title, slug: articles.slug, englishSlug: articles.englishSlug, excerpt: articles.excerpt,
     publishedAt: articles.publishedAt, updatedAt: articles.updatedAt, newsType: articles.newsType,
     articleType: articles.articleType, categorySlug: categories.slug, categoryEnglishSlug: categories.englishSlug,
-    categoryName: categories.nameAr, authorFirstName: author.firstName, authorLastName: author.lastName,
+    categoryName: categories.nameAr, categoryNameEn: categories.nameEn, authorFirstName: author.firstName, authorLastName: author.lastName,
     authorFirstNameEn: author.firstNameEn, authorLastNameEn: author.lastNameEn,
     reporterFirstName: reporter.firstName, reporterLastName: reporter.lastName,
     reporterFirstNameEn: reporter.firstNameEn, reporterLastNameEn: reporter.lastNameEn,
@@ -233,22 +258,21 @@ async function queryEnglish(input: QueryInput): Promise<NewsRow[]> {
     translationEligibility(enArticles.seoMetadata, input.now),
     eligibleByline(author, reporter),
   ];
-  const search = searchCondition(enArticles.title, input.q);
+  const search = searchCondition(enArticles.title, enArticles.excerpt, input.q);
   if (search) conditions.push(search);
-  const searchDate = searchFrom(input);
-  if (searchDate) conditions.push(gte(enArticles.publishedAt, searchDate));
   if (input.breaking !== undefined) conditions.push(input.breaking ? eq(enArticles.newsType, "breaking") : ne(enArticles.newsType, "breaking"));
   if (input.slug) conditions.push(or(eq(enArticles.slug, input.slug), eq(enArticles.englishSlug, input.slug))!);
   if (input.section?.trim()) conditions.push(eq(enCategories.slug, input.section.trim()));
   return db.select({
-    status: enArticles.status, title: enArticles.title, slug: enArticles.slug, englishSlug: enArticles.englishSlug, excerpt: enArticles.excerpt,
+    id: enArticles.id, imageUrl: enArticles.imageUrl, ...(input.slug && process.env.PUBLIC_MCP_FULL_BODY === "true" ? { content: enArticles.content } : {}), status: enArticles.status, title: enArticles.title, slug: enArticles.slug, englishSlug: enArticles.englishSlug, excerpt: enArticles.excerpt,
     publishedAt: enArticles.publishedAt, updatedAt: enArticles.updatedAt, newsType: enArticles.newsType,
-    articleType: enArticles.articleType, categorySlug: enCategories.slug, categoryName: enCategories.name,
+    articleType: enArticles.articleType, categorySlug: enCategories.slug, categoryName: categories.nameAr, categoryNameEn: enCategories.name,
     authorFirstName: author.firstName, authorLastName: author.lastName, authorFirstNameEn: author.firstNameEn,
     authorLastNameEn: author.lastNameEn, reporterFirstName: reporter.firstName, reporterLastName: reporter.lastName,
     reporterFirstNameEn: reporter.firstNameEn, reporterLastNameEn: reporter.lastNameEn,
   }).from(enArticles)
     .leftJoin(enCategories, eq(enArticles.categoryId, enCategories.id))
+    .leftJoin(categories, or(eq(categories.englishSlug, enCategories.slug), eq(categories.slug, enCategories.slug)))
     .leftJoin(author, and(eq(enArticles.authorId, author.id), isNull(author.deletedAt)))
     .leftJoin(reporter, and(eq(enArticles.reporterId, reporter.id), isNull(reporter.deletedAt)))
     .where(and(...conditions))
@@ -265,22 +289,21 @@ async function queryUrdu(input: QueryInput): Promise<NewsRow[]> {
     translationEligibility(urArticles.seoMetadata, input.now),
     eligibleByline(author, reporter),
   ];
-  const search = searchCondition(urArticles.title, input.q);
+  const search = searchCondition(urArticles.title, urArticles.excerpt, input.q);
   if (search) conditions.push(search);
-  const searchDate = searchFrom(input);
-  if (searchDate) conditions.push(gte(urArticles.publishedAt, searchDate));
   if (input.breaking !== undefined) conditions.push(input.breaking ? eq(urArticles.newsType, "breaking") : ne(urArticles.newsType, "breaking"));
   if (input.slug) conditions.push(or(eq(urArticles.slug, input.slug), eq(urArticles.englishSlug, input.slug))!);
   if (input.section?.trim()) conditions.push(eq(urCategories.slug, input.section.trim()));
   return db.select({
-    status: urArticles.status, title: urArticles.title, slug: urArticles.slug, englishSlug: urArticles.englishSlug, excerpt: urArticles.excerpt,
+    id: urArticles.id, imageUrl: urArticles.imageUrl, ...(input.slug && process.env.PUBLIC_MCP_FULL_BODY === "true" ? { content: urArticles.content } : {}), status: urArticles.status, title: urArticles.title, slug: urArticles.slug, englishSlug: urArticles.englishSlug, excerpt: urArticles.excerpt,
     publishedAt: urArticles.publishedAt, updatedAt: urArticles.updatedAt, newsType: urArticles.newsType,
-    articleType: urArticles.articleType, categorySlug: urCategories.slug, categoryName: urCategories.name,
+    articleType: urArticles.articleType, categorySlug: urCategories.slug, categoryName: categories.nameAr, categoryNameEn: categories.nameEn,
     authorFirstName: author.firstName, authorLastName: author.lastName, authorFirstNameEn: author.firstNameEn,
     authorLastNameEn: author.lastNameEn, reporterFirstName: reporter.firstName, reporterLastName: reporter.lastName,
     reporterFirstNameEn: reporter.firstNameEn, reporterLastNameEn: reporter.lastNameEn,
   }).from(urArticles)
     .leftJoin(urCategories, eq(urArticles.categoryId, urCategories.id))
+    .leftJoin(categories, or(eq(categories.englishSlug, urCategories.slug), eq(categories.slug, urCategories.slug)))
     .leftJoin(author, and(eq(urArticles.authorId, author.id), isNull(author.deletedAt)))
     .leftJoin(reporter, and(eq(urArticles.reporterId, reporter.id), isNull(reporter.deletedAt)))
     .where(and(...conditions))
@@ -293,36 +316,38 @@ export async function listNews(input: NewsInput): Promise<NewsSummary[]> {
   if (lang !== "ar" && lang !== "en" && lang !== "ur") throw new RangeError("Unsupported language");
   if (input.q !== undefined && !cleanQuery(input.q)) throw new RangeError("Invalid search phrase");
   const now = new Date();
-  const queryInput = { ...input, now, limit: boundedLimit(input.limit) };
+  const queryInput = { ...input, section: input.section?.replace(/^\/?(?:(?:en|ur)\/)?category\//, ""), now, limit: boundedLimit(input.limit) };
   const rows = lang === "ar" ? await queryArabic(queryInput) : lang === "en" ? await queryEnglish(queryInput) : await queryUrdu(queryInput);
   return rows.map((row) => rowToSummary(row, lang)).filter((row): row is NewsSummary => Boolean(row));
 }
 
-export async function getArticle(input: { lang: Language; slug: string }): Promise<NewsArticle | null> {
+export async function getArticle(input: { lang: Language; slug: string; include_body?: boolean }): Promise<NewsArticle | null> {
   const lang = input.lang;
   if (lang !== "ar" && lang !== "en" && lang !== "ur") throw new RangeError("Unsupported language");
   const slug = input.slug.trim();
   if (!slug || slug.length > 300) return null;
   const queryInput = { now: new Date(), slug, limit: 1 };
   const rows = lang === "ar" ? await queryArabic(queryInput) : lang === "en" ? await queryEnglish(queryInput) : await queryUrdu(queryInput);
-  return rows.length ? rowToArticle(rows[0], lang) : null;
+  return rows.length ? rowToArticle(input.include_body === false ? { ...rows[0], content: null } : rows[0], lang) : null;
 }
 
-export async function listSections(input: { lang: Language }): Promise<{ slug: string; name: string }[]> {
+export async function listSections(input: { lang: Language }): Promise<{ slug: string; path: string; name: string; nameEn: string; url: string }[]> {
   const lang = input.lang;
   if (lang !== "ar" && lang !== "en" && lang !== "ur") throw new RangeError("Unsupported language");
   if (lang === "ar") {
-    const rows = await db.select({ slug: categories.slug, englishSlug: categories.englishSlug, name: categories.nameAr })
+    const rows = await db.select({ slug: categories.slug, englishSlug: categories.englishSlug, name: categories.nameAr, nameEn: categories.nameEn })
       .from(categories).where(and(inArray(categories.status, ["visible", "active"]), eq(categories.isIfoxCategory, false)))
       .orderBy(desc(categories.displayOrder), categories.slug).limit(MAX_LIMIT);
-    return rows.flatMap((row) => row.name.trim() && (row.englishSlug || row.slug).trim() ? [{ slug: (row.englishSlug || row.slug).trim(), name: row.name.trim() }] : []);
+    return rows.flatMap((row) => row.name.trim() && row.slug.trim() ? [{ slug: row.slug.trim(), path: row.slug.trim(), name: row.name.trim(), nameEn: row.nameEn || row.name.trim(), url: `${SITE_ORIGIN}/category/${encodeURIComponent(row.slug.trim())}` }] : []);
   }
   if (lang === "en") {
-    const rows = await db.select({ slug: enCategories.slug, name: enCategories.name }).from(enCategories)
+    const rows = await db.select({ slug: enCategories.slug, name: enCategories.name, nameAr: categories.nameAr, nameEn: categories.nameEn }).from(enCategories)
+      .leftJoin(categories, or(eq(categories.englishSlug, enCategories.slug), eq(categories.slug, enCategories.slug)))
       .where(eq(enCategories.status, "active")).orderBy(desc(enCategories.displayOrder), enCategories.slug).limit(MAX_LIMIT);
-    return rows.flatMap((row) => row.name.trim() ? [{ slug: row.slug, name: row.name.trim() }] : []);
+    return rows.flatMap((row) => row.name.trim() ? [{ slug: row.slug, path: row.slug, name: row.nameAr || row.name.trim(), nameEn: row.nameEn || row.name.trim(), url: `${SITE_ORIGIN}/${lang}/category/${encodeURIComponent(row.slug)}` }] : []);
   }
-  const rows = await db.select({ slug: urCategories.slug, name: urCategories.name }).from(urCategories)
+  const rows = await db.select({ slug: urCategories.slug, name: urCategories.name, nameAr: categories.nameAr, nameEn: categories.nameEn }).from(urCategories)
+      .leftJoin(categories, or(eq(categories.englishSlug, urCategories.slug), eq(categories.slug, urCategories.slug)))
     .where(eq(urCategories.status, "active")).orderBy(desc(urCategories.displayOrder), urCategories.slug).limit(MAX_LIMIT);
-  return rows.flatMap((row) => row.name.trim() ? [{ slug: row.slug, name: row.name.trim() }] : []);
+  return rows.flatMap((row) => row.name.trim() ? [{ slug: row.slug, path: row.slug, name: row.nameAr || row.name.trim(), nameEn: row.nameEn || row.name.trim(), url: `${SITE_ORIGIN}/${lang}/category/${encodeURIComponent(row.slug)}` }] : []);
 }
