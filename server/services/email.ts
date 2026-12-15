@@ -58,12 +58,26 @@ function isTransactionalEmailConfigured(): boolean {
   return !!(MAILERSEND_API_KEY || SENDGRID_API_KEY);
 }
 
+export type EmailSendReceipt = { provider: "mailersend" | "sendgrid"; messageId: string | null };
+
+/** معرف الرسالة من ترويسة الرد: كائن عادي (gaxios 6 / SendGrid) أو Headers (gaxios 7). */
+export function readMessageIdHeader(headers: unknown): string | null {
+  if (!headers || typeof headers !== "object") return null;
+  const h = headers as { get?: (name: string) => unknown } & Record<string, unknown>;
+  const raw =
+    typeof h.get === "function"
+      ? h.get("x-message-id")
+      : h["x-message-id"] ?? h["X-Message-Id"] ?? h["X-Message-ID"];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
 async function sendTransactionalEmail(options: {
   to: string;
   subject: string;
   text?: string;
   html?: string;
-}): Promise<void> {
+}): Promise<EmailSendReceipt> {
   // Deliverability guard (F-05): never (re)send to an address that hard-bounced
   // or filed a spam complaint — that's how a sending domain's reputation rots.
   // Single chokepoint for every transactional send.
@@ -84,8 +98,8 @@ async function sendTransactionalEmail(options: {
         .setHtml(options.html || options.text || '')
         .setText(options.text || '');
 
-      await mailerSend.email.send(emailParams);
-      return;
+      const response = await mailerSend.email.send(emailParams);
+      return { provider: "mailersend", messageId: readMessageIdHeader(response?.headers) };
     } catch (error) {
       if (!SENDGRID_API_KEY) {
         throw error;
@@ -95,14 +109,14 @@ async function sendTransactionalEmail(options: {
   }
 
   if (SENDGRID_API_KEY) {
-    await sgMail.send({
+    const [response] = await sgMail.send({
       to: options.to,
       from: { email: FROM_EMAIL, name: FROM_NAME },
       subject: options.subject,
       text: options.text || '',
       html: options.html || options.text || '',
     });
-    return;
+    return { provider: "sendgrid", messageId: readMessageIdHeader(response?.headers) };
   }
 
   throw new Error('No email provider configured. Set MAILERSEND_API_KEY or SENDGRID_API_KEY.');
@@ -123,6 +137,38 @@ function generateToken(): string {
  */
 function hashVerificationToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+/**
+ * مثل sendEmailNotification لكنه يعيد نتيجة يمكن حفظها: المزوّد ومعرف الرسالة
+ * عند القبول، أو سبب الفشل («suppressed» لعنوان محجوب بعد ارتداد/شكوى).
+ * لا يرمي أبدًا. قبول المزوّد ليس إثبات وصول؛ الوصول يؤكده Webhook ‏MailerSend.
+ */
+export async function sendEmailWithReceipt(options: {
+  to: string;
+  subject: string;
+  text?: string;
+  html?: string;
+}): Promise<
+  | { ok: true; provider: EmailSendReceipt["provider"]; messageId: string | null }
+  | { ok: false; suppressed: boolean; error: string }
+> {
+  try {
+    const receipt = await sendTransactionalEmail(options);
+    console.log(`✅ Email sent: ${options.subject}`);
+    return { ok: true, ...receipt };
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : typeof (error as any)?.body?.message === "string"
+          ? (error as any).body.message
+          : "Failed to send email";
+    console.error('❌ Error sending email:', message);
+    // لا عناوين بريد في السبب المحفوظ (PII)
+    const safe = message.replace(/[^\s@]+@[^\s@]+/g, '[email]').slice(0, 500);
+    return { ok: false, suppressed: message === 'EMAIL_SUPPRESSED', error: safe };
+  }
 }
 
 /**

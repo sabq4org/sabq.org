@@ -8,6 +8,7 @@ import { buildFaq, METHODOLOGY, type FaqItem } from "./content";
 import { daysPhrase, formatGregorian, formatHijri, formatRiyadhDayLabel, liveCountdown, riyadhDateISO } from "./dates";
 import { regionSuffix, serviceLinkForSeries } from "../servicePages/catalog";
 import { visionNote } from "./notes";
+import { publicEvidence, publicPastLabel } from "./publicEvidence";
 import {
   EXPECTED_HINT,
   HOME_COPY,
@@ -20,7 +21,6 @@ import {
   normalizeRegion,
   occurrenceVisibleInRegion,
   ongoingWord,
-  pastWord,
   regionMeta,
   schoolBucket,
   todayWord,
@@ -165,6 +165,8 @@ function toFaq(card: MawaeedCard) {
     countdownText: card.countdownText,
     sourceTitle: card.sourceTitle,
     isPast: card.isPast,
+    certainty: card.certainty,
+    certaintyLabel: card.certaintyLabel,
   };
 }
 
@@ -197,6 +199,14 @@ function buildBlock(series: SeriesRecord, rows: OccurrenceRecord[], region: Regi
 
 function toCard(series: SeriesRecord, row: OccurrenceRecord, now: Date): MawaeedCard {
   const today = riyadhDateISO(now);
+  const evidence = publicEvidence({
+    kind: series.kind,
+    startsOn: row.startsOn,
+    certainty: row.certainty,
+    sourceUrl: row.sourceUrl,
+    sourceTitle: row.sourceTitle,
+  });
+  const certainty = evidence.certainty === "expected" ? "expected" : "confirmed";
   const gregorian = formatGregorian(row.startsOn);
   const hijriLabel = formatHijri(row.startsOn, row.hijriLabel);
   const calendarDays = daysBetween(today, row.startsOn);
@@ -206,11 +216,11 @@ function toCard(series: SeriesRecord, row: OccurrenceRecord, now: Date): Mawaeed
   const isToday = calendarDays === 0;
   const isOngoing = calendarDays < 0 && !isPast;
   const endLabel = lastDay !== row.startsOn ? dayMonth(lastDay) : null;
-  const todayLabel = todayWord(series.kind);
+  const todayLabel = certainty === "expected" ? "الموعد المتوقع اليوم" : todayWord(series.kind);
   // النص الثابت يحسب الأيام كالعدّاد الحي (24 ساعة لليوم) حتى لا يقول «بعد 9 أيام» والساعة تعرض 8 أيام و8 ساعات.
   // اليوم والغد يبقيان على فرق التقويم («تُصرف اليوم»، «بعد يوم واحد»).
   const countdownText = isPast
-    ? pastWord(series.kind)
+    ? publicPastLabel(series.kind, certainty)
     : isOngoing
       ? `${ongoingWord(series.kind)} حتى ${endLabel}`
       : calendarDays <= 1
@@ -233,11 +243,11 @@ function toCard(series: SeriesRecord, row: OccurrenceRecord, now: Date): Mawaeed
     isToday,
     isOngoing,
     endLabel,
-    pastLabel: isPast ? pastWord(series.kind) : null,
-    certainty: row.certainty === "expected" ? "expected" : "confirmed",
-    certaintyLabel: certaintyLabel(row.certainty === "expected" ? "expected" : "confirmed"),
-    expectedHint: row.certainty === "expected" ? EXPECTED_HINT : null,
-    sourceUrl: row.sourceUrl,
+    pastLabel: isPast ? publicPastLabel(series.kind, certainty) : null,
+    certainty,
+    certaintyLabel: certaintyLabel(certainty),
+    expectedHint: certainty === "expected" ? EXPECTED_HINT : null,
+    sourceUrl: evidence.sourceUrl,
     sourceTitle: row.sourceTitle,
     publicNote: row.publicNote || null,
     visionNote: visionNote(series.kind, row.titleAr, row.startsOn),

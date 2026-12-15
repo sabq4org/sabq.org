@@ -1,12 +1,17 @@
 import { Link, useLocation } from "wouter";
-import { cn } from "@/lib/utils";
-import { Users, FileCheck, BarChart3 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { hasRole, type User } from "@/hooks/useAuth";
+import { Users, FileCheck, BarChart3, BellRing } from "lucide-react";
+import { PortalRoot } from "@/components/publishers-portal/PortalUi";
+import type { ActionQueueItem } from "@shared/publisherCampaigns";
 
 interface NavItem {
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   testId: string;
+  /** يظهر لمسؤول النظام فقط */
+  adminOnly?: boolean;
 }
 
 const navItems: NavItem[] = [
@@ -28,10 +33,25 @@ const navItems: NavItem[] = [
     icon: BarChart3,
     testId: "nav-analytics",
   },
+  {
+    href: "/dashboard/admin/publisher-notifications",
+    label: "سجل الإشعارات",
+    icon: BellRing,
+    testId: "nav-notifications",
+    adminOnly: true,
+  },
 ];
 
+/** تبويبات البوابة بشكل حبة واحدة (تصور 2026-12-15)، ومع «مراجعة المقالات» عدد ما ينتظر سبق. */
 export function AdminPublisherNav() {
   const [location] = useLocation();
+  const { data: user } = useQuery<User>({ queryKey: ["/api/auth/user"], retry: false });
+  const isAdmin = hasRole(user, "admin");
+  const { data: queue } = useQuery<{ sabq: ActionQueueItem[]; agency: ActionQueueItem[] }>({
+    queryKey: ["/api/admin/publishers/action-queue"],
+    refetchInterval: 60_000,
+  });
+  const reviewCount = (Array.isArray(queue?.sabq) ? queue!.sabq : []).filter((i) => i.kind === "article_review").length;
 
   const isActive = (href: string) => {
     if (href === "/dashboard/admin/publishers") {
@@ -45,30 +65,21 @@ export function AdminPublisherNav() {
   };
 
   return (
-    <nav className="rounded-2xl border bg-card p-1" dir="rtl" data-testid="admin-publisher-nav">
-      <div className="flex items-center gap-1 overflow-x-auto">
-        {navItems.map((item) => {
+    <PortalRoot>
+      <nav className="pp-tabs" style={{ marginBottom: 0 }} data-testid="admin-publisher-nav">
+        {navItems.filter((item) => !item.adminOnly || isAdmin).map((item) => {
           const Icon = item.icon;
           const active = isActive(item.href);
-
+          const count = item.testId === "nav-review-articles" ? reviewCount : 0;
           return (
-            <Link key={item.href} href={item.href}>
-              <a
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors whitespace-nowrap",
-                  active
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-                data-testid={item.testId}
-              >
-                <Icon className="h-4 w-4" />
-                {item.label}
-              </a>
+            <Link key={item.href} href={item.href} className={active ? "on" : ""} data-testid={item.testId}>
+              <Icon className="h-[18px] w-[18px]" />
+              {item.label}
+              {count > 0 ? <em className="pp-num">{count}</em> : null}
             </Link>
           );
         })}
-      </div>
-    </nav>
+      </nav>
+    </PortalRoot>
   );
 }

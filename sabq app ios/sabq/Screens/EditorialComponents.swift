@@ -14,24 +14,29 @@ struct EditRequestReviewRoute: Hashable { let id: String }
 /// Chip with a count, like the web filters.
 struct EditorialChip: View {
     let title: String
-    let count: Int
+    var count: Int? = nil
     let selected: Bool
     let action: () -> Void
 
+    private static let selectedBlue = SabqTheme.adaptive(0x1E9BE6, 0x3AA9EE)
+
+    // شكل التصور 12-07 الموحّد لكل اللوحات: المختار أزرق ممتلئ، والباقي أبيض بظل خفيف.
     var body: some View {
         Button(action: action) {
-            HStack(spacing: SabqLayout.space4) {
-                Text(title).sabqText(SabqType.metaEmphasis)
-                Text("\(count)")
-                    .sabqText(SabqType.tag)
-                    .monospacedDigit()
-                    .opacity(0.8)
+            HStack(spacing: 4) {
+                Text(title)
+                if let count {
+                    Text("\(count)")
+                        .monospacedDigit()
+                }
             }
-            .foregroundStyle(selected ? SabqTheme.onAction : SabqTheme.textPrimary)
-            .padding(.horizontal, SabqLayout.space12)
-            .frame(minHeight: 36)
-            .background(Capsule().fill(selected ? SabqTheme.actionFill : SabqTheme.surface))
-            .overlay(Capsule().stroke(selected ? Color.clear : SabqTheme.separator, lineWidth: 1))
+            .font(SabqFonts.app(size: 13, weight: .semibold))
+            .foregroundStyle(selected ? Color.white : SabqTheme.textPrimary)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 38)
+            .background(Capsule(style: .continuous).fill(selected ? Self.selectedBlue : SabqTheme.surface))
+            .shadow(color: selected ? Self.selectedBlue.opacity(0.3) : Color(red: 27 / 255, green: 43 / 255, blue: 58 / 255).opacity(0.08),
+                    radius: selected ? 6 : 2, x: 0, y: selected ? 4 : 1)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])

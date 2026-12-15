@@ -83,10 +83,12 @@ test.describe("seo-signals: AR/EN parity for Googlebot", () => {
   test("an English article carries the same indexing signals as an Arabic one", async ({
     request,
   }) => {
-    // Sample one URL per language from the live news sitemap; fall back to the
-    // /en discovery links for English if the last-48h window has no EN items.
-    const sitemap = await fetchHtml(request, "/sitemap-news.xml");
-    const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+    // Sample one URL per language from the live news sitemaps (one per language);
+    // fall back to the /en discovery links if the last-48h window has no EN items.
+    const sitemaps = await Promise.all(
+      ["/sitemap-news.xml", "/sitemap-news-en.xml"].map((p) => fetchHtml(request, p)),
+    );
+    const locs = sitemaps.flatMap((x) => [...x.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
     const arUrl = locs.find((u) => /\/article\//.test(u) && !/\/(en|ur)\//.test(u));
     let enUrl = locs.find((u) => /\/en\/article\//.test(u));
     if (!enUrl) {

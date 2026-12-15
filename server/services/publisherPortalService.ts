@@ -2,7 +2,8 @@ import { and, desc, eq, gte, inArray, lte, lt, or, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { nanoid } from "nanoid";
 import { db } from "../db";
-import { sendEmailNotification } from "./email";
+import { recordAlertsRun, recordPublisherNotification, sendPublisherEmail } from "./publisherNotificationLogService";
+import { kindFromAlertKey } from "@shared/publisherNotificationLog";
 import { withCache, memoryCache } from "../memoryCache";
 import {
   articles,
@@ -14,6 +15,7 @@ import {
   publisherRequests,
   publishers,
   roles,
+  socialPosts,
   userRoles,
   users,
   type Publisher,
@@ -23,7 +25,8 @@ import { deductPublisherCreditSafely } from "./publisherCreditService";
 import { invalidatePublishedContent } from "./contentInvalidation";
 import { PUBLISHER_GUIDE_DEFAULT_SECTIONS } from "@shared/publisherGuideDefaults";
 import { effectivePublishingEndsAt } from "@shared/publisherWindow";
-import { getUserPermissionData } from "../rbac";
+import { getUserPermissionData, invalidateUserPermissionCache } from "../rbac";
+import { logArchiveEvents } from "./articleArchiverService";
 import { getArticlePlacements, getPublisherBenchmark, withUsualComparison } from "./publisherInsightsService";
 import {
   LIVE_REQUEST_STATUSES,
@@ -162,18 +165,32 @@ function formatAuthorName(firstName: string | null, lastName: string | null) {
 export async function notifyPublisherUser(
   userId: string,
   payload: { title: string; body: string; deeplink?: string },
-) {
+): Promise<string | null> {
   try {
-    await storage.createNotification({
+    const row = await storage.createNotification({
       userId,
       type: "publisher_article",
       title: payload.title,
       body: payload.body,
       deeplink: payload.deeplink ?? "/dashboard/publisher/articles",
     });
+    return row?.id ?? null;
   } catch (err) {
     console.error("[Publisher Portal] notification failed:", err);
+    return null;
   }
+}
+
+/** نفس LIVE_STATUSES في publisherSocialService: أي تغريدة منشورة/مجدولة للخبر تغلق الطلب. */
+const LIVE_SOCIAL_STATUSES = ["scheduled", "processing", "published"];
+
+async function getLiveSocialArticleIds(articleIds: string[]): Promise<Set<string>> {
+  if (articleIds.length === 0) return new Set();
+  const rows = await db
+    .select({ articleId: socialPosts.articleId })
+    .from(socialPosts)
+    .where(and(inArray(socialPosts.articleId, articleIds), inArray(socialPosts.status, LIVE_SOCIAL_STATUSES)));
+  return new Set(rows.map((row) => row.articleId).filter((id): id is string => Boolean(id)));
 }
 
 export async function getPortalArticles(
@@ -184,7 +201,16 @@ export async function getPortalArticles(
   const limit = Math.min(100, Math.max(1, opts.limit ?? 20));
 
   const conditions: any[] = [publisherArticlesCondition(publisher)];
-  if (opts.status && opts.status !== "all") conditions.push(eq(articles.status, opts.status));
+  // حالات البوابة كما تراها الوكالة (تصور 2026-12-15)، إضافة إلى قيم status الخام
+  if (opts.status === "needs_changes") {
+    conditions.push(and(eq(articles.status, "draft"), eq(articles.publisherStatus, "needs_changes")));
+  } else if (opts.status === "pending") {
+    conditions.push(and(eq(articles.status, "draft"), eq(articles.publisherStatus, "pending")));
+  } else if (opts.status === "rejected") {
+    conditions.push(or(eq(articles.status, "archived"), eq(articles.publisherStatus, "rejected")));
+  } else if (opts.status && opts.status !== "all") {
+    conditions.push(eq(articles.status, opts.status));
+  }
   if (opts.searchQuery?.trim()) {
     conditions.push(sql`${articles.title} ILIKE ${"%" + opts.searchQuery.trim() + "%"}`);
   }
@@ -208,9 +234,10 @@ export async function getPortalArticles(
     db.select({ count: sql<number>`count(*)` }).from(articles).where(where),
   ]);
 
-  const [compared, placements] = await Promise.all([
+  const [compared, placements, socialLiveIds] = await Promise.all([
     withUsualComparison(rows),
     getArticlePlacements(rows),
+    getLiveSocialArticleIds(rows.filter((row) => row.status === "published").map((row) => row.id)),
   ]);
 
   return {
@@ -234,6 +261,8 @@ export async function getPortalArticles(
       authorName: formatAuthorName(row.authorFirstName, row.authorLastName),
       vsUsual: row.vsUsual,
       placements: placements.get(row.id) ?? null,
+      // للخبر تغريدة منشورة أو مجدولة: لا يُطلب له نشر اجتماعي آخر (حالة live في publisherSocialService).
+      socialPostLive: socialLiveIds.has(row.id),
     })),
     total: Number(count) || 0,
     page,
@@ -489,6 +518,7 @@ export async function deletePortalArticle(
     .returning({ id: articles.id, slug: articles.slug, englishSlug: articles.englishSlug });
 
   if (!updated) return { ok: false, status: 404, message: "تعذر حذف المادة" };
+  await logArchiveEvents([articleId], userId, "حُذفت من بوابة الناشر");
 
   if (article.status === "published") {
     invalidatePublishedContent({
@@ -620,6 +650,7 @@ const memberSelection = {
   profileImageUrl: users.profileImageUrl,
   role: users.role,
   status: users.status,
+  lastLoginAt: users.lastLoginAt,
 };
 
 export async function listPublisherMembers(publisherId: string) {
@@ -757,6 +788,26 @@ export function invalidatePortalOverviewCache(publisherId: string): void {
   memoryCache.delete(`publisher:portal:overview:${publisherId}`);
 }
 
+/**
+ * بعد تعديل إعدادات وكالة من الإدارة (مثل «نشر فوري» ↔ «بموافقة»): كاش
+ * النظرة العامة و/api/auth/user لمالكها وحساباتها المرتبطة كان يبقى دقيقة،
+ * فيظل الناشر يرى المحرر الكامل وزر «نشر» بعد إعادته إلى «بموافقة».
+ * محلي لهذه النسخة فقط؛ النسخة الأخرى تلحق خلال دقيقة، والخادم يفحص
+ * auto_publish من القاعدة في كل حفظ/نشر.
+ */
+export async function invalidatePublisherAccountCaches(publisherId: string): Promise<void> {
+  invalidatePortalOverviewCache(publisherId);
+  try {
+    const [owner] = await db.select({ userId: publishers.userId }).from(publishers).where(eq(publishers.id, publisherId)).limit(1);
+    const linked = await db.select({ id: users.id }).from(users).where(eq(users.linkedPublisherId, publisherId));
+    const ids = new Set<string>(linked.map((u) => u.id));
+    if (owner?.userId) ids.add(owner.userId);
+    for (const id of ids) invalidateUserPermissionCache(id);
+  } catch (err) {
+    console.error("[publishers] cache invalidation failed:", err);
+  }
+}
+
 async function buildPortalOverview(publisher: Publisher) {
   const condition = publisherArticlesCondition(publisher);
   const now = new Date();
@@ -833,13 +884,15 @@ async function buildPortalOverview(publisher: Publisher) {
     action?: { kind: "request"; requestType: string; label: string } | { kind: "link"; href: string; label: string };
   }> = [];
 
-  const [renewal, benchmark, recentCompared] = await Promise.all([
+  const [renewal, benchmark, recentCompared, topCompared] = await Promise.all([
     getPortalRenewal(publisher, now),
     getPublisherBenchmark(publisher).catch((err) => {
       console.error("[Publisher Portal] benchmark failed:", err);
       return null;
     }),
     withUsualComparison(recentArticles).catch(() => recentArticles.map((a) => ({ ...a, vsUsual: null }))),
+    // «× المعتاد» بجانب الأعلى قراءة في لوحة الوكالة (تصور 2026-12-15) — إضافة فقط
+    withUsualComparison(topArticles).catch(() => topArticles.map((a) => ({ ...a, vsUsual: null }))),
   ]);
 
   const needsChangesCount = Number(stats?.needsChanges) || 0;
@@ -999,7 +1052,7 @@ async function buildPortalOverview(publisher: Publisher) {
       ...a,
       authorName: formatAuthorName(authorFirstName, authorLastName),
     })),
-    topArticles,
+    topArticles: topCompared,
     monthlyPublishing: monthlyPublishing.map((m) => ({
       month: m.month,
       published: Number(m.published) || 0,
@@ -1183,6 +1236,7 @@ export async function runPublisherDailyAlerts(): Promise<{ publishersChecked: nu
   const now = new Date();
   const activePublishers = await db.select().from(publishers).where(eq(publishers.isActive, true));
   let alertsSent = 0;
+  let emailFailures = 0;
 
   for (const publisher of activePublishers) {
     try {
@@ -1210,9 +1264,10 @@ export async function runPublisherDailyAlerts(): Promise<{ publishersChecked: nu
         if (await alertRecentlySent(dedupUserId, event.alertKey, event.cooldownDays)) continue;
 
         // تنبيه داخل اللوحة لكل أعضاء الوكالة
+        const inboxIds: string[] = [];
         for (const member of members) {
           try {
-            await storage.createNotification({
+            const row = await storage.createNotification({
               userId: member.id,
               type: ALERT_TYPE,
               title: event.title,
@@ -1220,23 +1275,29 @@ export async function runPublisherDailyAlerts(): Promise<{ publishersChecked: nu
               deeplink: event.email ? "/dashboard/publisher/credits" : "/dashboard/publisher",
               metadata: { alertKey: event.alertKey, publisherId: publisher.id },
             });
+            if (row?.id) inboxIds.push(row.id);
           } catch (err) {
             console.error(`[Publisher Alerts] in-app failed for ${member.id}:`, err);
           }
         }
 
-        // بريد إلى صندوق الوكالة الرسمي
-        if (publisher.email) {
-          await sendEmailNotification(
-            event.email
-              ? { to: publisher.email, ...event.email }
-              : {
-                  to: publisher.email,
-                  subject: `سبق | ${event.title}`,
-                  html: alertEmailHtml(publisher.agencyName, event.title, event.body),
-                },
-          );
-        }
+        // بريد إلى صندوق الوكالة الرسمي، ونتيجته تُحفظ في سجل الإشعارات
+        const email = event.email ?? {
+          subject: `سبق | ${event.title}`,
+          html: alertEmailHtml(publisher.agencyName, event.title, event.body),
+        };
+        const outcome = await sendPublisherEmail(publisher.email, email);
+        if (outcome.emailStatus === "failed") emailFailures++;
+        await recordPublisherNotification({
+          publisherId: publisher.id,
+          kind: kindFromAlertKey(event.alertKey) ?? event.alertKey.split(":")[0],
+          alertKey: event.alertKey,
+          title: event.title,
+          body: event.body,
+          emailSubject: email.subject,
+          inboxIds,
+          ...outcome,
+        });
         alertsSent++;
       }
     } catch (err) {
@@ -1244,6 +1305,15 @@ export async function runPublisherDailyAlerts(): Promise<{ publishersChecked: nu
     }
   }
 
+  await recordAlertsRun(
+    {
+      publishersChecked: activePublishers.length,
+      alertsSent,
+      emailFailures,
+      renewalRemindersEnabled: renewalRemindersEnabled(),
+    },
+    now,
+  );
   return { publishersChecked: activePublishers.length, alertsSent };
 }
 
@@ -1372,24 +1442,33 @@ export async function sendPublisherMonthlyReports(now = new Date()): Promise<{ r
         topArticles,
       });
 
-      if (publisher.email) {
-        await sendEmailNotification({
-          to: publisher.email,
-          subject: `سبق | التقرير الشهري لوكالة ${publisher.agencyName} — ${monthLabel}`,
-          html,
-        });
-      }
+      const reportSubject = `سبق | التقرير الشهري لوكالة ${publisher.agencyName} — ${monthLabel}`;
+      const outcome = await sendPublisherEmail(publisher.email, { subject: reportSubject, html });
 
+      const reportTitle = `تقريركم الشهري — ${monthLabel}`;
+      const reportBody = `نُشر ${published} مادة بإجمالي ${Number(monthStats?.totalViews) || 0} مشاهدة، واستُهلك ${creditsUsed} من الرصيد.`;
+      const inboxIds: string[] = [];
       if (dedupUserId) {
-        await storage.createNotification({
+        const row = await storage.createNotification({
           userId: dedupUserId,
           type: REPORT_TYPE,
-          title: `تقريركم الشهري — ${monthLabel}`,
-          body: `نُشر ${published} مادة بإجمالي ${Number(monthStats?.totalViews) || 0} مشاهدة، واستُهلك ${creditsUsed} من الرصيد.`,
+          title: reportTitle,
+          body: reportBody,
           deeplink: "/dashboard/publisher",
           metadata: { month: monthKey, publisherId: publisher.id },
         });
+        if (row?.id) inboxIds.push(row.id);
       }
+      await recordPublisherNotification({
+        publisherId: publisher.id,
+        kind: "monthly_report",
+        alertKey: `monthly_report:${monthKey}`,
+        title: reportTitle,
+        body: reportBody,
+        emailSubject: reportSubject,
+        inboxIds,
+        ...outcome,
+      });
       reportsSent++;
     } catch (err) {
       console.error(`[Publisher Monthly Report] failed for publisher ${publisher.id}:`, err);
@@ -1522,9 +1601,14 @@ export async function notifyAdmins(payload: { title: string; body: string; deepl
 export async function notifyPublisherMembers(
   publisherId: string,
   payload: { title: string; body: string; deeplink?: string },
-) {
+): Promise<string[]> {
   const members = (await listPublisherMembers(publisherId)) ?? [];
-  for (const member of members) await notifyPublisherUser(member.id, payload);
+  const ids: string[] = [];
+  for (const member of members) {
+    const id = await notifyPublisherUser(member.id, payload);
+    if (id) ids.push(id);
+  }
+  return ids;
 }
 
 const REQUEST_TYPE_LABELS: Record<string, string> = {
@@ -1858,6 +1942,43 @@ export async function listPublishersRich(opts: { page?: number; limit?: number; 
 }
 
 /**
+ * عدّ حالات صحة كل الوكالات (لا الصفحة الحالية) لشريط الصحة في ترويسة
+ * «قائمة الناشرين». نفس منطق listPublishersRich: أول باقة صالحة + آخر باقة.
+ */
+export async function getPublisherHealthCounts(): Promise<Record<string, number>> {
+  const now = new Date();
+  const [rows, credits] = await Promise.all([
+    db
+      .select({ id: publishers.id, isActive: publishers.isActive, publishingEndsAt: publishers.publishingEndsAt })
+      .from(publishers),
+    db
+      .select()
+      .from(publisherCredits)
+      .orderBy(desc(publisherCredits.isUnlimited), desc(publisherCredits.createdAt)),
+  ]);
+  const creditsByPublisher = new Map<string, Array<typeof credits[number]>>();
+  for (const credit of credits) {
+    const list = creditsByPublisher.get(credit.publisherId) ?? [];
+    list.push(credit);
+    creditsByPublisher.set(credit.publisherId, list);
+  }
+  const counts: Record<string, number> = {};
+  for (const publisher of rows) {
+    const list = creditsByPublisher.get(publisher.id) ?? [];
+    const active = list.find((c) => c.isActive && (!c.expiryDate || new Date(c.expiryDate) >= now)) ?? null;
+    const health = derivePublisherHealth({
+      isActive: publisher.isActive,
+      publishingEndsAt: effectivePublishingEndsAt(publisher.publishingEndsAt, list, now),
+      activeCredit: active,
+      hadPackageBefore: list.length > 0,
+      now,
+    });
+    counts[health] = (counts[health] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/**
  * أرقام الترويسة على كل الوكالات لا على الصفحة الحالية — البطاقات القديمة
  * كانت تقول «نشطة (الصفحة)» وهو رقم لا يعني شيئاً للإدارة.
  */
@@ -1941,7 +2062,9 @@ export async function getPublishersSummary() {
  * طابور مراجعة مواد الوكالات (كل الناشرين): كان الواجهة تستدعي مساراً
  * غير موجود. المعلقة أولاً (الأقدم إرسالاً في الصدارة لعدالة SLA).
  */
-export async function listAgencyReviewQueue(opts: { status?: string; page?: number; limit?: number } = {}) {
+export async function listAgencyReviewQueue(
+  opts: { status?: string; reviewState?: "pending" | "needs_changes"; articleId?: string; page?: number; limit?: number } = {},
+) {
   const page = Math.max(1, opts.page ?? 1);
   const limit = Math.min(100, Math.max(1, opts.limit ?? 20));
 
@@ -1949,6 +2072,10 @@ export async function listAgencyReviewQueue(opts: { status?: string; page?: numb
     or(sql`${articles.publisherId} IS NOT NULL`, sql`${articles.publisherStatus} IS NOT NULL`),
   ];
   if (opts.status && opts.status !== "all") conditions.push(eq(articles.status, opts.status));
+  // حالة المراجعة تُرشَّح في الخادم قبل الحدّ، كي لا تُخفي المواد المعلّقة المعادةَ للوكالة.
+  if (opts.reviewState) conditions.push(eq(articles.publisherStatus, opts.reviewState));
+  // فتح خبر بعينه من ملف الوكالة («راجعه»)، حتى لو كان خارج الصفحة المحمّلة
+  if (opts.articleId) conditions.push(eq(articles.id, opts.articleId));
   const where = and(...conditions);
 
   const joinCondition = eq(articles.publisherId, publishers.id);
@@ -1967,9 +2094,18 @@ export async function listAgencyReviewQueue(opts: { status?: string; page?: numb
         publishedAt: articles.publishedAt,
         authorId: articles.authorId,
         publisherName: publishers.agencyName,
+        // للوحة المعاينة في صفحة المراجعة (تصور 2026-12-15): قراءة فقط
+        publisherId: articles.publisherId,
+        publisherLogoUrl: publishers.logoUrl,
+        publisherReviewNotes: articles.publisherReviewNotes,
+        excerpt: articles.excerpt,
+        contentLead: sql<string | null>`left(regexp_replace(${articles.content}, '<[^>]*>', ' ', 'g'), 600)`,
+        imageUrl: articles.imageUrl,
+        categoryName: categories.nameAr,
       })
       .from(articles)
       .leftJoin(publishers, joinCondition)
+      .leftJoin(categories, eq(articles.categoryId, categories.id))
       .where(where)
       .orderBy(
         sql`case when ${articles.status} = 'draft' and ${articles.publisherStatus} = 'pending' then 0 else 1 end`,
@@ -1984,7 +2120,37 @@ export async function listAgencyReviewQueue(opts: { status?: string; page?: numb
       .where(where),
   ]);
 
-  return { articles: rows, total: Number(count) || 0, page, limit };
+  // المتبقي في باقة كل وكالة في الصفحة: الموافقة تخصم منه خبرًا.
+  const publisherIds = Array.from(new Set(rows.map((r) => r.publisherId).filter((id): id is string => Boolean(id))));
+  const remainingByPublisher = new Map<string, number | "unlimited">();
+  if (publisherIds.length) {
+    const now = new Date();
+    const credits = await db
+      .select({
+        publisherId: publisherCredits.publisherId,
+        isUnlimited: publisherCredits.isUnlimited,
+        remaining: publisherCredits.remainingCredits,
+        expiryDate: publisherCredits.expiryDate,
+      })
+      .from(publisherCredits)
+      .where(and(inArray(publisherCredits.publisherId, publisherIds), eq(publisherCredits.isActive, true)));
+    for (const c of credits) {
+      if (c.expiryDate && new Date(c.expiryDate) < now) continue;
+      const prev = remainingByPublisher.get(c.publisherId);
+      if (c.isUnlimited || prev === "unlimited") remainingByPublisher.set(c.publisherId, "unlimited");
+      else remainingByPublisher.set(c.publisherId, (prev ?? 0) + (Number(c.remaining) || 0));
+    }
+  }
+
+  return {
+    articles: rows.map((r) => ({
+      ...r,
+      creditRemaining: r.publisherId ? remainingByPublisher.get(r.publisherId) ?? 0 : null,
+    })),
+    total: Number(count) || 0,
+    page,
+    limit,
+  };
 }
 
 /**

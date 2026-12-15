@@ -359,6 +359,10 @@ async function publishScheduledArticles() {
           }
         }
 
+        // كلمة محظورة أُضيفت بعد جدولة الخبر: يعود مسودة بانتظار رئيس التحرير.
+        const { holdScheduledArticleIfBanned } = await import("./services/publishBannedWordsService");
+        if (await holdScheduledArticleIfBanned(article)) continue;
+
         const publishTime = new Date();
         let clearedBreaking: ClearedBreakingArticle[] = [];
         const [published] = await db.transaction(async (tx) => {

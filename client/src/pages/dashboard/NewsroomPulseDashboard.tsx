@@ -54,6 +54,7 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { DashboardAnnouncementBanner } from "@/components/DashboardAnnouncementBanner";
 import { MessagesTabs } from "@/components/dashboard/MessagesTabs";
 import ContentDutyCard from "@/components/dashboard/content-duty/ContentDutyCard";
+import { NewsroomPulseHero, usePulseHeroClassicMode } from "@/components/dashboard/NewsroomPulseHero";
 import { OnlineModeratorsWidget } from "@/components/OnlineModeratorsWidget";
 import { QuickActionsSection } from "@/components/QuickActionsSection";
 import { Badge } from "@/components/ui/badge";
@@ -1175,6 +1176,7 @@ export default function NewsroomPulseDashboard() {
   const { user, isLoading: userLoading } = useAuth({ redirectToLogin: true });
   const [location, navigate] = useLocation();
   const [hourlyViewMode, setHourlyViewMode] = useState<"area" | "bars">("area");
+  const { classic: classicHero, setClassic: setClassicHero } = usePulseHeroClassicMode();
 
   const isAngleWriter = hasRole(user, "angle_writer");
   const isContentManager = hasRole(user, "content_manager");
@@ -1444,6 +1446,24 @@ export default function NewsroomPulseDashboard() {
         <DashboardAnnouncementBanner deferLoading={statsQuery.isLoading} />
 
         {/* Executive Command Header Card — hidden on mobile browsers per user preference */}
+        {!classicHero ? (
+          <NewsroomPulseHero
+            stats={stats}
+            muqtarabCount={muqtarabCount}
+            operationalOnly={isContentManager}
+            canViewReaderAnalytics={canViewReaderAnalytics}
+            greetingLabel={greetingLabel}
+            userName={user.firstName || "بك"}
+            dateLabel={dateLabel}
+            refreshedAt={refreshedAt}
+            isFetching={statsQuery.isFetching || pulseQuery.isFetching}
+            onRefresh={() => {
+              statsQuery.refetch();
+              pulseQuery.refetch();
+            }}
+            onSwitchClassic={() => setClassicHero(true)}
+          />
+        ) : (
         <Card className="hidden sm:block relative overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
           <div className="h-1 w-full bg-gradient-to-l from-primary via-emerald-500 to-indigo-500" />
           <CardContent className="p-5 sm:p-6 space-y-4">
@@ -1504,6 +1524,17 @@ export default function NewsroomPulseDashboard() {
                   />
                   تحديث
                 </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setClassicHero(false)}
+                  className="gap-1.5 text-xs text-primary"
+                  data-testid="button-pulse-live-toggle"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  العرض الحي
+                </Button>
               </div>
             </div>
 
@@ -1516,6 +1547,7 @@ export default function NewsroomPulseDashboard() {
             )}
           </CardContent>
         </Card>
+        )}
 
         <ContentDutyCard />
 

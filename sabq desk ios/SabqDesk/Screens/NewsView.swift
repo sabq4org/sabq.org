@@ -105,7 +105,7 @@ struct NewsView: View {
                                     detail: board.breakdown,
                                     note: board.oldestAt == nil ? nil : "أقدمها منذ",
                                     noteValue: board.oldestAt.map { NewsCopy.waitedFor($0) })
-                } else if model?.hasLoaded == true {
+                } else if model?.hasLoaded == true, heldItems.isEmpty {
                     DeskCalmHero(title: "لا أخبار بانتظارك", detail: "ما يرسله المراسلون والبريد يظهر هنا فور وصوله.")
                 }
             }
@@ -135,9 +135,31 @@ struct NewsView: View {
 
     // MARK: - Content
 
+    /// «بانتظار قرارك» held drafts, for whoever can decide them (hidden when empty).
+    private var heldItems: [StaffPublishHoldItem] {
+        guard let holds = model?.holds, holds.canApprove else { return [] }
+        return holds.pending
+    }
+
     @ViewBuilder
     private var content: some View {
         let items = board?.items ?? []
+        if !heldItems.isEmpty {
+            Text("محجوزة لكلمة محظورة · \(heldItems.count)")
+                .deskText(DeskType.metaEmphasis)
+                .foregroundStyle(DeskTone.warning.ink)
+                .padding(.horizontal, DeskLayout.pageMargin + 4)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            ForEach(heldItems) { hold in
+                Button { previewTarget = NewsTarget(id: hold.articleId, title: hold.displayTitle) } label: {
+                    HeldNewsCard(hold: hold)
+                }
+                .buttonStyle(.plain)
+                .modifier(NewsRowChrome())
+            }
+        }
         if items.isEmpty {
             Group {
                 if model?.hasLoaded != true {
@@ -258,6 +280,8 @@ struct NewsView: View {
 @Observable
 final class NewsModel {
     private(set) var board: StaffNewsBoard?
+    /// Held drafts (banned word); empty on servers before 12-07.
+    private(set) var holds: StaffPublishHoldsBoard?
     private(set) var hasLoaded = false
     private(set) var errorMessage: String?
 
@@ -270,6 +294,8 @@ final class NewsModel {
     }
 
     func reload(filter: StaffNewsFilter) async {
+        let client = self.client
+        async let held = try? client.publishHolds()
         do {
             board = try await client.newsBoard(filter: filter)
             errorMessage = nil
@@ -278,6 +304,7 @@ final class NewsModel {
                 errorMessage = (error as? StaffAPIError)?.userMessage ?? error.localizedDescription
             }
         }
+        holds = await held
         hasLoaded = true
     }
 }

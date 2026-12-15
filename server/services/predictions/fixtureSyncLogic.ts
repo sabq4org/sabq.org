@@ -45,6 +45,7 @@ export type SyncAction =
   | { kind: "create" }
   | { kind: "reschedule"; locksAt: Date }
   | { kind: "reopen"; locksAt: Date }
+  | { kind: "lock"; locksAt: Date }
   | { kind: "set_result"; finalHome: number; finalAway: number }
   | { kind: "void" }
   | { kind: "none" };
@@ -106,6 +107,17 @@ export function decideSyncAction(
   // أول تثبيت، وready/التصحيح خارج مسؤولية المحوّل
   if (contest.status === "locked" && contest.resultVersion === 0 && hasSettleableScore(fixture)) {
     return { kind: "set_result", finalHome: fixture.goalsHome!, finalAway: fixture.goalsAway! };
+  }
+
+  // الحارس المزدوج: المزوّد أعلن بدء المباراة (أو انتهاءها) بينما موعده المسجّل
+  // ما زال لاحقًا — تقديم موعد لم يحدّثه المزوّد (النصر × الشباب 2026-12-12:
+  // الصافرة 7:00 والمزوّد على 8:30). نقفل فورًا ولا ننتظر locks_at القديم.
+  if (
+    (contest.status === "open" || contest.status === "draft") &&
+    (fixture.live || fixture.finished) &&
+    contest.locksAt.getTime() > now.getTime()
+  ) {
+    return { kind: "lock", locksAt: now };
   }
 
   // مباراة مؤجلة قُفلت على موعدها القديم ثم أُعلن موعدها الجديد: تُعاد فتحها.

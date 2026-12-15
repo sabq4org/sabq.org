@@ -2,7 +2,8 @@ import { z } from "zod";
 import { botDeskOpinionEditSchema, botDeskOpinionImageSchema } from "@shared/botDesk";
 import { staffOpinionBoardQuerySchema, staffOpinionPrepareSchema, staffOpinionReturnSchema, staffOpinionScheduleSchema, staffOpinionSlotCheckQuerySchema, withDefaultOpinionScheduleMode } from "@shared/staffApp";
 import type { NashrEditorCapability } from "@shared/botEditorCapabilities";
-import { BotDraftError, resolveBotAuthorId } from "./botDraftsService";
+import { BotDraftError } from "./botDraftsService";
+import { resolveEditorActorId } from "./botEditorActorId";
 import { assertEditorCapability, assertNotProtected } from "./botEditorCapabilityGuard";
 import { recordBotEditorOperation } from "./botEditorOperationsAudit";
 import {
@@ -87,7 +88,7 @@ export const opinionSlotCheck = (id: string, query: unknown) => run("opinion.rea
 
 export const editOpinion = (id: string, body: unknown) => run("opinion.edit", id, async () => {
   const input = parse(botDeskOpinionEditSchema, body);
-  const actorId = await resolveBotAuthorId();
+  const actorId = await resolveEditorActorId();
   const result = await editOpinionDraftFromDesk({ articleId: id, actorId, title: input.title, content: input.content, contentFormat: input.contentFormat });
   if (result.changed) await audit("opinion_edit", id, { fields: result.changedFields.join(","), status: result.article.status });
   return { ...(await detail(result.article.id)), changed: result.changed, changedFields: result.changedFields };
@@ -95,7 +96,7 @@ export const editOpinion = (id: string, body: unknown) => run("opinion.edit", id
 
 export const prepareOpinion = (id: string, body: unknown) => run("opinion.lifecycle", id, async () => {
   const input = parse(staffOpinionPrepareSchema, body);
-  const actorId = await resolveBotAuthorId();
+  const actorId = await resolveEditorActorId();
   const { job, created } = await startOpinionPrep({ articleId: id, actorId, scheduledAt: input.scheduledAt });
   if (created) await audit("opinion_prepare_start", id, { scheduledAt: input.scheduledAt ?? "fixed_slot" });
   return { job, created };
@@ -103,7 +104,7 @@ export const prepareOpinion = (id: string, body: unknown) => run("opinion.lifecy
 
 export const imageOpinion = (id: string, body: unknown) => run("opinion.image", id, async () => {
   const input = parse(botDeskOpinionImageSchema, body);
-  const actorId = await resolveBotAuthorId();
+  const actorId = await resolveEditorActorId();
   const result = await startOpinionImage({ articleId: id, actorId, force: input.force });
   if (result.outcome === "image_exists") return { __httpStatus: 200, body: { job: result.job, created: false, skipped: "image_exists", imageUrl: result.imageUrl } };
   if (result.outcome === "started") await audit("opinion_image_start", id, { force: input.force === true, hadImage: Boolean(result.imageUrl) });
@@ -112,7 +113,7 @@ export const imageOpinion = (id: string, body: unknown) => run("opinion.image", 
 
 export const scheduleOpinion = (id: string, body: unknown) => run("opinion.lifecycle", id, async () => {
   const input = parse(staffOpinionScheduleSchema, withDefaultOpinionScheduleMode(body));
-  const actorId = await resolveBotAuthorId();
+  const actorId = await resolveEditorActorId();
   const result = await scheduleOpinionFromDesk({ articleId: id, actorId, request: input });
   await audit("opinion_schedule", id, { mode: "mode" in input ? input.mode : "custom", scheduledAt: result.scheduledAt, overrodeWeeklyGap: result.overrodeWeeklyGap });
   return { article: result.article, scheduledAt: result.scheduledAt, warnings: result.warnings, overrodeWeeklyGap: result.overrodeWeeklyGap };
@@ -120,7 +121,7 @@ export const scheduleOpinion = (id: string, body: unknown) => run("opinion.lifec
 
 export const publishOpinion = (id: string, body: unknown) => run("opinion.lifecycle", id, async () => {
   parse(z.object({}).strict(), body);
-  const actorId = await resolveBotAuthorId();
+  const actorId = await resolveEditorActorId();
   const result = await publishOpinionFromDesk({ articleId: id, actorId });
   await audit("opinion_publish", id, { status: result.article.status });
   return { article: result.article };
@@ -128,7 +129,7 @@ export const publishOpinion = (id: string, body: unknown) => run("opinion.lifecy
 
 export const returnOpinion = (id: string, body: unknown) => run("opinion.lifecycle", id, async () => {
   const input = parse(staffOpinionReturnSchema, body);
-  const actorId = await resolveBotAuthorId();
+  const actorId = await resolveEditorActorId();
   const result = await returnOpinionToWriterFromDesk({ articleId: id, actorId, note: input.note });
   await audit("opinion_return_to_writer", id, { noteLength: input.note.length });
   return { article: result.article };

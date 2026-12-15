@@ -99,7 +99,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "editorial-research", displayName: "البحث التحريري الموثق", category: "editorial", primary: { provider: "openai", modelId: "gpt-6-astra" }, fallbackChain: [], allowFailover: false },
   // ── Editorial generation ──
   // نص «نشرة سَبْق» الصوتية؛ بلا temperature لأن نماذج Claude الأحدث ترفضه.
-  { featureKey: "audio-bulletin-script", displayName: "نص النشرة الصوتية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA, maxTokens: 6000 },
+  // النشرة الصوتية عادت إلى Claude في 2026-12-03: gpt-6.1-terra بدّل «استشهد» بـ«قُتل».
+  { featureKey: "audio-bulletin-script", displayName: "نص النشرة الصوتية", category: "editorial", primary: SONNET_5_5, fallbackChain: [GPT_TERRA, GEMINI_FLASH], maxTokens: 6000 },
   { featureKey: "newsletter-editorial", displayName: "تحرير سبق في ٣ دقائق", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 3000, temperature: 0.2 },
   // ترجمة الخبر العربي للنسخة الإنجليزية (زر الترجمة + الترجمة الآلية كل ساعتين).
   { featureKey: "en-translate", displayName: "الترجمة للنسخة الإنجليزية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA, maxTokens: 8000, temperature: 0.3 },
@@ -142,6 +143,11 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   // التصنيف مهمة «اختيار من قائمة» لا تحتاج Sonnet (وسيطه 7.6ث مقابل 2.9ث لـgpt-5.1
   // في ai_usage_logs) — وهو الفرع الأبطأ في «التوليد الشامل» (تشخيص 2026-08-28).
   { featureKey: "article-classification", displayName: "تصنيف المقالات", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA },
+  // «اسأل مُعين» في دليل الخدمات العام: إجابة قصيرة من نص الدليل فقط (serviceGuideAsk).
+  { featureKey: "service-guide-ask", displayName: "اسأل مُعين — دليل الخدمات", category: "analysis", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT, maxTokens: 400 },
+  // «اسأل سبق عن الخبر» في صفحة الخبر: إجابة قصيرة من نص الخبر وتغطيات قصته وأدلة سبق فقط (newsAsk).
+  { featureKey: "news-ask", displayName: "اسأل سبق — سَنَد في صفحة الخبر", category: "analysis", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT, maxTokens: 500 },
+  { featureKey: "promise-tracker-extract", displayName: "سجل الوعود — قراءة الأخبار المنشورة («وفيّ»)", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 1500 },
   { featureKey: "en-auto-translate-select", displayName: "اختيار أخبار الترجمة الإنجليزية", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 3000 },
   { featureKey: "sentiment-analysis", displayName: "تحليل المشاعر", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "content-analyzer", displayName: "محلل الجودة التحريرية", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },

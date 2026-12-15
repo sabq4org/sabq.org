@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import crypto from "crypto";
+import { MCP_ENDPOINT_PATH } from "@shared/mcpDashboard";
+import { isMcpBridgeRequest } from "./services/mcp/bridge";
 
 declare module "express-session" {
   interface SessionData {
@@ -152,13 +154,26 @@ const EXEMPT_REGEX = [
   // create an active ad as a signed-in editor.
   /^\/api\/native-ads\/[^/]+\/(impression|click)$/,
   /^\/api\/native-ads\/(submit|upload)$/,
+  // «إعلانات سبق»: حدث الظهور/النقر المجهول فقط (لوحة التحكم تبقى محمية).
+  /^\/api\/sabq-ads\/event$/,
+  // «أعلن معنا»: نموذج عام بلا جلسة (قراءة الرابط وإنشاء الطلب). محميان بحد لكل IP،
+  // ولا يقرآن الجلسة ولا يغيّران حساب مستخدم مسجّل.
+  /^\/api\/sabq-ads\/public\/(autofill|order|invoice-doc)$/,
+  // إيصال التحويل البنكي: يُعرَّف الطلب برمزه السري في المسار (لا بالجلسة)، وبحد لكل IP.
+  /^\/api\/sabq-ads\/public\/order\/[A-Za-z0-9_-]{16,64}\/receipt$/,
   /^\/api\/native-ads\/my-ads\/[^/]+\/budget$/,
   // Muqtarab public topic view counter only; the signed-in topic comment POST
   // under the same /topics/:id/ prefix stays protected.
   /^\/api\/muqtarab\/topics\/[^/]+\/view$/,
+  // عدّاد مشاهدات صفحات الكيانات والقيادة (sendBeacon، بلا جلسة).
+  /^\/api\/entity-pages\/[^/]+\/view$/,
   // «أعرِب»: إعراب جملة للعموم. لا يقرأ الجلسة ولا يغيّر بيانات مستخدم، والحماية
   // من الإسراف بحد لكل IP وسقف يومي في irabService.
   /^\/api\/irab$/,
+  // «اسأل مُعين» في دليل الخدمات: سؤال عام بلا جلسة، محمي بحد لكل IP وسقف يومي في serviceGuideAsk.
+  /^\/api\/service-guide\/ask(?:\/feedback)?$/,
+  // «اسأل سبق عن الخبر»: سؤال عام بلا جلسة عن خبر منشور، محمي بحد لكل IP وسقف يومي في newsAsk.
+  /^\/api\/news-ask$/,
 ];
 
 export function isCsrfExemptRequest(
@@ -197,6 +212,15 @@ export function isCsrfExemptRequest(
 
 export const validateCsrfToken: RequestHandler = (req, res, next) => {
   if (SAFE_METHODS.includes(req.method)) {
+    return next();
+  }
+
+  // موصل MCP: الطلب الداخلي تحقق برمز لمرة واحدة بدل الكوكي (server/services/mcp/bridge.ts).
+  if (isMcpBridgeRequest(req)) {
+    return next();
+  }
+  // نقطة الموصل نفسها تتحقق بـBearer botpub_ لا بكوكي (server/routes/mcp.ts). مطابقة تامة.
+  if (req.originalUrl.split("?", 1)[0] === MCP_ENDPOINT_PATH) {
     return next();
   }
 

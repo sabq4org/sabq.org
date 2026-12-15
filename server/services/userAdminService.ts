@@ -418,7 +418,7 @@ function effectiveStatus(u: UserRow): string {
 
 function versionOf(u: UserRow, s: UserSignals): string {
   const payload = JSON.stringify({
-    f: [u.firstName, u.lastName, u.firstNameEn, u.lastNameEn, u.phoneNumber, u.jobTitle, u.department],
+    f: [u.firstName, u.lastName, u.firstNameEn, u.lastNameEn, u.phoneNumber, u.jobTitle, u.department, u.bio],
     st: [u.status, u.suspendedUntil?.toISOString() ?? null, u.bannedUntil?.toISOString() ?? null, u.deletedAt ? 1 : 0],
     r: [u.role, [...s.roleIds].sort()],
     o: s.overrides.filter((o) => TRACK_PERMISSION_CODES.includes(o.code)).map((o) => `${o.code}:${o.effect}`).sort(),
@@ -483,6 +483,7 @@ export async function getUserProfile(actor: ActorContext, id: string) {
       profileImageUrl: u.profileImageUrl,
       jobTitle: u.jobTitle,
       department: u.department,
+      bio: u.bio,
       createdAt: u.createdAt?.toISOString() ?? null,
       lastActivityAt: u.lastActivityAt?.toISOString() ?? null,
       emailVerified: u.emailVerified,
@@ -730,7 +731,7 @@ export async function saveUser(actor: ActorContext, id: string, payload: UserAdm
       const update: Partial<UserRow> = {};
       const before: Record<string, unknown> = {};
       const next = { ...p, ...(phoneE164 !== undefined ? { phoneNumber: phoneE164 } : {}) };
-      for (const key of ["firstName", "lastName", "firstNameEn", "lastNameEn", "phoneNumber", "jobTitle", "department"] as const) {
+      for (const key of ["firstName", "lastName", "firstNameEn", "lastNameEn", "phoneNumber", "jobTitle", "department", "bio"] as const) {
         if (next[key] !== undefined && next[key] !== u[key]) {
           (update as Record<string, unknown>)[key] = next[key];
           before[key] = u[key];

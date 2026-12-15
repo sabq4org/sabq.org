@@ -205,21 +205,38 @@ struct WriterAnnouncementsGroup: View {
     let onOpen: (WriterAnnouncementModel) -> Void
     let onVote: (WriterAnnouncementModel, Int) -> Void
 
+    /// أول إعلانين ظاهران، والباقي خلف «عرض الكل» (طلبه 12-07: كانت تأتي مكدسة).
+    @State private var expanded = false
+    private var visible: [WriterAnnouncementModel] { expanded ? items : Array(items.prefix(2)) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            Text("إعلانات مهمة")
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.textSecondary)
-            VStack(spacing: 0) {
-                ForEach(items) { item in
-                    if item.id != items.first?.id {
-                        Divider().overlay(SabqTheme.separator)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("من الإدارة")
+                    .font(SabqFonts.app(size: 16, weight: .bold))
+                    .foregroundStyle(SabqTheme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                DashPill("\(items.count)", .blue)
+                Spacer(minLength: 8)
+                if items.count > 2 {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+                    } label: {
+                        Text(expanded ? "أقل" : "عرض الكل")
+                            .font(SabqFonts.app(size: 13, weight: .semibold))
+                            .foregroundStyle(Dash.link)
+                            .frame(minHeight: 44)
                     }
-                    row(item)
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, SabqLayout.space16)
-            .sabqBlockSurface()
+            .padding(.horizontal, 4)
+            // كل إعلان بطاقة مستقلة بينها مسافة، لا صفوف ملتصقة في صندوق واحد.
+            ForEach(visible) { item in
+                row(item)
+                    .padding(.horizontal, 14)
+                    .dashSurface()
+            }
         }
     }
 
@@ -241,10 +258,10 @@ struct WriterAnnouncementsGroup: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(SabqTheme.primary)
                     .frame(width: 36, height: 36)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(SabqTheme.surfaceMuted))
+                    .background(Circle().fill(Dash.blueSoft))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
+                    Text(item.title.trimmingCharacters(in: .whitespacesAndNewlines))
                         .sabqText(SabqType.rowTitle)
                         .foregroundStyle(SabqTheme.textPrimary)
                         .lineLimit(2)

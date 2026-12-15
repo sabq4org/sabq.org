@@ -4,6 +4,7 @@ import {
   hasUrduLetters,
   parseUrTranslation,
   UR_TRANSLATION_SYSTEM,
+  urCategorySlugCandidates,
   urduTitleSlug,
 } from "@shared/urTranslation";
 import {
@@ -66,6 +67,27 @@ describe("Urdu helpers", () => {
     const long = urduTitleSlug(`${URDU_TITLE} ${URDU_TITLE}`, 40);
     expect(long.length).toBeLessThanOrEqual(40);
     expect(long.endsWith("-")).toBe(false);
+  });
+});
+
+describe("Urdu category mapping", () => {
+  it("keeps exact source slugs ahead of business aliases", () => {
+    expect(urCategorySlugCandidates({ englishSlug: "business", slug: "business" }))
+      .toEqual(["business", "economy"]);
+  });
+
+  it("falls back from the Arabic saudia slug to the Urdu saudi section", () => {
+    expect(urCategorySlugCandidates({ englishSlug: "saudia", slug: "local" }))
+      .toEqual(["saudia", "local", "saudi"]);
+  });
+
+  it("preserves direct assignments for sections without an alias", () => {
+    expect(urCategorySlugCandidates({ englishSlug: "world", slug: "world" }))
+      .toEqual(["world"]);
+    expect(urCategorySlugCandidates({ englishSlug: "tourism", slug: "tourism" }))
+      .toEqual(["tourism"]);
+    expect(urCategorySlugCandidates({ englishSlug: "regions", slug: "regions" }))
+      .toEqual(["regions"]);
   });
 });
 

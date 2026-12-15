@@ -38,6 +38,7 @@ import {
   type BotDraftVisibilityInput,
 } from "@shared/botDrafts";
 import { resolveUniqueArticleSlug } from "./articleSlugService";
+import { arabicSlugFromTitle } from "@shared/arabicSlug";
 import { logArticleEvent } from "./articleEventsService";
 import { chargePublishInTx, publisherHasUsableCredit, PUBLISHER_NO_CREDITS_MESSAGE } from "./publisherCreditService";
 import { allowedPublisherIds, assertCanChoosePublisher, assertPublisherUsable, changeArticlePublisher, PublisherChangeError } from "./publisherOnBehalfService";
@@ -178,14 +179,7 @@ export function authenticateBotToken(authorizationHeader: string | undefined): B
 
 /** نفس منطق `client/src/lib/slug.ts` في لوحة التحكم — يحافظ على العربية. */
 export function generateArabicSlug(text: string): string {
-  if (!text || typeof text !== "string") return "";
-  return text
-    .toLowerCase()
-    .replace(/[^؀-ۿa-z0-9\s-]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .substring(0, 150);
+  return arabicSlugFromTitle(text);
 }
 
 function escapeHtml(value: string): string {
@@ -2035,9 +2029,10 @@ async function assertBotDraftBylineMayPublish(bot: BotIdentity, row: ArticleRow)
     articleId: row.id,
     actorLabel: bot.personal ? "نشر سبق" : `bot:${bot.name}`,
     surface: "bot",
+    hold: { language: "ar" },
   });
   if (banned) {
-    throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", bannedWords: banned.bannedWords });
+    throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", held: banned.held, bannedWords: banned.bannedWords });
   }
   if (isPersonalBotNewspaperNews(bot, row)) return;
   const [{ assertMediaLicenseAllowsSubmission }, { resolveContentBylineUserId }] = await Promise.all([
@@ -2628,11 +2623,15 @@ async function recordEvent(
   extraMetadata?: Record<string, unknown>,
 ): Promise<void> {
   actorId = bot.personal?.userId ?? actorId;
+  // حساب شخصي (توكن أو موصل): الوصف باسم الحساب المقروء بدل المعرّف التقني publisher-<id>.
+  const displayName = bot.personal?.name?.trim() || bot.personal?.label?.trim();
+  if (displayName) summary = summary.split(`«${bot.name}»`).join(`«${displayName}»`);
   const metadata = {
     ...(bot.personal ? { userId: bot.personal.userId, tokenId: bot.personal.tokenId } : {}),
     bot: bot.name,
+    ...(displayName ? { botDisplayName: displayName } : {}),
     clientReference: clientReference ?? null,
-    channel: "bot-drafts-api",
+    channel: ctx.userAgent === "MCP bridge" ? "mcp" : "bot-drafts-api",
     ...extraMetadata,
   };
   // تعديلات البوت تمر بسجل النسخ نفسه الذي يمر به المحرر: نسخة كاملة وقيم قبل وبعد

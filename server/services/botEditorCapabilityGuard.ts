@@ -6,6 +6,7 @@ import {
   type NashrEditorCapability,
 } from "@shared/botEditorCapabilities";
 import { BotDraftError, type BotIdentity } from "./botDraftsService";
+import { runAsMcpEditorActor } from "./mcp/editorActor";
 
 type GuardedRequest = Request & { bot?: BotIdentity };
 
@@ -24,14 +25,75 @@ export function assertEditorCapability(capability: NashrEditorCapability): void 
 }
 
 /**
+ * صلاحية الدور المطلوبة لكل قدرة حين يستعملها حساب بوت عبر الموصل (MCP).
+ * المسارات الحصرية كانت تثق بتوكن نشر سبق وحده؛ لحساب البوت يُفحص دوره هنا لكل مسار،
+ * فوق منح الموصل في صفحة «صلاحيات البوتات». article.push غير مدرجة: التنبيه يبقى لنشر سبق.
+ */
+export const MCP_EDITOR_CAPABILITY_PERMISSIONS: Partial<Record<NashrEditorCapability, readonly string[]>> = {
+  "article.read": ["articles.view"],
+  "article.revision": ["articles.edit_any"],
+  // الترجمة تنشر المادة الإنجليزية مباشرة، فتتطلب صلاحية النشر أيضًا.
+  "article.translate": ["articles.edit_any", "articles.publish"],
+  "article.unpublish": ["articles.unpublish"],
+  "media.search": ["media.view"],
+  "media.delete": ["media.delete"],
+  "image.generate": ["articles.generate_images"],
+  "image.generate_gpt": ["articles.generate_images"],
+  "image.edit": ["articles.generate_images"],
+  // توليد الغلاف يحفظ الصورة على المادة، فهو تحرير أيضًا.
+  "image.cover": ["articles.generate_images", "articles.edit_any"],
+  "ai.titles": ["articles.ai_generate"],
+  "ai.proofread": ["articles.ai_generate"],
+  "ai.compare_headlines": ["articles.ai_generate"],
+  "opinion.read": ["opinion.view"],
+  "opinion.edit": ["opinion.edit_any"],
+  "opinion.edit_published": ["opinion.edit_any"],
+  "opinion.image": ["opinion.edit_any"],
+  "opinion.lifecycle": ["opinion.publish"],
+};
+
+type PermissionCheck = (userId: string, code: string) => Promise<boolean>;
+let permissionCheck: PermissionCheck = async (userId, code) => {
+  const { userHasPermission } = await import("../rbac");
+  return userHasPermission(userId, code as Parameters<typeof userHasPermission>[1]);
+};
+/** للاختبارات فقط. */
+export function _setPermissionCheckForTests(fn: PermissionCheck) { permissionCheck = fn; }
+
+/** طلب جسر موصل تحقق منه setupAuth (رمز لمرة واحدة) ويحمل هوية حساب البوت الشخصية. */
+function mcpBridgePersonal(req: GuardedRequest) {
+  const bridged = (req as GuardedRequest & { sabqMcpBridge?: { userId: string } }).sabqMcpBridge;
+  const personal = req.bot?.personal;
+  return bridged && personal && personal.userId === bridged.userId ? personal : null;
+}
+
+/**
  * يحرس مساراً بقدرة. غير nashr: المسار المخصّص يعطي 403، والمسار المشترك
  * (shared) يمرّر للمعالج القديم عبر next("router") كما كان.
+ * استثناء: حساب بوت عبر الموصل يدخل المسار المخصّص إن سمح دوره بالقدرة (لا التوكن الشخصي المباشر).
  */
 export function requireEditorCap(capability: NashrEditorCapability, options: { shared?: boolean } = {}): RequestHandler {
-  return (req: GuardedRequest, res: Response, next: NextFunction) => {
+  return async (req: GuardedRequest, res: Response, next: NextFunction) => {
     if (!isNashrPrincipal(req.bot)) {
       if (options.shared) return next("router");
-      return res.status(403).json({ code: "forbidden_action", message: "هذه العملية مخصصة لبوت نشر سبق" });
+      const personal = mcpBridgePersonal(req);
+      const required = MCP_EDITOR_CAPABILITY_PERMISSIONS[capability];
+      if (!personal || !required) {
+        return res.status(403).json({ code: "forbidden_action", message: "هذه العملية مخصصة لبوت نشر سبق" });
+      }
+      if (!isEditorCapabilityEnabled(capability)) {
+        return res.status(403).json({ code: "capability_disabled", message: DISABLED_MESSAGE, details: { capability } });
+      }
+      try {
+        for (const code of required) {
+          if (!(await permissionCheck(personal.userId, code))) {
+            return res.status(403).json({ code: "forbidden_action", message: "دور حساب البوت لا يسمح بهذه العملية", details: { capability, required: code } });
+          }
+        }
+      } catch {
+        return res.status(503).json({ code: "server_error", message: "تعذّر التحقق من صلاحيات الحساب" });
+      }
+      return runAsMcpEditorActor({ userId: personal.userId, name: personal.name?.trim() || personal.label?.trim() || personal.userId }, () => next());
     }
     if (!isEditorCapabilityEnabled(capability)) {
       return res.status(403).json({ code: "capability_disabled", message: DISABLED_MESSAGE, details: { capability } });

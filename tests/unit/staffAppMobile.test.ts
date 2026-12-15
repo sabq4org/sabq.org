@@ -413,6 +413,8 @@ describe("Sabq Desk Staff API — Auth, 2FA Gate & RBAC", () => {
       canReport: true,
       canWrite: false,
       canAgentStudio: { view: false, chat: false, manage: false },
+      // «ناشرو سبق»: لا publishers.manage ولا articles.review ولا دور مدير.
+      canPublishers: { view: false, decide: false },
     });
     // Every member gets their own prefs now (writer messages, X proposals, quiet hours).
     expect(body.alertPrefs).toEqual(DEFAULT_STAFF_ALERT_PREFS);

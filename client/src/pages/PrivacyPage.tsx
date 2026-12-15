@@ -88,7 +88,7 @@ export default function PrivacyPage() {
   useEffect(() => {
     document.title = "سياسة الخصوصية | سبق";
   }, []);
-  useCanonical("https://sabq.org/ar/privacy");
+  useCanonical("https://sabq.org/privacy");
 
   return (
     <div className="public-page min-h-screen bg-background flex flex-col overflow-x-hidden" dir="rtl">

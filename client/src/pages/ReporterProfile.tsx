@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useParams } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Header } from "@/components/Header";
@@ -20,6 +21,7 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { NewsArticleCard } from "@/components/NewsArticleCard";
 import type { ArticleWithDetails } from "@shared/schema";
+import { normalizePublicTitle } from "@shared/publicByline";
 
 function StatCard({ 
   icon: Icon, 
@@ -66,6 +68,10 @@ export default function ReporterProfile() {
     queryKey: ['/api/reporters', slug],
     enabled: !!slug,
   });
+
+  useEffect(() => {
+    if (profile?.fullName?.trim()) document.title = profile.fullName.trim() + " — سبق";
+  }, [profile?.fullName]);
 
   const { data: isFollowingData, isLoading: isLoadingIsFollowing } = useQuery<{
     isFollowing: boolean;
@@ -184,6 +190,7 @@ export default function ReporterProfile() {
 
   const isOwnProfile = user?.id === reporterId;
   const isFollowing = isFollowingData?.isFollowing || false;
+  const displayTitle = normalizePublicTitle(title);
 
   return (
     <div className="min-h-screen bg-background" dir="rtl">
@@ -215,10 +222,10 @@ export default function ReporterProfile() {
               <h1 className="text-3xl md:text-4xl lg:text-5xl font-bold" data-testid="text-reporter-name">
                 {fullName}
               </h1>
-              {title && (
+              {displayTitle && (
                 <p className="text-lg md:text-xl text-muted-foreground flex items-center justify-center gap-2" data-testid="text-reporter-title">
                   <PenTool className="h-5 w-5" />
-                  {title}
+                  {displayTitle}
                 </p>
               )}
             </div>

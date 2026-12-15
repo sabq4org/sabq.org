@@ -1,5 +1,7 @@
 import { draftDiffersFromArticle } from "@/lib/articleDraft";
+import { featuredFieldForSave } from "@/lib/articleFeaturedField";
 import {
+  canServerAutosaveExistingDraft,
   draftCompareIgnoredKeys,
   draftIsStillRestorable,
   readMigratedLocalDraft,
@@ -55,6 +57,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import {
   Save,
@@ -114,6 +122,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { BannedWordNotice, type BannedWordBlock } from "@/components/editor/BannedWordNotice";
+import {
+  ChiefReferralBanner,
+  ChiefReferralButton,
+  ChiefReferralDialog,
+  type ChiefReferralRequest,
+} from "@/components/editor/ChiefReferral";
+import { BANNED_WORD_HOLD_PERMISSION, REFERRED_TO_CHIEF_CODE, bannedWordHoldMessage, type BannedWordMatch, type PublishHoldSummary } from "@shared/publishBannedWords";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { SeoPreview } from "@/components/SeoPreview";
 import { useToast } from "@/hooks/use-toast";
@@ -215,11 +230,397 @@ import { isAvifFile, transcodeAvifInBrowser } from "@/lib/browserImageTranscode"
 import { uploadNewsImage, newsImageUploadLabel, NEWS_IMAGE_MAX_BYTES, type NewsImageUploadProgress } from "@/lib/newsImageUpload";
 import { displayTimeZone } from "@/lib/displayTimeZone";
 import { PublisherOnBehalfField } from "@/components/PublisherOnBehalfField";
+import { useEditorUiFlags } from "@/hooks/useEditorUiFlags";
+import { HibrBot, HIBR_CSS, useHibrHidden, type HibrScene } from "@/components/editor/HibrBot";
+import { EDITOR_BOT } from "@shared/editorUiFlags";
+import { EditorFoldPanel } from "@/components/editor/EditorFoldPanel";
+import { AiGateHintLine, EditorSavePill } from "@/components/editor/EditorSaveState";
+import {
+  GENERATE_MIN_CHARS,
+  PROOFREAD_MIN_CHARS,
+  editorSaveView,
+  fieldsSignature,
+  formatSaveTime,
+  isGuardedInternalHref,
+  visibleTextLength,
+} from "@/lib/editorSaveState";
 import { ON_BEHALF_PUBLISHER_FIELD, type PublisherChoicesResponse } from "@shared/publisherOnBehalf";
 
 // تعطيل مؤقت لحاجز توثيق حقوق الصورة عند النشر.
 // غيّر القيمة إلى true لإعادة الخطوة دون استرجاع الكود المحذوف.
 const HERO_RIGHTS_GATE_ENABLED = false;
+
+// المحرر الجديد: شكل النموذج المعتمد (12-06) فوق المكونات القائمة نفسها.
+// كل القواعد محصورة في .editor-v2، فالمحرر السابق لا يتأثر؛ وفي الوضع الداكن يبقى شكل الثيم كما هو.
+const EDITOR_V2_CSS = `
+  html:not(.dark) .article-editor-stage.editor-v2 {
+    --ev-bg: #F4F7FB; --ev-ink: #0F172A; --ev-mut: #475569; --ev-line: #E8EEF5;
+    --ev-bd: #CBD8E6; --ev-blue: #1E9BE6; --ev-link: #0B6FA8; --ev-soft: #E6F4FD;
+    --ev-amb: #9A5B08; --ev-ambs: #FFF3DF; --ev-grn: #166534; --ev-grns: #E5F5EC;
+    background: var(--ev-bg);
+    border-radius: 22px;
+    padding: 12px;
+    color: var(--ev-ink);
+  }
+  @media (min-width: 1024px) {
+    html:not(.dark) .article-editor-stage.editor-v2 { padding: 16px 20px; }
+  }
+  /* الشريط العلوي */
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] {
+    border: 1px solid var(--ev-line) !important;
+    border-radius: 18px !important;
+    background: #fff !important;
+    box-shadow: 0 1px 2px rgba(15,23,42,.04) !important;
+    padding: 9px 14px !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] h1 { font-size: 17px; font-weight: 800; }
+  /* البطاقات: بيضاء هادئة بحد خفيف وزوايا 18 */
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card,
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="publish-readiness"],
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="fold-ai-image-studio"] {
+    border: 1px solid var(--ev-line) !important;
+    border-radius: 18px !important;
+    background: #fff !important;
+    box-shadow: 0 1px 2px rgba(15,23,42,.04) !important;
+    transition: box-shadow .2s ease, border-color .2s ease;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card .shadcn-card {
+    box-shadow: inset 0 0 0 1px var(--ev-line) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card:focus-within {
+    border-color: #9ED3F6 !important;
+    box-shadow: 0 0 0 1.5px #9ED3F6, 0 4px 14px rgba(30,155,230,.08) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:first-child { padding: 14px 20px 6px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:last-child {
+    padding-left: 20px; padding-right: 20px; padding-bottom: 16px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:first-child .text-2xl {
+    font-size: 15px; font-weight: 700; color: var(--ev-ink); letter-spacing: 0;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card > div:first-child .text-2xl > svg,
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] .text-2xl > span:first-child:has(> svg) {
+    display: none;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [class*="border-t"],
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [class*="border-b"] { border-color: var(--ev-line); }
+  html:not(.dark) .article-editor-stage.editor-v2 .text-muted-foreground { color: var(--ev-mut); }
+  /* الحقول */
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0),
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card textarea,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card select,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card button[role="combobox"] {
+    border: 1px solid var(--ev-bd) !important;
+    border-radius: 12px !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    font-size: 14px;
+    color: var(--ev-ink);
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card div.border:has(> input.border-0) {
+    border: 1px solid var(--ev-bd) !important; border-radius: 12px !important; background: #fff !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input::placeholder,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card textarea::placeholder { font-style: normal; color: #64748B; }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input:focus-visible,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card textarea:focus-visible,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card button[role="combobox"]:focus-visible {
+    border-color: var(--ev-blue) !important;
+    box-shadow: 0 0 0 3px rgba(30,155,230,.14) !important;
+    outline: none;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card label { color: var(--ev-mut); font-weight: 600; }
+  /* العنوان والفرعي: بلا إطار، العنوان كبير وعريض بتباين واضح */
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+    border: 1px solid #DCE5EE !important;
+    background: #F7FAFD !important;
+    border-radius: 14px !important;
+    box-shadow: none !important;
+    min-height: 56px;
+    padding: 10px 16px !important;
+    transition: border-color .15s, box-shadow .15s, background-color .15s;
+    font-size: clamp(22px, 2.3vw, 28px) !important;
+    font-weight: 800 !important;
+    letter-spacing: -0.015em;
+    line-height: 1.45;
+    /* العنوان الطويل يلتف على سطر ثانٍ بدل أن يختفي آخره تحت الأزرار. */
+    resize: none !important;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]::placeholder {
+    font-size: clamp(19px, 2vw, 24px); font-weight: 700; color: #64748B;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-subtitle"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+    border: 1px solid #DCE5EE !important;
+    background: #F7FAFD !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
+    height: auto !important;
+    min-height: 44px;
+    padding: 8px 14px !important;
+    transition: border-color .15s, box-shadow .15s, background-color .15s;
+    font-size: 15px !important;
+  }
+  /* عند الكتابة: الإطار أزرق سبق والخلفية بيضاء. */
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0):focus,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card input[data-testid="input-subtitle"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0):focus {
+    border-color: #1E9BE6 !important;
+    background: #fff !important;
+    box-shadow: 0 0 0 3px rgba(30,155,230,.14) !important;
+    outline: none;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="title-char-count"] {
+    background: none !important; color: var(--ev-mut) !important; font-weight: 600;
+  }
+  /* الأزرار: حبوب بإطار رفيع وتباين واضح */
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"],
+  html:not(.dark) .article-editor-stage.editor-v2 a[class*="button-outline"] {
+    border-radius: 999px !important;
+    border-color: var(--ev-bd) !important;
+    background: #fff !important;
+    color: var(--ev-link) !important;
+    box-shadow: none !important;
+    min-height: 34px;
+    font-weight: 600;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"]:disabled {
+    opacity: .64 !important;
+    color: var(--ev-mut) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"]:hover:not(:disabled) {
+    background: #F5FBFF !important; border-color: #9ED3F6 !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="button-outline"] svg { color: currentColor !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 button[class*="border-primary-border"],
+  html:not(.dark) .article-editor-stage.editor-v2 a[class*="border-primary-border"] {
+    border-radius: 999px !important;
+    background: var(--ev-blue) !important;
+    border-color: var(--ev-blue) !important;
+    color: #fff !important;
+    min-height: 36px;
+    padding-inline: 18px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] button { min-height: 36px !important; padding-inline: 14px; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] a { display: inline-flex; align-items: center; white-space: nowrap; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-editor-topbar] button[data-testid="button-editor-more"] { padding-inline: 0 !important; width: 36px; }
+  /* شريط أدوات المحتوى: «تحرير وتوليد شامل» كبير متدرّج، والباقي رقائق */
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon {
+    border: 0 !important; background: none !important; padding: 4px 0 0 !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon > div { align-items: flex-start; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button {
+    min-height: 38px !important; height: auto !important; padding: 6px 14px !important;
+    font-size: 13.5px !important; border-radius: 999px !important;
+    background: #F5FBFF !important; border: 1px solid #CFE6F7 !important; color: var(--ev-link) !important;
+    font-weight: 600 !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button svg { color: currentColor !important; width: 16px; height: 16px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button[data-testid="button-edit-and-generate"] {
+    background: linear-gradient(90deg, #1E9BE6, #4CBCFD) !important;
+    border: 0 !important;
+    color: #fff !important;
+    font-weight: 600 !important;
+    padding: 8px 20px !important;
+    min-height: 40px !important;
+    box-shadow: 0 6px 16px rgba(30,155,230,.25) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-ribbon button:disabled { opacity: .62; }
+  /* محرر النص */
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor { border-color: var(--ev-line) !important; border-radius: 16px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar { background: #fff !important; border-color: var(--ev-line) !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__chrome { box-shadow: 0 1px 0 var(--ev-line); background: #fff; }
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card .ProseMirror,
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card [data-editor-shell],
+  html:not(.dark) .article-editor-stage.editor-v2 .shadcn-card .tiptap { background: #fff !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__content { font-size: 17px; line-height: 1.95; }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar button {
+    border-radius: 10px !important; padding-inline: 6px !important; min-height: 32px !important; box-shadow: none !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar button:not([class*="border-primary-border"]),
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar button[class*="button-outline"] {
+    border-color: transparent !important; background: none !important; color: var(--ev-ink) !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .rich-text-editor__toolbar button:not([class*="border-primary-border"]):hover:not(:disabled) {
+    background: #F1F5F9 !important;
+  }
+  /* الصورة البارزة: منطقة إسقاط منقطة مدمجة ونظيفة */
+  html:not(.dark) .article-editor-stage.editor-v2 #editor-section-hero-image .border-dashed {
+    border: 1.5px dashed #C7DBEC !important;
+    border-radius: 14px !important;
+    background: #FAFCFE !important;
+    padding: 12px 14px !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="featured-image-guidance"],
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="infographic-mode-note"] {
+    border: 0 !important; border-radius: 14px !important; background: var(--ev-soft) !important; color: var(--ev-link);
+  }
+  /* توليد الصور: صندوق متدرّج ناعم، والأنماط رقائق */
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] {
+    background: linear-gradient(120deg, #EEF7FF, #F3F1FF) !important;
+    box-shadow: none !important;
+    border-radius: 16px !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] button[class*="button-outline"] {
+    font-weight: 600 !important; font-size: 13px !important; min-height: 36px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] [class*="bg-muted/50"] {
+    background: rgba(255,255,255,.75) !important; border: 0 !important; border-radius: 14px !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid="ai-image-studio-block"] .grid:has(> [data-testid^="image-style-"]) {
+    display: flex !important; flex-wrap: wrap; gap: 8px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] {
+    flex-direction: row !important; align-items: center !important; width: auto;
+    border: 1px solid var(--ev-bd) !important; border-radius: 999px !important;
+    background: #fff !important; color: var(--ev-link) !important;
+    padding: 6px 16px !important; min-height: 38px; box-shadow: none !important;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] * { color: inherit !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] > span,
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] > div > span,
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] > div > div > span:first-child { display: none !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"] > div { width: auto !important; }
+  html:not(.dark) .article-editor-stage.editor-v2 [data-testid^="image-style-"][aria-pressed="true"] {
+    background: var(--ev-blue) !important; border-color: var(--ev-blue) !important; color: #fff !important;
+  }
+  /* جاهزية النشر: شبكة رقائق مضغوطة من عمودين لإبراز بيانات المادة فوق الطيّة */
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk {
+    list-style: none; margin: 10px 0 0; padding: 0;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk button {
+    display: flex; width: 100%; align-items: center; gap: 6px; padding: 6px 8px; font-size: 12.5px; font-weight: 600;
+    background: #F8FAFC; border: 1px solid var(--ev-line); border-radius: 10px; cursor: pointer; text-align: start; color: var(--ev-ink);
+    transition: background .15s, border-color .15s;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk button:hover {
+    background: #F1F5F9; border-color: var(--ev-bd);
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk i {
+    width: 18px; height: 18px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    font-style: normal; font-size: 11px; font-weight: 700; background: var(--ev-ambs); color: var(--ev-amb);
+    transition: .3s;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk .w { color: var(--ev-amb); }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk .y { background: #F0FDF4; border-color: #DCFCE7; color: var(--ev-grn); }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-chk .y i { background: var(--ev-grns); color: var(--ev-grn); }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-bar { height: 5px; border-radius: 99px; background: var(--ev-line); overflow: hidden; margin-top: 8px; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-bar i {
+    display: block; height: 100%; border-radius: 99px; transition: width .6s;
+    background: linear-gradient(90deg, #4CBCFD, #1E9BE6);
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill {
+    display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px;
+    background: var(--ev-soft); color: var(--ev-link); font-size: 12.5px; font-weight: 700;
+    padding: 3px 12px 3px 6px; min-height: 36px; cursor: pointer; white-space: nowrap;
+  }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill img { width: 26px; height: 26px; object-fit: contain; }
+  html:not(.dark) .article-editor-stage.editor-v2 .ev2-pill.ok { background: var(--ev-grns); color: var(--ev-grn); }
+  /* ===== الجوال والآيباد (تخطيط فقط، في الوضعين الفاتح والداكن) ===== */
+  /* مفاتيح التشغيل والاختيار: قاعدة اللمس العامة (44px) كانت تضخّمها إلى دوائر كبيرة. */
+  @media (max-width: 768px) {
+    .article-editor-stage.editor-v2 button[role="switch"],
+    .article-editor-stage.editor-v2 button[role="radio"],
+    .article-editor-stage.editor-v2 button[role="checkbox"] {
+      min-width: 0 !important;
+      min-height: 0 !important;
+    }
+  }
+  @media (max-width: 1023px) {
+    /* الحفظ والنشر والجاهزية موجودة في الشريط السفلي الثابت؛ لا نكررها أعلى الصفحة. */
+    .article-editor-stage.editor-v2 [data-editor-topbar] [data-testid="button-save-draft"],
+    .article-editor-stage.editor-v2 [data-editor-topbar] [data-testid="button-publish"],
+    .article-editor-stage.editor-v2 [data-editor-topbar] [data-testid="ev2-readiness-pill"] {
+      display: none !important;
+    }
+    .article-editor-stage.editor-v2 [data-editor-topbar] {
+      flex-direction: row !important;
+      flex-wrap: wrap;
+      align-items: center !important;
+    }
+    .article-editor-stage.editor-v2 [data-editor-topbar] > div:first-child { flex: 1 1 0; min-width: 0; }
+    .article-editor-stage.editor-v2 [data-editor-topbar] > div:has([data-testid="button-editor-more"]) {
+      width: auto !important;
+      flex-direction: row !important;
+      align-items: center !important;
+    }
+    .article-editor-stage.editor-v2 [data-editor-topbar] div:has(> [data-testid="button-editor-more"]) {
+      display: flex !important;
+      width: auto !important;
+      gap: 8px;
+    }
+    /* لا يختفي آخر المحتوى خلف الشريط السفلي. */
+    .article-editor-stage.editor-v2 { padding-bottom: 96px !important; }
+  }
+  @media (max-width: 640px) {
+    .article-editor-stage.editor-v2 { padding: 8px 6px 96px !important; border-radius: 0; }
+    .article-editor-stage.editor-v2 .shadcn-card > div:first-child { padding: 14px 14px 6px !important; }
+    .article-editor-stage.editor-v2 .shadcn-card > div:last-child {
+      padding-left: 14px !important; padding-right: 14px !important; padding-bottom: 14px !important;
+    }
+    /* العنوان يأخذ السطر كاملًا، وزرّا التدقيق والاقتراح ينزلان تحته صغيرين بأسمائهما. */
+    .article-editor-stage.editor-v2 div:has(> [data-testid="input-title"]) { flex-wrap: wrap; row-gap: 6px; }
+    .article-editor-stage.editor-v2 .shadcn-card [data-testid="input-title"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.border-0) {
+      flex: 1 0 100% !important;
+      min-height: 44px;
+      font-size: 20px !important;
+    }
+    .article-editor-stage.editor-v2 [data-testid="button-proofread-title"],
+    .article-editor-stage.editor-v2 [data-testid="button-ai-title"] {
+      height: 34px !important; min-height: 34px !important; padding: 0 12px !important;
+    }
+    .article-editor-stage.editor-v2 [data-testid="button-proofread-title"] span,
+    .article-editor-stage.editor-v2 [data-testid="button-ai-title"] span { display: inline !important; }
+  }
+`;
+
+/** عنوان المحرر الجديد: يلتف على أكثر من سطر ويطول مع النص، ويبقى سطرًا منطقيًا واحدًا (Enter لا يضيف سطرًا). */
+function AutoGrowTitle({
+  value,
+  onChange,
+  placeholder,
+  disabled,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  disabled?: boolean;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+  useEffect(() => {
+    fit();
+  }, [value, fit]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => fit());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fit]);
+  return (
+    <Textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/[\r\n]+/g, " "))}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.preventDefault();
+      }}
+      placeholder={placeholder}
+      disabled={disabled}
+      className="min-h-11 min-w-0 flex-1 resize-none overflow-hidden text-base font-bold sm:text-lg"
+      data-testid="input-title"
+    />
+  );
+}
 
 export default function ArticleEditor() {
   const params = useParams<{ id: string }>();
@@ -313,6 +714,8 @@ export default function ArticleEditor() {
   // New fields
   const [newsType, setNewsType] = useState<"breaking" | "regular">("regular");
   const [isFeatured, setIsFeatured] = useState(false);
+  // يصبح true فقط حين يضغط المحرر مربع «خبر مميز» بنفسه (lib/articleFeaturedField.ts)
+  const featuredTouchedRef = useRef(false);
   const [isReading, setIsReading] = useState(false);
   const [publishType, setPublishType] = useState<"instant" | "scheduled">("instant");
   const [scheduledAt, setScheduledAt] = useState("");
@@ -369,6 +772,11 @@ export default function ArticleEditor() {
   // Auto-save states
   const [autoSaveStatus, setAutoSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [lastAutoSaveTime, setLastAutoSaveTime] = useState<Date | null>(null);
+  // حالة الحفظ الصادقة (الخادم فقط؛ نسخة المتصفح المحلية لا تُعدّ «حفظًا»)
+  const [serverSaving, setServerSaving] = useState(false);
+  const [serverSaveFailed, setServerSaveFailed] = useState(false);
+  const [lastServerSavedAt, setLastServerSavedAt] = useState<Date | null>(null);
+  const [leaveHref, setLeaveHref] = useState<string | null>(null);
   const [showDraftRecoveryDialog, setShowDraftRecoveryDialog] = useState(false);
   const [showProofreadDialog, setShowProofreadDialog] = useState(false);
   const [showSabqAssistant, setShowSabqAssistant] = useState(false);
@@ -454,6 +862,7 @@ export default function ArticleEditor() {
     setKeywords([]);
     setNewsType("regular");
     setIsFeatured(false);
+    featuredTouchedRef.current = false;
     setIsReading(false);
     setPublishType("instant");
     setScheduledAt("");
@@ -489,6 +898,13 @@ export default function ArticleEditor() {
   const isOpinionAndReporter = isOpinionAndNewsContributor(user);
   const isOpinionAuthor =
     isOpinionOnlyContributor(user) || (isOpinionAndReporter && articleType === "opinion");
+  // المحرر الجديد مع «حِبر» خلف مفتاح system_settings.article_editor_v2 (الرجوع فوري بلا نشر).
+  // محرر كاتب الرأي له مساره الخاص ولا يتأثر.
+  const editorUiFlags = useEditorUiFlags();
+  const editorV2 = editorUiFlags.editorV2 && !isOpinionAuthor;
+  const canSwitchEditor = hasPermission(user, "system.manage_settings");
+  const { hidden: hibrHidden, setHidden: setHibrHidden } = useHibrHidden();
+  const editorStageRef = useRef<HTMLDivElement>(null);
 
   const {
     createBlocked,
@@ -544,12 +960,19 @@ export default function ArticleEditor() {
       user.permissions?.includes("*")
     ),
   );
+  // حساب وكالة في وضع «بموافقة»: المحرر نفسه، وبدل «نشر» زر «إرسال للمراجعة»
+  // يحفظ مسودة ثم يرسلها لطابور الوكالات (/api/publisher/portal/articles/:id/submit).
+  // الخادم يرفض النشر بـPUBLISHER_REVIEW_REQUIRED (publishGateRules.decidePublish).
+  const publisherAccount = (user as { publisherAccount?: { autoPublish?: boolean } | null } | undefined)
+    ?.publisherAccount;
+  const agencyNeedsReview = Boolean(
+    publisherAccount && publisherAccount.autoPublish !== true && !canRollbackRevisions,
+  );
   const canPublish = Boolean(
     !isOpinionAuthor &&
       user &&
-      (hasPermission(user, PERMISSION_CODES.ARTICLES_PUBLISH) ||
-        (user as { publisherAccount?: { autoPublish?: boolean } }).publisherAccount
-          ?.autoPublish === true),
+      !agencyNeedsReview &&
+      (hasPermission(user, PERMISSION_CODES.ARTICLES_PUBLISH) || publisherAccount?.autoPublish === true),
   );
   // يطابق canTakeOverLock في server/routes/articleEditLocks.ts
   const canTakeOverLock = Boolean(
@@ -989,6 +1412,7 @@ export default function ArticleEditor() {
       setNewsType(loadedNewsType === "featured" ? "regular" : loadedNewsType);
       // Load isFeatured separately
       setIsFeatured(article.isFeatured || false);
+      featuredTouchedRef.current = false;
       // Load isReading
       setIsReading(article.isReading || false);
       // For published articles, always reset publishType to "instant" to avoid re-scheduling
@@ -1075,7 +1499,6 @@ export default function ArticleEditor() {
       imageFocalPoint,
       keywords,
       newsType,
-      isFeatured,
       isReading,
       publishType,
       scheduledAt,
@@ -1099,7 +1522,7 @@ export default function ArticleEditor() {
   }, [
     autoSaveKey, isNewArticle, title, subtitle, slug, content, excerpt, categoryId,
     reporterId, opinionAuthorId, articleType, imageUrl, thumbnailUrl, 
-    albumImages, imageFocalPoint, keywords, newsType, isFeatured, isReading, publishType, scheduledAt, 
+    albumImages, imageFocalPoint, keywords, newsType, isReading, publishType, scheduledAt, 
     hideFromHomepage, isVideoTemplate, videoUrl, videoThumbnailUrl, metaTitle, metaDescription
   ]);
 
@@ -1130,7 +1553,7 @@ export default function ArticleEditor() {
     if (draft.imageFocalPoint !== undefined) setImageFocalPoint(draft.imageFocalPoint);
     if (draft.keywords !== undefined) setKeywords(draft.keywords);
     if (draft.newsType !== undefined) setNewsType(draft.newsType === "featured" ? "regular" : draft.newsType);
-    if (draft.isFeatured !== undefined) setIsFeatured(draft.isFeatured);
+    // «مميز» لا يُستعاد من نسخة المتصفح: قرار ظهور لا يُطبّق إلا بضغطة المحرر.
     if (draft.isReading !== undefined) setIsReading(draft.isReading);
     if (draft.publishType !== undefined) setPublishType(draft.publishType);
     if (draft.scheduledAt !== undefined) setScheduledAt(draft.scheduledAt);
@@ -1219,6 +1642,40 @@ export default function ArticleEditor() {
     saveDraftToLocalStorage
   ]);
 
+  // «تغييرات غير محفوظة»: نقارن ما في الشاشة بآخر ما حُفظ على الخادم. الحقول التي يحفظها
+  // الحفظ التلقائي منفصلة عن البقية، لأن الحفظ التلقائي لا يحفظ خيارات النشر.
+  const autosavedSignature = fieldsSignature({
+    title, subtitle, content, excerpt, slug, categoryId, articleType, imageUrl,
+    metaTitle, metaDescription, keywords,
+  });
+  const otherFieldsSignature = fieldsSignature({
+    isFeatured, newsType, hideFromHomepage, isReading, publishType, scheduledAt,
+    thumbnailUrl, isVideoTemplate, videoUrl, reporterId, opinionAuthorId, albumImages, imageFocalPoint,
+  });
+  const savedAutosavedSigRef = useRef<string | null>(null);
+  const savedOtherSigRef = useRef<string | null>(null);
+  const pendingAutosavedSigRef = useRef<string | null>(null);
+  const baselineSettleUntilRef = useRef(0);
+  const editorHydrated = isNewArticle || Boolean(article?.id);
+  useEffect(() => {
+    if (!editorHydrated) return;
+    // نافذة استقرار قصيرة بعد الفتح: تعبئة الحقول وتطبيع المحرر لا تُعدّ تعديلًا.
+    if (savedAutosavedSigRef.current === null) baselineSettleUntilRef.current = Date.now() + 2000;
+    if (Date.now() <= baselineSettleUntilRef.current) {
+      savedAutosavedSigRef.current = autosavedSignature;
+      savedOtherSigRef.current = otherFieldsSignature;
+    }
+  }, [editorHydrated, autosavedSignature, otherFieldsSignature]);
+  const markAllFieldsSaved = () => {
+    savedAutosavedSigRef.current = autosavedSignature;
+    savedOtherSigRef.current = otherFieldsSignature;
+    setServerSaveFailed(false);
+    setLastServerSavedAt(new Date());
+  };
+  const hasUnsavedChanges =
+    savedAutosavedSigRef.current !== null &&
+    (autosavedSignature !== savedAutosavedSigRef.current || otherFieldsSignature !== savedOtherSigRef.current);
+
   const serverAutosave = useArticleServerAutosave({
     enabled: Boolean(user?.id) && (isNewArticle || Boolean(article?.id)) && !draftLockedByOther,
     isNewArticle,
@@ -1251,11 +1708,52 @@ export default function ArticleEditor() {
     onServerSaved: (updatedAt) => {
       if (updatedAt) setArticleUpdatedAt(updatedAt);
       setLastAutoSaveTime(new Date());
+      if (pendingAutosavedSigRef.current !== null) savedAutosavedSigRef.current = pendingAutosavedSigRef.current;
+      setServerSaveFailed(false);
+      setLastServerSavedAt(new Date());
     },
     onActivity: (phase) => {
+      if (phase === "saving") pendingAutosavedSigRef.current = autosavedSignature;
+      setServerSaving(phase === "saving");
+      if (phase === "failed") {
+        setServerSaveFailed(true);
+        setAutoSaveStatus("idle");
+        return;
+      }
       if (phase === "saving" || phase === "saved") setAutoSaveStatus(phase);
     },
   });
+
+  // تنبيه المغادرة مع تغييرات غير محفوظة: إغلاق التبويب/التحديث (تنبيه المتصفح)،
+  // وروابط اللوحة الداخلية (نافذة «لديك تغييرات لم تُحفظ»).
+  const leaveGuardRef = useRef(false);
+  // يبقى فعالًا حتى يتأكد الحفظ (لا يُرفع لمجرد أن طلب حفظ جارٍ).
+  leaveGuardRef.current = hasUnsavedChanges;
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!leaveGuardRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const onLinkClick = (event: MouseEvent) => {
+      if (!leaveGuardRef.current) return;
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || (anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download")) return;
+      const href = anchor.getAttribute("href");
+      if (!isGuardedInternalHref(href, window.location.pathname)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setLeaveHref(href);
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onLinkClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onLinkClick, true);
+    };
+  }, []);
 
   // حاجز الحقوق: معرّف الصورة التي أوقفت النشر، وتجاوزٌ لمرة واحدة بعد
   // قرار المحرر (توثيق أو نشر واعٍ بدون توثيق)
@@ -1651,6 +2149,34 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   };
 
   const [bannedWordBlock, setBannedWordBlock] = useState<BannedWordBlock | null>(null);
+  // خبر محجوز لرئيس التحرير (كلمة محظورة): الإشعار يبقى عند فتح المسودة لاحقًا.
+  const { data: publishHoldMap } = useQuery<Record<string, PublishHoldSummary> | null>({
+    queryKey: [`/api/admin/publish-holds/status?ids=${id ?? ""}`],
+    enabled: !isNewArticle && Boolean(id),
+    staleTime: 30_000,
+  });
+  const openPublishHold = id ? publishHoldMap?.[id] : undefined;
+  // «إحالة لرئيس التحرير» (12-10): حجز يدوي بلا كلمات، له شريطه الخاص لا إشعار الكلمة.
+  const referralHold = openPublishHold?.kind === "referral" ? openPublishHold : undefined;
+  const wordHold = openPublishHold && openPublishHold.kind !== "referral" ? openPublishHold : undefined;
+  const canApproveHeld = Boolean(user && hasAnyPermission(user, BANNED_WORD_HOLD_PERMISSION));
+  const referralPending = referralHold?.status === "pending";
+  // الخادم يرفض النشر نفسه؛ هنا يصير زر «نشر» حفظًا للتعديلات حتى لا يصطدم المحرر بالرفض.
+  const referralLocked = referralPending && !canApproveHeld;
+  const [referDialogOpen, setReferDialogOpen] = useState(false);
+  const [referSubmitting, setReferSubmitting] = useState(false);
+  const [referWithdrawing, setReferWithdrawing] = useState(false);
+  useEffect(() => {
+    if (!wordHold) return;
+    const openPublishHold = wordHold;
+    setBannedWordBlock((current) => current ?? {
+      message: bannedWordHoldMessage(openPublishHold.words.map((word) => ({ id: word, word, fields: [] }))),
+      bannedWords: openPublishHold.words.map((word) => ({ id: word, word, fields: [] })),
+      held: true,
+      returned: openPublishHold.status === "returned",
+      returnNote: openPublishHold.returnNote,
+    });
+  }, [wordHold]);
   const saveArticleMutation = useMutation({
     mutationFn: async ({
       publishNow,
@@ -1830,7 +2356,12 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           articleData[ON_BEHALF_PUBLISHER_FIELD] = onBehalfPublisherId;
         }
         articleData.newsType = newsType;
-        articleData.isFeatured = isFeatured;
+        const featuredForSave = featuredFieldForSave({
+          isNewArticle,
+          touchedByEditor: featuredTouchedRef.current,
+          value: isFeatured,
+        });
+        if (featuredForSave !== undefined) articleData.isFeatured = featuredForSave;
         articleData.isReading = isReading;
       } else {
         // Opinion articles always use regular newsType
@@ -1895,7 +2426,13 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       }
     },
     onSuccess: async (data, variables) => {
-      setBannedWordBlock(null);
+      // الحفظ اليدوي نجح: لا «تغييرات غير محفوظة» ولا سؤال عند الخروج.
+      markAllFieldsSaved();
+      // حُفظ مسودة بانتظار رئيس التحرير بدل النشر (كلمة محظورة).
+      const publishHold = data?.publishHold as { message?: string; bannedWords?: BannedWordMatch[] } | undefined;
+      setBannedWordBlock(publishHold && Array.isArray(publishHold.bannedWords)
+        ? { message: publishHold.message ?? "", bannedWords: publishHold.bannedWords, held: true }
+        : null);
       // Get the article ID (from response for new articles, or from params for existing)
       const savedArticleId = data?.id || id;
 
@@ -1907,7 +2444,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
       // تذكير فقاعي بعد النشر: الصورة البارزة بلا نص بديل → اعرض زر التوليد الذكي
       // (غير مُعطِّل للنشر — الخبر منشور فعلًا، وهذا تحسين لاحق بضغطة واحدة)
-      if (variables?.publishNow && imageUrl) {
+      if (variables?.publishNow && imageUrl && !publishHold) {
         const heroAsset = (Array.isArray(mediaAssets) ? mediaAssets : []).find((a: any) => a?.displayOrder === 0);
         if (!heroAsset?.altText) {
           toast({
@@ -1988,6 +2525,13 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           ? (isUpdate ? "تم تحديث الخبر بنجاح" : "تم نشر المقال بنجاح")
           : "تم حفظ المقال كمسودة";
       
+      if (publishHold) {
+        queryClient.invalidateQueries({ queryKey: [`/api/admin/publish-holds/status?ids=${savedArticleId}`] });
+        toast({ title: "الخبر موقوف عند رئيس التحرير", description: "محفوظ كما هو. لا تحذفه، وسيصلك قراره." });
+        // يبقى المحرر مفتوحًا على الخبر ليرى الرسالة ويعدّل إن شاء.
+        if (isNewArticle && savedArticleId) navigate(`/dashboard/articles/${savedArticleId}/edit`, { replace: true });
+        return;
+      }
       if (!variables.skipToast) {
         toast({
           title: successTitle,
@@ -2006,6 +2550,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       const banned = error as Error & { code?: string; bannedWords?: BannedWordBlock["bannedWords"] };
       if (banned.code === "BANNED_WORD" && Array.isArray(banned.bannedWords)) {
         setBannedWordBlock({ message: banned.message, bannedWords: banned.bannedWords });
+        return;
+      }
+      if (banned.code === REFERRED_TO_CHIEF_CODE) {
+        toast({ title: "الخبر محال لرئيس التحرير", description: banned.message });
         return;
       }
       toast({
@@ -2157,7 +2705,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       return;
     }
     
-    if (content.length < 100) {
+    if (visibleTextLength(content) < GENERATE_MIN_CHARS) {
       toast({
         title: "تنبيه",
         description: "المحتوى يجب أن يكون 100 حرف على الأقل",
@@ -2172,7 +2720,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   const handleSave = async (
     publishNow = false,
     options?: { skipNavigate?: boolean; skipToast?: boolean; submitForReview?: boolean },
-  ): Promise<{ ok: true; articleId: string } | { ok: false }> => {
+  ): Promise<{ ok: true; articleId: string; agencyMessage?: string } | { ok: false }> => {
     console.log('[handleSave] Called with publishNow:', publishNow, 'albumImages:', albumImages?.length, 'isSaving:', isSaving, 'isLockedByOther:', isLockedByOther);
 
     if (isSaving) {
@@ -2235,15 +2783,26 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     let savedArticleIdForReview: string | null = null;
     try {
       console.log('[handleSave] Calling saveArticleMutation.mutateAsync');
+      const agencySubmit = Boolean(options?.submitForReview && agencyNeedsReview);
       const saved = await saveArticleMutation.mutateAsync({
         publishNow,
         skipNavigate: options?.skipNavigate,
         skipToast: options?.skipToast,
-        submitForReview: options?.submitForReview,
+        // وكالة «بموافقة»: حفظ مسودة عادي، ثم الإرسال لطابور الوكالات أدناه.
+        submitForReview: agencySubmit ? undefined : options?.submitForReview,
       });
       const articleId = saved?.id || id;
       if (!articleId) return { ok: false };
       savedArticleIdForReview = articleId;
+      if (agencySubmit) {
+        const result = await apiRequest<{ message: string; published: boolean }>(
+          `/api/publisher/portal/articles/${articleId}/submit`,
+          { method: "POST", headers: { "Content-Type": "application/json" } },
+        );
+        queryClient.invalidateQueries({ queryKey: ["/api/publisher/portal/articles"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/publisher/portal/overview"] });
+        return { ok: true, articleId, agencyMessage: result?.message };
+      }
       if (options?.submitForReview && savedArticleIdForReview) {
         // Some deployed server versions save the new row successfully but
         // ignore submitForReview on the create request. Never show a success
@@ -2326,6 +2885,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     });
     if (!saveResult.ok) {
       justSubmittedOpinionRef.current = false;
+      return;
+    }
+
+    if (agencyNeedsReview) {
+      toast({
+        title: "أُرسل الخبر للمراجعة",
+        description: saveResult.agencyMessage || "وصل الخبر إلى فريق سبق، ويُنشر بعد اعتماده",
+      });
+      setTimeout(() => navigate("/dashboard/publisher/articles"), 600);
       return;
     }
 
@@ -2730,6 +3298,14 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
   const plainContentLength = plainContentText.length;
   const plainContentWords = plainContentText ? plainContentText.split(" ").filter(Boolean).length : 0;
   const estimatedReadingMinutes = plainContentWords > 0 ? Math.max(1, Math.ceil(plainContentWords / 200)) : 0;
+  // «ابقَ واحفظ» ممكن حيث يعمل الحفظ التلقائي (مسودة)؛ الخبر المنشور يحفظه زر «حفظ».
+  const canAutosaveCurrentDraft = isNewArticle || canServerAutosaveExistingDraft({ status, reviewStatus });
+  const saveView = editorSaveView({
+    saving: serverSaving || isSaving,
+    failed: serverSaveFailed,
+    dirty: hasUnsavedChanges,
+    isNewArticle,
+  });
 
   const publishReadiness = [
     { id: "title", label: "العنوان", targetId: "editor-section-title", ok: Boolean(title?.trim()) },
@@ -2751,6 +3327,97 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       el.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   };
+
+  // «حِبر»: حالة واحدة في كل لحظة من بيانات المحرر نفسها (بلا نداءات ذكاء إضافية).
+  const hibrBannedWords = (bannedWordBlock?.bannedWords ?? [])
+    .map((w) => w.word)
+    .filter((w): w is string => Boolean(w));
+  const hibrPending = publishReadiness.filter((item) => !item.ok).length + (hibrBannedWords.length > 0 ? 1 : 0);
+  const hibrScene: HibrScene | null = (() => {
+    if (!editorV2) return null;
+    if (hibrBannedWords.length > 0) {
+      return {
+        key: `banned-${hibrBannedWords.join("|")}`,
+        targetId: "editor-section-content",
+        mood: "worry",
+        text: `في النص عبارة ممنوعة: «${hibrBannedWords[0]}»${
+          hibrBannedWords.length > 1 ? ` و${hibrBannedWords.length - 1} غيرها` : ""
+        }. عدّلها، وإلا يُحجز الخبر لرئيس التحرير.`,
+        actions: [{ label: "اذهب للنص", primary: true, onClick: () => scrollToEditorSection("editor-section-content") }],
+      };
+    }
+    if (!title?.trim()) {
+      return {
+        key: "title",
+        targetId: "editor-section-title",
+        mood: "hop",
+        text: "ابدأ بالعنوان: من فعل ماذا، وأين. وأنا أتابع معك الباقي.",
+      };
+    }
+    if (plainContentLength < 20) {
+      return {
+        key: "content",
+        targetId: "editor-section-content",
+        mood: "read",
+        text: "اكتب نص الخبر. وأنت تكتب أهدأ وأبتعد، وإذا احتجتني اضغط عليّ.",
+      };
+    }
+    if (!imageUrl && !isInfographicMode) {
+      const actions: HibrScene["actions"] = [
+        { label: "من المكتبة", primary: true, onClick: () => setShowMediaPicker(true) },
+      ];
+      if (canGenerateImages) {
+        actions.push({
+          label: "توليد بالذكاء",
+          onClick: () =>
+            document
+              .querySelector('[data-testid="ai-image-studio-block"]')
+              ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+        });
+      }
+      return {
+        key: "image",
+        targetId: "editor-section-hero-image",
+        mood: "worry",
+        text: "الخبر بلا صورة بارزة. اختر من المكتبة أو ولّد صورة بالنمط المختار.",
+        actions,
+      };
+    }
+    if (!categoryId) {
+      return {
+        key: "category",
+        targetId: "editor-section-category",
+        mood: "hop",
+        text: "ما اخترت تصنيفًا بعد.",
+        actions: [{ label: "تصنيف ذكي", primary: true, onClick: () => autoClassifyMutation.mutate() }],
+      };
+    }
+    if (!publishReadiness.find((item) => item.id === "seo")?.ok) {
+      return {
+        key: "seo",
+        targetId: "editor-section-seo",
+        mood: "hop",
+        text: "عنوان ووصف الظهور في البحث ناقصان.",
+        actions: [{ label: "توليد SEO", primary: true, onClick: () => generateSeoMutation.mutate() }],
+      };
+    }
+    if (status === "published") {
+      return {
+        key: "live",
+        targetId: "editor-section-readiness",
+        mood: "idle",
+        text: "الخبر منشور. أي تعديل يُحفظ بزر «تحديث».",
+      };
+    }
+    const goLabel = canPublish ? (publishType === "scheduled" ? "جدولة" : "نشر") : "إرسال للمراجعة";
+    return {
+      key: "ready",
+      targetId: "editor-section-readiness",
+      mood: "joy",
+      celebrate: true,
+      text: `كل شيء جاهز. اضغط «${goLabel}» متى ما أردت.`,
+    };
+  })();
 
   // ── محرر كاتب الرأي (المرحلة 4): «قبل الإرسال» وملاحظة المحرر وكتلة الصورة ──
   const writerReadinessItems = buildWriterReadiness({
@@ -2859,9 +3526,245 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
     return { label: "مسودة", className: "border-border/80 bg-muted/60 text-muted-foreground" };
   })();
 
+  {/* ألبوم الصور + مرفقات كاملة — في الوسائط وليس تحت SEO (مخفي عن كتّاب الرأي).
+                يظهر في الخبر الجديد أيضًا: الصور تُرفع دون رقم خبر وتُحفظ مع أول حفظ أو إرسال للمراجعة. */}
+  // في المحرر الجديد: الألبوم تحت بوكس المحتوى مباشرة، ومرفقاته في الشريط الجانبي فقط (كانت مكررة).
+  const albumCardNode = !isOpinionAuthor ? (
+              <Collapsible open={albumOpen} onOpenChange={setAlbumOpen}>
+              <Card data-testid="card-media-album">
+                <CollapsibleTrigger asChild>
+                <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors" data-testid="collapsible-media-album">
+                  <CardTitle className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      <LayoutGrid className="h-4 w-4 text-primary" />
+                      ألبوم الصور
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <Badge variant="outline" className="text-xs">
+                        {albumImages.length} صورة
+                      </Badge>
+                      <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${albumOpen ? 'rotate-180' : ''}`} />
+                    </span>
+                  </CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    صور إضافية تظهر داخل المقال
+                  </p>
+                </CardHeader>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                <CardContent className="space-y-4 pt-0">
+                  <div className="flex justify-end">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowAlbumUploadDialog(true)}
+                      disabled={isUploadingAlbumImage}
+                      className="gap-2"
+                      data-testid="button-add-album-image"
+                    >
+                      {isUploadingAlbumImage ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ImagePlus className="h-4 w-4" />
+                      )}
+                      إضافة صور
+                    </Button>
+                  </div>
+                  {albumImages.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      {albumImages.map((url, index) => (
+                        <div
+                          key={`album-${index}`}
+                          className="relative group rounded-lg overflow-hidden border bg-muted/30"
+                          data-testid={`album-image-${index}`}
+                        >
+                          <img
+                            src={url}
+                            alt={`صورة الألبوم ${index + 1}`}
+                            className="block w-full max-w-full h-auto transition-transform group-hover:scale-105"
+                            loading="lazy"
+                          />
+                          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-center justify-center opacity-0 group-hover:opacity-100">
+                            <Button
+                              variant="destructive"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => {
+                                const newImages = albumImages.filter((_, i) => i !== index);
+                                setAlbumImages(newImages);
+                                toast({
+                                  title: "تم حذف الصورة",
+                                  description: "تم حذف الصورة من الألبوم",
+                                });
+                              }}
+                              aria-label={`حذف صورة الألبوم ${index + 1}`}
+                              title={`حذف صورة الألبوم ${index + 1}`}
+                              data-testid={`button-delete-album-image-${index}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                          <div className="absolute top-2 right-2 bg-black/60 text-white text-xs px-2 py-1 rounded-full">
+                            {index + 1}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="border-2 border-dashed rounded-lg p-8 text-center bg-muted/20">
+                      <LayoutGrid className="h-10 w-10 mx-auto mb-3 text-muted-foreground/50" />
+                      <p className="text-sm text-muted-foreground mb-2">لا توجد صور في الألبوم</p>
+                      <p className="text-xs text-muted-foreground">اضغط على «إضافة صور» لرفع صور جديدة</p>
+                    </div>
+                  )}
+                  {isUploadingAlbumImage && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="text-muted-foreground">جاري رفع الصور...</span>
+                        <span className="font-medium">{uploadingAlbumProgress}%</span>
+                      </div>
+                      <Progress value={uploadingAlbumProgress} className="h-2" />
+                    </div>
+                  )}
+
+                  {/* المرفقات تُربط برقم الخبر (/api/articles/:id/media-assets)، فتنتظر إنشاء المسودة */}
+                  {!isNewArticle && !editorV2 && (
+                  <div className="space-y-4 pt-4 border-t">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-base flex items-center gap-2">
+                          <Paperclip className="h-4 w-4" />
+                          المرفقات
+                        </Label>
+                        <p className="text-xs text-muted-foreground">
+                          صور من البريد أو واتساب — يمكن إعادة ترتيبها بالسحب
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline" className="text-xs">
+                          {editableAttachments.length} مرفق
+                        </Badge>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShowAttachmentUploadDialog(true)}
+                          className="gap-2"
+                          data-testid="button-add-attachment"
+                        >
+                          <ImagePlus className="h-4 w-4" />
+                          إضافة
+                        </Button>
+                      </div>
+                    </div>
+                    {editableAttachments.some((a) => !mediaAssetUrl(a)) && (
+                      <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2">
+                        يوجد مرجع مرفق بلا صورة ظاهرة — احذفه من البطاقة التي تحمل علامة «!» إن لم تعد تحتاجه.
+                      </p>
+                    )}
+                    {editableAttachments.length > 0 ? (
+                      <div className="max-h-[400px] overflow-y-auto rounded-lg border bg-muted/10 p-2" dir="rtl">
+                        <DndContext
+                          sensors={sensors}
+                          collisionDetection={closestCenter}
+                          onDragEnd={handleAttachmentDragEnd}
+                        >
+                          <SortableContext
+                            items={editableAttachments.map((asset: any) => asset.id)}
+                            strategy={rectSortingStrategy}
+                          >
+                            <div className="grid grid-cols-2 gap-3">
+                              {editableAttachments.map((asset: any, index: number) => (
+                                  <SortableAttachmentItem
+                                    key={asset.id}
+                                    asset={asset}
+                                    index={index}
+                                    onDelete={(id) => deleteAttachmentMutation.mutate(id)}
+                                    isDeleting={deleteAttachmentMutation.isPending}
+                                  />
+                                ))}
+                            </div>
+                          </SortableContext>
+                        </DndContext>
+                      </div>
+                    ) : (
+                      <div className="border-2 border-dashed rounded-lg p-6 text-center bg-muted/20">
+                        <Paperclip className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
+                        <p className="text-sm text-muted-foreground">لا توجد مرفقات</p>
+                      </div>
+                    )}
+                  </div>
+                  )}
+                </CardContent>
+                </CollapsibleContent>
+              </Card>
+              </Collapsible>
+  ) : null;
+
+  // الإحالة للأخبار المسودة، لمن يحرر أي خبر ولا يملك قرار النشر.
+  const canReferToChief = Boolean(
+    user &&
+      !isOpinionAuthor &&
+      !canApproveHeld &&
+      hasPermission(user, PERMISSION_CODES.ARTICLES_EDIT_ANY) &&
+      articleType !== "opinion" &&
+      (isNewArticle || status === "draft") &&
+      !referralPending,
+  );
+
+  const handleReferToChief = async (request: ChiefReferralRequest) => {
+    setReferSubmitting(true);
+    try {
+      const saved = await handleSave(false, { skipNavigate: true, skipToast: true });
+      if (!saved.ok) return;
+      await apiRequest("/api/admin/publish-holds/refer", {
+        method: "POST",
+        body: JSON.stringify({ articleId: saved.articleId, ...request }),
+      });
+      setReferDialogOpen(false);
+      await queryClient.invalidateQueries({ queryKey: [`/api/admin/publish-holds/status?ids=${saved.articleId}`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/publish-holds/board"] });
+      toast({ title: "أُحيل الخبر لرئيس التحرير", description: "يبقى مسودة عندك، وسيصلك قراره." });
+      if (isNewArticle) navigate(`/dashboard/articles/${saved.articleId}/edit`, { replace: true });
+    } catch (error) {
+      toast({
+        title: "تعذرت الإحالة",
+        description: error instanceof Error ? error.message : "حاول مجددًا",
+        variant: "destructive",
+      });
+    } finally {
+      setReferSubmitting(false);
+    }
+  };
+
+  const handleWithdrawReferral = async () => {
+    if (!referralHold || !id) return;
+    setReferWithdrawing(true);
+    try {
+      await apiRequest(`/api/admin/publish-holds/${referralHold.id}/withdraw`, { method: "POST" });
+      await queryClient.invalidateQueries({ queryKey: [`/api/admin/publish-holds/status?ids=${id}`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/publish-holds/board"] });
+      toast({ title: "سُحبت الإحالة", description: "الخبر مسودة عادية الآن." });
+    } catch (error) {
+      toast({
+        title: "تعذر سحب الإحالة",
+        description: error instanceof Error ? error.message : "حاول مجددًا",
+        variant: "destructive",
+      });
+    } finally {
+      setReferWithdrawing(false);
+    }
+  };
+
   return (
     <DashboardLayout fullBleed={isOpinionAuthor}>
       <BannedWordNotice block={bannedWordBlock} content={content} onDismiss={() => setBannedWordBlock(null)} />
+      <ChiefReferralDialog
+        open={referDialogOpen}
+        onOpenChange={setReferDialogOpen}
+        defaultScheduledAt={publishType === "scheduled" && scheduledAt ? scheduledAt : null}
+        submitting={referSubmitting || isSaving}
+        onSubmit={(request) => void handleReferToChief(request)}
+      />
       {/* Draft Recovery Dialog */}
       {/* Title Proofread Dialog */}
       <TitleProofreadDialog
@@ -2902,6 +3805,43 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
           editorInstance?.commands.setContent(html);
         }}
       />
+
+      {/* المغادرة عبر روابط اللوحة مع تغييرات غير محفوظة */}
+      <AlertDialog open={leaveHref !== null} onOpenChange={(open) => { if (!open) setLeaveHref(null); }}>
+        <AlertDialogContent dir="rtl" data-testid="dialog-unsaved-leave">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-right">لديك تغييرات لم تُحفظ</AlertDialogTitle>
+            <AlertDialogDescription className="text-right">
+              {lastServerSavedAt
+                ? `آخر حفظ ناجح الساعة ${formatSaveTime(lastServerSavedAt)}. إذا خرجت الآن تضيع التعديلات التي بعده.`
+                : "إذا خرجت الآن تضيع التعديلات التي لم تُحفظ."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 sm:gap-2">
+            <AlertDialogAction
+              onClick={() => {
+                setLeaveHref(null);
+                if (canAutosaveCurrentDraft) serverAutosave.saveNow();
+              }}
+              data-testid="button-unsaved-stay"
+            >
+              {canAutosaveCurrentDraft ? "ابقَ واحفظ" : "ابقَ في المحرر"}
+            </AlertDialogAction>
+            <AlertDialogCancel
+              onClick={() => {
+                const target = leaveHref;
+                leaveGuardRef.current = false;
+                setLeaveHref(null);
+                if (target) navigate(target);
+              }}
+              className="text-destructive"
+              data-testid="button-unsaved-leave"
+            >
+              اخرج دون حفظ
+            </AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={showDraftRecoveryDialog} onOpenChange={setShowDraftRecoveryDialog}>
         <AlertDialogContent className="max-w-md" data-testid="dialog-draft-recovery">
@@ -2962,7 +3902,11 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
       {/* Scope wrapper for the per-card CSS below. Page background is
           deliberately left at the DashboardLayout default so this
           editor matches the rest of the dashboard. */}
-      <div className={cn("article-editor-stage", isOpinionAuthor && "px-3 pb-28 md:px-6 lg:pb-12")} dir="rtl">
+      <div
+        ref={editorStageRef}
+        className={cn("article-editor-stage", isOpinionAuthor && "px-3 pb-28 md:px-6 lg:pb-12", editorV2 && "editor-v2 relative")}
+        dir="rtl"
+      >
         <style>{`
           /* محايد: بطاقات بيضاء مضغوطة ومنظمة بصرياً لغرفة الأخبار */
           .article-editor-stage .shadcn-card {
@@ -3031,7 +3975,16 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             border-end-start-radius: inherit;
             border-end-end-radius: inherit;
           }
+          ${editorV2 ? EDITOR_V2_CSS + HIBR_CSS : ""}
         `}</style>
+        {editorV2 && !hibrHidden && (
+          <HibrBot
+            containerRef={editorStageRef}
+            scene={hibrScene}
+            pending={hibrPending}
+            onHide={() => setHibrHidden(true)}
+          />
+        )}
        <div className="w-full min-w-0">
         {/* Concurrent Editors Alert - Warns when other editors are working on the same article */}
         {coEditors.length > 0 && (
@@ -3172,7 +4125,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
         {/* Page Header with Actions - Newsroom Command Bar */}
         {!isOpinionAuthor && (
-        <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-border/80 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
+        <div data-editor-topbar={editorV2 ? "" : undefined} className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-border/80 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
           {/* Title & Status Row */}
           <div className="flex items-center gap-2.5 min-w-0 flex-wrap sm:flex-nowrap">
             <Button
@@ -3213,44 +4166,51 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </span>
                 )}
               </div>
-              <p className="hidden sm:block text-xs text-muted-foreground mt-0.5 truncate">
-                {isNewArticle
-                  ? isOpinionAuthor
-                    ? "اكتب مقالك واحفظه أو أرسله إلى فريق التحرير"
-                    : `اكتب ${contentNounAccusative} جديداً وحدد إعدادات النشر`
-                  : `حدّث محتوى ال${contentNoun} وأعدّ إرساله`}
-              </p>
+              {!editorV2 && (
+                <p className="hidden sm:block text-xs text-muted-foreground mt-0.5 truncate">
+                  {isNewArticle
+                    ? isOpinionAuthor
+                      ? "اكتب مقالك واحفظه أو أرسله إلى فريق التحرير"
+                      : `اكتب ${contentNounAccusative} جديداً وحدد إعدادات النشر`
+                    : `حدّث محتوى ال${contentNoun} وأعدّ إرساله`}
+                </p>
+              )}
             </div>
-            {/* Auto-save indicator - visible on desktop */}
-            {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
-              <div
-                className={cn(
-                  "hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] shrink-0",
-                  autoSaveStatus === "saving"
-                    ? "border-border bg-muted/50 text-muted-foreground"
-                    : "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-                )}
-                data-testid="autosave-indicator"
-              >
-                {autoSaveStatus === "saving" ? (
-                  <>
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    <span>جاري الحفظ التلقائي...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                    <span>تم الحفظ التلقائي</span>
-                    {lastAutoSaveTime && (
-                      <span className="opacity-75 tabular-nums">
-                        ({lastAutoSaveTime.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })})
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
+            {/* حالة الحفظ (الكمبيوتر): غير محفوظة / جارٍ الحفظ / حُفظت HH:MM / تعذّر · أعد المحاولة */}
+            <EditorSavePill
+              view={saveView}
+              lastSavedAt={lastServerSavedAt}
+              onRetry={serverAutosave.saveNow}
+              className="hidden sm:inline-flex shrink-0"
+              testId="editor-save-state"
+            />
           </div>
+
+          {canSwitchEditor && !editorV2 && (
+            <button
+              type="button"
+              disabled={editorUiFlags.saving}
+              onClick={async () => {
+                const next = !editorUiFlags.editorV2;
+                const ok = window.confirm(
+                  next
+                    ? "تشغيل المحرر الجديد مع «حِبر» لكل المحررين؟ يصل خلال نصف دقيقة تقريبًا."
+                    : "الرجوع إلى المحرر السابق لكل المحررين؟ يصل خلال نصف دقيقة تقريبًا، ويمكن تشغيل الجديد مرة أخرى.",
+                );
+                if (!ok) return;
+                try {
+                  await editorUiFlags.setEditorV2(next);
+                  toast({ title: next ? "تم تشغيل المحرر الجديد" : "رجع المحرر السابق لكل المحررين" });
+                } catch (error: any) {
+                  toast({ title: "تعذر التبديل", description: error?.message, variant: "destructive" });
+                }
+              }}
+              className="no-min-touch-size shrink-0 self-start text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground sm:self-center"
+              data-testid="button-switch-editor-version"
+            >
+              تشغيل المحرر الجديد
+            </button>
+          )}
 
           {ownSubmissionBlocked ? (
             <div
@@ -3263,27 +4223,25 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
 
           {/* Actions Row */}
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:justify-end">
-            {/* Auto-save indicator - visible on mobile only */}
-            {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
-              <div className="flex sm:hidden items-center gap-1.5 text-[11px] text-muted-foreground" data-testid="autosave-indicator-mobile">
-                {autoSaveStatus === "saving" ? (
-                  <>
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    <span>جاري الحفظ...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="h-3 w-3 text-green-500" />
-                    <span>تم الحفظ</span>
-                    {lastAutoSaveTime && (
-                      <span className="text-muted-foreground/60 tabular-nums">
-                        ({lastAutoSaveTime.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })})
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
+            {editorV2 && (
+              <button
+                type="button"
+                onClick={() => scrollToEditorSection("editor-section-readiness")}
+                className={cn("ev2-pill no-min-touch-size self-start sm:self-auto", readinessReady === readinessTotal && hibrBannedWords.length === 0 && "ok")}
+                data-testid="ev2-readiness-pill"
+              >
+                <img src={EDITOR_BOT.image} alt="" aria-hidden />
+                <span className="tabular-nums">{readinessReady} من {readinessTotal} جاهز</span>
+              </button>
             )}
+            {/* حالة الحفظ (الجوال، في رأس الصفحة) */}
+            <EditorSavePill
+              view={saveView}
+              lastSavedAt={lastServerSavedAt}
+              onRetry={serverAutosave.saveNow}
+              className="sm:hidden self-start"
+              testId="editor-save-state-mobile"
+            />
             <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
               {!isNewArticle && id && (
                 <Button
@@ -3346,6 +4304,26 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   إرسال بعد التعديل
                 </Button>
               )}
+              {canReferToChief && (
+                <ChiefReferralButton
+                  onClick={() => setReferDialogOpen(true)}
+                  disabled={isSaving || isLockedByOther || referSubmitting}
+                  again={referralHold?.status === "returned"}
+                />
+              )}
+              {referralLocked ? (
+                <Button
+                  size="sm"
+                  onClick={() => void handleSave(false)}
+                  disabled={isSaving || isLockedByOther}
+                  className="no-min-touch-size h-9 gap-1.5 sm:gap-2 w-full sm:w-auto justify-center font-semibold"
+                  data-testid="button-publish"
+                  title="الخبر محال لرئيس التحرير: النشر له أو لمسؤول النظام"
+                >
+                  {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  حفظ التعديلات
+                </Button>
+              ) : (
               <Button
                 size="sm"
                 onClick={() => {
@@ -3356,7 +4334,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   void handleSave(true);
                 }}
                 disabled={isSaving || submitReviewMutation.isPending || isLockedByOther || hasBlockingActiveOpinionArticle}
-                className="no-min-touch-size h-9 gap-1.5 sm:gap-2 w-full sm:w-auto justify-center font-semibold"
+                className={cn(
+                  "no-min-touch-size h-9 gap-1.5 sm:gap-2 w-full sm:w-auto justify-center font-semibold",
+                  editorV2 && readinessReady === readinessTotal && hibrBannedWords.length === 0 && "hibr-publish-glow",
+                )}
                 data-testid="button-publish"
               >
                 {isSaving ? (
@@ -3373,9 +4354,63 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   : <span>{isOpinionAuthor ? "إرسال للتحرير" : "إرسال للمراجعة"}</span>
                 }
               </Button>
+              )}
+              {editorV2 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="no-min-touch-size h-9 w-9 shrink-0"
+                      aria-label="خيارات المحرر"
+                      data-testid="button-editor-more"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="min-w-[11rem]">
+                    <DropdownMenuItem
+                      onClick={() => setHibrHidden(!hibrHidden)}
+                      data-testid="menu-toggle-hibr"
+                    >
+                      {hibrHidden ? `إظهار ${EDITOR_BOT.name}` : `إخفاء ${EDITOR_BOT.name}`}
+                    </DropdownMenuItem>
+                    {canSwitchEditor && (
+                      <DropdownMenuItem
+                        disabled={editorUiFlags.saving}
+                        onClick={async () => {
+                          const ok = window.confirm(
+                            "الرجوع إلى المحرر السابق لكل المحررين؟ يصل خلال نصف دقيقة تقريبًا، ويمكن تشغيل الجديد مرة أخرى.",
+                          );
+                          if (!ok) return;
+                          try {
+                            await editorUiFlags.setEditorV2(false);
+                            toast({ title: "رجع المحرر السابق لكل المحررين" });
+                          } catch (error: any) {
+                            toast({ title: "تعذر التبديل", description: error?.message, variant: "destructive" });
+                          }
+                        }}
+                        data-testid="button-switch-editor-version"
+                      >
+                        الرجوع للمحرر السابق
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
           </div>
         </div>
+        )}
+
+        {referralHold && !isOpinionAuthor && (
+          <ChiefReferralBanner
+            hold={referralHold}
+            canApprove={canApproveHeld}
+            withdrawing={referWithdrawing}
+            onWithdraw={() => void handleWithdrawReferral()}
+          />
         )}
 
         {hasBlockingActiveOpinionArticle && writerOwnSchedule?.activeArticle && (
@@ -3626,7 +4661,15 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </CardHeader>
               <CollapsibleContent>
               <CardContent className="space-y-3 pt-0">
-                <div className="flex items-center gap-2">
+                <div className={cn("flex gap-2", editorV2 ? "items-start" : "items-center")}>
+                  {editorV2 ? (
+                    <AutoGrowTitle
+                      value={title}
+                      onChange={handleTitleChange}
+                      placeholder="اكتب عنوان المقال الرئيسي..."
+                      disabled={isLockedByOther}
+                    />
+                  ) : (
                   <Input
                     value={title}
                     onChange={(e) => handleTitleChange(e.target.value)}
@@ -3635,6 +4678,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     disabled={isLockedByOther}
                     data-testid="input-title"
                   />
+                  )}
                   {!isOpinionAuthor && (
                     <Button
                       variant="outline"
@@ -3673,7 +4717,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   )}
                 </div>
                 {!isOpinionAuthor && <EditorTitleCheckNotice articleId={id} />}
-                {!isOpinionAuthor && (
+                {!isOpinionAuthor && (!editorV2 || plainContentWords >= 15) && (
                   <InlineHeadlineSuggestions
                     language="ar"
                     editorInstance={editorInstance}
@@ -3734,7 +4778,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </p>
               </div>
             )}
-            {!isOpinionAuthor && !isInfographicMode && showFeaturedImageHint && (
+            {!editorV2 && !isOpinionAuthor && !isInfographicMode && showFeaturedImageHint && (
               <div
                 className="flex items-center gap-2.5 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2 text-xs"
                 role="note"
@@ -3758,7 +4802,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </div>
             )}
             <div className={cn(isInfographicMode && "grid items-start gap-3.5 2xl:grid-cols-2")}>
-            <Card>
+            <Card id="editor-section-hero-image">
               <CardHeader>
                 <div className="flex items-center justify-between gap-2">
                   <CardTitle className="flex items-center gap-2">
@@ -3877,7 +4921,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </div>
                 )}
                 <div className={cn("space-y-3", !imageUrl && "rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5")}>
-                  {!imageUrl && (
+                  {!imageUrl && (!editorV2 || isInfographicMode) && (
                     <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-background border border-border/60">
                         <ImagePlus className="h-4 w-4 text-primary" />
@@ -3955,7 +4999,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         </Button>
                       </span>
                     )}
-                    {!isOpinionAuthor && !isInfographicMode && canGenerateImages && (
+                    {!editorV2 && !isOpinionAuthor && !isInfographicMode && canGenerateImages && (
                       <Button
                         type="button"
                         variant="ghost"
@@ -3991,6 +5035,19 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 {imageUrl && !isOpinionAuthor && (
                   <div className="flex flex-col gap-3 mt-3">
                     <div className="flex items-center justify-between flex-wrap gap-2">
+                      {editorV2 ? (
+                        isAiGeneratedImage ? (
+                          <span
+                            className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2.5 py-1 text-xs font-medium text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+                            data-testid="badge-ai-image-fixed"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            صورة مولدة بالذكاء الاصطناعي، وتظهر عليها العلامة دائمًا
+                          </span>
+                        ) : (
+                          <span />
+                        )
+                      ) : (
                       <div className="flex items-center gap-3">
                         <Switch
                           id="ai-image-toggle"
@@ -4016,6 +5073,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           </Badge>
                         )}
                       </div>
+                      )}
                       <Button
                         variant="destructive"
                         size="sm"
@@ -4168,31 +5226,39 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
             )}
             
-            {/* بلك توليد الصور بالذكاء الاصطناعي الموحد — يجمع صور GPT + استوديو التوليد + الأنماط التلقائية + الإنفوجرافيك والقصص المصورة */}
+            {/* بلك توليد الصور بالذكاء الاصطناعي الموحد — مطوي افتراضيًا في المحرر الجديد لإظهار مساحة الكتابة فوق الطيّة */}
             {!isOpinionAuthor && canGenerateImages && articleType !== "infographic" && (
-              <AutoImageGenerator
-                articleId={id}
-                title={title}
-                content={content}
-                excerpt={excerpt}
-                category={categories.find(c => c.id === categoryId)?.nameAr}
-                language="ar"
-                articleType={articleType}
-                hasImage={!!imageUrl}
-                canUseInfographics={!!canUseInfographics}
-                onOpenGptDialog={() => setShowOpenAIImageDialog(true)}
-                onOpenCustomAiDialog={() => setShowAIImageDialog(true)}
-                onOpenInfographicDialog={() => setShowInfographicDialog(true)}
-                onOpenStoryCardsDialog={() => setShowStoryCardsDialog(true)}
-                onImageGenerated={(url, altText) => {
-                  setImageUrl(url);
-                  setIsAiGeneratedImage(true);
-                  toast({
-                    title: "تم توليد الصورة بنجاح",
-                    description: `${altText}`,
-                  });
-                }}
-              />
+              <EditorFoldPanel
+                enabled={editorV2}
+                title="توليد الصور بالذكاء الاصطناعي"
+                hint="صور GPT · وصف مخصص · إنفوجرافيك · قصص مصورة"
+                icon={<Sparkles className="h-4 w-4 text-primary" />}
+                testId="fold-ai-image-studio"
+              >
+                <AutoImageGenerator
+                  articleId={id}
+                  title={title}
+                  content={content}
+                  excerpt={excerpt}
+                  category={categories.find(c => c.id === categoryId)?.nameAr}
+                  language="ar"
+                  articleType={articleType}
+                  hasImage={!!imageUrl}
+                  canUseInfographics={!!canUseInfographics}
+                  onOpenGptDialog={() => setShowOpenAIImageDialog(true)}
+                  onOpenCustomAiDialog={() => setShowAIImageDialog(true)}
+                  onOpenInfographicDialog={() => setShowInfographicDialog(true)}
+                  onOpenStoryCardsDialog={() => setShowStoryCardsDialog(true)}
+                  onImageGenerated={(url, altText) => {
+                    setImageUrl(url);
+                    setIsAiGeneratedImage(true);
+                    toast({
+                      title: "تم توليد الصورة بنجاح",
+                      description: `${altText}`,
+                    });
+                  }}
+                />
+              </EditorFoldPanel>
             )}
             
             {/* Thumbnail Generation - Collapsible - Hidden for infographics */}
@@ -4235,178 +5301,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               </Collapsible>
             )}
 
-            {/* ألبوم الصور + مرفقات كاملة — في الوسائط وليس تحت SEO (مخفي عن كتّاب الرأي).
-                يظهر في الخبر الجديد أيضًا: الصور تُرفع دون رقم خبر وتُحفظ مع أول حفظ أو إرسال للمراجعة. */}
-            {!isOpinionAuthor && (
-              <Collapsible open={albumOpen} onOpenChange={setAlbumOpen}>
-              <Card data-testid="card-media-album">
-                <CollapsibleTrigger asChild>
-                <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors" data-testid="collapsible-media-album">
-                  <CardTitle className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2">
-                      <LayoutGrid className="h-4 w-4 text-primary" />
-                      ألبوم الصور
-                    </span>
-                    <span className="flex items-center gap-2">
-                      <Badge variant="outline" className="text-xs">
-                        {albumImages.length} صورة
-                      </Badge>
-                      <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${albumOpen ? 'rotate-180' : ''}`} />
-                    </span>
-                  </CardTitle>
-                  <p className="text-xs text-muted-foreground">
-                    صور إضافية تظهر داخل المقال
-                  </p>
-                </CardHeader>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                <CardContent className="space-y-4 pt-0">
-                  <div className="flex justify-end">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setShowAlbumUploadDialog(true)}
-                      disabled={isUploadingAlbumImage}
-                      className="gap-2"
-                      data-testid="button-add-album-image"
-                    >
-                      {isUploadingAlbumImage ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <ImagePlus className="h-4 w-4" />
-                      )}
-                      إضافة صور
-                    </Button>
-                  </div>
-                  {albumImages.length > 0 ? (
-                    <div className="grid grid-cols-2 gap-3">
-                      {albumImages.map((url, index) => (
-                        <div
-                          key={`album-${index}`}
-                          className="relative group rounded-lg overflow-hidden border bg-muted/30"
-                          data-testid={`album-image-${index}`}
-                        >
-                          <img
-                            src={url}
-                            alt={`صورة الألبوم ${index + 1}`}
-                            className="block w-full max-w-full h-auto transition-transform group-hover:scale-105"
-                            loading="lazy"
-                          />
-                          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-center justify-center opacity-0 group-hover:opacity-100">
-                            <Button
-                              variant="destructive"
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => {
-                                const newImages = albumImages.filter((_, i) => i !== index);
-                                setAlbumImages(newImages);
-                                toast({
-                                  title: "تم حذف الصورة",
-                                  description: "تم حذف الصورة من الألبوم",
-                                });
-                              }}
-                              aria-label={`حذف صورة الألبوم ${index + 1}`}
-                              title={`حذف صورة الألبوم ${index + 1}`}
-                              data-testid={`button-delete-album-image-${index}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                          <div className="absolute top-2 right-2 bg-black/60 text-white text-xs px-2 py-1 rounded-full">
-                            {index + 1}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="border-2 border-dashed rounded-lg p-8 text-center bg-muted/20">
-                      <LayoutGrid className="h-10 w-10 mx-auto mb-3 text-muted-foreground/50" />
-                      <p className="text-sm text-muted-foreground mb-2">لا توجد صور في الألبوم</p>
-                      <p className="text-xs text-muted-foreground">اضغط على «إضافة صور» لرفع صور جديدة</p>
-                    </div>
-                  )}
-                  {isUploadingAlbumImage && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-muted-foreground">جاري رفع الصور...</span>
-                        <span className="font-medium">{uploadingAlbumProgress}%</span>
-                      </div>
-                      <Progress value={uploadingAlbumProgress} className="h-2" />
-                    </div>
-                  )}
-
-                  {/* المرفقات تُربط برقم الخبر (/api/articles/:id/media-assets)، فتنتظر إنشاء المسودة */}
-                  {!isNewArticle && (
-                  <div className="space-y-4 pt-4 border-t">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="space-y-1">
-                        <Label className="text-base flex items-center gap-2">
-                          <Paperclip className="h-4 w-4" />
-                          المرفقات
-                        </Label>
-                        <p className="text-xs text-muted-foreground">
-                          صور من البريد أو واتساب — يمكن إعادة ترتيبها بالسحب
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-xs">
-                          {editableAttachments.length} مرفق
-                        </Badge>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setShowAttachmentUploadDialog(true)}
-                          className="gap-2"
-                          data-testid="button-add-attachment"
-                        >
-                          <ImagePlus className="h-4 w-4" />
-                          إضافة
-                        </Button>
-                      </div>
-                    </div>
-                    {editableAttachments.some((a) => !mediaAssetUrl(a)) && (
-                      <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2">
-                        يوجد مرجع مرفق بلا صورة ظاهرة — احذفه من البطاقة التي تحمل علامة «!» إن لم تعد تحتاجه.
-                      </p>
-                    )}
-                    {editableAttachments.length > 0 ? (
-                      <div className="max-h-[400px] overflow-y-auto rounded-lg border bg-muted/10 p-2" dir="rtl">
-                        <DndContext
-                          sensors={sensors}
-                          collisionDetection={closestCenter}
-                          onDragEnd={handleAttachmentDragEnd}
-                        >
-                          <SortableContext
-                            items={editableAttachments.map((asset: any) => asset.id)}
-                            strategy={rectSortingStrategy}
-                          >
-                            <div className="grid grid-cols-2 gap-3">
-                              {editableAttachments.map((asset: any, index: number) => (
-                                  <SortableAttachmentItem
-                                    key={asset.id}
-                                    asset={asset}
-                                    index={index}
-                                    onDelete={(id) => deleteAttachmentMutation.mutate(id)}
-                                    isDeleting={deleteAttachmentMutation.isPending}
-                                  />
-                                ))}
-                            </div>
-                          </SortableContext>
-                        </DndContext>
-                      </div>
-                    ) : (
-                      <div className="border-2 border-dashed rounded-lg p-6 text-center bg-muted/20">
-                        <Paperclip className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
-                        <p className="text-sm text-muted-foreground">لا توجد مرفقات</p>
-                      </div>
-                    )}
-                  </div>
-                  )}
-                </CardContent>
-                </CollapsibleContent>
-              </Card>
-              </Collapsible>
-            )}
+            {!editorV2 && albumCardNode}
 
             </div>
             )}
@@ -4437,34 +5332,24 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </div>
                 {/* AI Studio Ribbon - 2x2 grid on mobile, inline flex on desktop */}
                 {!isOpinionAuthor && canUseAIGenerate && (
-                  <div className="rounded-xl border border-primary/15 bg-gradient-to-l from-primary/[0.06] via-primary/[0.02] to-transparent p-2.5 space-y-2">
+                  <div className={cn("rounded-xl border border-primary/15 bg-gradient-to-l from-primary/[0.06] via-primary/[0.02] to-transparent p-2.5 space-y-2", editorV2 && "ev2-ribbon")}>
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/85">
                         <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
                         <span>مساعد التحرير الذكي</span>
-                        {(!content || content.length < 100) && (
-                          <span className="mr-auto sm:mr-1 rounded-full bg-background/80 border border-border/70 px-2 py-0.5 text-[11px] font-normal text-muted-foreground tabular-nums">
-                            {!content ? "اكتب 100+ حرف للتوليد الشامل" : `${content.length}/100 حرف`}
-                          </span>
-                        )}
                       </div>
                       <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end gap-1.5">
                         {/* Edit + Generate Button - Rewrites content then generates metadata - requires comprehensive_edit permission */}
                         {canUseComprehensiveEdit && (
+                        <div className="col-span-2 flex flex-col gap-1 sm:col-span-1 sm:w-auto">
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => editAndGenerateMutation.mutate()}
-                          disabled={isGeneratingAI || editAndGenerateMutation.isPending || !content || content.length < 100}
+                          disabled={isGeneratingAI || editAndGenerateMutation.isPending || plainContentLength < GENERATE_MIN_CHARS}
                           className="no-min-touch-size h-8 gap-1.5 w-full sm:w-auto justify-center bg-background/90 text-xs"
                           data-testid="button-edit-and-generate"
-                          title={
-                            !content 
-                              ? "يجب كتابة المحتوى أولاً (100+ حرف)"
-                              : content.length < 100
-                              ? `المحتوى قصير جداً (${content.length}/100 حرف)`
-                              : "إعادة تحرير المحتوى بأسلوب صحفي احترافي ثم توليد العنوان والكلمات المفتاحية والموجز وبيانات SEO"
-                          }
+                          title="إعادة تحرير المحتوى بأسلوب صحفي احترافي ثم توليد العنوان والكلمات المفتاحية والموجز وبيانات SEO"
                         >
                           {editAndGenerateMutation.isPending ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4473,9 +5358,12 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           )}
                           تحرير وتوليد شامل
                         </Button>
+                        <AiGateHintLine length={plainContentLength} min={GENERATE_MIN_CHARS} testId="ai-gate-edit-generate" />
+                        </div>
                         )}
                         
-                        {/* محرر سبق — نظام التحرير الموحد (حرر/طور/ادمج/راجع/فحص...) */}
+                        {/* محرر سبق — نظام التحرير الموحد (حرر/طور/ادمج/راجع/فحص...)؛ أُزيل من المحرر الجديد بطلب المالك */}
+                        {!editorV2 && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -4487,22 +5375,18 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           <NotebookPen className="h-3.5 w-3.5 text-primary" />
                           محرر سبق
                         </Button>
+                        )}
 
                         {/* Proofread Button - Spell check only, no auto-modification */}
+                        <div className="flex flex-col gap-1">
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => proofreadMutation.mutate()}
-                          disabled={isGeneratingAI || proofreadMutation.isPending || !content || content.length < 20}
+                          disabled={isGeneratingAI || proofreadMutation.isPending || plainContentLength < PROOFREAD_MIN_CHARS}
                           className="no-min-touch-size h-8 gap-1.5 w-full sm:w-auto justify-center bg-background/90 text-xs"
                           data-testid="button-proofread"
-                          title={
-                            !content
-                              ? "يجب كتابة المحتوى أولاً"
-                              : content.length < 20
-                              ? "النص قصير جداً للتدقيق"
-                              : "تدقيق إملائي للنص — يعرض الأخطاء فقط دون تعديل المعنى"
-                          }
+                          title="تدقيق إملائي للنص — يعرض الأخطاء فقط دون تعديل المعنى"
                         >
                           {proofreadMutation.isPending ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4511,22 +5395,19 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           )}
                           تدقيق لغوي
                         </Button>
+                        <AiGateHintLine length={plainContentLength} min={PROOFREAD_MIN_CHARS} testId="ai-gate-proofread" />
+                        </div>
 
                         {/* All-in-One AI Button - Only generates metadata */}
+                        <div className="flex flex-col gap-1">
                         <Button
                           variant="default"
                           size="sm"
                           onClick={handleGenerateAllInOne}
-                          disabled={isGeneratingAI || !content || content.length < 100}
+                          disabled={isGeneratingAI || plainContentLength < GENERATE_MIN_CHARS}
                           className="no-min-touch-size h-8 gap-1.5 w-full sm:w-auto justify-center text-xs font-semibold"
                           data-testid="button-generate-all-in-one"
-                          title={
-                            !content 
-                              ? "يجب كتابة المحتوى أولاً (100+ حرف)"
-                              : content.length < 100
-                              ? `المحتوى قصير جداً (${content.length}/100 حرف)`
-                              : "توليد جميع التوليدات الذكية دفعة واحدة: العناوين، التصنيف، SEO، والموجز"
-                          }
+                          title="توليد جميع التوليدات الذكية دفعة واحدة: العناوين، التصنيف، SEO، والموجز"
                         >
                           {generateAllInOneMutation.isPending ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4535,6 +5416,8 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                           )}
                           توليد ذكي شامل
                         </Button>
+                        <AiGateHintLine length={plainContentLength} min={GENERATE_MIN_CHARS} testId="ai-gate-generate-all" />
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -4559,6 +5442,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 )}
               </CardContent>
             </Card>
+            )}
+
+            {editorV2 && albumCardNode && (
+              <div className="order-[52] lg:order-none">{albumCardNode}</div>
             )}
 
             {/* Excerpt */}
@@ -4718,18 +5605,33 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             {/* Poll Editor — أسفل الصفحة على الموبايل */}
             {!isOpinionAuthor && canUsePolls && (
               <div className="order-[91] lg:order-none">
+              <EditorFoldPanel
+                enabled={editorV2}
+                title="استطلاع رأي"
+                hint="سؤال وخيارات تظهر للقارئ داخل الخبر"
+                badge={pollData?.enabled ? "مفعّل" : null}
+                testId="fold-poll"
+              >
               <PollEditor 
                 poll={pollData} 
                 onChange={setPollData}
                 articleContent={content}
                 articleTitle={title}
               />
+              </EditorFoldPanel>
               </div>
             )}
 
             {/* زر واتساب — يُدرج داخل نص الخبر (نهاية النص أو عند المؤشر) */}
             {!isOpinionAuthor && articleType !== "infographic" && (
               <div className="order-[91] lg:order-none">
+                <EditorFoldPanel
+                  enabled={editorV2}
+                  title="زر واتساب"
+                  hint="زر داخل نص الخبر يفتح محادثة واتساب"
+                  badge={whatsappCta?.enabled ? "مفعّل" : null}
+                  testId="fold-whatsapp"
+                >
                 <WhatsAppCtaEditor
                   value={whatsappCta}
                   onChange={(next) => {
@@ -4760,6 +5662,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                       .run();
                   }}
                 />
+                </EditorFoldPanel>
               </div>
             )}
 
@@ -4844,7 +5747,57 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
             <div
               className="order-[10] rounded-xl border border-border/70 bg-card p-3.5 shadow-sm lg:order-none"
               data-testid="publish-readiness"
+              id="editor-section-readiness"
             >
+              {editorV2 ? (
+                <div data-testid="ev2-readiness">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[14px] font-bold">قبل النشر</p>
+                    <span className="flex items-center gap-2 text-[12px] text-muted-foreground tabular-nums">
+                      {readinessReady} من {readinessTotal}
+                      {hibrHidden && (
+                        <button
+                          type="button"
+                          onClick={() => setHibrHidden(false)}
+                          className="no-min-touch-size font-semibold text-[#0B6FA8] underline underline-offset-2"
+                          data-testid="button-show-hibr"
+                        >
+                          أظهر حِبر
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                  <div className="ev2-bar" aria-hidden>
+                    <i style={{ width: `${Math.round((readinessReady / Math.max(1, readinessTotal)) * 100)}%` }} />
+                  </div>
+                  <ul className="ev2-chk">
+                    {publishReadiness.map((item) => (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => scrollToEditorSection(item.targetId)}
+                          className={cn("no-min-touch-size", item.ok ? "y" : "w")}
+                          data-testid={`readiness-chip-${item.id}`}
+                        >
+                          <i aria-hidden>{item.ok ? "✓" : "!"}</i>
+                          {item.label}
+                        </button>
+                      </li>
+                    ))}
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => scrollToEditorSection("editor-section-content")}
+                        className={cn("no-min-touch-size", hibrBannedWords.length === 0 ? "y" : "w")}
+                        data-testid="readiness-chip-banned"
+                      >
+                        <i aria-hidden>{hibrBannedWords.length === 0 ? "✓" : "!"}</i>
+                        {hibrBannedWords.length === 0 ? "لا عبارات ممنوعة" : `عبارة ممنوعة: «${hibrBannedWords[0]}»`}
+                      </button>
+                    </li>
+                  </ul>
+                </div>
+              ) : (<>
               <div className="flex items-center gap-3">
                 <div
                   className="relative flex h-11 w-11 shrink-0 items-center justify-center"
@@ -4881,7 +5834,18 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-bold tracking-tight">جاهزية النشر</p>
-                    <span className="text-[11px] text-muted-foreground">اضغط للانتقال</span>
+                    {editorV2 && hibrHidden ? (
+                      <button
+                        type="button"
+                        onClick={() => setHibrHidden(false)}
+                        className="no-min-touch-size text-[11px] font-semibold text-primary underline underline-offset-2"
+                        data-testid="button-show-hibr"
+                      >
+                        أظهر حِبر
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">اضغط للانتقال</span>
+                    )}
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {readinessReady === readinessTotal
@@ -4913,6 +5877,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   </button>
                 ))}
               </div>
+              </>)}
             </div>
 
             {/* Unified Classification, Content Type & Reporter/Author Card */}
@@ -5351,7 +6316,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         <Checkbox 
                           id="isFeatured"
                           checked={isFeatured}
-                          onCheckedChange={(checked) => setIsFeatured(checked as boolean)}
+                          onCheckedChange={(checked) => {
+                            featuredTouchedRef.current = true;
+                            setIsFeatured(checked === true);
+                          }}
                           data-testid="checkbox-is-featured"
                         />
                         <Label htmlFor="isFeatured" className="flex items-center gap-2 cursor-pointer text-xs flex-1">
@@ -5708,11 +6676,39 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <p className="text-xs text-muted-foreground">
-                    صور مرفقة من البريد أو واتساب — بما فيها المراجع اليتيمة بلا معاينة
+                    {editorV2
+                      ? "صور مرفقة من البريد أو واتساب — اسحبها لإعادة الترتيب"
+                      : "صور مرفقة من البريد أو واتساب — بما فيها المراجع اليتيمة بلا معاينة"}
                   </p>
                   
-                  {/* Quick preview of attachments (يشمل اليتامى) */}
-                  {editableAttachments.length > 0 ? (
+                  {/* المحرر الجديد: القائمة كاملة مع الترتيب بالسحب هنا (حُذف القسم المكرر تحت الألبوم).
+                      السابق: معاينة سريعة لأول 6 (يشمل اليتامى). */}
+                  {editableAttachments.length > 0 && editorV2 ? (
+                    <div className="max-h-[420px] overflow-y-auto rounded-lg border bg-muted/10 p-2" dir="rtl" data-testid="sidebar-attachments-sortable">
+                      <DndContext
+                        sensors={sensors}
+                        collisionDetection={closestCenter}
+                        onDragEnd={handleAttachmentDragEnd}
+                      >
+                        <SortableContext
+                          items={editableAttachments.map((asset: any) => asset.id)}
+                          strategy={rectSortingStrategy}
+                        >
+                          <div className="grid grid-cols-2 gap-2">
+                            {editableAttachments.map((asset: any, index: number) => (
+                              <SortableAttachmentItem
+                                key={asset.id}
+                                asset={asset}
+                                index={index}
+                                onDelete={(id) => deleteAttachmentMutation.mutate(id)}
+                                isDeleting={deleteAttachmentMutation.isPending}
+                              />
+                            ))}
+                          </div>
+                        </SortableContext>
+                      </DndContext>
+                    </div>
+                  ) : editableAttachments.length > 0 ? (
                     <div className="grid grid-cols-3 gap-2">
                       {editableAttachments.slice(0, 6).map((asset: any, index: number) => {
                           const previewUrl = mediaAssetUrl(asset);
@@ -5766,7 +6762,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     </div>
                   )}
                   
-                  {editableAttachments.length > 6 && (
+                  {!editorV2 && editableAttachments.length > 6 && (
                     <p className="text-xs text-center text-muted-foreground">
                       +{editableAttachments.length - 6} مرفق آخر
                     </p>
@@ -5815,13 +6811,9 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                 </p>
               </CardHeader>
               <CardContent>
-                <Tabs defaultValue="seo" className="w-full">
-                  <TabsList className="grid w-full grid-cols-2">
-                    <TabsTrigger value="seo">الحقول</TabsTrigger>
-                    <TabsTrigger value="preview">المعاينة</TabsTrigger>
-                  </TabsList>
-                  
-                  <TabsContent value="seo" className="space-y-4">
+                {(() => {
+                  const seoFields = (
+                  <>
                     {/* SEO AI Analysis Button */}
                     {!isNewArticle && (
                       <div className="flex items-center justify-between gap-3 p-3 bg-muted/50 rounded-lg">
@@ -5975,7 +6967,7 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                         value={metaDescription}
                         onChange={(e) => setMetaDescription(e.target.value)}
                         placeholder={excerpt || "وصف قصير..."}
-                        rows={3}
+                        rows={editorV2 ? 5 : 3}
                         maxLength={160}
                         data-testid="textarea-meta-description"
                       />
@@ -5990,16 +6982,43 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                     />
                     {/* مساحة سفلية حتى لا يُقطع آخر صف من الكلمات عند نهاية الصفحة */}
                     <div className="h-6 lg:h-10" aria-hidden />
-                  </TabsContent>
-
-                  <TabsContent value="preview">
+                  </>
+                  );
+                  const seoPreview = (
+                  <>
                     <SeoPreview
                       title={metaTitle || title}
                       description={metaDescription || excerpt}
                       slug={slug}
                     />
+                  </>
+                  );
+                  // المحرر الجديد: الحقول بعرض كامل ثم المعاينة تحتها مباشرة (بلا تبويبات).
+                  return editorV2 ? (
+                    <div className="space-y-4" data-testid="seo-v2">
+                      {seoFields}
+                      <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3">
+                        <p className="text-xs font-semibold text-muted-foreground">المعاينة</p>
+                        {seoPreview}
+                      </div>
+                    </div>
+                  ) : (
+                <Tabs defaultValue="seo" className="w-full">
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="seo">الحقول</TabsTrigger>
+                    <TabsTrigger value="preview">المعاينة</TabsTrigger>
+                  </TabsList>
+                  
+                  <TabsContent value="seo" className="space-y-4">
+                    {seoFields}
+                  </TabsContent>
+
+                  <TabsContent value="preview">
+                    {seoPreview}
                   </TabsContent>
                 </Tabs>
+                  );
+                })()}
               </CardContent>
             </Card>
           </div>}
@@ -6054,11 +7073,13 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
                   جاهز {readinessReady}/{readinessTotal}
                 </span>
                 <span className="tabular-nums">{plainContentWords} كلمة</span>
-                {(autoSaveStatus === "saving" || autoSaveStatus === "saved") && (
-                  <span className="truncate">
-                    · {autoSaveStatus === "saving" ? "جاري الحفظ..." : "محفوظ"}
-                  </span>
-                )}
+                <EditorSavePill
+                  view={saveView}
+                  lastSavedAt={lastServerSavedAt}
+                  onRetry={serverAutosave.saveNow}
+                  className="px-2 py-0.5 text-[11px]"
+                  testId="editor-save-state-bar"
+                />
               </div>
             </div>
             <Button
@@ -6072,9 +7093,21 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               {status === "scheduled" || status === "published" || status === BOT_DRAFT_READY_STATUS ? "حفظ" : "مسودة"}
             </Button>
+            {canReferToChief && (
+              <ChiefReferralButton
+                compact
+                onClick={() => setReferDialogOpen(true)}
+                disabled={isSaving || isLockedByOther || referSubmitting}
+                testId="button-refer-chief-mobile-bar"
+              />
+            )}
             <Button
               size="sm"
               onClick={() => {
+                if (referralLocked) {
+                  void handleSave(false);
+                  return;
+                }
                 if (!canPublish) {
                   void handleSaveAndSubmitForReview();
                   return;
@@ -6090,7 +7123,9 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
               ) : (
                 <Send className="h-4 w-4" />
               )}
-              {canPublish
+              {referralLocked
+                ? "حفظ التعديلات"
+                : canPublish
                 ? (!isNewArticle && status === "published" ? "تحديث" : publishType === "scheduled" ? "جدولة" : "نشر")
                 : isOpinionAuthor ? "إرسال للتحرير" : "إرسال للمراجعة"}
             </Button>

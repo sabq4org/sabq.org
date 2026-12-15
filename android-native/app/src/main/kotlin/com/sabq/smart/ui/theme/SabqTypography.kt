@@ -34,6 +34,7 @@ import com.sabq.smart.R
  */
 val IbmPlexSansArabic: FontFamily = FontFamily(
     Font(R.font.ibm_plex_sans_arabic_regular, weight = FontWeight.Normal, style = FontStyle.Normal),
+    Font(R.font.ibm_plex_sans_arabic_medium, weight = FontWeight.Medium, style = FontStyle.Normal),
     Font(R.font.ibm_plex_sans_arabic_semibold, weight = FontWeight.SemiBold, style = FontStyle.Normal),
     Font(R.font.ibm_plex_sans_arabic_bold, weight = FontWeight.Bold, style = FontStyle.Normal),
 )
@@ -43,7 +44,14 @@ val IbmPlexSansArabic: FontFamily = FontFamily(
  * مع أدوار الأحجام والأوزان من iOS. الملفات المضمّنة ثلاثة أوزان فقط،
  * فيُرسم «المتوسط» بأقرب وزن متاح.
  */
-val SabqTextFamily: FontFamily = IbmPlexSansArabic
+val SabqTextFamily: FontFamily = FontFamily.Default
+
+/**
+ * عناوين الأخبار فقط (عنوان الخبر، البارز، صفوف القوائم) بخط IBM Plex Sans Arabic —
+ * مطابق لـ iOS `SabqTextRole.isNewsHeadline` (تجربة المالك 2026-11-24). بقية نص
+ * الواجهة والمتن بخط النظام كما في iOS (SF Arabic هناك، خط النظام هنا).
+ */
+val SabqHeadlineFamily: FontFamily = IbmPlexSansArabic
 
 /**
  * Sabq text styles. Sizes match the iOS table:
@@ -127,8 +135,9 @@ data class SabqTypography(
                 nominal: FontWeight,
                 size: Float,
                 lh: Float = size * 1.35f,
+                family: FontFamily = SabqTextFamily,
             ) = TextStyle(
-                fontFamily = SabqTextFamily,
+                fontFamily = family,
                 fontWeight = nominal,
                 fontSize = (size * deviceScale).sp,
                 lineHeight = (lh * deviceScale).sp,
@@ -142,11 +151,11 @@ data class SabqTypography(
                 sectionHeader      = base(FontWeight.Bold, 20f, lh = 26f),
                 cardTitle          = base(FontWeight.Bold, 19f),
                 // iOS articleTitle 23 bold = حجم القراءة الافتراضي (17) + 6.
-                articleDetailTitle = base(FontWeight.Bold, articleFontSize + 6f, lh = (articleFontSize + 6f) * 1.3f + 3f),
+                articleDetailTitle = base(FontWeight.Bold, articleFontSize + 6f, lh = (articleFontSize + 6f) * 1.3f + 3f, family = SabqHeadlineFamily),
                 // iOS leadTitle 21 bold — عنوان شريحة البارزة.
-                featuredCardTitle  = base(FontWeight.Bold, 21f, lh = 29f),
+                featuredCardTitle  = base(FontWeight.Bold, 21f, lh = 29f, family = SabqHeadlineFamily),
                 // iOS rowTitle 16 medium، تباعد سطري 2.
-                compactCardTitle   = base(FontWeight.Medium, 16f, lh = 23f),
+                compactCardTitle   = base(FontWeight.Medium, 16f, lh = 23f, family = SabqHeadlineFamily),
                 excerpt            = base(FontWeight.Normal, 15f, lh = 21f),
                 // iOS articleBody 18 regular بتباعد 5 فوق الارتفاع الطبيعي؛
                 // القارئ يغيّر الحجم بالقدر نفسه (الافتراضي 17 + 1 = 18).
@@ -163,7 +172,7 @@ data class SabqTypography(
                 statValue          = base(FontWeight.SemiBold, 22f),
                 tileTitle          = base(FontWeight.SemiBold, 16f),
                 greetingHeadline   = base(FontWeight.Bold, 15f),
-                mostViewedCardTitle = base(FontWeight.Medium, 15f, lh = 21f),
+                mostViewedCardTitle = base(FontWeight.Medium, 15f, lh = 21f, family = SabqHeadlineFamily),
                 microMeta          = base(FontWeight.Normal, 10f),
                 smallActionButton  = base(FontWeight.SemiBold, 12f),
                 searchBarText      = base(FontWeight.Normal, 16f),

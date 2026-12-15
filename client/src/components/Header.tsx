@@ -1,4 +1,5 @@
-import { Menu, User, LogOut, Newspaper, Brain, Sparkles, ExternalLink, Zap, Home, Clock, BookOpen, Boxes, ChevronLeft, FolderOpen, Search, Mail, CalendarClock, Eye, Palette, Bell } from "lucide-react";
+import { Menu, User, LogOut, Newspaper, Brain, Sparkles, ExternalLink, Zap, Home, Clock, BookOpen, Boxes, ChevronLeft, FolderOpen, Search, Mail, CalendarClock, Palette, Bell } from "lucide-react";
+import { ReadingIcon } from "./ReadingIcon";
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "./ThemeToggle";
@@ -374,8 +375,8 @@ export function Header({ user, onMenuClick, sticky = true }: HeaderProps) {
               </Suspense>
               <Suspense
                 fallback={
-                  <Button variant="ghost" size="icon" className="hover-elevate active-elevate-2" data-testid="button-accessibility-settings-desktop" aria-label="إعدادات الوصول">
-                    <Eye className="h-5 w-5" aria-hidden="true" />
+                  <Button variant="ghost" size="icon" className="hover-elevate active-elevate-2" data-testid="button-accessibility-settings-desktop" aria-label="إعدادات القراءة">
+                    <ReadingIcon className="h-5 w-5" />
                   </Button>
                 }
               >
@@ -491,6 +492,16 @@ export function Header({ user, onMenuClick, sticky = true }: HeaderProps) {
                   >
                     <CalendarClock className="h-5 w-5 text-primary" aria-hidden="true" />
                     مواعيدك
+                  </span>
+                </Link>
+                <Link href="/services/guide">
+                  <span
+                    className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium hover-elevate cursor-pointer"
+                    onClick={() => setMobileMenuOpen(false)}
+                    data-testid="link-mobile-services-guide"
+                  >
+                    <BookOpen className="h-5 w-5 text-primary" aria-hidden="true" />
+                    دليل سبق للخدمات
                   </span>
                 </Link>
                 <Link href="/opinion">
@@ -636,10 +647,10 @@ export function Header({ user, onMenuClick, sticky = true }: HeaderProps) {
               </Suspense>
             </div>
 
-            {/* إعدادات الوصول - Accessibility Settings */}
+            {/* إعدادات القراءة والوصول */}
             <div className="p-3 border-t">
               <h3 className="px-3 py-2 text-xs font-semibold text-foreground/65 uppercase tracking-wider">
-                إعدادات الوصول
+                القراءة والوصول
               </h3>
               <div className="px-3">
                 <Suspense fallback={null}>

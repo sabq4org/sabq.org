@@ -103,9 +103,14 @@ describe("salary service page", () => {
     expect(next?.startsOn).toBe("2026-10-27");
     expect(model.h1).toBe("موعد صرف رواتب موظفي الدولة");
     // الشهر والسنة من الموعد القادم في العنوان، والعنوان الظاهر h1 كما هو
-    expect(model.title).toBe("موعد صرف رواتب موظفي الدولة أكتوبر 2026: الموعد القادم وكم باقي | سبق");
+    expect(model.title).toBe("موعد راتب أكتوبر 2026 لموظفي الدولة وكم باقي على الراتب | سبق");
     expect(model.canonical).toBe("https://sabq.org/services/government-salaries-date");
-    expect(model.dateModified).toBe(view.dateModified);
+    // راتب سبتمبر صُرف 27 سبتمبر، فتبدّلت الإجابة إلى أكتوبر أول يوم بعده بتوقيت الرياض.
+    expect(view.dateModified).toBe("2026-09-26T21:00:00.000Z");
+    expect(model.dateModified).toBe("2026-09-27T21:00:00.000Z");
+    expect(model.dateModifiedLabel).toBe("الاثنين 28 سبتمبر 2026");
+    expect(JSON.stringify(model.jsonLd)).toContain('"dateModified":"2026-09-27T21:00:00.000Z"');
+    expect(model.answerLead).toBe(`بحسب وزارة المالية، موعد صرف رواتب موظفي الدولة لشهر أكتوبر 2026 هو ${next?.gregorianLabel}، الموافق ${next?.hijriLabel}، ${next?.countdownText}.`);
     expect(model.next?.hijriLabel).toBe(next?.hijriLabel);
     expect(model.next?.countdownText).toBe(next?.countdownText);
     expect(model.next?.certainty).toBe("confirmed");
@@ -156,8 +161,10 @@ describe("salary service page", () => {
     const webPage = json["@graph"].find((node: { "@type": string }) => node["@type"] === "WebPage");
     expect(webPage.dateModified).toBe(model.dateModified);
     const crumbs = json["@graph"].find((node: { "@type": string }) => node["@type"] === "BreadcrumbList");
-    expect(crumbs.itemListElement).toHaveLength(3);
-    expect(crumbs.itemListElement[2].item).toBe(model.canonical);
+    expect(crumbs.itemListElement).toHaveLength(4);
+    expect(crumbs.itemListElement[1].item).toBe("https://sabq.org/services/guide");
+    expect(crumbs.itemListElement[2].item).toBe("https://sabq.org/mawaeed");
+    expect(crumbs.itemListElement[3].item).toBe(model.canonical);
     const faq = json["@graph"].find((node: { "@type": string }) => node["@type"] === "FAQPage");
     expect(faq.mainEntity.length).toBeGreaterThanOrEqual(5);
     expect(faq.mainEntity.every((item: { acceptedAnswer: { text: string } }) => item.acceptedAnswer.text.length > 0)).toBe(true);
@@ -186,7 +193,9 @@ describe("citizen account service page", () => {
       }),
     ]);
     expect(model.h1).toBe("موعد صرف حساب المواطن");
-    expect(model.title).toBe("موعد صرف حساب المواطن نوفمبر 2026: الدفعة القادمة بالتاريخ الهجري والميلادي | سبق");
+    expect(model.title).toBe("موعد صرف حساب المواطن المتوقع نوفمبر 2026: الدفعة القادمة بالتاريخ الهجري والميلادي | سبق");
+    expect(model.description).toContain("الموعد المتوقع");
+    expect(model.description).toContain("المصدر: حساب المواطن");
     expect(model.next?.certaintyLabel).toBe("متوقع");
     expect(model.next?.expectedHint).toBe(EXPECTED_HINT);
     expect(model.shiftRule).toContain("الجدول المعتاد");
@@ -399,3 +408,28 @@ describe("school service page region", () => {
   });
 });
 
+
+describe("service page freshness and answer lead", () => {
+  it("keeps the editor stamp when it is newer than the last turnover", async () => {
+    const { servicePageDateModified } = await import("@shared/servicePages/present");
+    expect(servicePageDateModified("2026-12-01T09:00:00.000Z", { startsOn: "2026-11-26", endsOn: null }, null))
+      .toBe("2026-12-01T09:00:00.000Z");
+    expect(servicePageDateModified("2026-09-27T00:00:00.000+03:00", { startsOn: "2026-11-26", endsOn: null }, null))
+      .toBe("2026-11-26T21:00:00.000Z");
+    // إجازة ممتدة: التبدّل بعد آخر يوم منها، والموعد الجاري يوم بدأ.
+    expect(servicePageDateModified("2026-09-27T00:00:00.000+03:00", { startsOn: "2026-11-20", endsOn: "2026-11-28" }, null))
+      .toBe("2026-11-28T21:00:00.000Z");
+    expect(servicePageDateModified("2026-09-27T00:00:00.000+03:00", null, { startsOn: "2027-01-07", isOngoing: true }))
+      .toBe("2027-01-06T21:00:00.000Z");
+    expect(servicePageDateModified("2026-09-27T00:00:00.000+03:00", null, null)).toBe("2026-09-27T00:00:00.000+03:00");
+  });
+
+  it("names an expected salary month after the month in title and lead", () => {
+    const salary = series({ id: "s-salary", slug: "salaries", kind: "salary", titleAr: "رواتب موظفي الدولة" });
+    const { model } = page("government-salaries-date", salary, [
+      row({ id: "exp", seriesId: "s-salary", titleAr: "رواتب نوفمبر", startsOn: "2026-11-26", certainty: "expected" }),
+    ]);
+    expect(model.title).toBe("موعد راتب نوفمبر 2026 المتوقع لموظفي الدولة وكم باقي على الراتب | سبق");
+    expect(model.answerLead).toMatch(/^موعد صرف رواتب موظفي الدولة المتوقع لشهر نوفمبر 2026 هو الخميس 26 نوفمبر 2026، الموافق .+، بعد \d+ يوماً\.$/);
+  });
+});

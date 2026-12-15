@@ -5,7 +5,7 @@ const state = vi.hoisted(() => ({
   reads: [] as unknown[][],
   writes: [] as Record<string, unknown>[],
 }));
-vi.mock("../../server/rbac", () => ({ getUserPermissionData: state.permissionData }));
+vi.mock("../../server/rbac", () => ({ getUserPermissionData: state.permissionData, getEffectiveUserPermissions: async () => [], invalidateUserPermissionCache: () => {} }));
 vi.mock("../../server/db", () => ({ db: {
   select: () => {
     const rows = state.reads.shift() ?? [];

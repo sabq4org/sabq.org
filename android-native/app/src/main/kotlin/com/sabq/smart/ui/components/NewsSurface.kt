@@ -121,3 +121,15 @@ fun SabqCategoryPill(
             .padding(horizontal = 8.dp, vertical = 2.5.dp),
     )
 }
+
+/**
+ * داخل سطح جامع (كتلة «اليوم» في الرئيسية) تُرسم الأسطح الفرعية بلا ظل ولا
+ * خلفية خاصة — نظير iOS `sabqFlatSurface` (HomeRefresh.swift).
+ */
+val LocalSabqFlatSurface = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** السطح الأبيض المعتاد، أو لا شيء داخل سطح جامع. */
+@Composable
+fun Modifier.sabqNewsSurfaceOrFlat(
+    shape: Shape = RoundedCornerShape(SabqTheme.dimens.cardRadius),
+): Modifier = if (LocalSabqFlatSurface.current) this else this.sabqNewsSurface(shape).background(SabqTheme.colors.surface, shape)

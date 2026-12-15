@@ -60,6 +60,11 @@ export interface InfographicStudioResult {
   points?: Array<{ title: string; text: string }>;
   /** Layout warnings the automatic check could not fix. The editor reviews them before applying. */
   warnings: string[];
+  /** Nano Banana 3 designs keep their layered SVG, so the editor can change texts without a new generation. */
+  editable?: boolean;
+  /** Text edits already applied to both images (the editor's dialog starts from them). */
+  textEdits?: InfographicTextEdit[];
+  kashida?: boolean;
 }
 
 export interface InfographicStudioJob {
@@ -77,4 +82,30 @@ export function withInfographicPrefix(headline: string): string {
     .replace(/\s+/g, " ")
     .trim();
   return `${INFOGRAPHIC_HEADLINE_PREFIX}${clean}`;
+}
+
+/** One text of a designed infographic changed by the editor after generation (no new generation). */
+export const infographicTextEditSchema = z
+  .object({
+    /** The text as the design first had it, without kashida. */
+    original: z.string().trim().min(1).max(300),
+    text: z.string().trim().max(300),
+    hidden: z.boolean().optional().default(false),
+  })
+  .strict();
+
+export const infographicTextEditsRequestSchema = z
+  .object({
+    edits: z.array(infographicTextEditSchema).max(60),
+    /** House kashida on the headline lines. */
+    kashida: z.boolean().optional().default(true),
+  })
+  .strict();
+
+export type InfographicTextEdit = z.infer<typeof infographicTextEditSchema>;
+export type InfographicTextEditsRequest = z.infer<typeof infographicTextEditsRequestSchema>;
+
+/** Plain text of a design text: kashida removed and spaces collapsed, so edits match across both canvases. */
+export function plainInfographicText(text: string): string {
+  return text.replace(/ـ/g, "").replace(/\s+/g, " ").trim();
 }

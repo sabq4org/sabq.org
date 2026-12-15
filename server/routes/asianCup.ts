@@ -37,6 +37,7 @@ import {
 } from "../services/tournamentBlockSettings";
 import { detectCupChampion, manualCupChampion } from "../services/cupChampion";
 import { runWithSportsLang, sportsLangFromReq } from "../services/sportsLang";
+import { replyProviderBackpressure } from "../utils/providerBackpressureReply";
 
 const NOT_CONFIGURED = {
   configured: false,
@@ -72,6 +73,7 @@ export function registerAsianCupRoutes(app: Express) {
       res.set("Cache-Control", "public, max-age=30, s-maxage=60, stale-while-revalidate=300");
       res.json({ ...ov, blockHidden: isBlockHidden(settings), champion });
     } catch (error) {
+      if (replyProviderBackpressure(res, error, "AsianCup overview", "نظرة كأس آسيا تُحمَّل حاليًا")) return;
       console.error("[AsianCup] overview failed:", error);
       res.status(502).json({ message: "تعذر جلب نظرة كأس آسيا حاليًا" });
     }

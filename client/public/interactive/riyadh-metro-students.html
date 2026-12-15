@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, follow">
+<title>شبكة المترو كما يعيشها الطلاب</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#1f1f1f;font-family:'IBM Plex Sans Arabic',"DejaVu Sans",sans-serif}
+.page{max-width:1240px;margin:0 auto;padding:22px 18px 30px}
+.kicker{font-size:15px;font-weight:800;color:#B5306B}
+h1{font-size:clamp(30px,6vw,54px);font-weight:900;margin:2px 0 12px;line-height:1.15}
+.bar{position:sticky;top:0;z-index:5;background:#fff;padding:10px 0 10px;border-bottom:4px solid #1f1f1f}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
+.chip{flex:0 0 auto;display:inline-flex;align-items:center;gap:7px;font:inherit;font-size:15px;font-weight:700;padding:8px 13px;border-radius:999px;border:2px solid #1f1f1f;background:#fff;color:#1f1f1f;cursor:pointer}
+.chip[aria-pressed="true"]{background:#1f1f1f;color:#fff} .cb{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#efefef} .chip[aria-pressed="true"] .cb{background:#fff} .chip[aria-pressed="true"] .cb svg{filter:none}
+.tools{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:0;font-size:14px;color:#6b6b6b;font-weight:500}
+.zoom{display:flex;gap:6px}
+.zoom button{font:inherit;font-size:18px;font-weight:800;width:38px;height:34px;border-radius:8px;border:2px solid #1f1f1f;background:#fff;cursor:pointer}
+.mapwrap{position:relative;overflow:auto;margin-top:10px;-webkit-overflow-scrolling:touch}
+#map{display:block;width:100%;height:auto;transition:width .25s}
+.fade{transition:opacity .25s}
+.dim{opacity:.08}
+.halo{transition:r .45s, fill .45s;cursor:pointer}
+.stripe{transition:fill .45s}
+.card{cursor:pointer}
+.card.hl > rect:nth-of-type(2){stroke:#1f1f1f;stroke-width:2.5}
+.gibg,.lgibg{transition:fill .25s} .gi.on .gibg{fill:#ffffff;stroke:#1f1f1f;stroke-width:2.5}
+.lgi.on .lgibg{fill:#ffffff;stroke:#1f1f1f;stroke-width:2.5}
+.lg.on .lgbg{fill:#efefef}
+.tip{position:absolute;pointer-events:none;background:#1f1f1f;color:#fff;font-size:14px;font-weight:700;line-height:1.5;padding:7px 11px;border-radius:8px;white-space:nowrap;z-index:4;display:none;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.tip small{display:block;font-weight:500;opacity:.8;font-size:12px}
+@media (prefers-reduced-motion: reduce){.halo,.stripe,.fade,#map{transition:none}}
+.notes{margin-top:18px;border-top:4px solid #1f1f1f;padding-top:14px;font-size:15px;line-height:1.8}
+.other{background:#f6f6f6;border-right:7px solid #6E0F3E;padding:12px 14px;margin:0 0 14px}
+.other b{display:block;font-size:16px;margin-bottom:4px}
+.other ul{margin:4px 0 0;padding-inline-start:20px}
+.fine{color:#555;font-size:13.5px;margin:6px 0}
+</style></head><body><div class="page">
+<div class="kicker">مترو الرياض وطلاب الجامعات</div>
+<h1>شبكة المترو كما يعيشها الطلاب</h1>
+<div class="bar">
+ <div class="tools"><span id="hint">اضغط على أي رمز في البطاقات أو الدليل لتلوين الخريطة به، وعلى أي مسار في المفتاح لإبرازه</span>
+  <div class="zoom"><button id="zin" aria-label="تكبير">+</button><button id="zout" aria-label="تصغير">−</button></div></div>
+</div>
+<div class="mapwrap" id="wrap"><svg id="map" viewBox="0 151 1212 1689" xmlns="http://www.w3.org/2000/svg" font-family="'IBM Plex Sans Arabic', 'DejaVu Sans', sans-serif" style="direction:ltr" role="img" aria-label="مخطط شبكة مترو الرياض ونسب مؤشرات الطلاب حول المحطات القريبة من الجامعات"><rect width="1212" height="1840" fill="#ffffff"/>
+<circle class="halo" data-u="0" cx="573.6" cy="515.4" r="30.3" fill="#B5306B" fill-opacity="0.92"/>
+<circle class="halo" data-u="1" cx="297.6" cy="745.4" r="29.2" fill="#B5306B" fill-opacity="0.92"/>
+<circle class="halo" data-u="2" cx="711.6" cy="400.4" r="26.3" fill="#E2719F" fill-opacity="0.92"/>
+<g class="fade" data-line="red">
+<path d="M297.6,745.4 L228.6,745.4 L159.6,676.4" fill="none" stroke="#D7263D" stroke-width="5" stroke-dasharray="3 7" stroke-linecap="round" opacity="0.85"/>
+<text x="150.4" y="671.8" font-size="10.5" font-weight="700" fill="#D7263D" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">توسعة مخططة</text>
+<text x="150.4" y="685.8" font-size="10.5" font-weight="700" fill="#D7263D" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">نحو الدرعية</text>
+<text x="150.4" y="699.8" font-size="10.0" font-weight="400" fill="#6b6b6b" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">(8.4 كم، 5 محطات)</text>
+</g>
+<g class="fade ln" data-line="orange" style="cursor:pointer">
+<path d="M113.6,1251.4 L803.6,1251.4 L987.6,1067.4 L1079.6,1067.4" fill="none" stroke="#ffffff" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M113.6,1251.4 L803.6,1251.4 L987.6,1067.4 L1079.6,1067.4" fill="none" stroke="#F08A24" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M113.6,1251.4 L803.6,1251.4 L987.6,1067.4 L1079.6,1067.4" fill="none" stroke="transparent" stroke-width="22"/>
+</g>
+<g class="fade ln" data-line="green" style="cursor:pointer">
+<path d="M619.6,745.4 L619.6,1113.4 L573.6,1159.4 L481.6,1159.4" fill="none" stroke="#ffffff" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M619.6,745.4 L619.6,1113.4 L573.6,1159.4 L481.6,1159.4" fill="none" stroke="#2E9D57" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M619.6,745.4 L619.6,1113.4 L573.6,1159.4 L481.6,1159.4" fill="none" stroke="transparent" stroke-width="22"/>
+</g>
+<g class="fade ln" data-line="red" style="cursor:pointer">
+<path d="M297.6,745.4 L941.6,745.4 L987.6,699.4" fill="none" stroke="#ffffff" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M297.6,745.4 L941.6,745.4 L987.6,699.4" fill="none" stroke="#D7263D" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M297.6,745.4 L941.6,745.4 L987.6,699.4" fill="none" stroke="transparent" stroke-width="22"/>
+</g>
+<g class="fade ln" data-line="blue" style="cursor:pointer">
+<path d="M481.6,400.4 L481.6,1389.4 L665.6,1573.4" fill="none" stroke="#ffffff" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M481.6,400.4 L481.6,1389.4 L665.6,1573.4" fill="none" stroke="#1F6FD1" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M481.6,400.4 L481.6,1389.4 L665.6,1573.4" fill="none" stroke="transparent" stroke-width="22"/>
+</g>
+<g class="fade ln" data-line="purple" style="cursor:pointer">
+<path d="M481.6,519.0 L665.6,519.0 L697.8,515.4 L803.6,515.4 L849.6,561.4 L849.6,929.4 L987.6,1067.4" fill="none" stroke="#ffffff" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M481.6,519.0 L665.6,519.0 L697.8,515.4 L803.6,515.4 L849.6,561.4 L849.6,929.4 L987.6,1067.4" fill="none" stroke="#7B3FB5" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M481.6,519.0 L665.6,519.0 L697.8,515.4 L803.6,515.4 L849.6,561.4 L849.6,929.4 L987.6,1067.4" fill="none" stroke="transparent" stroke-width="22"/>
+</g>
+<g class="fade ln" data-line="yellow" style="cursor:pointer">
+<path d="M481.6,511.8 L665.6,511.8 L711.6,469.4 L711.6,216.4" fill="none" stroke="#ffffff" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M481.6,511.8 L665.6,511.8 L711.6,469.4 L711.6,216.4" fill="none" stroke="#E8C21C" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M481.6,511.8 L665.6,511.8 L711.6,469.4 L711.6,216.4" fill="none" stroke="transparent" stroke-width="22"/>
+</g>
+<g class="fade st" data-line="blue" data-name="ساب" data-lines="blue"><circle cx="481.6" cy="400.4" r="12" fill="transparent"/><circle cx="481.6" cy="400.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="د. سليمان الحبيب" data-lines="blue"><circle cx="481.6" cy="457.9" r="12" fill="transparent"/><circle cx="481.6" cy="457.9" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="المروج" data-lines="blue"><circle cx="481.6" cy="572.9" r="12" fill="transparent"/><circle cx="481.6" cy="572.9" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="حي الملك فهد" data-lines="blue"><circle cx="481.6" cy="625.8" r="12" fill="transparent"/><circle cx="481.6" cy="625.8" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="حي الملك فهد 2" data-lines="blue"><circle cx="481.6" cy="681.0" r="12" fill="transparent"/><circle cx="481.6" cy="681.0" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="الورود 2" data-lines="blue"><circle cx="481.6" cy="791.4" r="12" fill="transparent"/><circle cx="481.6" cy="791.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="العروبة" data-lines="blue"><circle cx="481.6" cy="837.4" r="12" fill="transparent"/><circle cx="481.6" cy="837.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="بنك الإنماء" data-lines="blue"><circle cx="481.6" cy="883.4" r="12" fill="transparent"/><circle cx="481.6" cy="883.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="بنك البلاد" data-lines="blue"><circle cx="481.6" cy="929.4" r="12" fill="transparent"/><circle cx="481.6" cy="929.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="مكتبة الملك فهد" data-lines="blue"><circle cx="481.6" cy="975.4" r="12" fill="transparent"/><circle cx="481.6" cy="975.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="وزارة الداخلية" data-lines="blue"><circle cx="481.6" cy="1021.4" r="12" fill="transparent"/><circle cx="481.6" cy="1021.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="المربع" data-lines="blue"><circle cx="481.6" cy="1067.4" r="12" fill="transparent"/><circle cx="481.6" cy="1067.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="الجوازات" data-lines="blue"><circle cx="481.6" cy="1113.4" r="12" fill="transparent"/><circle cx="481.6" cy="1113.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="البطحاء" data-lines="blue"><circle cx="481.6" cy="1205.4" r="12" fill="transparent"/><circle cx="481.6" cy="1205.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="العود" data-lines="blue"><circle cx="481.6" cy="1297.4" r="12" fill="transparent"/><circle cx="481.6" cy="1297.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="سكيرينة" data-lines="blue"><circle cx="481.6" cy="1343.4" r="12" fill="transparent"/><circle cx="481.6" cy="1343.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="منفوحة" data-lines="blue"><circle cx="481.6" cy="1389.4" r="12" fill="transparent"/><circle cx="481.6" cy="1389.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="مستشفى الإيمان" data-lines="blue"><circle cx="527.6" cy="1435.4" r="12" fill="transparent"/><circle cx="527.6" cy="1435.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="مركز النقل العام" data-lines="blue"><circle cx="573.6" cy="1481.4" r="12" fill="transparent"/><circle cx="573.6" cy="1481.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="العزيزية" data-lines="blue"><circle cx="619.6" cy="1527.4" r="12" fill="transparent"/><circle cx="619.6" cy="1527.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="blue" data-name="الدار البيضاء" data-lines="blue"><circle cx="665.6" cy="1573.4" r="12" fill="transparent"/><circle cx="665.6" cy="1573.4" r="4.3" fill="#ffffff" stroke="#1F6FD1" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="جامعة الملك سعود" data-lines="red"><circle cx="297.6" cy="745.4" r="12" fill="transparent"/><circle cx="297.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="واحة الملك سلمان" data-lines="red"><circle cx="343.6" cy="745.4" r="12" fill="transparent"/><circle cx="343.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="المدينة التقنية" data-lines="red"><circle cx="389.6" cy="745.4" r="12" fill="transparent"/><circle cx="389.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="التخصصي" data-lines="red"><circle cx="435.6" cy="745.4" r="12" fill="transparent"/><circle cx="435.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="الورود" data-lines="red"><circle cx="527.6" cy="745.4" r="12" fill="transparent"/><circle cx="527.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="طريق الملك عبدالعزيز" data-lines="red"><circle cx="573.6" cy="745.4" r="12" fill="transparent"/><circle cx="573.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="النزهة" data-lines="red"><circle cx="665.6" cy="745.4" r="12" fill="transparent"/><circle cx="665.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="مركز الرياض للمعارض" data-lines="red"><circle cx="711.6" cy="745.4" r="12" fill="transparent"/><circle cx="711.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="طريق خالد بن الوليد" data-lines="red"><circle cx="757.6" cy="745.4" r="12" fill="transparent"/><circle cx="757.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="الخليج" data-lines="red"><circle cx="895.6" cy="745.4" r="12" fill="transparent"/><circle cx="895.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="إشبيليا" data-lines="red"><circle cx="941.6" cy="745.4" r="12" fill="transparent"/><circle cx="941.6" cy="745.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="red" data-name="مدينة الملك فهد الرياضية" data-lines="red"><circle cx="987.6" cy="699.4" r="12" fill="transparent"/><circle cx="987.6" cy="699.4" r="4.3" fill="#ffffff" stroke="#D7263D" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="حديقة الملك سلمان" data-lines="green"><circle cx="619.6" cy="791.4" r="12" fill="transparent"/><circle cx="619.6" cy="791.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="السليمانية" data-lines="green"><circle cx="619.6" cy="837.4" r="12" fill="transparent"/><circle cx="619.6" cy="837.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="الضباب" data-lines="green"><circle cx="619.6" cy="883.4" r="12" fill="transparent"/><circle cx="619.6" cy="883.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="ميدان أبوظبي" data-lines="green"><circle cx="619.6" cy="929.4" r="12" fill="transparent"/><circle cx="619.6" cy="929.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="نادي الضباط" data-lines="green"><circle cx="619.6" cy="975.4" r="12" fill="transparent"/><circle cx="619.6" cy="975.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="التأمينات الاجتماعية" data-lines="green"><circle cx="619.6" cy="1021.4" r="12" fill="transparent"/><circle cx="619.6" cy="1021.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="الوزارات" data-lines="green"><circle cx="619.6" cy="1067.4" r="12" fill="transparent"/><circle cx="619.6" cy="1067.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="وزارة الدفاع" data-lines="green"><circle cx="619.6" cy="1113.4" r="12" fill="transparent"/><circle cx="619.6" cy="1113.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="مستشفى الملك عبدالعزيز" data-lines="green"><circle cx="573.6" cy="1159.4" r="12" fill="transparent"/><circle cx="573.6" cy="1159.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="green" data-name="وزارة المالية" data-lines="green"><circle cx="527.6" cy="1159.4" r="12" fill="transparent"/><circle cx="527.6" cy="1159.4" r="4.3" fill="#ffffff" stroke="#2E9D57" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="طريق جدة" data-lines="orange"><circle cx="113.6" cy="1251.4" r="12" fill="transparent"/><circle cx="113.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="طويق" data-lines="orange"><circle cx="159.6" cy="1251.4" r="12" fill="transparent"/><circle cx="159.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="الدوح" data-lines="orange"><circle cx="205.6" cy="1251.4" r="12" fill="transparent"/><circle cx="205.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="شارع عائشة بنت أبي بكر" data-lines="orange"><circle cx="251.6" cy="1251.4" r="12" fill="transparent"/><circle cx="251.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="ظهرة البديعة" data-lines="orange"><circle cx="297.6" cy="1251.4" r="12" fill="transparent"/><circle cx="297.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="سلطانة" data-lines="orange"><circle cx="343.6" cy="1251.4" r="12" fill="transparent"/><circle cx="343.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="الجرادية" data-lines="orange"><circle cx="389.6" cy="1251.4" r="12" fill="transparent"/><circle cx="389.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="مجمع المحاكم" data-lines="orange"><circle cx="435.6" cy="1251.4" r="12" fill="transparent"/><circle cx="435.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="الحلة" data-lines="orange"><circle cx="527.6" cy="1251.4" r="12" fill="transparent"/><circle cx="527.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="المرقب" data-lines="orange"><circle cx="573.6" cy="1251.4" r="12" fill="transparent"/><circle cx="573.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="الصالحية" data-lines="orange"><circle cx="619.6" cy="1251.4" r="12" fill="transparent"/><circle cx="619.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="المدينة الصناعية الأولى" data-lines="orange"><circle cx="665.6" cy="1251.4" r="12" fill="transparent"/><circle cx="665.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="سكة الحديد" data-lines="orange"><circle cx="711.6" cy="1251.4" r="12" fill="transparent"/><circle cx="711.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="الملز" data-lines="orange"><circle cx="757.6" cy="1251.4" r="12" fill="transparent"/><circle cx="757.6" cy="1251.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="حي جرير" data-lines="orange"><circle cx="849.6" cy="1205.4" r="12" fill="transparent"/><circle cx="849.6" cy="1205.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="جامع الراجحي" data-lines="orange"><circle cx="895.6" cy="1159.4" r="12" fill="transparent"/><circle cx="895.6" cy="1159.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="طريق هارون الرشيد" data-lines="orange"><circle cx="941.6" cy="1113.4" r="12" fill="transparent"/><circle cx="941.6" cy="1113.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="شارع حسان بن ثابت" data-lines="orange"><circle cx="1033.6" cy="1067.4" r="12" fill="transparent"/><circle cx="1033.6" cy="1067.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="orange" data-name="خشم العان" data-lines="orange"><circle cx="1079.6" cy="1067.4" r="12" fill="transparent"/><circle cx="1079.6" cy="1067.4" r="4.3" fill="#ffffff" stroke="#F08A24" stroke-width="2.6"/></g>
+<g class="fade st" data-line="yellow" data-name="جامعة الأميرة نورة 1" data-lines="yellow"><circle cx="711.6" cy="423.4" r="12" fill="transparent"/><circle cx="711.6" cy="423.4" r="4.3" fill="#ffffff" stroke="#E8C21C" stroke-width="2.6"/></g>
+<g class="fade st" data-line="yellow" data-name="جامعة الأميرة نورة 2" data-lines="yellow"><circle cx="711.6" cy="377.4" r="12" fill="transparent"/><circle cx="711.6" cy="377.4" r="4.3" fill="#ffffff" stroke="#E8C21C" stroke-width="2.6"/></g>
+<g class="fade st" data-line="yellow" data-name="الصالة 5" data-lines="yellow"><circle cx="711.6" cy="317.6" r="12" fill="transparent"/><circle cx="711.6" cy="317.6" r="4.3" fill="#ffffff" stroke="#E8C21C" stroke-width="2.6"/></g>
+<g class="fade st" data-line="yellow" data-name="الصالة 3-4" data-lines="yellow"><circle cx="711.6" cy="267.0" r="12" fill="transparent"/><circle cx="711.6" cy="267.0" r="4.3" fill="#ffffff" stroke="#E8C21C" stroke-width="2.6"/></g>
+<g class="fade st" data-line="yellow" data-name="الصالة 1-2" data-lines="yellow"><circle cx="711.6" cy="216.4" r="12" fill="transparent"/><circle cx="711.6" cy="216.4" r="4.3" fill="#ffffff" stroke="#E8C21C" stroke-width="2.6"/></g>
+<g class="fade st" data-line="purple" data-name="غرناطة" data-lines="purple"><circle cx="734.6" cy="515.4" r="12" fill="transparent"/><circle cx="734.6" cy="515.4" r="4.3" fill="#ffffff" stroke="#7B3FB5" stroke-width="2.6"/></g>
+<g class="fade st" data-line="purple" data-name="اليرموك" data-lines="purple"><circle cx="785.2" cy="515.4" r="12" fill="transparent"/><circle cx="785.2" cy="515.4" r="4.3" fill="#ffffff" stroke="#7B3FB5" stroke-width="2.6"/></g>
+<g class="fade st" data-line="purple" data-name="الأندلس" data-lines="purple"><circle cx="849.6" cy="814.4" r="12" fill="transparent"/><circle cx="849.6" cy="814.4" r="4.3" fill="#ffffff" stroke="#7B3FB5" stroke-width="2.6"/></g>
+<g class="fade st" data-line="purple" data-name="طريق خريص" data-lines="purple"><circle cx="849.6" cy="883.4" r="12" fill="transparent"/><circle cx="849.6" cy="883.4" r="4.3" fill="#ffffff" stroke="#7B3FB5" stroke-width="2.6"/></g>
+<g class="fade st" data-line="purple" data-name="السلام" data-lines="purple"><circle cx="918.6" cy="998.4" r="12" fill="transparent"/><circle cx="918.6" cy="998.4" r="4.3" fill="#ffffff" stroke="#7B3FB5" stroke-width="2.6"/></g>
+<g class="fade st" data-line="yellow purple" data-name="الربيع" data-lines="yellow purple"><rect x="522.1" y="506.4" width="11" height="18" rx="5.5" fill="#ffffff" stroke="#1f1f1f" stroke-width="2.2"/></g>
+<g class="fade st" data-line="yellow purple" data-name="طريق عثمان بن عفان" data-lines="yellow purple"><rect x="568.1" y="506.4" width="11" height="18" rx="5.5" fill="#ffffff" stroke="#1f1f1f" stroke-width="2.2"/></g>
+<g class="fade st" data-line="yellow purple" data-name="سابك" data-lines="yellow purple"><rect x="614.1" y="506.4" width="11" height="18" rx="5.5" fill="#ffffff" stroke="#1f1f1f" stroke-width="2.2"/></g>
+<g class="fade st" data-line="blue yellow purple" data-name="المركز المالي" data-lines="blue yellow purple"><circle cx="481.6" cy="515.4" r="8" fill="#ffffff" stroke="#1f1f1f" stroke-width="3"/></g>
+<g class="fade st" data-line="blue red" data-name="STC" data-lines="blue red"><circle cx="481.6" cy="745.4" r="8" fill="#ffffff" stroke="#1f1f1f" stroke-width="3"/></g>
+<g class="fade st" data-line="red green" data-name="وزارة التعليم" data-lines="red green"><circle cx="619.6" cy="745.4" r="8" fill="#ffffff" stroke="#1f1f1f" stroke-width="3"/></g>
+<g class="fade st" data-line="red purple" data-name="الحمراء" data-lines="red purple"><circle cx="849.6" cy="745.4" r="8" fill="#ffffff" stroke="#1f1f1f" stroke-width="3"/></g>
+<g class="fade st" data-line="blue green" data-name="المتحف الوطني" data-lines="blue green"><circle cx="481.6" cy="1159.4" r="8" fill="#ffffff" stroke="#1f1f1f" stroke-width="3"/></g>
+<g class="fade st" data-line="blue orange" data-name="قصر الحكم" data-lines="blue orange"><circle cx="481.6" cy="1251.4" r="8" fill="#ffffff" stroke="#1f1f1f" stroke-width="3"/></g>
+<g class="fade st" data-line="orange purple" data-name="النسيم" data-lines="orange purple"><circle cx="987.6" cy="1067.4" r="8" fill="#ffffff" stroke="#1f1f1f" stroke-width="3"/></g>
+<g class="fade" data-line="blue">
+<text x="470.6" y="404.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">ساب</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="470.6" y="461.9" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">د. سليمان الحبيب</text>
+</g>
+<g class="fade" data-line="blue yellow purple">
+<text x="468.6" y="505.4" font-size="12.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">المركز المالي</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="470.6" y="576.9" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">المروج</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="470.6" y="629.8" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">حي الملك فهد</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="470.6" y="685.0" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">حي الملك فهد 2</text>
+</g>
+<g class="fade" data-line="blue red">
+<text x="468.6" y="734.4" font-size="12.5" font-weight="700" fill="#1f1f1f" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" style="direction:ltr">STC</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="795.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الورود 2</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="841.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">العروبة</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="887.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">بنك الإنماء</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="933.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">بنك البلاد</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="979.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">مكتبة الملك فهد</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="1025.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">وزارة الداخلية</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="1071.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">المربع</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="1117.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الجوازات</text>
+</g>
+<g class="fade" data-line="blue green">
+<text x="468.6" y="1163.4" font-size="12.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">المتحف الوطني</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="1209.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">البطحاء</text>
+</g>
+<g class="fade" data-line="blue orange">
+<text x="468.6" y="1273.4" font-size="12.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">قصر الحكم</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="1301.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">العود</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="1347.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">سكيرينة</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="492.6" y="1393.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">منفوحة</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="516.6" y="1439.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">مستشفى الإيمان</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="562.6" y="1485.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">مركز النقل العام</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="608.6" y="1531.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">العزيزية</text>
+</g>
+<g class="fade" data-line="blue">
+<text x="654.6" y="1577.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الدار البيضاء</text>
+</g>
+<g class="fade" data-line="red">
+<text x="291.6" y="758.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(-45 291.6 758.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">جامعة الملك سعود</text>
+</g>
+<g class="fade" data-line="red">
+<text x="337.6" y="758.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(-45 337.6 758.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">واحة الملك سلمان</text>
+</g>
+<g class="fade" data-line="red">
+<text x="383.6" y="758.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(-45 383.6 758.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">المدينة التقنية</text>
+</g>
+<g class="fade" data-line="red">
+<text x="429.6" y="758.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(-45 429.6 758.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">التخصصي</text>
+</g>
+<g class="fade" data-line="red">
+<text x="533.6" y="738.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 533.6 738.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الورود</text>
+</g>
+<g class="fade" data-line="red">
+<text x="579.6" y="738.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 579.6 738.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">طريق الملك عبدالعزيز</text>
+</g>
+<g class="fade" data-line="red green">
+<text x="627.6" y="736.4" font-size="12.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 627.6 736.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">وزارة التعليم</text>
+</g>
+<g class="fade" data-line="red">
+<text x="671.6" y="738.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 671.6 738.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">النزهة</text>
+</g>
+<g class="fade" data-line="red">
+<text x="717.6" y="738.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 717.6 738.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">مركز الرياض للمعارض</text>
+</g>
+<g class="fade" data-line="red">
+<text x="763.6" y="738.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 763.6 738.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">طريق خالد بن الوليد</text>
+</g>
+<g class="fade" data-line="red purple">
+<text x="862.6" y="767.4" font-size="12.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الحمراء</text>
+</g>
+<g class="fade" data-line="red">
+<text x="901.6" y="738.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 901.6 738.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الخليج</text>
+</g>
+<g class="fade" data-line="red">
+<text x="945.6" y="756.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 945.6 756.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">إشبيليا</text>
+</g>
+<g class="fade" data-line="red">
+<text x="998.6" y="703.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">مدينة الملك فهد الرياضية</text>
+</g>
+<g class="fade" data-line="green">
+<text x="630.6" y="795.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">حديقة الملك سلمان</text>
+</g>
+<g class="fade" data-line="green">
+<text x="630.6" y="841.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">السليمانية</text>
+</g>
+<g class="fade" data-line="green">
+<text x="630.6" y="887.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الضباب</text>
+</g>
+<g class="fade" data-line="green">
+<text x="630.6" y="933.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">ميدان أبوظبي</text>
+</g>
+<g class="fade" data-line="green">
+<text x="630.6" y="979.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">نادي الضباط</text>
+</g>
+<g class="fade" data-line="green">
+<text x="630.6" y="1025.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">التأمينات الاجتماعية</text>
+</g>
+<g class="fade" data-line="green">
+<text x="630.6" y="1071.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الوزارات</text>
+</g>
+<g class="fade" data-line="green">
+<text x="630.6" y="1117.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">وزارة الدفاع</text>
+</g>
+<g class="fade" data-line="green">
+<text x="585.6" y="1177.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">مستشفى الملك عبدالعزيز</text>
+</g>
+<g class="fade" data-line="green">
+<text x="531.6" y="1170.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 531.6 1170.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">وزارة المالية</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="107.6" y="1244.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(45 107.6 1244.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">طريق جدة</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="153.6" y="1244.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(45 153.6 1244.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">طويق</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="199.6" y="1244.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(45 199.6 1244.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الدوح</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="245.6" y="1244.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(45 245.6 1244.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">شارع عائشة بنت أبي بكر</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="291.6" y="1244.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(45 291.6 1244.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">ظهرة البديعة</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="337.6" y="1244.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(45 337.6 1244.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">سلطانة</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="383.6" y="1244.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(45 383.6 1244.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الجرادية</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="429.6" y="1244.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="start" transform="rotate(45 429.6 1244.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">مجمع المحاكم</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="531.6" y="1262.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 531.6 1262.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الحلة</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="577.6" y="1262.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 577.6 1262.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">المرقب</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="623.6" y="1262.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 623.6 1262.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الصالحية</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="669.6" y="1262.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 669.6 1262.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">المدينة الصناعية الأولى</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="715.6" y="1262.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 715.6 1262.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">سكة الحديد</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="761.6" y="1262.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 761.6 1262.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الملز</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="853.6" y="1216.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 853.6 1216.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">حي جرير</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="899.6" y="1170.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 899.6 1170.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">جامع الراجحي</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="945.6" y="1124.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 945.6 1124.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">طريق هارون الرشيد</text>
+</g>
+<g class="fade" data-line="orange purple">
+<text x="994.6" y="1080.4" font-size="12.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 994.6 1080.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">النسيم</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="1037.6" y="1078.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 1037.6 1078.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">شارع حسان بن ثابت</text>
+</g>
+<g class="fade" data-line="orange">
+<text x="1083.6" y="1078.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 1083.6 1078.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">خشم العان</text>
+</g>
+<g class="fade" data-line="yellow purple">
+<text x="533.6" y="508.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 533.6 508.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الربيع</text>
+</g>
+<g class="fade" data-line="yellow purple">
+<text x="579.6" y="508.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 579.6 508.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">طريق عثمان بن عفان</text>
+</g>
+<g class="fade" data-line="yellow purple">
+<text x="625.6" y="508.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 625.6 508.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">سابك</text>
+</g>
+<g class="fade" data-line="yellow">
+<text x="722.6" y="427.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">جامعة الأميرة نورة 1</text>
+</g>
+<g class="fade" data-line="yellow">
+<text x="722.6" y="381.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">جامعة الأميرة نورة 2</text>
+</g>
+<g class="fade" data-line="yellow">
+<text x="722.6" y="321.6" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الصالة 5</text>
+</g>
+<g class="fade" data-line="yellow">
+<text x="722.6" y="271.0" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الصالة 3-4</text>
+</g>
+<g class="fade" data-line="yellow">
+<text x="722.6" y="220.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الصالة 1-2</text>
+</g>
+<g class="fade" data-line="purple">
+<text x="738.6" y="526.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(45 738.6 526.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">غرناطة</text>
+</g>
+<g class="fade" data-line="purple">
+<text x="791.2" y="508.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 791.2 508.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">اليرموك</text>
+</g>
+<g class="fade" data-line="purple">
+<text x="860.6" y="818.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">الأندلس</text>
+</g>
+<g class="fade" data-line="purple">
+<text x="860.6" y="887.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">طريق خريص</text>
+</g>
+<g class="fade" data-line="purple">
+<text x="924.6" y="991.4" font-size="11.5" font-weight="700" fill="#1f1f1f" text-anchor="end" transform="rotate(-45 924.6 991.4)" direction="rtl" unicode-bidi="embed" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">السلام</text>
+</g>
+<g class="card" data-u="0">
+<polyline points="573.6,515.4 573.6,386.6" fill="none" stroke="#1f1f1f" stroke-width="1.3"/>
+<circle cx="573.6" cy="515.4" r="2.6" fill="#1f1f1f"/>
+<rect x="467.5" y="182.6" width="230.0" height="207.0" fill="#000" opacity="0.07"/>
+<rect x="465.5" y="179.6" width="230.0" height="207.0" fill="#ffffff" stroke="#cfcfcf" stroke-width="1"/>
+<rect class="stripe" x="688.5" y="179.6" width="7" height="207.0" fill="#B5306B"/>
+<text x="679.5" y="203.6" font-size="14.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">جامعة الإمام محمد بن سعود (13)</text>
+<circle cx="663.5" cy="229.6" r="17" fill="#efefef"/>
+<g class="bigic" data-x="663.5" data-y="229.6">
+<g transform="translate(652.5,218.6) scale(0.917)"><path d="M3 15.5 L5 9.5 Q6 7 8.5 7 L15.5 7 Q18 7 19 9.5 L21 15.5 Z" fill="#1f1f1f" stroke="#1f1f1f" stroke-width="1.6" stroke-linejoin="round"/><rect x="7" y="9" width="10" height="3.6" rx="0.8" fill="#fff"/><circle cx="7.5" cy="17.2" r="2.3" fill="#1f1f1f"/><circle cx="16.5" cy="17.2" r="2.3" fill="#1f1f1f"/></g>
+</g>
+<text x="637.5" y="239.6" font-size="31.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" class="bignum">77%</text>
+<line x1="477.5" y1="253.6" x2="679.5" y2="253.6" stroke="#dedede"/>
+<g class="gi" data-k="metro" style="cursor:pointer"><circle class="gibg" cx="649.5" cy="275.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(638.5,264.6) scale(0.917)"><rect x="5" y="2.5" width="14" height="15" rx="3.5" fill="#1f1f1f"/><rect x="7.5" y="5" width="9" height="5" rx="1" fill="#fff"/><circle cx="8.8" cy="14" r="1.4" fill="#fff"/><circle cx="15.2" cy="14" r="1.4" fill="#fff"/><path d="M8 18 L5.5 22 M16 18 L18.5 22" stroke="#1f1f1f" stroke-width="2.2" stroke-linecap="round"/></g>
+</g>
+<text x="649.5" y="312.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦62%⁩</text>
+</g>
+<g class="gi" data-k="trip60" style="cursor:pointer"><circle class="gibg" cx="578.2" cy="275.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(567.2,264.6) scale(0.917)"><circle cx="12" cy="12" r="9.5" fill="none" stroke="#1f1f1f" stroke-width="2.6"/><path d="M12 6.5 L12 12 L16 14.5" fill="none" stroke="#1f1f1f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</g>
+<text x="578.2" y="312.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦38%⁩</text>
+</g>
+<g class="gi" data-k="acc30" style="cursor:pointer"><circle class="gibg" cx="506.9" cy="275.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(495.9,264.6) scale(0.917)"><circle cx="13.5" cy="3.6" r="2.4" fill="#1f1f1f"/><path d="M12.5 7.5 L10.5 13.5 L13.5 16.5 L14.5 22 M11.8 9.5 L8 12.5 M12.5 9.2 L16.8 11.8 M10.5 13.5 L7.5 21.5" fill="none" stroke="#1f1f1f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</g>
+<text x="506.9" y="312.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦54%⁩</text>
+</g>
+<g class="gi" data-k="late4" style="cursor:pointer"><circle class="gibg" cx="649.5" cy="337.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(638.5,326.6) scale(0.917)"><rect x="3" y="5" width="18" height="16.5" rx="2.5" fill="none" stroke="#1f1f1f" stroke-width="2.4"/><path d="M3 9.5 L21 9.5 M8 2.5 L8 6.5 M16 2.5 L16 6.5 M12 12 L12 16.5" stroke="#1f1f1f" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="19" r="1.4" fill="#1f1f1f"/></g>
+</g>
+<text x="649.5" y="374.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦38%⁩</text>
+</g>
+<g class="gi" data-k="low" style="cursor:pointer"><circle class="gibg" cx="578.2" cy="337.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(567.2,326.6) scale(0.917)"><circle cx="12" cy="12" r="9.5" fill="#1f1f1f"/><circle cx="12" cy="12" r="6.3" fill="none" stroke="#fff" stroke-width="1.6"/><path d="M12 8.5 L12 15.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/></g>
+</g>
+<text x="578.2" y="374.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦46%⁩</text>
+</g>
+<g class="gi" data-k="high" style="cursor:pointer"><circle class="gibg" cx="506.9" cy="337.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(495.9,326.6) scale(0.917)"><ellipse cx="12" cy="18" rx="8.5" ry="3.3" fill="#1f1f1f"/><ellipse cx="12" cy="13" rx="8.5" ry="3.3" fill="#1f1f1f" stroke="#fff" stroke-width="1.3"/><ellipse cx="12" cy="8" rx="8.5" ry="3.3" fill="#1f1f1f" stroke="#fff" stroke-width="1.3"/><ellipse cx="12" cy="8" rx="4.5" ry="1.4" fill="none" stroke="#fff" stroke-width="1.1"/></g>
+</g>
+<text x="506.9" y="374.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦38%⁩</text>
+</g>
+</g>
+<g class="card" data-u="1">
+<polyline points="297.6,745.4 182.6,602.8" fill="none" stroke="#1f1f1f" stroke-width="1.3"/>
+<circle cx="297.6" cy="745.4" r="2.6" fill="#1f1f1f"/>
+<rect x="53.5" y="398.8" width="230.0" height="207.0" fill="#000" opacity="0.07"/>
+<rect x="51.5" y="395.8" width="230.0" height="207.0" fill="#ffffff" stroke="#cfcfcf" stroke-width="1"/>
+<rect class="stripe" x="274.5" y="395.8" width="7" height="207.0" fill="#B5306B"/>
+<text x="265.5" y="419.8" font-size="14.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">جامعة الملك سعود (10)</text>
+<circle cx="249.5" cy="445.8" r="17" fill="#efefef"/>
+<g class="bigic" data-x="249.5" data-y="445.8">
+<g transform="translate(238.5,434.8) scale(0.917)"><path d="M3 15.5 L5 9.5 Q6 7 8.5 7 L15.5 7 Q18 7 19 9.5 L21 15.5 Z" fill="#1f1f1f" stroke="#1f1f1f" stroke-width="1.6" stroke-linejoin="round"/><rect x="7" y="9" width="10" height="3.6" rx="0.8" fill="#fff"/><circle cx="7.5" cy="17.2" r="2.3" fill="#1f1f1f"/><circle cx="16.5" cy="17.2" r="2.3" fill="#1f1f1f"/></g>
+</g>
+<text x="223.5" y="455.8" font-size="31.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" class="bignum">70%</text>
+<line x1="63.5" y1="469.8" x2="265.5" y2="469.8" stroke="#dedede"/>
+<g class="gi" data-k="metro" style="cursor:pointer"><circle class="gibg" cx="235.5" cy="491.8" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(224.5,480.8) scale(0.917)"><rect x="5" y="2.5" width="14" height="15" rx="3.5" fill="#1f1f1f"/><rect x="7.5" y="5" width="9" height="5" rx="1" fill="#fff"/><circle cx="8.8" cy="14" r="1.4" fill="#fff"/><circle cx="15.2" cy="14" r="1.4" fill="#fff"/><path d="M8 18 L5.5 22 M16 18 L18.5 22" stroke="#1f1f1f" stroke-width="2.2" stroke-linecap="round"/></g>
+</g>
+<text x="235.5" y="528.8" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦90%⁩</text>
+</g>
+<g class="gi" data-k="trip60" style="cursor:pointer"><circle class="gibg" cx="164.2" cy="491.8" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(153.2,480.8) scale(0.917)"><circle cx="12" cy="12" r="9.5" fill="none" stroke="#1f1f1f" stroke-width="2.6"/><path d="M12 6.5 L12 12 L16 14.5" fill="none" stroke="#1f1f1f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</g>
+<text x="164.2" y="528.8" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦40%⁩</text>
+</g>
+<g class="gi" data-k="acc30" style="cursor:pointer"><circle class="gibg" cx="92.9" cy="491.8" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(81.9,480.8) scale(0.917)"><circle cx="13.5" cy="3.6" r="2.4" fill="#1f1f1f"/><path d="M12.5 7.5 L10.5 13.5 L13.5 16.5 L14.5 22 M11.8 9.5 L8 12.5 M12.5 9.2 L16.8 11.8 M10.5 13.5 L7.5 21.5" fill="none" stroke="#1f1f1f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</g>
+<text x="92.9" y="528.8" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦50%⁩</text>
+</g>
+<g class="gi" data-k="late4" style="cursor:pointer"><circle class="gibg" cx="235.5" cy="553.8" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(224.5,542.8) scale(0.917)"><rect x="3" y="5" width="18" height="16.5" rx="2.5" fill="none" stroke="#1f1f1f" stroke-width="2.4"/><path d="M3 9.5 L21 9.5 M8 2.5 L8 6.5 M16 2.5 L16 6.5 M12 12 L12 16.5" stroke="#1f1f1f" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="19" r="1.4" fill="#1f1f1f"/></g>
+</g>
+<text x="235.5" y="590.8" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦30%⁩</text>
+</g>
+<g class="gi" data-k="low" style="cursor:pointer"><circle class="gibg" cx="164.2" cy="553.8" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(153.2,542.8) scale(0.917)"><circle cx="12" cy="12" r="9.5" fill="#1f1f1f"/><circle cx="12" cy="12" r="6.3" fill="none" stroke="#fff" stroke-width="1.6"/><path d="M12 8.5 L12 15.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/></g>
+</g>
+<text x="164.2" y="590.8" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦40%⁩</text>
+</g>
+<g class="gi" data-k="high" style="cursor:pointer"><circle class="gibg" cx="92.9" cy="553.8" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(81.9,542.8) scale(0.917)"><ellipse cx="12" cy="18" rx="8.5" ry="3.3" fill="#1f1f1f"/><ellipse cx="12" cy="13" rx="8.5" ry="3.3" fill="#1f1f1f" stroke="#fff" stroke-width="1.3"/><ellipse cx="12" cy="8" rx="8.5" ry="3.3" fill="#1f1f1f" stroke="#fff" stroke-width="1.3"/><ellipse cx="12" cy="8" rx="4.5" ry="1.4" fill="none" stroke="#fff" stroke-width="1.1"/></g>
+</g>
+<text x="92.9" y="590.8" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦20%⁩</text>
+</g>
+</g>
+<g class="card" data-u="2">
+<polyline points="711.6,400.4 904.8,400.4 904.8,386.6" fill="none" stroke="#1f1f1f" stroke-width="1.3"/>
+<circle cx="711.6" cy="400.4" r="2.6" fill="#1f1f1f"/>
+<rect x="870.0" y="182.6" width="230.0" height="207.0" fill="#000" opacity="0.07"/>
+<rect x="868.0" y="179.6" width="230.0" height="207.0" fill="#ffffff" stroke="#cfcfcf" stroke-width="1"/>
+<rect class="stripe" x="1091.0" y="179.6" width="7" height="207.0" fill="#E2719F"/>
+<text x="1082.0" y="203.6" font-size="14.5" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">جامعة الأميرة نورة (25)</text>
+<circle cx="1066.0" cy="229.6" r="17" fill="#efefef"/>
+<g class="bigic" data-x="1066.0" data-y="229.6">
+<g transform="translate(1055.0,218.6) scale(0.917)"><path d="M3 15.5 L5 9.5 Q6 7 8.5 7 L15.5 7 Q18 7 19 9.5 L21 15.5 Z" fill="#1f1f1f" stroke="#1f1f1f" stroke-width="1.6" stroke-linejoin="round"/><rect x="7" y="9" width="10" height="3.6" rx="0.8" fill="#fff"/><circle cx="7.5" cy="17.2" r="2.3" fill="#1f1f1f"/><circle cx="16.5" cy="17.2" r="2.3" fill="#1f1f1f"/></g>
+</g>
+<text x="1040.0" y="239.6" font-size="31.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed" class="bignum">52%</text>
+<line x1="880.0" y1="253.6" x2="1082.0" y2="253.6" stroke="#dedede"/>
+<g class="gi" data-k="metro" style="cursor:pointer"><circle class="gibg" cx="1052.0" cy="275.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(1041.0,264.6) scale(0.917)"><rect x="5" y="2.5" width="14" height="15" rx="3.5" fill="#1f1f1f"/><rect x="7.5" y="5" width="9" height="5" rx="1" fill="#fff"/><circle cx="8.8" cy="14" r="1.4" fill="#fff"/><circle cx="15.2" cy="14" r="1.4" fill="#fff"/><path d="M8 18 L5.5 22 M16 18 L18.5 22" stroke="#1f1f1f" stroke-width="2.2" stroke-linecap="round"/></g>
+</g>
+<text x="1052.0" y="312.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦44%⁩</text>
+</g>
+<g class="gi" data-k="trip60" style="cursor:pointer"><circle class="gibg" cx="980.7" cy="275.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(969.7,264.6) scale(0.917)"><circle cx="12" cy="12" r="9.5" fill="none" stroke="#1f1f1f" stroke-width="2.6"/><path d="M12 6.5 L12 12 L16 14.5" fill="none" stroke="#1f1f1f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</g>
+<text x="980.7" y="312.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦8%⁩</text>
+</g>
+<g class="gi" data-k="acc30" style="cursor:pointer"><circle class="gibg" cx="909.4" cy="275.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(898.4,264.6) scale(0.917)"><circle cx="13.5" cy="3.6" r="2.4" fill="#1f1f1f"/><path d="M12.5 7.5 L10.5 13.5 L13.5 16.5 L14.5 22 M11.8 9.5 L8 12.5 M12.5 9.2 L16.8 11.8 M10.5 13.5 L7.5 21.5" fill="none" stroke="#1f1f1f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</g>
+<text x="909.4" y="312.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦17%⁩</text>
+</g>
+<g class="gi" data-k="late4" style="cursor:pointer"><circle class="gibg" cx="1052.0" cy="337.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(1041.0,326.6) scale(0.917)"><rect x="3" y="5" width="18" height="16.5" rx="2.5" fill="none" stroke="#1f1f1f" stroke-width="2.4"/><path d="M3 9.5 L21 9.5 M8 2.5 L8 6.5 M16 2.5 L16 6.5 M12 12 L12 16.5" stroke="#1f1f1f" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="19" r="1.4" fill="#1f1f1f"/></g>
+</g>
+<text x="1052.0" y="374.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦24%⁩</text>
+</g>
+<g class="gi" data-k="low" style="cursor:pointer"><circle class="gibg" cx="980.7" cy="337.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(969.7,326.6) scale(0.917)"><circle cx="12" cy="12" r="9.5" fill="#1f1f1f"/><circle cx="12" cy="12" r="6.3" fill="none" stroke="#fff" stroke-width="1.6"/><path d="M12 8.5 L12 15.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/></g>
+</g>
+<text x="980.7" y="374.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦52%⁩</text>
+</g>
+<g class="gi" data-k="high" style="cursor:pointer"><circle class="gibg" cx="909.4" cy="337.6" r="19" fill="#efefef"/><g class="ic">
+<g transform="translate(898.4,326.6) scale(0.917)"><ellipse cx="12" cy="18" rx="8.5" ry="3.3" fill="#1f1f1f"/><ellipse cx="12" cy="13" rx="8.5" ry="3.3" fill="#1f1f1f" stroke="#fff" stroke-width="1.3"/><ellipse cx="12" cy="8" rx="8.5" ry="3.3" fill="#1f1f1f" stroke="#fff" stroke-width="1.3"/><ellipse cx="12" cy="8" rx="4.5" ry="1.4" fill="none" stroke="#fff" stroke-width="1.1"/></g>
+</g>
+<text x="909.4" y="374.6" font-size="15.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">⁦32%⁩</text>
+</g>
+</g>
+<path d="M76.79999999999995,195.80000000000004 L84.79999999999995,217.80000000000004 L76.79999999999995,212.80000000000004 L68.79999999999995,217.80000000000004 Z" fill="#1f1f1f"/>
+<text x="76.8" y="233.8" font-size="11.0" font-weight="400" fill="#6b6b6b" text-anchor="middle" direction="rtl" unicode-bidi="embed">شمال</text>
+<rect x="53.8" y="1389.4" width="317.4" height="273.7" fill="#ffffff" stroke="#d6d6d6"/>
+<text x="355.2" y="1415.4" font-size="13.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">المسارات: اللون يدل على المسار فقط</text>
+<g class="lg" data-line="blue" style="cursor:pointer"><rect x="59.8" y="1423.4" width="305.4" height="30" rx="4" fill="transparent" class="lgbg"/>
+<line x1="321.2" y1="1439.4" x2="355.2" y2="1439.4" stroke="#1F6FD1" stroke-width="7" stroke-linecap="round"/>
+<text x="311.2" y="1443.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">المسار الأزرق · 38 كم</text>
+<text x="311.2" y="1455.4" font-size="9.5" font-weight="400" fill="#6b6b6b" text-anchor="start" direction="rtl" unicode-bidi="embed">العليا – البطحاء</text>
+</g>
+<g class="lg" data-line="red" style="cursor:pointer"><rect x="59.8" y="1453.4" width="305.4" height="30" rx="4" fill="transparent" class="lgbg"/>
+<line x1="321.2" y1="1469.4" x2="355.2" y2="1469.4" stroke="#D7263D" stroke-width="7" stroke-linecap="round"/>
+<text x="311.2" y="1473.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">المسار الأحمر · 25.3 كم</text>
+<text x="311.2" y="1485.4" font-size="9.5" font-weight="400" fill="#6b6b6b" text-anchor="start" direction="rtl" unicode-bidi="embed">طريق الملك عبدالله</text>
+</g>
+<g class="lg" data-line="orange" style="cursor:pointer"><rect x="59.8" y="1483.4" width="305.4" height="30" rx="4" fill="transparent" class="lgbg"/>
+<line x1="321.2" y1="1499.4" x2="355.2" y2="1499.4" stroke="#F08A24" stroke-width="7" stroke-linecap="round"/>
+<text x="311.2" y="1503.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">المسار البرتقالي · 40.7 كم</text>
+<text x="311.2" y="1515.4" font-size="9.5" font-weight="400" fill="#6b6b6b" text-anchor="start" direction="rtl" unicode-bidi="embed">طريق المدينة المنورة</text>
+</g>
+<g class="lg" data-line="yellow" style="cursor:pointer"><rect x="59.8" y="1513.4" width="305.4" height="30" rx="4" fill="transparent" class="lgbg"/>
+<line x1="321.2" y1="1529.4" x2="355.2" y2="1529.4" stroke="#E8C21C" stroke-width="7" stroke-linecap="round"/>
+<text x="311.2" y="1533.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">المسار الأصفر · 29.5 كم</text>
+<text x="311.2" y="1545.4" font-size="9.5" font-weight="400" fill="#6b6b6b" text-anchor="start" direction="rtl" unicode-bidi="embed">طريق المطار</text>
+</g>
+<g class="lg" data-line="green" style="cursor:pointer"><rect x="59.8" y="1543.4" width="305.4" height="30" rx="4" fill="transparent" class="lgbg"/>
+<line x1="321.2" y1="1559.4" x2="355.2" y2="1559.4" stroke="#2E9D57" stroke-width="7" stroke-linecap="round"/>
+<text x="311.2" y="1563.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">المسار الأخضر · 12.9 كم</text>
+<text x="311.2" y="1575.4" font-size="9.5" font-weight="400" fill="#6b6b6b" text-anchor="start" direction="rtl" unicode-bidi="embed">طريق الملك عبدالعزيز</text>
+</g>
+<g class="lg" data-line="purple" style="cursor:pointer"><rect x="59.8" y="1573.4" width="305.4" height="30" rx="4" fill="transparent" class="lgbg"/>
+<line x1="321.2" y1="1589.4" x2="355.2" y2="1589.4" stroke="#7B3FB5" stroke-width="7" stroke-linecap="round"/>
+<text x="311.2" y="1593.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">المسار البنفسجي · 29.7 كم</text>
+<text x="311.2" y="1605.4" font-size="9.5" font-weight="400" fill="#6b6b6b" text-anchor="start" direction="rtl" unicode-bidi="embed">عبدالرحمن بن عوف – حسن بن حسين</text>
+</g>
+<circle cx="338.2" cy="1625.4" r="7" fill="#fff" stroke="#1f1f1f" stroke-width="3"/>
+<text x="311.2" y="1629.4" font-size="11.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">محطة تبديل</text>
+<circle cx="200.2" cy="1625.4" r="4.3" fill="#fff" stroke="#1F6FD1" stroke-width="2.6"/>
+<text x="187.2" y="1629.4" font-size="11.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">محطة</text>
+<rect x="771.4" y="1417.0" width="363.4" height="179.4" fill="#ffffff" stroke="#d6d6d6"/>
+<text x="1118.8" y="1443.0" font-size="13.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">البيانات: الدائرة = نسبة مشاركي الجامعة</text>
+<text x="1118.8" y="1463.0" font-size="11.0" font-weight="400" fill="#6b6b6b" text-anchor="start" direction="rtl" unicode-bidi="embed" id="dl1">نسبة الطلاب الذين يقولون إن الزحمة تؤثر على رحلتهم</text>
+<text x="1118.8" y="1478.0" font-size="11.0" font-weight="400" fill="#6b6b6b" text-anchor="start" direction="rtl" unicode-bidi="embed" id="dl2">بدرجة كبيرة أو كبيرة جدًا (اللون والحجم معًا)</text>
+<circle cx="1096.8" cy="1529.0" r="14.1" fill="#F4B6D2"/>
+<text x="1096.8" y="1572.0" font-size="11.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">أقل من 40%</text>
+<circle cx="1010.8" cy="1529.0" r="16.1" fill="#E2719F"/>
+<text x="1010.8" y="1572.0" font-size="11.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">40–59%</text>
+<circle cx="924.8" cy="1529.0" r="18.1" fill="#B5306B"/>
+<text x="924.8" y="1572.0" font-size="11.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">60–79%</text>
+<circle cx="838.8" cy="1529.0" r="20.1" fill="#6E0F3E"/>
+<text x="838.8" y="1572.0" font-size="11.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">80% فأكثر</text>
+<rect x="48" y="1675.4" width="1116.0" height="140" fill="#f6f6f6"/>
+<text x="1148.0" y="1703.4" font-size="14.0" font-weight="700" fill="#1f1f1f" text-anchor="start" direction="rtl" unicode-bidi="embed">دليل الرموز: اضغط أي رمز لتلوين الخريطة به</text>
+<g class="lgi" data-k="cong" style="cursor:pointer"><circle class="lgibg" cx="1084.3" cy="1735.4" r="22" fill="#ffffff" stroke="#d0d0d0" stroke-width="1.5"/><g class="ic">
+<g transform="translate(1071.3,1722.4) scale(1.083)"><path d="M3 15.5 L5 9.5 Q6 7 8.5 7 L15.5 7 Q18 7 19 9.5 L21 15.5 Z" fill="#1f1f1f" stroke="#1f1f1f" stroke-width="1.6" stroke-linejoin="round"/><rect x="7" y="9" width="10" height="3.6" rx="0.8" fill="#fff"/><circle cx="7.5" cy="17.2" r="2.3" fill="#1f1f1f"/><circle cx="16.5" cy="17.2" r="2.3" fill="#1f1f1f"/></g>
+</g>
+<text x="1084.3" y="1775.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">الزحمة تؤثر على</text>
+<text x="1084.3" y="1792.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">الرحلة بدرجة كبيرة</text>
+</g>
+<g class="lgi" data-k="metro" style="cursor:pointer"><circle class="lgibg" cx="924.9" cy="1735.4" r="22" fill="#ffffff" stroke="#d0d0d0" stroke-width="1.5"/><g class="ic">
+<g transform="translate(911.9,1722.4) scale(1.083)"><rect x="5" y="2.5" width="14" height="15" rx="3.5" fill="#1f1f1f"/><rect x="7.5" y="5" width="9" height="5" rx="1" fill="#fff"/><circle cx="8.8" cy="14" r="1.4" fill="#fff"/><circle cx="15.2" cy="14" r="1.4" fill="#fff"/><path d="M8 18 L5.5 22 M16 18 L18.5 22" stroke="#1f1f1f" stroke-width="2.2" stroke-linecap="round"/></g>
+</g>
+<text x="924.9" y="1775.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">المترو وسيلة</text>
+<text x="924.9" y="1792.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">التنقل الأساسية</text>
+</g>
+<g class="lgi" data-k="trip60" style="cursor:pointer"><circle class="lgibg" cx="765.4" cy="1735.4" r="22" fill="#ffffff" stroke="#d0d0d0" stroke-width="1.5"/><g class="ic">
+<g transform="translate(752.4,1722.4) scale(1.083)"><circle cx="12" cy="12" r="9.5" fill="none" stroke="#1f1f1f" stroke-width="2.6"/><path d="M12 6.5 L12 12 L16 14.5" fill="none" stroke="#1f1f1f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</g>
+<text x="765.4" y="1775.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">رحلة الذهاب</text>
+<text x="765.4" y="1792.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">ساعة فأكثر</text>
+</g>
+<g class="lgi" data-k="acc30" style="cursor:pointer"><circle class="lgibg" cx="606.0" cy="1735.4" r="22" fill="#ffffff" stroke="#d0d0d0" stroke-width="1.5"/><g class="ic">
+<g transform="translate(593.0,1722.4) scale(1.083)"><circle cx="13.5" cy="3.6" r="2.4" fill="#1f1f1f"/><path d="M12.5 7.5 L10.5 13.5 L13.5 16.5 L14.5 22 M11.8 9.5 L8 12.5 M12.5 9.2 L16.8 11.8 M10.5 13.5 L7.5 21.5" fill="none" stroke="#1f1f1f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</g>
+<text x="606.0" y="1775.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">الوصول للمحطة</text>
+<text x="606.0" y="1792.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">30 دقيقة فأكثر</text>
+</g>
+<g class="lgi" data-k="late4" style="cursor:pointer"><circle class="lgibg" cx="446.6" cy="1735.4" r="22" fill="#ffffff" stroke="#d0d0d0" stroke-width="1.5"/><g class="ic">
+<g transform="translate(433.6,1722.4) scale(1.083)"><rect x="3" y="5" width="18" height="16.5" rx="2.5" fill="none" stroke="#1f1f1f" stroke-width="2.4"/><path d="M3 9.5 L21 9.5 M8 2.5 L8 6.5 M16 2.5 L16 6.5 M12 12 L12 16.5" stroke="#1f1f1f" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="19" r="1.4" fill="#1f1f1f"/></g>
+</g>
+<text x="446.6" y="1775.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">تأخروا 4 مرات</text>
+<text x="446.6" y="1792.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">فأكثر خلال شهر</text>
+</g>
+<g class="lgi" data-k="low" style="cursor:pointer"><circle class="lgibg" cx="287.1" cy="1735.4" r="22" fill="#ffffff" stroke="#d0d0d0" stroke-width="1.5"/><g class="ic">
+<g transform="translate(274.1,1722.4) scale(1.083)"><circle cx="12" cy="12" r="9.5" fill="#1f1f1f"/><circle cx="12" cy="12" r="6.3" fill="none" stroke="#fff" stroke-width="1.6"/><path d="M12 8.5 L12 15.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/></g>
+</g>
+<text x="287.1" y="1775.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">إنفاق يومي أقل</text>
+<text x="287.1" y="1792.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">من 10 ريالات</text>
+</g>
+<g class="lgi" data-k="high" style="cursor:pointer"><circle class="lgibg" cx="127.7" cy="1735.4" r="22" fill="#ffffff" stroke="#d0d0d0" stroke-width="1.5"/><g class="ic">
+<g transform="translate(114.7,1722.4) scale(1.083)"><ellipse cx="12" cy="18" rx="8.5" ry="3.3" fill="#1f1f1f"/><ellipse cx="12" cy="13" rx="8.5" ry="3.3" fill="#1f1f1f" stroke="#fff" stroke-width="1.3"/><ellipse cx="12" cy="8" rx="8.5" ry="3.3" fill="#1f1f1f" stroke="#fff" stroke-width="1.3"/><ellipse cx="12" cy="8" rx="4.5" ry="1.4" fill="none" stroke="#fff" stroke-width="1.1"/></g>
+</g>
+<text x="127.7" y="1775.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">إنفاق يومي</text>
+<text x="127.7" y="1792.4" font-size="12.0" font-weight="700" fill="#1f1f1f" text-anchor="middle" direction="rtl" unicode-bidi="embed">20 ريالًا فأكثر</text>
+</g></svg><div class="tip" id="tip"></div></div>
+<div class="notes">
+<div class="other"><b>جامعة دار العلوم (6 مشاركين): لا تظهر على الخريطة</b>
+<ul>
+<li>المترو وسيلة أساسية لدى الستة جميعًا</li>
+<li>5 من 6 رحلتهم إلى الجامعة ساعة فأكثر</li>
+<li>الستة يحتاجون 30 دقيقة فأكثر للوصول إلى المحطة مع الانتظار</li>
+<li>3 من 6 تأخروا 4 مرات فأكثر خلال شهر</li>
+</ul></div>
+<p class="fine">الدائرة على الخريطة تمثل نسبة المشاركين من كل جامعة، ووُضعت عند المحطة القريبة منها، ولا تقيس الزحمة عند المحطة نفسها. الرقم بين القوسين عدد المشاركين من الجامعة.</p>
+<p class="fine">الاستطلاع: 59 طالبًا وطالبة من ثماني جامعات وكليات في الرياض، ونتائجه تعكس تجارب المشاركين ولا تمثل طلاب المدينة إحصائيًا. أطوال المسارات وامتداد المسار الأحمر: الهيئة الملكية لمدينة الرياض.</p>
+<p class="fine">إعداد: غيداء عيد العتيبي، نوره هشام بن طويرش، العنود عبدالله القحطاني، مشاعل فيصل العتيبي، دانه بدر الحربي</p>
+</div>
+</div>
+<script>
+const UNIS = [{"name": "جامعة الإمام محمد بن سعود", "cong": 77, "metro": 62, "trip60": 38, "acc30": 54, "late4": 38, "low": 46, "high": 38}, {"name": "جامعة الملك سعود", "cong": 70, "metro": 90, "trip60": 40, "acc30": 50, "late4": 30, "low": 40, "high": 20}, {"name": "جامعة الأميرة نورة", "cong": 52, "metro": 44, "trip60": 8, "acc30": 17, "late4": 24, "low": 52, "high": 32}];
+const RAMP = ["#F4B6D2", "#E2719F", "#B5306B", "#6E0F3E"];
+const ICON = {"car": "<path d=\"M3 15.5 L5 9.5 Q6 7 8.5 7 L15.5 7 Q18 7 19 9.5 L21 15.5 Z\" fill=\"{c}\" stroke=\"{c}\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/><rect x=\"7\" y=\"9\" width=\"10\" height=\"3.6\" rx=\"0.8\" fill=\"#fff\"/><circle cx=\"7.5\" cy=\"17.2\" r=\"2.3\" fill=\"{c}\"/><circle cx=\"16.5\" cy=\"17.2\" r=\"2.3\" fill=\"{c}\"/>", "train": "<rect x=\"5\" y=\"2.5\" width=\"14\" height=\"15\" rx=\"3.5\" fill=\"{c}\"/><rect x=\"7.5\" y=\"5\" width=\"9\" height=\"5\" rx=\"1\" fill=\"#fff\"/><circle cx=\"8.8\" cy=\"14\" r=\"1.4\" fill=\"#fff\"/><circle cx=\"15.2\" cy=\"14\" r=\"1.4\" fill=\"#fff\"/><path d=\"M8 18 L5.5 22 M16 18 L18.5 22\" stroke=\"{c}\" stroke-width=\"2.2\" stroke-linecap=\"round\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"9.5\" fill=\"none\" stroke=\"{c}\" stroke-width=\"2.6\"/><path d=\"M12 6.5 L12 12 L16 14.5\" fill=\"none\" stroke=\"{c}\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>", "walk": "<circle cx=\"13.5\" cy=\"3.6\" r=\"2.4\" fill=\"{c}\"/><path d=\"M12.5 7.5 L10.5 13.5 L13.5 16.5 L14.5 22 M11.8 9.5 L8 12.5 M12.5 9.2 L16.8 11.8 M10.5 13.5 L7.5 21.5\" fill=\"none\" stroke=\"{c}\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>", "late": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"16.5\" rx=\"2.5\" fill=\"none\" stroke=\"{c}\" stroke-width=\"2.4\"/><path d=\"M3 9.5 L21 9.5 M8 2.5 L8 6.5 M16 2.5 L16 6.5 M12 12 L12 16.5\" stroke=\"{c}\" stroke-width=\"2.4\" stroke-linecap=\"round\"/><circle cx=\"12\" cy=\"19\" r=\"1.4\" fill=\"{c}\"/>", "coin": "<circle cx=\"12\" cy=\"12\" r=\"9.5\" fill=\"{c}\"/><circle cx=\"12\" cy=\"12\" r=\"6.3\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.6\"/><path d=\"M12 8.5 L12 15.5\" stroke=\"#fff\" stroke-width=\"2\" stroke-linecap=\"round\"/>", "coins": "<ellipse cx=\"12\" cy=\"18\" rx=\"8.5\" ry=\"3.3\" fill=\"{c}\"/><ellipse cx=\"12\" cy=\"13\" rx=\"8.5\" ry=\"3.3\" fill=\"{c}\" stroke=\"#fff\" stroke-width=\"1.3\"/><ellipse cx=\"12\" cy=\"8\" rx=\"8.5\" ry=\"3.3\" fill=\"{c}\" stroke=\"#fff\" stroke-width=\"1.3\"/><ellipse cx=\"12\" cy=\"8\" rx=\"4.5\" ry=\"1.4\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.1\"/>"};
+const NAME = {"blue": "المسار الأزرق", "red": "المسار الأحمر", "orange": "المسار البرتقالي", "yellow": "المسار الأصفر", "green": "المسار الأخضر", "purple": "المسار البنفسجي"};
+const M = {"cong": {"icon": "car", "label": "الزحمة تؤثر بدرجة كبيرة", "d1": "نسبة الطلاب الذين يقولون إن الزحمة تؤثر على رحلتهم", "d2": "بدرجة كبيرة أو كبيرة جدًا (اللون والحجم معًا)"}, "metro": {"icon": "train", "label": "المترو وسيلة أساسية", "d1": "نسبة من يستخدمون المترو وسيلةً أساسية", "d2": "للوصول إلى الجامعة (اللون والحجم معًا)"}, "trip60": {"icon": "clock", "label": "رحلة ساعة فأكثر", "d1": "نسبة من تستغرق رحلة ذهابهم إلى الجامعة", "d2": "ساعة فأكثر (اللون والحجم معًا)"}, "acc30": {"icon": "walk", "label": "الوصول للمحطة 30 د+", "d1": "نسبة من يحتاجون 30 دقيقة فأكثر للوصول", "d2": "إلى المحطة مع الانتظار (اللون والحجم معًا)"}, "late4": {"icon": "late", "label": "تأخر 4 مرات فأكثر", "d1": "نسبة من تأخروا 4 مرات فأكثر بسبب التنقل", "d2": "خلال أربعة أسابيع (اللون والحجم معًا)"}, "low": {"icon": "coin", "label": "إنفاق أقل من 10 ريالات", "d1": "نسبة من ينفقون أقل من 10 ريالات يوميًا", "d2": "ذهابًا وعودة (اللون والحجم معًا)"}, "high": {"icon": "coins", "label": "إنفاق 20 ريالًا فأكثر", "d1": "نسبة من ينفقون 20 ريالًا فأكثر يوميًا", "d2": "ذهابًا وعودة (اللون والحجم معًا)"}};
+const cls = v => v < 40 ? 0 : v < 60 ? 1 : v < 80 ? 2 : 3;
+const $ = (q, el=document) => Array.from(el.querySelectorAll(q));
+const svg = document.getElementById('map'), tip = document.getElementById('tip'), wrap = document.getElementById('wrap');
+let metric = 'cong', focus = null, zoom = 1;
+
+function iconMarkup(name, x, y, size) {
+  const k = size / 24;
+  return `<g transform="translate(${x - size/2},${y - size/2}) scale(${k})">` + ICON[name].split('{c}').join('#1f1f1f') + '</g>';
+}
+function setMetric(k) {
+  metric = k;
+  $('.chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)));
+  $('.halo').forEach(c => { const v = UNIS[+c.dataset.u][k]; c.setAttribute('r', 18 + v / 100 * 16); c.setAttribute('fill', RAMP[cls(v)]); });
+  $('.card').forEach(g => {
+    const u = UNIS[+g.dataset.u], v = u[k];
+    g.querySelector('.stripe').setAttribute('fill', RAMP[cls(v)]);
+    g.querySelector('.bignum').textContent = v + '%';
+    const bi = g.querySelector('.bigic');
+    bi.innerHTML = iconMarkup(M[k].icon, +bi.dataset.x, +bi.dataset.y, 22);
+    $('.gi', g).forEach(x => x.classList.toggle('on', x.dataset.k === k));
+  });
+  $('.lgi').forEach(x => x.classList.toggle('on', x.dataset.k === k));
+  document.getElementById('dl1').textContent = M[k].d1;
+  document.getElementById('dl2').textContent = M[k].d2;
+}
+function setFocus(line) {
+  focus = (focus === line) ? null : line;
+  $('.fade').forEach(el => {
+    const ls = (el.dataset.line || '').split(' ');
+    el.classList.toggle('dim', !!focus && !ls.includes(focus));
+  });
+  $('.lg').forEach(x => x.classList.toggle('on', x.dataset.line === focus));
+}
+function showTip(html, ev) {
+  tip.innerHTML = html; tip.style.display = 'block';
+  const r = wrap.getBoundingClientRect();
+  let x = ev.clientX - r.left + wrap.scrollLeft, y = ev.clientY - r.top + wrap.scrollTop;
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  x = Math.min(Math.max(x - tw / 2, wrap.scrollLeft + 4), wrap.scrollLeft + wrap.clientWidth - tw - 4);
+  tip.style.left = x + 'px'; tip.style.top = Math.max(y - th - 14, wrap.scrollTop + 4) + 'px';
+}
+function hideTip() { tip.style.display = 'none'; }
+const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+$('.chip').forEach(b => b.addEventListener('click', () => setMetric(b.dataset.k)));
+$('.lgi').forEach(g => g.addEventListener('click', e => { e.stopPropagation(); setMetric(g.dataset.k); }));
+$('.gi').forEach(g => g.addEventListener('click', e => { e.stopPropagation(); setMetric(g.dataset.k); }));
+$('.lg').forEach(g => g.addEventListener('click', e => { e.stopPropagation(); setFocus(g.dataset.line); }));
+$('.ln').forEach(g => g.addEventListener('click', e => { e.stopPropagation(); setFocus(g.dataset.line); }));
+$('.st').forEach(g => {
+  const h = () => '<b>' + esc(g.dataset.name) + '</b><small>' + g.dataset.lines.split(' ').map(l => NAME[l]).join(' · ') + '</small>';
+  g.style.cursor = 'pointer';
+  g.addEventListener('mouseenter', e => showTip(h(), e));
+  g.addEventListener('mouseleave', hideTip);
+  g.addEventListener('click', e => { e.stopPropagation(); showTip(h(), e); });
+});
+function uniTip(i, e) {
+  const u = UNIS[i];
+  showTip('<b>' + esc(u.name) + '</b><small>' + M[metric].label + ': ' + u[metric] + '%</small>', e);
+  $('.card').forEach(c => c.classList.toggle('hl', +c.dataset.u === i));
+}
+$('.halo').forEach(c => {
+  c.addEventListener('mouseenter', e => uniTip(+c.dataset.u, e));
+  c.addEventListener('mouseleave', () => { hideTip(); $('.card').forEach(x => x.classList.remove('hl')); });
+  c.addEventListener('click', e => { e.stopPropagation(); uniTip(+c.dataset.u, e); });
+});
+$('.card').forEach(c => {
+  c.addEventListener('mouseenter', () => c.classList.add('hl'));
+  c.addEventListener('mouseleave', () => c.classList.remove('hl'));
+});
+document.addEventListener('click', () => { hideTip(); $('.card').forEach(x => x.classList.remove('hl')); });
+
+function applyZoom() { svg.style.width = (zoom * 100) + '%'; }
+document.getElementById('zin').addEventListener('click', e => { e.stopPropagation(); zoom = Math.min(3, zoom + 0.5); applyZoom(); });
+document.getElementById('zout').addEventListener('click', e => { e.stopPropagation(); zoom = Math.max(1, zoom - 0.5); applyZoom(); });
+if (window.innerWidth < 700) { zoom = 2; applyZoom(); requestAnimationFrame(() => { wrap.scrollLeft = 0; }); }
+setMetric('cong');
+(function(){function s(){try{parent.postMessage({sabqEmbedHeight:Math.ceil(document.body.getBoundingClientRect().height)},'*')}catch(e){}}
+window.addEventListener('load',s);window.addEventListener('resize',s);if(window.ResizeObserver)new ResizeObserver(s).observe(document.body);})();
+</script></body></html>

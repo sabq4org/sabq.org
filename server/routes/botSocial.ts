@@ -1,3 +1,4 @@
+import { bridgeBotIdentity } from "../services/mcp/botApiIdentity";
 // ----------------------------------------------------------------------------
 // بوت النشر على X — Bot Social API
 //
@@ -70,8 +71,18 @@ function sendError(res: Response, status: number, body: BotSocialErrorBody): voi
   res.status(status).json(body);
 }
 
-function requireBotToken(req: BotRequest, res: Response, next: NextFunction) {
+async function requireBotToken(req: BotRequest, res: Response, next: NextFunction) {
   res.setHeader("Cache-Control", "private, no-store");
+  if ((req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge) {
+    try {
+      const resolved = await bridgeBotIdentity(req, "social");
+      if ("code" in resolved) return sendError(res, 403, resolved);
+      req.bot = resolved.identity;
+      return next();
+    } catch {
+      return sendError(res, 503, { code: "server_error", message: "خدمة التحقق غير متاحة" });
+    }
+  }
   if (!isBotSocialConfigured()) {
     return sendError(res, 503, { code: "not_configured", message: "واجهة نشر البوت على X غير مفعّلة على هذا الخادم" });
   }

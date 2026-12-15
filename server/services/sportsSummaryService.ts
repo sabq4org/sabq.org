@@ -210,12 +210,23 @@ async function summarizeCompetition(
   return base;
 }
 
+/** نافذة الطزاجة: بعدها يُقدَّم المخزَّن فورًا ويُحدَّث بالخلفية. */
+export const SUMMARY_FRESH_MS = 2 * 60_000;
 /**
- * موجز كل البطولات في لقطة واحدة. مخزَّن SWR (دقيقتان طازج / خمس بائت) فيُحسب
+ * نافذة البائت الطويلة (حادثة 2026-12-11): كانت خمس دقائق فقط، فانتهت صلاحية
+ * المدخل كليًا بعد سبع دقائق. الطلبات تتوزّع على نسختين (~١٢ طلبًا/ساعة)، فالفجوة
+ * على كل نسخة كثيرًا ما تجاوزت سبع دقائق، فيسقط الطلب التالي في المسار البارد
+ * (إعادة حساب كل البطولات، أكثر من ٢٠ ثانية) ويرجع 502. البائت هنا آمن لأن أي
+ * طلب بعد الدقيقتين يطلق تحديثًا خلفيًا، فلا يبقى قديمًا إلا إن فشل التحديث مرارًا.
+ */
+export const SUMMARY_STALE_MS = 60 * 60_000;
+
+/**
+ * موجز كل البطولات في لقطة واحدة. مخزَّن SWR (دقيقتان طازج / ساعة بائت) فيُحسب
  * مرّة ويخدم الجميع، وبتوازٍ محدود (بطولتان) تحت حدّ المزوّد أثناء الإقلاع البارد.
  */
 export async function getSportsSummary(): Promise<SpCompetitionSummary[]> {
-  return withSWR("spl:summary:v4", 2 * 60_000, 5 * 60_000, async () => {
+  return withSWR("spl:summary:v4", SUMMARY_FRESH_MS, SUMMARY_STALE_MS, async () => {
     const metaList = await listCompetitionsWithMeta();
     const metaBySlug = new Map(metaList.map((m) => [m.slug, m]));
     const limit = pLimit(2);

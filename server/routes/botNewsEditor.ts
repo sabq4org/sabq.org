@@ -11,8 +11,12 @@ function operationLimiter(setting: string, fallback: number) {
   return rateLimit({
     windowMs: 60_000,
     limit: () => Number(process.env[setting]) || fallback,
-    // The same authenticated principal shares its allowance across editions.
-    keyGenerator: () => "nashr-sabq",
+    // The same authenticated principal shares its allowance across editions;
+    // a connector bot account gets its own allowance.
+    keyGenerator: (req) => {
+      const personal = (req as EditorRequest).bot?.personal;
+      return personal ? `mcp:${personal.userId}` : "nashr-sabq";
+    },
     standardHeaders: true,
     legacyHeaders: false,
     handler: (_req, res) => res.status(429).json({ code: "rate_limited", message: "تجاوزت حد الطلبات؛ أعد المحاولة بعد قليل" }),

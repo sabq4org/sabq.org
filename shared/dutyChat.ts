@@ -205,6 +205,24 @@ export function pickStripConversations(
   return { byPeer, extra };
 }
 
+/** شريط المناوبة في «الأخبار والمقالات» (للمناوب): أي محادثة تظهر: تنبيه لم يُؤكَّد، ثم غير مقروء، ثم آخر محادثة خلال 3 ساعات. */
+export function pickRailConversation(
+  conversations: readonly DutyChatConversation[],
+  now = Date.now(),
+): DutyChatConversation | null {
+  const byRecent = [...conversations].sort(
+    (a, b) => new Date(b.last.createdAt).getTime() - new Date(a.last.createdAt).getTime(),
+  );
+  const alert = byRecent.find((c) => c.pendingAcks > 0);
+  if (alert) return alert;
+  const unread = byRecent.find((c) => c.unread > 0);
+  if (unread) return unread;
+  const latest = byRecent[0];
+  if (!latest) return null;
+  const at = new Date(latest.last.createdAt).getTime();
+  return Number.isFinite(at) && now - at < DUTY_CHAT_STRIP_FRESH_MS ? latest : null;
+}
+
 /** تحديث رسائل محادثة مفتوحة بحدث حالة (تسليم/قراءة/استلام) دون إعادة تحميل. */
 export function applyStatusEvent(
   messages: readonly DutyChatMessage[],

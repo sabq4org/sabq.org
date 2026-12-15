@@ -17,6 +17,8 @@ import { memoryCache, CACHE_TTL } from "./memoryCache";
 import { getRedisSessionAdapter } from "./redis";
 import { RedisStore } from "connect-redis";
 import { PgSessionRevocations } from "./sessionRevocations";
+import { createBridgeIdentityMiddleware, MCP_BRIDGE_HEADER } from "./services/mcp/bridge";
+import { loadBridgeUser } from "./services/mcp/store";
 import {
   SESSION_DEGRADED_HEADER,
   SessionFailoverStore,
@@ -147,7 +149,14 @@ export async function setupAuth(app: Express) {
   const passportInit = passport.initialize();
   const passportSession = passport.session();
 
+  // موصل MCP: طلب داخلي (loopback) برمز لمرة واحدة يحمل هوية موظف البوت ويتخطى
+  // الجلسة. أي طلب يحمل الترويسة بلا رمز صالح يُرفض 403. server/services/mcp/bridge.ts
+  const mcpBridgeIdentity = createBridgeIdentityMiddleware(loadBridgeUser);
+
   app.use((req, res, next) => {
+    if (req.headers[MCP_BRIDGE_HEADER] !== undefined) {
+      return mcpBridgeIdentity(req, res, next);
+    }
     if (!needsSession(req)) {
       return next();
     }

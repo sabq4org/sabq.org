@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   configured: true,
   connect: vi.fn(),
 }));
-vi.mock("../../server/db", () => ({ pool: { connect: mocks.connect } }));
+vi.mock("../../server/db", () => ({ getLeaderLockPool: () => ({ connect: mocks.connect }) }));
 vi.mock("../../server/redis", () => ({
   getRedisClient: () => (mocks.connected ? mocks.redis : null),
   isRedisConfigured: () => mocks.configured,
@@ -69,5 +69,47 @@ describe("Redis configured but disconnected", () => {
     const leader = await import("../../server/leaderElection");
     expect(await leader.tryBecomeLeader()).toBe(true);
     expect(mocks.connect).toHaveBeenCalledOnce();
+  });
+});
+
+// حادثة 2026-12-11: القفل الاستشاري عبر `-pooler` علق على اتصال PgBouncer مشترك.
+describe("advisory lock on a dedicated direct session", () => {
+  function advisoryClient(held: boolean) {
+    return {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("pg_try_advisory_lock")) return { rows: [{ locked: true }] };
+        if (sql.includes("pg_locks")) return { rows: [{ held }] };
+        if (sql.includes("pg_advisory_unlock")) return { rows: [{ unlocked: true }] };
+        return { rows: [] };
+      }),
+      on: vi.fn(),
+      release: vi.fn(),
+    };
+  }
+
+  it("demotes when its own session no longer holds the lock", async () => {
+    vi.useFakeTimers(); mocks.connected = false; mocks.configured = false;
+    const client = advisoryClient(false);
+    mocks.connect.mockResolvedValue(client);
+    const leader = await import("../../server/leaderElection");
+    expect(await leader.tryBecomeLeader()).toBe(true);
+    leader.startLeaderElectionLoop(30000);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(leader.isLeader()).toBe(false);
+    expect(client.release).toHaveBeenCalledWith(true);
+  });
+
+  it("stays leader while the lock is held, and destroys the session on release", async () => {
+    vi.useFakeTimers(); mocks.connected = false; mocks.configured = false;
+    const client = advisoryClient(true);
+    mocks.connect.mockResolvedValue(client);
+    const leader = await import("../../server/leaderElection");
+    await leader.tryBecomeLeader(); leader.startLeaderElectionLoop(30000);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(leader.isLeader()).toBe(true);
+    await leader.releaseLeadership();
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining("pg_advisory_unlock"), [expect.any(Number)]);
+    expect(client.release).toHaveBeenCalledWith(true);
+    expect(leader.isLeader()).toBe(false);
   });
 });

@@ -338,6 +338,7 @@ struct ArticleDetailView: View {
         // idempotent on same articleId. Reported in issue #72 item #2.
         .task(id: displayArticle.id) {
             guard displayArticle.id != displayArticle.slug else { return }
+            OpenedArticlesStore.shared.record(displayArticle)
             SabqAnalytics.articleView(
                 id: displayArticle.id,
                 title: displayArticle.title,

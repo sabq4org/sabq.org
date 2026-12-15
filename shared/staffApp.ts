@@ -138,6 +138,17 @@ export interface StaffCapabilities {
    * اختياري في فك ترميز iOS (الافتراضي كله false).
    */
   canAgentStudio: StaffAgentStudioCapabilities;
+  /**
+   * تطبيق «ناشرو سبق» (منذ 2026-12-05). view: publishers.manage أو articles.review
+   * (مثل لوحة الويب). decide: المدير (admin وما فوقه) — التعميد والطلبات والانضمام.
+   * اختياري في فك ترميز iOS (الافتراضي كله false).
+   */
+  canPublishers?: StaffPublishersCapabilities;
+}
+
+export interface StaffPublishersCapabilities {
+  view: boolean;
+  decide: boolean;
 }
 
 export interface StaffAgentStudioCapabilities {
@@ -190,6 +201,7 @@ export function emptyStaffCapabilities(): StaffCapabilities {
     canReport: false,
     canWrite: false,
     canAgentStudio: { view: false, chat: false, manage: false },
+    canPublishers: { view: false, decide: false },
   };
 }
 

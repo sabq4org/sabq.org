@@ -54,6 +54,17 @@ export const awaitingEditorialSql = sql`(
   )
 )`;
 
+/**
+ * ما ينتظر هيئة التحرير فعلًا الآن (2026-12-15): مسودة فقط، حُدّثت خلال آخر 45 يومًا
+ * (نافذة عدّاد «مكتب سبق» نفسها). بدونها كانت تُعدّ أخبار منشورة أو مؤرشفة بقي عليها
+ * reviewStatus = 'pending_review'، ومسودات تطبيقات قديمة، فظهر 38 كاتبًا «بانتظار المراجعة».
+ */
+export const awaitingEditorialNowSql = sql`(
+  ${articles.status} = 'draft'
+  AND ${awaitingEditorialSql}
+  AND ${articles.updatedAt} >= now() - interval '45 days'
+)`;
+
 export type WriterScheduleInfo = {
   weekday: number;
   publishTime: string;
@@ -246,7 +257,7 @@ export async function listOpinionWriters(): Promise<OpinionWriterSummary[]> {
       .select({
         authorId: articles.authorId,
         publishedCount: sql<number>`count(*) filter (where ${articles.status} = 'published')::int`,
-        pendingCount: sql<number>`count(*) filter (where ${awaitingEditorialSql})::int`,
+        pendingCount: sql<number>`count(*) filter (where ${awaitingEditorialNowSql})::int`,
         totalViews: sql<number>`coalesce(sum(${articles.views}) filter (where ${articles.status} = 'published'), 0)::int`,
         maxScheduledAt: sql<string | null>`max(${articles.scheduledAt}) filter (where ${articles.status} = 'scheduled')`,
       })

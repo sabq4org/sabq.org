@@ -18,11 +18,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,8 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -131,7 +131,11 @@ class ReporterNewsViewModel @Inject constructor(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * لوحة المراسل — «لوحة واحدة، قائمة واحدة» (التصور المعتمد 12-07)، مرآة iOS
+ * `ReporterNewsView`: «+ خبر جديد» في الرأس، «يحتاج تعديلك» خاناته هي التنقل،
+ * صف شرائح واحد، بطاقات بنود بنفس الشكل، ثم «إعدادات اللوحة».
+ */
 @Composable
 fun ReporterNewsScreen(
     onBack: () -> Unit,
@@ -149,86 +153,74 @@ fun ReporterNewsScreen(
         viewModel.load()
         onPauseOrDispose { }
     }
+    fun select(id: String) = viewModel.select(MyNewsFilter.entries.firstOrNull { it.wire == id } ?: MyNewsFilter.All)
 
-    Box(Modifier.fillMaxSize()) {
-        SabqDetailScaffold(
-            title = "أخباري",
-            onBack = onBack,
-            trailing = {
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(SabqTheme.colors.surface).clickable(onClick = onOpenNotifications),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Outlined.Notifications, contentDescription = "إشعاراتي التحريرية", tint = SabqTheme.colors.ink)
-                }
-            },
-        ) {
-            Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+    SabqDetailScaffold(
+        title = "",
+        onBack = onBack,
+        modifier = Modifier.background(Dash.canvas()),
+        trailing = {
+            Row(
+                Modifier.heightIn(min = 40.dp).clip(CircleShape).background(Dash.blue).clickable(onClick = onNewNews).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val error = state.error
-                if (state.boardFilter == null) {
-                    EditorialStatusView(error, loading = error == null, onRetry = viewModel::load)
-                    return@Column
-                }
-                Summary(state.board.counts) { viewModel.select(MyNewsFilter.NeedsChanges) }
-                EditorialChipRow(
-                    options = MyNewsFilter.entries,
-                    selected = state.filter,
-                    title = { it.title },
-                    count = { state.board.counts.count(it) },
-                    onSelect = viewModel::select,
-                )
-                state.actionError?.let {
-                    Text(it, style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.coral))
-                }
-                if (state.boardFilter != state.filter) {
-                    EditorialStatusView(error, loading = error == null, onRetry = viewModel::load)
+                Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Text("خبر جديد", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            }
+        },
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            DashHeader(Dash.eyebrow("مراسل"))
+            val counts = state.board.counts
+            DashHero(
+                label = "يحتاج تعديلك",
+                total = counts.needs_changes,
+                unit = "خبر",
+                calmText = "لا شيء يحتاج تعديلك الآن",
+                tiles = listOf(
+                    DashTile(MyNewsFilter.NeedsChanges.wire, counts.needs_changes, "يحتاج تعديلك"),
+                    DashTile(MyNewsFilter.Pending.wire, counts.pending, "قيد المراجعة"),
+                    DashTile(MyNewsFilter.Scheduled.wire, counts.scheduled, "مجدول"),
+                ),
+                selected = state.filter.wire,
+                onSelect = ::select,
+            )
+            DashChipRow(
+                chips = MyNewsFilter.entries.map { DashChip(it.wire, it.title, counts.count(it)) },
+                selected = state.filter.wire,
+                onSelect = ::select,
+            )
+            state.actionError?.let { DashNote(it, DashTone.Red) }
+            val error = state.error
+            if (state.boardFilter == null || state.boardFilter != state.filter) {
+                EditorialStatusView(error, loading = error == null, onRetry = viewModel::load)
+            } else {
+                error?.let { DashNote(it.message, DashTone.Red, onClick = viewModel::load) }
+                val items = state.board.visibleItems
+                if (items.isEmpty()) {
+                    DashEmpty(
+                        if (state.filter == MyNewsFilter.All) "لا توجد أخبار بعد" else "لا توجد أخبار هنا",
+                        "أرسل خبرك من «خبر جديد» ويصل للمحررين فورًا.",
+                    )
                 } else {
-                    error?.let {
-                        Text(it.message, style = SabqTheme.typography.meta.copy(color = EditorialWarning))
-                    }
-                    val items = state.board.visibleItems
-                    if (items.isEmpty()) {
-                        EmptyNews(state.filter)
-                    } else {
-                        EditorialSurface(padding = 0.dp) {
-                            Column {
-                                items.forEachIndexed { index, item ->
-                                    if (index > 0) HorizontalDivider(color = SabqTheme.colors.outline, thickness = 0.5.dp)
-                                    NewsRow(
-                                        item = item,
-                                        onResubmit = { onResubmit(item.id) },
-                                        onRequestEdit = { onRequestEdit(item) },
-                                        onOpenArticle = { item.publishedSlug?.let(onOpenArticle) },
-                                        onCancel = { viewModel.askCancel(item) },
-                                    )
-                                }
-                            }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items.forEach { item ->
+                            ReporterItemCard(
+                                item = item,
+                                onResubmit = { onResubmit(item.id) },
+                                onRequestEdit = { onRequestEdit(item) },
+                                onOpenArticle = { item.publishedSlug?.let(onOpenArticle) },
+                                onCancel = { viewModel.askCancel(item) },
+                            )
                         }
                     }
                 }
-                PerformanceLink(onOpenPerformance)
             }
-        }
-
-        if (state.error == null) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, bottom = 24.dp)
-                    .heightIn(min = 52.dp)
-                    .clip(CircleShape)
-                    .background(SabqTheme.colors.brandBlue)
-                    .clickable(onClick = onNewNews)
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Text("خبر جديد", style = SabqTheme.typography.ctaButton.copy(color = Color.White))
+            DashSettingsGroup {
+                DashSettingsRow("إشعاراتي التحريرية", "افتح", onClick = onOpenNotifications)
+                DashSettingsDivider()
+                DashSettingsRow("أداء أخباري", "المشاهدات والتفاعل", onClick = onOpenPerformance)
             }
         }
     }
@@ -248,48 +240,16 @@ fun ReporterNewsScreen(
     }
 }
 
-@Composable
-private fun Summary(counts: MyNewsCounts, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(SabqTheme.colors.brandBlue.copy(alpha = 0.12f), Color(0xFF8E5BD8).copy(alpha = 0.07f)),
-                ),
-            )
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(SabqTheme.colors.surface),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Outlined.EditNote, null, tint = SabqTheme.colors.brandBlue)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "${counts.needs_changes}",
-                    style = SabqTheme.typography.statValue.copy(fontSize = 30.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink),
-                )
-                Text("خبر يحتاج تعديلك", style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.secondaryInk))
-            }
-            Text(
-                "و${counts.pending} قيد المراجعة عند المحرر، و${counts.scheduled} مجدول للنشر",
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-            )
-        }
-    }
+private fun stateTone(state: String): DashTone = when (state) {
+    "needs_changes" -> DashTone.Amber
+    "pending" -> DashTone.Blue
+    "scheduled" -> DashTone.Indigo
+    "published" -> DashTone.Green
+    else -> DashTone.Gray
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NewsRow(
+private fun ReporterItemCard(
     item: MyNewsItem,
     onResubmit: () -> Unit,
     onRequestEdit: () -> Unit,
@@ -297,61 +257,29 @@ private fun NewsRow(
     onCancel: () -> Unit,
 ) {
     val returned = item.state == "needs_changes"
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (returned) EditorialWarning.copy(alpha = 0.05f) else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    val hasPending = item.pendingEditRequest != null
+    DashCard(
+        pills = listOf(DashPillSpec(item.stateLabel, stateTone(item.state))),
+        title = item.title,
+        meta = metaLine(item),
+        extra = {
+            val notes = item.reviewNotes
+            if (returned && !notes.isNullOrBlank()) DashNote("ملاحظة المحرر: $notes", DashTone.Amber)
+            RequestBadge(item)
+        },
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(item.title, style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    EditorialStatePill(item.stateLabel)
-                    Text(
-                        metaLine(item),
-                        maxLines = 1,
-                        style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-                    )
-                }
-            }
-            item.thumbnail?.let { EditorialThumbnail(it, 60.dp) }
+        when {
+            returned -> DashActionButton(EditorialStates.RESUBMIT, onClick = onResubmit)
+            item.canRequestEdit && !hasPending -> DashActionButton(EditorialStates.REQUEST_EDIT, onClick = onRequestEdit)
         }
-
-        val notes = item.reviewNotes
-        if (returned && !notes.isNullOrBlank()) {
-            Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("ملاحظة المحرر: ") }
-                    append(notes)
-                },
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.ink),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(EditorialWarning.copy(alpha = 0.12f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-        }
-
-        RequestBadge(item)
-
-        val hasPending = item.pendingEditRequest != null
-        if (returned || item.canRequestEdit || item.publishedSlug != null || hasPending) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (returned) EditorialPillButton(EditorialStates.RESUBMIT, filled = true, onClick = onResubmit)
-                if (item.canRequestEdit && !hasPending) {
-                    EditorialPillButton(EditorialStates.REQUEST_EDIT, emphasized = true, onClick = onRequestEdit)
-                }
-                if (item.publishedSlug != null) EditorialPillButton(EditorialStates.OPEN_ARTICLE, onClick = onOpenArticle)
-                if (hasPending) {
-                    Text(
-                        EditorialStates.CANCEL_REQUEST,
-                        style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.coral),
-                        modifier = Modifier.heightIn(min = 36.dp).clickable(onClick = onCancel).padding(horizontal = 8.dp, vertical = 9.dp),
-                    )
-                }
+        if (item.publishedSlug != null) DashActionButton(EditorialStates.OPEN_ARTICLE, soft = true, onClick = onOpenArticle)
+        Spacer(Modifier.weight(1f))
+        if (hasPending) {
+            DashMoreButton { close ->
+                DropdownMenuItem(
+                    text = { Text(EditorialStates.CANCEL_REQUEST, color = SabqTheme.colors.coral) },
+                    onClick = { close(); onCancel() },
+                )
             }
         }
     }
@@ -375,43 +303,6 @@ private fun RequestBadge(item: MyNewsItem) {
         return
     }
     item.pendingEditRequest?.let { EditRequestBadge(RequestOutcome.Pending, it.label) }
-}
-
-@Composable
-private fun PerformanceLink(onClick: () -> Unit) {
-    EditorialSurface(modifier = Modifier.clickable(onClick = onClick)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("أداء أخباري", style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink))
-            Text(
-                "المشاهدات والتفاعل والجمهور",
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-            )
-            Text("عرض", style = SabqTheme.typography.meta.copy(fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.brandBlue))
-        }
-    }
-}
-
-@Composable
-private fun EmptyNews(filter: MyNewsFilter) {
-    EditorialSurface {
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(Icons.Outlined.Newspaper, null, tint = SabqTheme.colors.brandBlue, modifier = Modifier.size(28.dp))
-            Text(
-                if (filter == MyNewsFilter.All) "لا توجد أخبار بعد" else "لا توجد أخبار هنا",
-                style = SabqTheme.typography.cardTitle.copy(color = SabqTheme.colors.ink),
-            )
-            Text(
-                "أرسل خبرك من زر «خبر جديد» ويصل للمحررين فورًا.",
-                style = SabqTheme.typography.meta.copy(color = SabqTheme.colors.secondaryInk),
-            )
-        }
-    }
 }
 
 /** التاريخ وما يخص الحالة؛ اسم الحالة في الشارة وحدها. */

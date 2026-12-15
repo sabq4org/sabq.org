@@ -25,7 +25,7 @@ describe("keywordService SEO fallback", () => {
   it("keeps the indexed paths free of the fallback transaction", async () => {
     const fallback = vi.fn();
     const { service, execute } = await loadService(
-      [{ rows: [{ id: "tag-hit" }] }, { rows: [] }, { rows: [] }],
+      [{ rows: [{ id: "tag-hit" }] }, { rows: [] }, { rows: [] }, { rows: [] }],
       fallback,
     );
 
@@ -33,7 +33,47 @@ describe("keywordService SEO fallback", () => {
 
     expect(result.articles).toEqual([{ id: "tag-hit" }]);
     expect(fallback).not.toHaveBeenCalled();
-    // tag join + GIN SEO match + Muqtarab topics
+    // tag join + GIN SEO match + tag-name lookup (latin slug) + Muqtarab topics
+    expect(execute).toHaveBeenCalledTimes(4);
+  });
+
+  it("a latin tag slug also matches stories keyed by the tag's Arabic name, each with a constant value", async () => {
+    const fallback = vi.fn();
+    const byName = { id: "by-name", publishedAt: "2026-12-01T00:00:00.000Z" };
+    const { service, execute } = await loadService(
+      [{ rows: [] }, { rows: [] }, { rows: [{ name_ar: "إيران" }] }, { rows: [byName] }, { rows: [] }],
+      fallback,
+    );
+
+    const result = await service.getArticlesByKeyword("iran");
+
+    expect(result.articles).toEqual([byName]);
+    expect(execute).toHaveBeenCalledTimes(5);
+    // لا استعلام فرعي داخل شرط GIN (كان يُسقط الفهرس).
+    const ginSql = JSON.stringify(execute.mock.calls[1][0]);
+    expect(ginSql).not.toContain("SELECT t.name_ar");
+  });
+
+  it("a hyphenated Arabic tag slug also matches stories keyed by the tag's name", async () => {
+    const fallback = vi.fn();
+    const byName = { id: "by-name-ar", publishedAt: "2026-12-01T00:00:00.000Z" };
+    const { service, execute } = await loadService(
+      [{ rows: [] }, { rows: [] }, { rows: [{ name_ar: "المركز الوطني للأرصاد" }] }, { rows: [byName] }, { rows: [] }],
+      fallback,
+    );
+
+    const result = await service.getArticlesByKeyword("المركز-الوطني-للأرصاد");
+
+    expect(result.articles).toEqual([byName]);
+    expect(execute).toHaveBeenCalledTimes(5);
+  });
+
+  it("an Arabic keyword keeps the original three queries", async () => {
+    const fallback = vi.fn();
+    const { execute } = await loadService([{ rows: [{ id: "x" }] }, { rows: [] }, { rows: [] }], fallback).then(async (l) => {
+      await l.service.getArticlesByKeyword("إيران");
+      return l;
+    });
     expect(execute).toHaveBeenCalledTimes(3);
   });
 

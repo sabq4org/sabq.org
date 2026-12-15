@@ -310,15 +310,11 @@ struct OpinionWriterRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            OpinionAuthorAvatar(name: opinion.authorName, imageURL: opinion.authorImageURL, size: compactType ? 44 : 52)
+            OpinionAuthorAvatar(name: opinion.authorName, imageURL: opinion.authorImageURL, size: compactType ? 44 : 64)
                 .overlay(Circle().stroke(SabqTheme.surface, lineWidth: 2))
 
-            VStack(alignment: .leading, spacing: 3) {
-                if !compactType {
-                    Text("\(nameText)\(timeText)")
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                }
-
+            // الهاتف: العنوان أولًا ثم اسم الكاتب والزمن تحته (طلب المالك 2026-12-05).
+            VStack(alignment: .leading, spacing: 4) {
                 SabqRTLText(
                     opinion.title,
                     uiFont: SabqType.rowTitle.scaled(compactType).uiFont,
@@ -327,6 +323,11 @@ struct OpinionWriterRow: View {
                     lineSpacing: SabqType.rowTitle.scaled(compactType).lineSpacing,
                     textStyle: SabqType.rowTitle.scaled(compactType).uiTextStyle
                 )
+
+                if !compactType {
+                    Text("\(nameText)\(timeText)")
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                }
 
                 if compactType {
                     // عمود الأقسام: ترتيب مُقترب نفسه — العنوان، فالاسم، فالزمن بخط صغير

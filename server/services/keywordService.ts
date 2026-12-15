@@ -74,6 +74,26 @@ export async function getArticlesByKeyword(keyword: string): Promise<KeywordPayl
 
   let filteredArticles = mergeArticles(rowsOf(tagResult), rowsOf(seoExact));
 
+  // وسم بمعرّف (iran، أو عربي بشرطات مثل المركز-الوطني-للأرصاد) واسمه يختلف عنه:
+  // كلمات الأخبار تحمل الاسم. استعلام منفصل بقيمة ثابتة حتى يبقى فهرس GIN مستخدمًا (الاستعلام الفرعي داخل OR
+  // جعل المخطط يمسح الأخبار بالتاريخ فتجاوز المهلة، 2026-12-15).
+  if (/^[a-z0-9-]+$/i.test(keyword) || keyword.includes("-")) {
+    const nameRows = rowsOf(await db.execute(sql`
+      SELECT name_ar FROM tags WHERE slug = ${keyword} AND status = 'active' LIMIT 1
+    `)) as { name_ar?: string | null }[];
+    const nameAr = nameRows[0]?.name_ar;
+    if (nameAr && nameAr !== keyword) {
+      const byName = await db.execute(sql`
+        ${ARTICLE_COLUMNS}
+        WHERE a.status = 'published'
+          AND (a.seo -> 'keywords') @> to_jsonb(${nameAr}::text)
+        ORDER BY a.published_at DESC
+        LIMIT 20
+      `);
+      filteredArticles = mergeArticles(filteredArticles, rowsOf(byName));
+    }
+  }
+
   // Last resort: case-insensitive scan, only when both indexed lookups found
   // nothing (rare — covers keywords stored in a different case).
   if (filteredArticles.length === 0) {

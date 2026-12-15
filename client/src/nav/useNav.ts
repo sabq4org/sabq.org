@@ -64,7 +64,10 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
           "gulf_events",
           "smart_radar",
           "calendar",
+          "service_desk",
+          "service_guides",
           "world_days",
+          "promise_tracker",
           "media_library",
           "publish_banned_words",
           "smart_editor_usage",
@@ -110,7 +113,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
     labelKey: "nav.workspace_site",
     icon: PanelsTopLeft,
     subsections: [
-      { label: "التصنيف والروابط", itemIds: ["categories", "tags", "smart_links"] },
+      { label: "التصنيف والروابط", itemIds: ["categories", "tags", "smart_links", "entity_pages"] },
       {
         label: "البلوكات",
         itemIds: ["smart_blocks", "quad_categories_block", "hajj_block", "national_day_block", "sahraa_tv_block"],
@@ -161,7 +164,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
       { label: "المتجر الإعلامي", itemIds: ["media_store_orders", "native_ads", "payment-analytics"] },
       {
         label: "الإعلانات",
-        itemIds: ["ad_campaigns", "ad_creatives", "inventory_slots", "ad_account", "ad_analytics"],
+        itemIds: ["sabq_ads", "ad_campaigns"],
       },
       {
         label: "الناشرون والوكالات",
@@ -207,7 +210,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
     labelKey: "nav.workspace_system",
     icon: Settings,
     subsections: [
-      { label: "الإعدادات", itemIds: ["system_settings", "editor_alerts", "dashboard-appearance", "publisher_tokens"] },
+      { label: "الإعدادات", itemIds: ["system_settings", "editor_alerts", "dashboard-appearance", "publisher_tokens", "mcp_bots"] },
       { label: "المصادر والتكاملات", itemIds: ["rss_feeds", "integrations", "storage"] },
       { label: "المراقبة والأدوات", itemIds: ["audits", "admin_tools", "systems_catalog"] },
     ],
@@ -356,6 +359,8 @@ function itemPassesAccessCheck(
   // with "*" cannot see system_admin-only items.
   if (item.requireRoles && item.requireRoles.length > 0) {
     const roles = allRoles && allRoles.length > 0 ? allRoles : [role];
+    if (item.id === "service_desk" && !userPermissions?.includes("*") &&
+        !item.permissions?.some(code => userPermissions?.includes(code))) return false;
     return item.requireRoles.some((r) => roles.includes(r));
   }
 

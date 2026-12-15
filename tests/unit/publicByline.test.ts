@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   normalizePublicBio,
+  normalizeBylineName,
+  isInstitutionalByline,
+  isValidPublicAuthorName,
   pickPublicStaffType,
   reporterProfileCachePatterns,
 } from "../../shared/publicByline";
@@ -25,6 +28,27 @@ describe("normalizePublicBio", () => {
   });
   it("normalizes Windows line breaks", () => {
     expect(normalizePublicBio("سطر\r\nسطر")).toBe("سطر\nسطر");
+  });
+});
+
+describe("public byline normalization", () => {
+  it("trims and collapses whitespace in persisted name parts", () => {
+    expect(normalizeBylineName("  سارة\n", "  الحربي ")).toBe("سارة الحربي");
+    expect(normalizeBylineName(" ", null)).toBeNull();
+  });
+
+  it("keeps institutional attribution distinct from a person", () => {
+    expect(isInstitutionalByline(" صحيفة   سبق ")).toBe(true);
+    expect(isInstitutionalByline("صحيفة سبق الإلكترونية")).toBe(true);
+    expect(isInstitutionalByline("SABQ")).toBe(true);
+    expect(isInstitutionalByline("سارة الحربي")).toBe(false);
+  });
+
+  it("only accepts a real two-part name for the by-name public route", () => {
+    expect(isValidPublicAuthorName("سارة الحربي")).toBe(true);
+    expect(isValidPublicAuthorName("سبق")).toBe(false);
+    expect(isValidPublicAuthorName("صحيفة سبق الإلكترونية")).toBe(false);
+    expect(isValidPublicAuthorName("سارة")).toBe(false);
   });
 });
 

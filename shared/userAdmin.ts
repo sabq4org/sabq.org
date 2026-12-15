@@ -120,6 +120,13 @@ export const PERMISSION_TRACKS: PermissionTrack[] = [
       { code: "articles.content_type_selector", label: "اختيار نوع المحتوى" },
     ],
   },
+  {
+    key: "bots",
+    label: "البوتات والموصل",
+    steps: [
+      { code: "mcp_bots.manage", label: "إدارة البوتات وصلاحياتها", hint: "إنشاء بوتات الموصل ومنحها أي دور غير إداري وإيقافها" },
+    ],
+  },
 ];
 
 export const TRACK_PERMISSION_CODES: readonly string[] = PERMISSION_TRACKS.flatMap((t) => t.steps.map((s) => s.code));
@@ -294,6 +301,7 @@ export const userAdminSaveSchema = z
           .optional(),
         jobTitle: z.string().trim().max(120).nullable().optional(),
         department: z.string().trim().max(120).nullable().optional(),
+        bio: z.string().trim().max(500, "النبذة يجب أن لا تزيد عن 500 حرف").nullable().optional(),
       })
       .strict()
       .optional(),

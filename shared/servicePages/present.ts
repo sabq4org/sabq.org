@@ -5,10 +5,12 @@
 
 import type { FaqItem } from "../mawaeed/content";
 import { METHODOLOGY } from "../mawaeed/content";
-import { formatGregorian } from "../mawaeed/dates";
+import { formatGregorian, formatRiyadhDayLabel, riyadhMidnightMs } from "../mawaeed/dates";
 import type { MawaeedCard, MawaeedView } from "../mawaeed/present";
 import { regionMeta, type RegionId } from "../mawaeed/model";
 import { SERVICE_PAGES, regionSuffix, servicePageById, servicePageUsesRegion, type ServicePageSpec, type ServicePageTone } from "./catalog";
+import { guidesForDate } from "./guides";
+import { salaryChanges, type PaymentChange } from "./paymentChanges";
 import { servicePageFaq } from "./copy";
 
 const SITE = "https://sabq.org";
@@ -63,12 +65,19 @@ export type ServicePageModel = {
   dateModified: string;
   dateModifiedLabel: string;
   leadPrefix: string;
+  /**
+   * جملة إجابة كاملة تسمّي الخدمة والشهر والتاريخين («موعد صرف رواتب موظفي الدولة لشهر ديسمبر 2026 هو …»).
+   * أول فقرة نصية تحت العنوان: محركات البحث وملخصاتها تقتبس جملة تامة لا أجزاء بطاقة.
+   */
+  answerLead: string | null;
   shiftRule: string | null;
   explanation: string[];
   next: ServicePageNext | null;
   rows: ServicePageRow[];
   faq: FaqItem[];
   links: ServicePageLink[];
+  guideLinks?: ServicePageLink[];
+  changes?: PaymentChange[];
   relatedQuery: string | null;
   relatedSource: "keyword" | "search";
   tone: ServicePageTone;
@@ -95,6 +104,7 @@ export function presentServicePage(id: string, view: MawaeedView): ServicePageMo
     ? "المعروض هو التقويم الدراسي العام. لم تُعتمد في الخدمة إجازات إضافية خاصة بهذه المنطقة بعد."
     : null;
   const suffix = regionSuffix(region);
+  const dateModified = servicePageDateModified(view.dateModified, block.previous, next);
   return {
     id: spec.id,
     region,
@@ -105,8 +115,8 @@ export function presentServicePage(id: string, view: MawaeedView): ServicePageMo
     description,
     h1: spec.h1,
     canonical,
-    dateModified: view.dateModified,
-    dateModifiedLabel: view.dateModifiedLabel,
+    dateModified,
+    dateModifiedLabel: dateModified === view.dateModified ? view.dateModifiedLabel : formatRiyadhDayLabel(dateModified),
     leadPrefix: next?.isOngoing
       ? isSchool
         ? `الإجازة المدرسية الجارية في ${regionMeta(region).label} بدأت`
@@ -118,19 +128,67 @@ export function presentServicePage(id: string, view: MawaeedView): ServicePageMo
       : isSchool
         ? "لا توجد إجازة قادمة معلنة حاليًا."
         : "لا يوجد موعد قادم معلن حاليًا.",
+    answerLead: answerLead(spec, next, region),
     shiftRule,
     explanation: explanationParagraphs(serviceSummary(block.summary)),
     next,
     rows,
     faq,
     links,
+    guideLinks: guidesForDate(id),
+    changes: spec.tone === "salary" ? salaryChanges(block.upcoming) : [],
     relatedQuery: spec.relatedQuery,
     relatedSource: spec.relatedSource,
     tone: spec.tone,
     calendarHref: rows.some((row) => !row.isPast) ? `/api/service-pages/${spec.id}/calendar.ics${suffix}` : null,
     ogImage: `${SITE}/api/service-pages/${spec.id}/og.png${suffix}`,
-    jsonLd: buildJsonLd({ spec, canonical, description, dateModified: view.dateModified, faq }),
+    jsonLd: buildJsonLd({ spec, canonical, description, dateModified, faq }),
   };
+}
+
+/**
+ * تاريخ آخر تغيير في محتوى الصفحة نفسها. الإجابة الظاهرة تتبدل حين يمضي موعد ويصير التالي هو القادم،
+ * فذلك اليوم (أول يوم بعد آخر يوم من الموعد الماضي بتوقيت الرياض) تحديث حقيقي للصفحة حتى لو لم يعدّل المحرر شيئًا.
+ * الموعد الجاري تبدّلت إجابته يوم بدأ. لا يُستعمل وقت الطلب.
+ */
+export function servicePageDateModified(
+  base: string,
+  previous: Pick<MawaeedCard, "startsOn" | "endsOn"> | null,
+  next: Pick<ServicePageNext, "startsOn" | "isOngoing"> | null,
+): string {
+  const candidates = [base];
+  if (previous) {
+    const lastDay = previous.endsOn && previous.endsOn > previous.startsOn ? previous.endsOn : previous.startsOn;
+    candidates.push(new Date(riyadhMidnightMs(lastDay) + 86_400_000).toISOString());
+  }
+  if (next?.isOngoing) candidates.push(new Date(riyadhMidnightMs(next.startsOn)).toISOString());
+  let latest = base;
+  for (const value of candidates) {
+    if (Number.isFinite(Date.parse(value)) && Date.parse(value) > Date.parse(latest)) latest = value;
+  }
+  return latest;
+}
+
+/** جملة إجابة تامة: الخدمة، والشهر، والتاريخان، وكم باقي. من حقول الموعد المعروض نفسه. */
+function answerLead(spec: ServicePageSpec, next: ServicePageNext | null, region: RegionId): string | null {
+  if (!next) return null;
+  const dates = `${next.gregorianLabel}، الموافق ${next.hijriLabel}`;
+  if (spec.tone === "school") {
+    const place = regionMeta(region).label;
+    return next.isOngoing
+      ? `الإجازة المدرسية الجارية في ${place} بدأت ${dates}، ${next.countdownText}.`
+      : `أقرب إجازة مدرسية في ${place} تبدأ ${dates}، ${next.isToday ? "اليوم" : next.countdownText}.`;
+  }
+  if (next.isOngoing) return `${spec.h1}: الصرف الجاري بدأ ${dates}، ${next.countdownText}.`;
+  const { month, year } = formatGregorian(next.startsOn);
+  const expected = next.certainty === "expected";
+  // الموعد المعلن يُنسب إلى جهته («بحسب وزارة المالية»)؛ المتوقع لا يُنسب لأنها لم تعلنه بعد.
+  const source = expected ? "" : (next.sourceTitle || "").split(/\s+[—–-]\s+/)[0].trim();
+  // «بحسب حساب المواطن، موعد صرف حساب المواطن…» تكرار لا يفيد.
+  const authority = source && !spec.h1.includes(source) ? source : "";
+  const lead = `${authority ? `بحسب ${authority}، ` : ""}${spec.h1}${expected ? " المتوقع" : ""} لشهر ${month} ${year}`;
+  if (next.isToday) return `${lead} هو اليوم، ${dates}.`;
+  return `${lead} هو ${dates}، ${next.countdownText}.`;
 }
 
 function toNext(card: MawaeedCard): ServicePageNext {
@@ -208,20 +266,32 @@ function explanationParagraphs(summary: string): string[] {
 function pageTitle(spec: ServicePageSpec, next: ServicePageNext | null): string {
   if (!next) return spec.title;
   const { month, year } = formatGregorian(next.startsOn);
-  return spec.datedTitle.replace("{month}", `${month} ${year}`);
+  const monthYear = `${month} ${year}`;
+  const title = spec.datedTitle.replace("{month}", monthYear);
+  if (next.certainty !== "expected") return title;
+  if (spec.tone === "school") return title.replace("موعد أقرب إجازة في", "موعد أقرب إجازة متوقعة في");
+  const monthIndex = title.indexOf(monthYear);
+  if (monthIndex < 0) return title;
+  if (spec.expectedAfterMonth) {
+    const end = monthIndex + monthYear.length;
+    return `${title.slice(0, end)} المتوقع${title.slice(end)}`;
+  }
+  return `${title.slice(0, monthIndex).trimEnd()} المتوقع ${title.slice(monthIndex)}`;
 }
 
 function metaDescription(next: ServicePageNext | null, _shiftRule: string | null, spec: ServicePageSpec): string {
   if (!next) return spec.fallbackDescription;
   const status = next.certainty === "expected"
-    ? "الموعد محسوب من الجدول المعتاد إلى أن يصدر الإعلان الرسمي."
+    ? "الموعد المتوقع محسوب من الجدول المعتاد إلى أن يصدر الإعلان الرسمي."
     : "الموعد مؤكد.";
+  const source = next.sourceTitle ? `المصدر: ${clip(next.sourceTitle, 44)}.` : "";
   // الموعد الجاري (إجازة بدأت ولم تنتهِ) لا يوصف بـ«القادم».
   const prefix = next.isOngoing
     ? spec.tone === "school" ? "الإجازة الجارية بدأت" : "الصرف الجاري بدأ"
     : spec.tone === "school" ? "موعد الإجازة القادمة" : "موعد الصرف القادم";
   const text = `${prefix} ${next.gregorianLabel} الموافق ${next.hijriLabel}، ${next.countdownText}. ${status}`;
-  return clip(text, 180);
+  if (!source) return clip(text, 180);
+  return `${clip(text, 180 - source.length - 1)} ${source}`;
 }
 
 function clip(text: string, max: number): string {
@@ -266,8 +336,9 @@ function buildJsonLd(input: {
       "@id": breadcrumbId,
       itemListElement: [
         { "@type": "ListItem", position: 1, name: "سبق", item: `${SITE}/` },
-        { "@type": "ListItem", position: 2, name: "مواعيدك", item: `${SITE}/mawaeed` },
-        { "@type": "ListItem", position: 3, name: input.spec.h1, item: input.canonical },
+        { "@type": "ListItem", position: 2, name: "دليل سبق", item: `${SITE}/services/guide` },
+        { "@type": "ListItem", position: 3, name: "مواعيدك", item: `${SITE}/mawaeed` },
+        { "@type": "ListItem", position: 4, name: input.spec.h1, item: input.canonical },
       ],
     },
   ];

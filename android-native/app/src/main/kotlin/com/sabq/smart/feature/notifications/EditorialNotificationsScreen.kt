@@ -468,6 +468,8 @@ private fun rowStyle(type: String): RowStyle {
         "published" -> RowStyle(Icons.Filled.CheckCircle, colors.leaf)
         "rejected" -> RowStyle(Icons.Filled.Cancel, colors.coral)
         "needs_revision" -> RowStyle(Icons.Filled.Edit, colors.primaryEnd)
+        "edit_request_approved" -> RowStyle(Icons.Filled.CheckCircle, colors.leaf)
+        "edit_request_rejected" -> RowStyle(Icons.Filled.Cancel, colors.coral)
         "archived" -> RowStyle(Icons.Filled.Archive, colors.tertiaryInk)
         "survey_invite" -> RowStyle(Icons.Filled.Checklist, colors.sky)
         else -> RowStyle(Icons.Filled.Notifications, colors.secondaryInk)

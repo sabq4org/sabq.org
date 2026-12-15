@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { OPEN_SEARCH_EVENT } from "@/lib/searchEvents";
+import { formatArticleTimestamp } from "@/lib/formatTime";
 import { Search, X, Loader2, Clock, TrendingUp, ArrowLeft } from "lucide-react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
@@ -42,6 +44,7 @@ export function SearchDialog({ buttonClassName, buttonVariant = "ghost", iconCla
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -71,6 +74,19 @@ export function SearchDialog({ buttonClassName, buttonVariant = "ghost", iconCla
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  // فتح البحث من صفحة أخرى بنص جاهز (مثل «ابحث في كل الأرشيف» في صفحة الأخبار).
+  // الترويسة تضع نسختين (جوال وسطح مكتب)؛ تستجيب الظاهرة منهما فقط.
+  useEffect(() => {
+    const handleOpen = (e: Event) => {
+      if (!triggerRef.current || triggerRef.current.offsetParent === null) return;
+      const q = (e as CustomEvent<{ q?: string }>).detail?.q;
+      if (typeof q === "string") setQuery(q);
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_SEARCH_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_SEARCH_EVENT, handleOpen);
   }, []);
 
   const { data, isLoading, isFetching, isError } = useQuery<SearchResponse>({
@@ -112,19 +128,16 @@ export function SearchDialog({ buttonClassName, buttonVariant = "ghost", iconCla
     const date = new Date(dateStr);
     const now = new Date();
     const diffMs = now.getTime() - date.getTime();
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    
-    if (diffHours < 1) return "منذ دقائق";
-    if (diffHours < 24) return `منذ ${diffHours} ساعة`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "أمس";
-    if (diffDays < 7) return `منذ ${diffDays} أيام`;
-    return date.toLocaleDateString("ar-SA-u-ca-gregory", { month: "short", day: "numeric" });
+    if (isNaN(date.getTime())) return "";
+    // نفس صياغة البطاقات («منذ ساعتين» لا «منذ 2 ساعة») خلال الأسبوع الأول.
+    if (diffMs < 7 * 24 * 60 * 60 * 1000) return formatArticleTimestamp(date, { format: "relative", locale: "ar" });
+    return date.toLocaleDateString("ar-SA-u-ca-gregory-nu-latn", { month: "short", day: "numeric" });
   };
 
   return (
     <>
       <Button
+        ref={triggerRef}
         variant={buttonVariant}
         size="icon"
         onClick={() => setOpen(true)}
@@ -136,12 +149,13 @@ export function SearchDialog({ buttonClassName, buttonVariant = "ghost", iconCla
       </Button>
       
       <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="sm:max-w-2xl p-0 gap-0 overflow-hidden top-[20%] translate-y-0" dir="rtl">
+      <DialogContent className="sm:max-w-2xl p-0 gap-0 overflow-hidden top-[20%] translate-y-0" dir="rtl" closeLabel="إغلاق البحث">
         <VisuallyHidden>
           <DialogTitle>البحث في الأخبار</DialogTitle>
         </VisuallyHidden>
         
-        <div className="flex items-center gap-3 p-4 border-b">
+        {/* pe-12 يترك مكان زر الإغلاق المثبت في الزاوية حتى لا يغطي حقل البحث */}
+        <div className="flex items-center gap-3 p-4 pe-12 border-b">
           <Search className="h-5 w-5 text-muted-foreground shrink-0" />
           <Input
             ref={inputRef}
@@ -159,8 +173,9 @@ export function SearchDialog({ buttonClassName, buttonVariant = "ghost", iconCla
               onClick={() => setQuery("")}
               className="shrink-0"
               data-testid="button-clear-search"
+              aria-label="مسح نص البحث"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
           {(isLoading || isFetching) && (

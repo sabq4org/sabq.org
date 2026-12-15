@@ -61,13 +61,16 @@ import { formatDistanceToNow, format } from "date-fns";
 import { arSA } from "date-fns/locale";
 import type { ArticleWithDetails, CommentWithUser } from "@shared/schema";
 import { useEffect, useState, useRef, useMemo } from "react";
-import DOMPurify from "isomorphic-dompurify";
+import { INTERACTIVE_EMBED_ATTRS, sanitizeArticleBodyHtml, useInteractiveEmbedHeights } from "@/lib/articleEmbeds";
 import { formatArticleTimestamp } from "@/lib/formatTime";
 import { cleanOpinionAuthorBio } from "@/components/public/OpinionCard";
 import { displayTimeZone } from "@/lib/displayTimeZone";
 import { OpinionQuoteCard } from "@/components/opinion/OpinionQuoteCard";
 import { OpinionAgreeVote } from "@/components/opinion/OpinionAgreeVote";
 import { useOpinionExtras } from "@/components/opinion/opinionExtrasApi";
+import { linkLeaderMentions } from "@shared/leaderLinks";
+import { useEntityLinkRules } from "@/hooks/useEntityLinkRules";
+import { EntityLinkHoverCard } from "@/components/EntityLinkHoverCard";
 
 type FontSizeOption = "small" | "medium" | "large" | "xlarge";
 type ReadingSurfaceOption = "default" | "paper" | "calm";
@@ -317,13 +320,14 @@ export default function OpinionDetailPage() {
     triggerAdsWhenReady();
   }, [article?.id]);
 
+  const { rules: entityLinkRules, tagRules: tagLinkRules } = useEntityLinkRules();
   const sanitizedArticleHtml = useMemo(() => {
     if (!article?.content) return "";
-    const sanitized = DOMPurify.sanitize(article.content, {
+    const sanitized = sanitizeArticleBodyHtml(article.content, {
       ADD_TAGS: ['iframe', 'blockquote', 'img', 'figure', 'figcaption'],
       ADD_ATTR: [
         'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'src',
-        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url',
+        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url', ...INTERACTIVE_EMBED_ATTRS,
         'data-whatsapp-cta', 'data-phone', 'data-phrase', 'data-message',
         'data-align', 'data-width', 'data-caption',
         'class', 'alt', 'loading', 'width', 'height', 'srcset', 'sizes',
@@ -332,10 +336,12 @@ export default function OpinionDetailPage() {
       ],
       ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     });
-    return transformArticleHtml(sanitized);
-  }, [article?.content]);
+    // أول ذكر لخادم الحرمين الشريفين أو ولي العهد، ثم للشخصيات والمدن والجهات، يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
+    return linkLeaderMentions(transformArticleHtml(sanitized), entityLinkRules, tagLinkRules);
+  }, [article?.content, entityLinkRules, tagLinkRules]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
+  useInteractiveEmbedHeights();
   useAnalyticsReadingEngagement({
     articleId: article?.id || "",
     contentRef: articleBodyRef,
@@ -1059,6 +1065,7 @@ export default function OpinionDetailPage() {
                   dangerouslySetInnerHTML={{ __html: sanitizedArticleHtml }}
                   data-testid="text-article-content"
                 />
+                <EntityLinkHoverCard containerRef={articleBodyRef} />
               </div>
 
               {/* جملة المقال بطاقةً قابلة للمشاركة، ثم «هل توافق الكاتب؟» — يفعّلهما الكاتب */}

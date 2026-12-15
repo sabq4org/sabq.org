@@ -32,14 +32,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Psychology
@@ -69,6 +80,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.sabq.smart.feature.editorial.*
 import com.sabq.smart.data.api.ApiEditorialNotificationsPage
 import com.sabq.smart.data.api.ApiWriterCoachResult
 import com.sabq.smart.data.api.ApiWriterIdea
@@ -119,6 +131,29 @@ data class WriterWorkspaceState(
     val reviewResult: ApiWriterReviewResult? = null,
     val reviewTitle: String = "",
 )
+
+/** يطابق iOS blockingUnpublishedArticle: (العنوان، المرحلة) لمقال مجدول أو مسودة لم تُنشر بعد. */
+val WriterWorkspaceState.blockingArticle: Pair<String, String>?
+    get() {
+        val ws = workspace ?: return null
+        ws.tracking.firstOrNull { it.status == "scheduled" }?.let { return it.title to "scheduled" }
+        ws.tracking.firstOrNull { it.status == "draft" && it.reviewStatus != "rejected" }
+            ?.let { return it.title to (it.reviewStatus ?: "draft") }
+        ws.desk.firstOrNull { (it.status == "draft" || it.status == "scheduled") && it.reviewStatus != "rejected" }
+            ?.let { return it.title to (if (it.status == "scheduled") "scheduled" else it.reviewStatus ?: "draft") }
+        return null
+    }
+
+val WriterWorkspaceState.canCreateNewArticle: Boolean
+    get() = !isLoading && blockingArticle == null
+
+/** نص iOS blockingBannerText حرفيًا. */
+fun writerBlockingText(title: String, stage: String): String = when (stage) {
+    "scheduled" -> "لا يمكن إضافة مقال جديد حالياً؛ لديك مقال مجدول للنشر («$title»)."
+    "pending_review", "approved" -> "لا يمكن إضافة مقال جديد حالياً؛ مقالك «$title» قيد المراجعة والجدولة."
+    "needs_changes" -> "لا يمكن إضافة مقال جديد حالياً؛ مقالك «$title» بانتظار تعديلك."
+    else -> "لا يمكن إضافة مقال جديد حالياً؛ لديك مسودة لم تُنشر بعد («$title»)."
+}
 
 @HiltViewModel
 class WriterWorkspaceViewModel @Inject constructor(
@@ -231,7 +266,13 @@ fun WriterWorkspaceScreen(
     /** فتح قائمة «مقالات تنتظر التعديل» — الافتراضي يسقط لمركز الإشعارات
      *  حتى تُوصَّل وجهة revisions في طبقة الملاحة. */
     onOpenRevisions: (() -> Unit)? = null,
+    onOpenTickets: () -> Unit = {},
+    /** «طلب تعديل» لمقال منشور خلال 48 ساعة — يفتح شاشة طلب التعديل (مثل iOS). */
+    onRequestEdit: (id: String, title: String, stateLabel: String) -> Unit = { _, _, _ -> },
+    /** فتح مقال من «أكثر مقالاتي قراءة». */
+    onOpenArticle: (slug: String) -> Unit = {},
     viewModel: WriterWorkspaceViewModel = hiltViewModel(),
+    homeViewModel: com.sabq.smart.feature.writer.WriterHomeViewModel = hiltViewModel(),
     authViewModel: AuthViewModel = hiltViewModel(),
 ) {
     val currentUser by authViewModel.currentUser.collectAsStateWithLifecycle()
@@ -249,21 +290,36 @@ fun WriterWorkspaceScreen(
         return
     }
     if (!user.isWriter) {
-        // مراسل/مدير: لوحة الأداء وحدها — كسلوك iOS
-        ContributorDashboardScreen(onBack = onBack, onOpenSurvey = onOpenSurvey)
+        // مراسل/مدير: «أداء أخباري» وحدها — كسلوك iOS (PerformanceView بترويسته)
+        Column(Modifier.fillMaxSize().background(Dash.canvas()).statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = SabqTheme.colors.ink)
+                }
+            }
+            com.sabq.smart.feature.editorial.PerformanceScreen(embedded = false, onOpenArticle = onOpenArticle)
+        }
         return
     }
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     var tab by remember { mutableStateOf(WorkspaceTab.Today) }
-    LaunchedEffect(Unit) { viewModel.load() }
+    var showSlotSheet by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val openUrl: (String) -> Unit = { url ->
+        runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.load()
+        homeViewModel.load()
+    }
 
     val unreadCount = state.notifications?.unread ?: 0
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SabqTheme.colors.background)
+            .background(Dash.canvas())
             .statusBarsPadding(),
     ) {
         // Top bar
@@ -273,7 +329,11 @@ fun WriterWorkspaceScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(Modifier.weight(1f))
+            // مثل iOS: «لوحة الكاتب» في البداية وزر «إضافة مقال» في النهاية (مقفل إن وُجد مقال نشط).
+            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = SabqTheme.colors.ink, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(6.dp))
             Text(
                 "لوحة الكاتب",
                 style = SabqTheme.typography.compactCardTitle.copy(
@@ -281,35 +341,84 @@ fun WriterWorkspaceScreen(
                 ),
             )
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = SabqTheme.colors.ink, modifier = Modifier.size(20.dp))
+            val canAdd = state.canCreateNewArticle
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (canAdd) SabqTheme.colors.primaryEnd else SabqTheme.colors.outline)
+                    .clickable(enabled = canAdd) { onSubmitArticle() }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    if (canAdd) Icons.Filled.EditNote else Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = if (canAdd) Color.White else SabqTheme.colors.secondaryInk,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    "إضافة مقال",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (canAdd) Color.White else SabqTheme.colors.secondaryInk,
+                )
             }
         }
 
-        // شريط التبويبات الكبسولي — مطابق لـsegmentBar في iOS
+        state.blockingArticle?.let { (title, stage) ->
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 8.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFF59E0B).copy(alpha = 0.12f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    if (stage == "scheduled") Icons.Filled.CalendarMonth else Icons.Filled.Schedule,
+                    contentDescription = null,
+                    tint = Color(0xFFF59E0B),
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(writerBlockingText(title, stage), fontSize = 12.5.sp, color = SabqTheme.colors.ink, lineHeight = 18.sp)
+            }
+        }
+
+        // شريط التبويبات: مقطع واحد داخل كبسولة بيضاء — مطابق لـsegmentBar في iOS
         Row(
             modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .padding(top = 2.dp, bottom = 8.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .shadow(2.dp, RoundedCornerShape(50), ambientColor = Dash.shadow, spotColor = Dash.shadow)
+                .clip(RoundedCornerShape(50))
+                .background(SabqTheme.colors.surface)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             WorkspaceTab.entries.forEach { item ->
                 val selected = tab == item
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (selected) SabqTheme.colors.sky else SabqTheme.colors.paleFill)
+                        .background(if (selected) Dash.blue else Color.Transparent)
                         .clickable { tab = item }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 6.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         item.label,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (selected) Color.White else SabqTheme.colors.secondaryInk,
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) Color.White else SabqTheme.colors.ink,
                         maxLines = 1,
                     )
                     if (item == WorkspaceTab.Articles && unreadCount > 0) {
@@ -330,46 +439,62 @@ fun WriterWorkspaceScreen(
         }
 
         when (tab) {
-            WorkspaceTab.Today -> TodaySegment(state, viewModel, onOpenNotifications) { tab = WorkspaceTab.Ideas }
+            WorkspaceTab.Today -> TodaySegment(
+                state = state,
+                viewModel = viewModel,
+                homeViewModel = homeViewModel,
+                onOpenNotifications = onOpenNotifications,
+                onNextStep = { step ->
+                    when (step.action) {
+                        "fix_article" -> (onOpenRevisions ?: onOpenNotifications)()
+                        // مثل iOS (canCreateNewArticle): لا نفتح نموذجًا سيرفضه الخادم بـ OPINION_PIPELINE_BUSY.
+                        "new_article" -> if (state.canCreateNewArticle) onSubmitArticle() else tab = WorkspaceTab.Articles
+                        "slot_change" -> showSlotSheet = true
+                        "announcement" -> homeViewModel.home.value?.announcements
+                            ?.firstOrNull { it.id == step.announcementId && it.kind != "poll" }
+                            ?.let { item -> homeViewModel.open(item) { url -> openUrl(url) } }
+                        else -> tab = WorkspaceTab.Articles
+                    }
+                },
+                showSlotSheet = showSlotSheet,
+                onShowSlotSheet = { showSlotSheet = it },
+                onOpenUrl = openUrl,
+                onOpenTickets = onOpenTickets,
+            ) { tab = WorkspaceTab.Ideas }
             WorkspaceTab.Ideas -> IdeasSegment(state, viewModel)
             WorkspaceTab.Articles -> ArticlesSegment(
                 state,
-                viewModel,
-                onOpenNotifications,
                 onOpenRevisions = onOpenRevisions ?: onOpenNotifications,
+                onRequestEdit = onRequestEdit,
+                onRefresh = { viewModel.load() },
             )
-            WorkspaceTab.Performance -> ContributorDashboardScreen(
-                onBack = onBack,
-                onOpenSurvey = onOpenSurvey,
+            WorkspaceTab.Performance -> com.sabq.smart.feature.editorial.PerformanceScreen(
                 embedded = true,
+                onOpenArticle = onOpenArticle,
             )
         }
     }
 
-    // ورقة «قارئ سبق الأول»
-    if (state.reviewResult != null) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-        ModalBottomSheet(
-            onDismissRequest = { viewModel.clearReview() },
-            sheetState = sheetState,
-            containerColor = SabqTheme.colors.background,
-            contentColor = SabqTheme.colors.ink,
-            dragHandle = null,
-        ) {
-            ReviewSheetContent(state.reviewResult!!, state.reviewTitle)
-        }
-    }
 }
 
 // ── تبويب «اليوم» ───────────────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TodaySegment(
     state: WriterWorkspaceState,
     viewModel: WriterWorkspaceViewModel,
+    homeViewModel: com.sabq.smart.feature.writer.WriterHomeViewModel,
     onOpenNotifications: () -> Unit,
+    onNextStep: (com.sabq.smart.feature.writer.WriterNextStep) -> Unit,
+    showSlotSheet: Boolean,
+    onShowSlotSheet: (Boolean) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onOpenTickets: () -> Unit,
     onGoToIdeas: () -> Unit,
 ) {
+    val home by homeViewModel.home.collectAsStateWithLifecycle()
+    val ticketsUnread by homeViewModel.ticketsUnread.collectAsStateWithLifecycle()
     if (state.isLoading) {
         Box(Modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = SabqTheme.colors.sky)
@@ -377,41 +502,53 @@ private fun TodaySegment(
         return
     }
     val workspace = state.workspace
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = false,
+        onRefresh = { viewModel.load(); homeViewModel.load() },
+    ) {
     Column(
         modifier = Modifier
+            .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(top = 12.dp, bottom = 130.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
         state.loadError?.let { ErrorBanner(message = it) }
 
-        // بطاقة الموعد الأسبوعي (بانر أو اختيار اليوم)
-        state.schedule?.let { sched ->
-            sched.banner?.let { WriterScheduleBannerCard(it) }
-                ?: if (sched.canChoose) {
-                    WriterDayPickerCard(
-                        dayLoads = sched.dayLoads,
-                        saving = state.savingDay,
-                        errorText = state.scheduleError,
-                        onPick = viewModel::pickDay,
-                    )
-                } else Unit
-        }
-
-        val unread = state.notifications?.unread ?: 0
-        if (unread > 0) {
-            AlertsCard(state, unread, onOpenNotifications, viewModel::markAllNotificationsRead)
-        }
-
-        // موجزك هذا الشهر
-        WorkspaceCard(Icons.Filled.MenuBook, SabqTheme.colors.teal, "موجزك هذا الشهر") {
-            val brief = workspace?.monthlyBrief
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricTile("${brief?.publishedCount ?: 0}", "مقال منشور", Modifier.weight(1f))
-                MetricTile("%,d".format(brief?.views ?: 0), "قراءة", Modifier.weight(1f))
+        // ترتيب iOS todaySegment: (الخطوة التالية، التنبيهات، الموعد، تغيير اليوم) ثم الإعلانات
+        // ثم المكتب ثم هذا الشهر ثم (المتابعة والتقويم) ثم الأدوات.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // «خطوتك التالية» أولًا (iOS todaySegment)، ثم يومك الأسبوعي وفرصة تغييره.
+            home?.nextStep?.let { step -> com.sabq.smart.feature.writer.WriterNextStepCard(step) { onNextStep(step) } }
+            val unread = state.notifications?.unread ?: 0
+            if (unread > 0) {
+                AlertsCard(state, unread, onOpenNotifications, viewModel::markAllNotificationsRead)
             }
-            if (!brief?.message.isNullOrBlank()) QuoteText(brief!!.message)
+
+            // بطاقة الموعد الأسبوعي (بانر أو اختيار اليوم)
+            state.schedule?.let { sched ->
+                sched.banner?.let { WriterScheduleBannerCard(it) }
+                    ?: if (sched.canChoose) {
+                        WriterDayPickerCard(
+                            dayLoads = sched.dayLoads,
+                            saving = state.savingDay,
+                            errorText = state.scheduleError,
+                            onPick = viewModel::pickDay,
+                        )
+                    } else Unit
+            }
+
+            home?.slotChange?.let { slot ->
+                com.sabq.smart.feature.writer.WriterSlotChangeRow(slot, homeViewModel, showSlotSheet, onShowSlotSheet)
+            }
+        }
+        home?.announcements?.takeIf { it.isNotEmpty() }?.let { items ->
+            com.sabq.smart.feature.writer.WriterAnnouncementsGroup(
+                items = items,
+                onOpen = { item -> homeViewModel.open(item, onOpenUrl) },
+                onVote = homeViewModel::vote,
+            )
         }
 
         // على مكتبك الآن
@@ -447,12 +584,17 @@ private fun TodaySegment(
             }
         }
 
-        // نبض قرائك
-        WorkspaceCard(Icons.Filled.People, SabqTheme.colors.leaf, "نبض قرائك") {
+        // هذا الشهر: أربع خانات في بطاقة واحدة (كان «موجزك» و«نبض قرائك» منفصلين)
+        WorkspaceCard(Icons.Filled.BarChart, Dash.blue, "هذا الشهر") {
+            val brief = workspace?.monthlyBrief
             val pulse = workspace?.readerPulse
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricTile("${pulse?.commentsCount ?: 0}", "تعليق حديث", Modifier.weight(1f))
-                MetricTile("${pulse?.positiveShare ?: 0}%", "نبض إيجابي", Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile("${brief?.publishedCount ?: 0}", "مقال منشور", Icons.Filled.Description, DashTone.Blue, Modifier.weight(1f))
+                MetricTile(String.format(Locale.US, "%,d", brief?.views ?: 0), "قراءة", Icons.Filled.Visibility, DashTone.Indigo, Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile("${pulse?.commentsCount ?: 0}", "تعليق حديث", Icons.Filled.ChatBubble, DashTone.Amber, Modifier.weight(1f))
+                MetricTile("${pulse?.positiveShare ?: 0}%", "نبض إيجابي", Icons.Filled.Favorite, DashTone.Green, Modifier.weight(1f))
             }
             val highlight = pulse?.highlightedComment
             if (highlight != null) {
@@ -460,59 +602,66 @@ private fun TodaySegment(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SabqTheme.colors.paleFill)
-                        .padding(10.dp),
+                        .background(Dash.canvas())
+                        .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text("«${highlight.content}»", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.ink, maxLines = 3)
-                    Text("حول: ${highlight.articleTitle}", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.tertiaryInk)
+                    Text("«${highlight.content}»", fontSize = 13.sp, color = SabqTheme.colors.ink, maxLines = 3)
+                    Text("حول: ${highlight.articleTitle}", fontSize = 11.sp, color = SabqTheme.colors.tertiaryInk, maxLines = 1)
                 }
-            } else if (!pulse?.message.isNullOrBlank()) {
-                QuoteText(pulse!!.message)
+            } else if (!brief?.message.isNullOrBlank()) {
+                QuoteText(brief!!.message)
             }
         }
 
-        // فرصة متابعة
-        workspace?.followUp?.let { followUp ->
-            WorkspaceCard(Icons.Filled.AutoAwesome, SabqTheme.colors.gold, "فرصة متابعة") {
-                Text(followUp.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
-                Text(followUp.prompt, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk)
-                Text(
-                    "طوّر المتابعة",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SabqTheme.colors.sky,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable {
-                            viewModel.setCoachInput(followUp.prompt)
-                            onGoToIdeas()
-                        }
-                        .padding(vertical = 2.dp),
-                )
-            }
-        }
+        if (workspace?.followUp != null || workspace?.calendar.orEmpty().isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // فرصة متابعة
+                workspace?.followUp?.let { followUp ->
+                    WorkspaceCard(Icons.Filled.AutoAwesome, SabqTheme.colors.gold, "فرصة متابعة") {
+                        Text(followUp.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
+                        Text(followUp.prompt, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk)
+                        Text(
+                            "طوّر المتابعة",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SabqTheme.colors.sky,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    viewModel.setCoachInput(followUp.prompt)
+                                    onGoToIdeas()
+                                }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
 
-        // تقويم الإلهام
-        val calendar = workspace?.calendar.orEmpty()
-        if (calendar.isNotEmpty()) {
-            WorkspaceCard(Icons.Filled.CalendarMonth, SabqTheme.colors.secondaryInk, "تقويم الإلهام") {
-                Column {
-                    calendar.forEachIndexed { index, item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
-                            Text(writerShortDate(item.date, withTime = false), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.tertiaryInk)
-                        }
-                        if (index < calendar.lastIndex) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = 0.5.dp).background(SabqTheme.colors.outline.copy(alpha = 0.3f)))
+                // تقويم الإلهام
+                val calendar = workspace?.calendar.orEmpty()
+                if (calendar.isNotEmpty()) {
+                    WorkspaceCard(Icons.Filled.CalendarMonth, SabqTheme.colors.secondaryInk, "تقويم الإلهام") {
+                        Column {
+                            calendar.forEachIndexed { index, item ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
+                                    Text(writerShortDate(item.date, withTime = false), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.tertiaryInk)
+                                }
+                                if (index < calendar.lastIndex) {
+                                    Box(Modifier.fillMaxWidth().heightIn(min = 0.5.dp).background(SabqTheme.colors.outline.copy(alpha = 0.3f)))
+                                }
+                            }
                         }
                     }
                 }
+
             }
         }
+        com.sabq.smart.feature.writer.WriterToolsSection(ticketsUnread = ticketsUnread, onOpenTickets = onOpenTickets)
+    }
     }
 }
 
@@ -636,204 +785,159 @@ private fun IdeasSegment(state: WriterWorkspaceState, viewModel: WriterWorkspace
 
 // ── تبويب «مقالاتي» ─────────────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ArticlesSegment(
     state: WriterWorkspaceState,
-    viewModel: WriterWorkspaceViewModel,
-    onOpenNotifications: () -> Unit,
     onOpenRevisions: () -> Unit,
+    onRequestEdit: (id: String, title: String, stateLabel: String) -> Unit,
+    onRefresh: () -> Unit,
 ) {
     if (state.isLoading) {
         Box(Modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = SabqTheme.colors.sky)
+            CircularProgressIndicator(color = Dash.blue)
         }
         return
     }
     val tracking = state.workspace?.tracking.orEmpty()
-    val pending = tracking.count { it.reviewStatus == "pending_review" }
-    val action = tracking.count { it.reviewStatus == "needs_changes" }
-    val scheduled = tracking.count { it.status == "scheduled" }
-    val declined = tracking.count { it.reviewStatus == "rejected" || it.status == "archived" || it.status == "rejected" }
-    val published = tracking.count { it.status == "published" }
-    val unread = state.notifications?.unread ?: 0
-
-    Column(
-        modifier = Modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TrackingCounter("تحت المراجعة", pending, SabqTheme.colors.sky, Modifier.weight(1f))
-            TrackingCounter("تحتاج إجراءك", action, SabqTheme.colors.gold, Modifier.weight(1f))
-            TrackingCounter("مجدولة", scheduled, SabqTheme.colors.teal, Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TrackingCounter("غير صالحة للنشر", declined, SabqTheme.colors.coral, Modifier.weight(1f))
-            TrackingCounter("منشورة", published, SabqTheme.colors.leaf, Modifier.weight(1f))
-        }
-
-        if (unread > 0) {
-            AlertsCard(state, unread, onOpenNotifications, viewModel::markAllNotificationsRead)
-        }
-
-        if (action > 0) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(SabqTheme.colors.gold.copy(alpha = 0.10f))
-                    .border(1.dp, SabqTheme.colors.gold.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                    // يفتح محرر المسودات مباشرة (revisions) لا مركز الإشعارات
-                    .clickable { onOpenRevisions() }
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.EditNote, null, tint = SabqTheme.colors.gold, modifier = Modifier.size(16.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("مقالات تحتاج لمستك ($action)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
-                    Text("ملاحظات التحرير جاهزة — اضغط للتعديل مباشرة.", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk)
-                }
-            }
-        }
-
-        if (tracking.isEmpty()) {
-            EmptyHint(Icons.Filled.Edit, "هنا تبدأ الحكاية — أرسل مقالك الأول من «إرسال مقال رأي».")
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                tracking.forEach { article ->
-                    TrackingCard(article, state.reviewLoading) { viewModel.review(article) }
-                }
-            }
-        }
+    var filter by remember { mutableStateOf("all") }
+    var socialTarget by remember { mutableStateOf<ApiWriterTrackingArticle?>(null) }
+    var extrasTarget by remember { mutableStateOf<ApiWriterTrackingArticle?>(null) }
+    fun declined(a: ApiWriterTrackingArticle) = a.reviewStatus == "rejected" || a.status == "archived" || a.status == "rejected"
+    fun matches(a: ApiWriterTrackingArticle): Boolean = when (filter) {
+        "action" -> a.reviewStatus == "needs_changes"
+        "pending" -> a.reviewStatus == "pending_review"
+        "scheduled" -> a.status == "scheduled"
+        "published" -> a.status == "published"
+        "declined" -> declined(a)
+        else -> true
     }
-}
+    // نفس شرائح iOS (EditorialStates) بالترتيب نفسه.
+    val chips = listOf(
+        DashChip("all", "الكل", null),
+        DashChip("action", WriterEditorialStates.FILTER_NEEDS_CHANGES, tracking.count { it.reviewStatus == "needs_changes" }),
+        DashChip("pending", WriterEditorialStates.FILTER_PENDING, tracking.count { it.reviewStatus == "pending_review" }),
+        DashChip("scheduled", WriterEditorialStates.FILTER_SCHEDULED, tracking.count { it.status == "scheduled" }),
+        DashChip("published", WriterEditorialStates.FILTER_PUBLISHED, tracking.count { it.status == "published" }),
+        DashChip("declined", WriterEditorialStates.NOT_PUBLISHED, tracking.count(::declined)),
+    )
+    val visible = tracking.filter(::matches)
 
-private fun trackingStatusInfo(article: ApiWriterTrackingArticle): Pair<String, Color> = when {
-    article.reviewStatus == "needs_changes" -> "تحتاج إجراءك" to Color(0xFFF59E0B)
-    article.reviewStatus == "rejected" || article.status == "archived" || article.status == "rejected" -> "غير صالحة للنشر" to Color(0xFFEF4444)
-    article.status == "published" -> "منشورة" to Color(0xFF2ED573)
-    article.status == "scheduled" -> "مجدولة" to Color(0xFF33C7D9)
-    article.reviewStatus == "pending_review" -> "تحت المراجعة" to Color(0xFF4090F8)
-    else -> "مسودة" to Color(0xFF8A94A6)
-}
-
-@Composable
-private fun TrackingCard(article: ApiWriterTrackingArticle, reviewLoading: Boolean, onReview: () -> Unit) {
-    val (label, tint) = trackingStatusInfo(article)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(SabqTheme.colors.surface)
-            .border(0.5.dp, SabqTheme.colors.outline.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = false,
+        onRefresh = onRefresh,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(article.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink, maxLines = 2, modifier = Modifier.weight(1f))
-            Text(
-                label,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = tint,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(tint.copy(alpha = 0.12f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
-        }
-        val dateLine = when {
-            article.status == "published" && article.publishedAt != null -> "نُشرت ${writerShortDate(article.publishedAt)}"
-            article.status == "scheduled" && article.scheduledAt != null -> "موعد النشر ${writerShortDate(article.scheduledAt)}"
-            else -> article.updatedAt?.let { "آخر تحديث ${writerShortDate(it)}" }
-        }
-        dateLine?.let { Text(it, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.tertiaryInk) }
-        if (!article.reviewNotes.isNullOrBlank() && (article.reviewStatus == "needs_changes" || article.reviewStatus == "rejected")) {
-            Text(
-                "ملاحظة التحرير: ${article.reviewNotes}",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = SabqTheme.colors.secondaryInk,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(SabqTheme.colors.gold.copy(alpha = 0.08f))
-                    .padding(8.dp),
-            )
-        }
-        Row(
-            modifier = Modifier.clickable(enabled = !reviewLoading) { onReview() }.padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 130.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (reviewLoading) {
-                CircularProgressIndicator(color = SabqTheme.colors.sky, modifier = Modifier.size(11.dp), strokeWidth = 2.dp)
+            if (tracking.isEmpty()) {
+                Box(Modifier.fillMaxWidth().dashSurface().background(SabqTheme.colors.surface)) {
+                    DashEmpty("هنا تبدأ الحكاية", "أرسل مقالك الأول من «إضافة مقال».")
+                }
             } else {
-                Icon(Icons.Filled.Psychology, null, tint = SabqTheme.colors.sky, modifier = Modifier.size(11.dp))
+                DashChipRow(chips, filter) { filter = it }
+                if (visible.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().dashSurface().background(SabqTheme.colors.surface)) {
+                        DashEmpty("لا مقالات في هذه الشريحة")
+                    }
+                }
+                visible.forEach { article ->
+                    TrackingCard(
+                        article = article,
+                        onOpenRevisions = onOpenRevisions,
+                        onAction = { action ->
+                            when (action) {
+                                TrackingAction.Revise -> onOpenRevisions()
+                                TrackingAction.EditRequest -> onRequestEdit(
+                                    article.id, article.title.trim(),
+                                    WriterEditorialStates.label(article.status, article.reviewStatus),
+                                )
+                                TrackingAction.Social -> socialTarget = article
+                                TrackingAction.Extras -> extrasTarget = article
+                            }
+                        },
+                    )
+                }
             }
-            Text("قارئ سبق الأول", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.sky)
         }
+    }
+    socialTarget?.let { a ->
+        WriterSocialProposalSheet(a.id, a.title.trim(), onDismiss = { socialTarget = null })
+    }
+    extrasTarget?.let { a ->
+        WriterOpinionExtrasSheet(a.id, a.title.trim(), onDismiss = { extrasTarget = null })
     }
 }
 
-// ── ورقة «قارئ سبق الأول» ───────────────────────────────────────────
+private enum class TrackingAction(val title: String, val icon: ImageVector) {
+    Revise("عدّل حسب الملاحظات", Icons.Filled.Edit),
+    EditRequest(WriterEditorialStates.REQUEST_EDIT, Icons.Filled.Edit),
+    Social("اقتراح منشور X", Icons.AutoMirrored.Filled.Send),
+    Extras("جملة المقال والتصويت", Icons.Filled.FormatQuote),
+}
+
+/** أفعال البطاقة بالترتيب؛ الأول هو الزر الأزرق والباقي تحت ⋯ — مرآة trackingActions في iOS. */
+private fun trackingActions(a: ApiWriterTrackingArticle): List<TrackingAction> = buildList {
+    if (a.reviewStatus == "needs_changes") add(TrackingAction.Revise)
+    if (a.status == "published" && writerWindowOpen(a.publishedAt, 48)) add(TrackingAction.EditRequest)
+    if (a.status == "published" && !a.socialPostLive && writerWindowOpen(a.publishedAt, 72)) add(TrackingAction.Social)
+    if (a.reviewStatus != "rejected" && a.status != "archived") add(TrackingAction.Extras)
+}
 
 @Composable
-private fun ReviewSheetContent(result: ApiWriterReviewResult, title: String) {
-    Column(
-        modifier = Modifier
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Psychology, null, tint = SabqTheme.colors.sky, modifier = Modifier.size(20.dp))
-            Text("قارئ سبق الأول", fontSize = 17.sp, fontWeight = FontWeight.Black, color = SabqTheme.colors.ink)
-        }
-        Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk, maxLines = 2)
-        result.overallScore?.let { score ->
-            val tint = when {
-                score >= 70 -> SabqTheme.colors.leaf
-                score >= 50 -> SabqTheme.colors.gold
-                else -> SabqTheme.colors.coral
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                Text("$score", fontSize = 28.sp, fontWeight = FontWeight.Black, color = tint)
-                Text(
-                    "من 100 — الملاحظات اقتراحات اختيارية، وأنت صاحب النص النهائي.",
-                    fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk,
+private fun TrackingCard(
+    article: ApiWriterTrackingArticle,
+    onOpenRevisions: () -> Unit,
+    onAction: (TrackingAction) -> Unit,
+) {
+    // نفس بطاقة لوحات التحرير: شارة، العنوان، التاريخ، زر أزرق واحد والباقي تحت ⋯.
+    val label = WriterEditorialStates.label(article.status, article.reviewStatus)
+    val tone = WriterEditorialStates.tone(label)
+    val dateLine = when {
+        article.status == "published" && article.publishedAt != null -> "نُشرت ${writerShortDate(article.publishedAt)}"
+        article.status == "scheduled" && article.scheduledAt != null -> "موعد النشر ${writerShortDate(article.scheduledAt)}"
+        else -> article.updatedAt?.let { "آخر تحديث ${writerShortDate(it)}" }
+    }
+    val actions = trackingActions(article)
+    val primary = actions.firstOrNull()
+    val rest = actions.drop(1)
+    DashCard(
+        pills = listOf(DashPillSpec(label, tone)),
+        // بعض العناوين تصل بسطر فارغ في أولها، فيظهر فراغ فوق العنوان.
+        title = article.title.trim(),
+        meta = dateLine.orEmpty(),
+        extra = {
+            if (!article.reviewNotes.isNullOrBlank() && (article.reviewStatus == "needs_changes" || article.reviewStatus == "rejected")) {
+                DashNote(
+                    "ملاحظة التحرير: ${article.reviewNotes}",
+                    if (article.reviewStatus == "rejected") DashTone.Red else DashTone.Amber,
                 )
             }
-        }
-        result.summary?.takeIf { it.isNotBlank() }?.let { QuoteText(it) }
-        result.checks.forEach { check ->
-            val tint = when {
-                check.score >= 70 -> SabqTheme.colors.leaf
-                check.score >= 50 -> SabqTheme.colors.gold
-                else -> SabqTheme.colors.coral
+        },
+    ) {
+        if (primary != null) {
+            // زر أزرق ممتلئ للفعل المطلوب منك، وناعم لـ«جملة المقال والتصويت».
+            DashActionButton(primary.title, soft = primary == TrackingAction.Extras) {
+                if (primary == TrackingAction.Revise) onOpenRevisions() else onAction(primary)
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SabqTheme.colors.paleFill)
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("${check.score}", fontSize = 13.sp, fontWeight = FontWeight.Black, color = tint)
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(check.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink)
-                    Text(check.note, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk)
+        }
+        Spacer(Modifier.weight(1f))
+        if (rest.isNotEmpty()) {
+            DashMoreButton { close ->
+                rest.forEach { action ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(action.title) },
+                        leadingIcon = { Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { close(); onAction(action) },
+                    )
                 }
             }
         }
-        BulletBlock("عناوين مقترحة", result.headlineSuggestions)
-        BulletBlock("نقاط قوة", result.strengths)
-        BulletBlock("ادّعاءات تحتاج توثيقًا", result.sourceFlags + result.sensitiveClaims)
-        Spacer(Modifier.size(20.dp))
     }
 }
 
@@ -849,15 +953,14 @@ private fun WorkspaceCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .dashSurface()
             .background(SabqTheme.colors.surface)
-            .border(0.5.dp, SabqTheme.colors.outline.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(14.dp))
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Black, color = SabqTheme.colors.ink)
+            Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.ink)
         }
         content()
     }
@@ -895,16 +998,22 @@ private fun AlertsCard(
 }
 
 @Composable
-private fun MetricTile(value: String, label: String, modifier: Modifier = Modifier) {
-    Column(
+private fun MetricTile(value: String, label: String, icon: ImageVector, tone: DashTone, modifier: Modifier = Modifier) {
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(SabqTheme.colors.paleFill)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Dash.canvas())
             .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Black, color = SabqTheme.colors.ink)
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = SabqTheme.colors.secondaryInk)
+        Box(Modifier.size(32.dp).clip(CircleShape).background(tone.bg()), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = tone.fg(), modifier = Modifier.size(15.dp))
+        }
+        Column {
+            Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SabqTheme.colors.ink, maxLines = 1)
+            Text(label, fontSize = 12.sp, color = SabqTheme.colors.secondaryInk, maxLines = 1)
+        }
     }
 }
 
@@ -989,23 +1098,6 @@ private fun IdeaCard(idea: ApiWriterIdea, onStart: () -> Unit) {
     }
 }
 
-@Composable
-private fun TrackingCounter(label: String, value: Int, tint: Color, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(SabqTheme.colors.surface)
-            .border(0.5.dp, SabqTheme.colors.outline.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text("$value", fontSize = 18.sp, fontWeight = FontWeight.Black, color = tint)
-        Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = SabqTheme.colors.secondaryInk, maxLines = 1)
-    }
-}
-
-/** تاريخ عربي بتوقيت الرياض — "الأحد 19 يوليو — 6:00 ص" أو "19 يوليو" */
 private fun writerShortDate(iso: String, withTime: Boolean = true): String {
     return try {
         val instant = Instant.parse(iso)

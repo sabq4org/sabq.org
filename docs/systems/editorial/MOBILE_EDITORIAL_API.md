@@ -15,7 +15,8 @@
 
 | المسار | من | الوصف |
 |---|---|---|
-| `GET /me` | أي منسوب | `{ userId, name, canReport, canNews, twoFactorEnabled }` |
+| `GET /me` | أي منسوب | `{ userId, name, canReport, canNews, twoFactorEnabled, canWrite? }`، و`canOpinion` (قدرات تبويب «الرأي» في «مكتب سبق»)، وللمحرر (`canNews`) أيضًا `pushTarget` و`hasDesk` و`canApproveHolds` (12-07). التطبيقان يبنيان بوابات اللوحات على هذه القدرات مع أسماء الأدوار |
+| `PUT /push-target` | المحرر (`canNews`) | `{ target: "auto"\|"reader"\|"desk"\|"both" }` → `{ pushTarget }`. أين يصل إشعار «خبر جديد / طلب تعديل»: `auto` = «مكتب سبق» إن كان مثبتًا ونشطًا وإلا تطبيق «سبق». مخزن في `system_settings` (`editorial.push_target:<userId>`)، المنطق `resolveEditorialPushRoutes` في `shared/editorialSupervisorPush.ts` |
 | `GET /my-news?filter=all\|pending\|needs_changes\|scheduled\|published\|draft` | المراسل | `{ counts, editRequestsReady, items[] }`. أخبار المستخدم (مؤلف أو مراسل أو مُرسِل، بلا الرأي) المحدَّثة خلال 120 يومًا، حتى 100. المُعاد له أولًا. الحالات كما في `/dashboard/reporter/articles` (`myNewsStatus` في `shared/mobileEditorial.ts`). كل عنصر يحمل `stateLabel` (من القاموس الموحّد) و`pendingEditRequest` و`lastEditRequest` (`outcome` pending/approved/rejected، `label`، `urgent`، `decisionNote` للمرفوض، `decidedAt`؛ الملغى لا يظهر) و`canRequestEdit` و`url` للمنشور |
 | `GET /performance?period=7\|30\|all` | المراسل أو كاتب الرأي | «أداء أخباري»/«أدائي» في طلب واحد (`ContributorPerformance` في `shared/contributorPerformance.ts`): المشاهدات وتغيرها عن الفترة السابقة، وسلسلة يومية، والتفاعل، وأكثر 5 مواد قراءة، وعدادات الحالات، والنشاط، والترتيب الشهري بين أصحاب الأخبار (كاش 5 دقائق مشترك)، وتعليق القرّاء. الاستعلامات متوازية في `contributorPerformanceService.ts`، وكاش دقيقة لكل مستخدم وفترة |
 | `GET /edit-requests/context/:articleId` | المراسل أو كاتب الرأي (منذ 2026-10-31) | المادة وفقراتها القابلة للتعديل وطلبه المفتوح (خدمة الويب `getEditRequestContext`) |
@@ -23,7 +24,12 @@
 | `POST /edit-requests/:id/cancel` | المراسل أو كاتب الرأي | إلغاء طلبه المفتوح |
 
 > **قرار الطلب في «إشعاراتي التحريرية» (2026-10-31):** الاعتماد أو الرفض يظهر أيضًا في `GET /api/v1/notifications` بنوع `edit_request_approved` أو `edit_request_rejected` (السبب في `reviewerNote`)، ورابط `sabq://article/<slug>?editRequest=<id>` أو `sabq://draft/<articleId>?editRequest=<id>`، مع دفع APNs بنوع `editorial.edit_request_*` حسب تفضيل `revisionEnabled`. أشكال الاستجابة لم تتغير، والطلب الثاني المتزامن يرجع `409 EDIT_REQUEST_PENDING` كالمعتاد. التطبيق يعرض النوعين الجديدين بالأيقونة الافتراضية إلى أن يُضافا إلى `EditorialNotificationsView`.
-| `GET /news`, `/news/categories`, `/news/:id`, `POST /news/:id/publish\|schedule\|return`, `GET /news/edit-requests/:id`, `POST …/approve\|reject` | المشرف (`articles.publish`) | نفس مسارات «الأخبار» في «مكتب سبق» حرفيًا (`registerStaffNewsRoutes` في `server/routes/staffNewsDesk.ts`)، الشكل في [`STAFF_APP_API.md`](./STAFF_APP_API.md) |
+| `GET /news`, `/news/categories`, `/news/:id`, `POST /news/:id/publish\|schedule\|return\|quick-edit`, `GET /news/edit-requests/:id`, `POST …/approve\|reject` | المشرف (`articles.publish`) | نفس مسارات «الأخبار» في «مكتب سبق» حرفيًا (`registerStaffNewsRoutes` في `server/routes/staffNewsDesk.ts`)، الشكل في [`STAFF_APP_API.md`](./STAFF_APP_API.md). `quick-edit` (12-07): `{ title?, subtitle?, isBreaking?, isFeatured?, hideFromHomepage?, expectedUpdatedAt }` قبل القرار فقط، يعيد `{ article }` بالقيم الجديدة و`updatedAt`؛ 409 عند قفل أو تغيّر النسخة |
+| `GET /summary` | المحرر (`canNews`) | أرقام لوحة «المشرف العام» (12-07): `{ today: { published, scheduled, drafts, editRequests }, inbox: { contactPending, ticketsOpen } \| null }`. `published` = منشور اليوم بتوقيت الرياض، `editRequests` = طلبات التعديل المفتوحة؛ `inbox` للمشرف العام فقط (admin/system_admin/superadmin) وإلا `null`. مخزّن 30 ثانية (`getAdminSummary`) |
+| `GET /holds` | المحرر (`canNews`) | «أخبار محجوزة» (12-07): `{ canApprove, pending[], recent[] }` من `listPublishHolds` (أخبار طُلب نشرها وفيها كلمة محظورة)؛ `recent` لمن يملك الاعتماد فقط |
+| `POST /holds/:id/decide`, `POST /holds/:id/return` | من يملك `canApprovePublishHolds` (`*` أو صلاحية اعتماد المحجوز) | `{ action: "publish"\|"schedule"\|"delete" }` أو `{ note? }` → `{ hold }`. نفس `decidePublishHold`/`returnPublishHold` في لوحة الويب؛ الإنجليزي/الأوردو ومقال الرأي 409 (يُقرَّر من المحرر على الويب) |
+| `GET /published`, `POST /published/:id/action` | المحرر (`canNews`) | «المنشور خلال 48 ساعة» (12-07): `{ actions[], items[] }` (عربي، بلا الرأي، حتى 60)؛ `action`: `toggle_breaking` (`articles.publish`، خدمة «عاجل واحد» `toggleArticleBreakingExclusive`) \| `toggle_featured` (`articles.feature`) \| `toggle_hidden` (`articles.publish`) → `{ item }`. `server/services/mobileEditorialManagerService.ts` |
+| `GET /opinion/pending`, `GET /opinion/:id/content`, `POST /opinion/:id/publish\|schedule\|return-to-writer` | قدرات `canOpinion` (`view`/`publish`/`schedule`/`returnToWriter`) | مقالات الرأي بانتظار التحرير (12-07): `pending` = عناصر لوحة «الرأي» في «مكتب سبق» بحالة `new_draft`/`in_prep` (`{ items: StaffOpinionItem[] }`، الأقدم أولًا)؛ `schedule` يقبل `{ mode: "fixed_slot" }` (موعد الكاتب، الافتراضي) أو `{ scheduledAt }`؛ `return-to-writer` `{ note }` (3 أحرف فأكثر). نفس `staffOpinionDeskService`، `server/routes/mobileEditorialOpinion.ts` |
 
 ## التطبيق (iOS)
 
@@ -35,6 +41,10 @@
 ## غير مشمول بعد
 
 - تعليق لكل صورة، والتصنيف و«عاجل» عند الإرسال من الجوال: تحتاج تغيير `/articles/submit` في `mobileApiRoutes.ts` (فوق سقف الأسطر) فتُنقل لوحدة مستقلة أولًا.
+
+## محرر مسؤول المنصة في أندرويد (12-07)
+
+`android-native/.../feature/admin/AdminArticleEditorScreen.kt` (مسار `admin/editor?id=&type=`) مرآة iOS `AdminArticleEditorView`: يقرأ ويكتب عبر `/api/v1/admin/articles` (`GET`/`PATCH :id` مع `expectedUpdatedAt`، و`POST` للجديد خبرًا أو رأيًا مع `opinionAuthorId`)، ويستخدم `/admin/ai/summarize` و`/admin/seo/generate` و`/admin/media/upload` و`/admin/users`. المتن محرر HTML داخل WebView. لا endpoint جديد في السيرفر.
 
 ## القاموس الموحّد للحالات (2026-10-31)
 

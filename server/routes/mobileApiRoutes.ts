@@ -20,8 +20,10 @@ import { recordFailure, isLockedOut, clearFailures } from "../services/authAttem
 import { createWebResetLink, sendPasswordResetCodeEmail } from "../services/passwordResetService";
 import { normalizePhone } from "../services/phoneAuth";
 import { isUniqueViolation } from "../utils/pgError";
+import { registerNewDeviceAtomically } from "../services/deviceRegistrationPersistence";
 import { parseLimit, paginationOrReject, boundedLimit } from "../utils/pagination";
 import { EMAIL_FORMAT_REGEX } from "../services/phoneRegistrationService";
+import { logArchiveEvents } from "../services/articleArchiverService";
 import {
   assertOpinionAuthorPipelineOpen,
   canSelfAssignSchedule,
@@ -574,38 +576,12 @@ router.post("/devices/register", async (req: Request, res: Response) => {
       });
     }
 
-    // Create new device
-    const insertPayload = {
-        deviceToken: finalToken,
-        tokenProvider,
-        userId: effectiveUserId,
-        platform,
-        deviceName,
-        osVersion,
-        appVersion,
-        locale: deviceLocale,
-        timezone,
-        ...(safeBundleId ? { bundleId: safeBundleId } : {}),
-    };
-    let newDevice: { id: string };
-    try {
-      const [row] = await db
-        .insert(pushDevices)
-        .values({
-          ...insertPayload,
-          ...(safeInstallationId ? { installationId: safeInstallationId } : {}),
-        } as any)
-        .returning({ id: pushDevices.id });
-      newDevice = row;
-    } catch (err: any) {
-      if (!/installation_id/i.test(String(err?.message ?? err))) throw err;
-      console.warn("[Mobile API] devices/register: installation_id missing — inserting without it");
-      const [row] = await db
-        .insert(pushDevices)
-        .values(insertPayload as any)
-        .returning({ id: pushDevices.id });
-      newDevice = row;
-    }
+    const newDevice = await registerNewDeviceAtomically({
+      finalToken, tokenProvider, effectiveUserId, sessionUserId: session?.userId,
+      untrustedBodyUserId: req.body?.userId, platform, deviceName, osVersion,
+      appVersion, locale: deviceLocale, timezone, bundleId, safeBundleId,
+      installationId: safeInstallationId,
+    });
 
     console.log(`[Mobile API] New device registered: ${platform} (${tokenProvider}) ${newDevice.id}`);
 
@@ -2897,13 +2873,13 @@ router.use((_req, res, next) => {
   next();
 });
 
-
 import { memoryCache as sharedMemoryCache, withSWR, withCache, CACHE_TTL } from "../memoryCache";
 import { readWithFreshWindow } from "../utils/freshWindowCache";
 import { getApprovedCommentTree } from "../services/mobileCommentTreeService";
 import { getLiveArticleViews } from "../services/articleViewCounterService";
 import { getMobileAuthorPage } from "../services/mobileAuthorPageService";
 import { formatArticleForMobile } from "../services/mobileArticleFormat";
+import { sanitizeArticleHtml } from "../utils/sanitizeHtml";
 
 function getCached(key: string) {
   return sharedMemoryCache.get(key);
@@ -4451,9 +4427,8 @@ router.post("/newsletter/unsubscribe", async (req: Request, res: Response) => {
 function toMobileArticleHTML(raw: string): string {
   const text = raw.trim();
   if (!text) return "";
-
   if (/<(p|div|h[1-6]|ul|ol|li|blockquote|br)\b/i.test(text)) {
-    return text;
+    return sanitizeArticleHtml(text); // محرر التطبيق المنسّق يرسل HTML: يُعقَّم (DOMPurify)
   }
 
   const escapeHTML = (s: string) =>
@@ -4943,7 +4918,7 @@ router.get("/articles/:id/draft", async (req: Request, res: Response) => {
         // Convert stored block HTML back to a plain-text body that
         // matches the textarea the submission form uses. The
         // resubmit endpoint will re-wrap it via toMobileArticleHTML.
-        body: htmlToPlain(article.content || ""),
+        body: htmlToPlain(article.content || ""), bodyHtml: sanitizeArticleHtml(article.content || ""),
         excerpt: article.excerpt || "",
         imageUrl: article.imageUrl,
         albumImages: article.albumImages || [],
@@ -8018,6 +7993,7 @@ router.post("/admin/articles/:id/archive", async (req: Request, res: Response) =
       .update(articles)
       .set({ status: "archived", reviewStatus: null, reviewNotes: reason, updatedAt: new Date() })
       .where(eq(articles.id, req.params.id));
+    await logArchiveEvents([req.params.id], admin.userId, reason);
 
     await notifyArticleStakeholders(article, "archived", reason, { excludeUserId: admin.userId });
 

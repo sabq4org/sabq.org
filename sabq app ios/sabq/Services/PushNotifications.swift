@@ -29,6 +29,10 @@ enum NotificationDeepLink: Hashable {
     case survey(token: String)
     /// sabq://writer/tickets/<id> — ردّ التحرير على محادثة الكاتب.
     case writerTicket(id: String)
+    /// sabq://editorial/news/<articleId> — خبر مراسل بانتظار قرار المحرر.
+    case supervisorNews(id: String)
+    /// sabq://editorial/edit-request/<id> — طلب تعديل بانتظار المحرر.
+    case supervisorEditRequest(id: String)
 }
 
 /// Coordinator owned by `sabqApp` — exposes the latest APNs device token
@@ -186,6 +190,8 @@ final class NotificationsStore {
         // sabq://match/<id>              — match center (WC / sports alerts)
         // sabq://asian-cup/match/<id>    — Asian Cup match center
         // sabq://survey/<token>          — personal survey invitation (SurveyView)
+        // sabq://editorial/news/<id>     — supervisor: news waiting for a decision
+        // sabq://editorial/edit-request/<id> — supervisor: edit request review
         // Universal Links من الويب: نفس /roshn وصفحات الأندية تفتح التجربة
         // الأصلية بدل بدء التطبيق على الرئيسية.
         if url.scheme == "https", ["sabq.org", "www.sabq.org"].contains(url.host ?? "") {
@@ -232,6 +238,11 @@ final class NotificationsStore {
         case "survey" where isValidToken(value): return .survey(token: value)
         case "writer":
             if path.count >= 2, path[0] == "tickets", isValidToken(path[1]) { return .writerTicket(id: path[1]) }
+            return nil
+        case "editorial":
+            // sabq://editorial/news/<id> و sabq://editorial/edit-request/<id> (12-07)
+            if path.count >= 2, path[0] == "news", isValidToken(path[1]) { return .supervisorNews(id: path[1]) }
+            if path.count >= 2, path[0] == "edit-request", isValidToken(path[1]) { return .supervisorEditRequest(id: path[1]) }
             return nil
         case "match":
             if let id = Int(value), id > 0 { return .match(id: id) }

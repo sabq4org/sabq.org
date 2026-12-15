@@ -1,3 +1,5 @@
+import { botDraftImageInput } from "../services/mcp/botDraftImageInput";
+import { bridgeBotIdentity } from "../services/mcp/botApiIdentity";
 // ----------------------------------------------------------------------------
 // «مسودات البوتات» — Bot Drafts API (HTTP فقط؛ البيانات في botDraftsService)
 //
@@ -80,12 +82,15 @@ import {
   type BotIdentity,
   botAllowedPublishers,
   setBotArticlePublisher,
+  personalOwnershipWhere,
 } from "../services/botDraftsService";
 import { isLegacyNashr } from "../services/botEditorLegacyAudit";
 import { NASHR_ACTION_CAPABILITY, isLegacyLifecycleBody, nashrArticleScope, runNashrAction } from "../services/botEditorLifecycle";
 import { assertEditorCapability, blockProtectedWrite } from "../services/botEditorCapabilityGuard";
 
 import { authenticatePublisherToken } from "../services/botPublisherTokenService";
+import { getUserRoleNames, userHasPermission } from "../rbac";
+import { canAccessBotDraftAdminReport, defaultBotDraftReportFilters, getBotDraftAdminReport, findBotDraftDuplicates } from "../services/botDraftReportingService";
 
 const router = Router();
 // Authentication failures are bounded too; internal routes bypass the global limiter.
@@ -103,6 +108,12 @@ function sendError(res: Response, status: number, body: BotDraftErrorBody): void
 async function requireBotToken(req: BotRequest, res: Response, next: NextFunction) {
   res.setHeader("Cache-Control", "private, no-store");
   try {
+    if ((req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge) {
+      const resolved = await bridgeBotIdentity(req, "drafts");
+      if ("code" in resolved) return res.status(403).json(resolved);
+      req.bot = resolved.identity;
+      return blockProtectedWrite(req, res, next);
+    }
     const raw = /^Bearer\s+(.+)$/i.exec(req.headers.authorization?.trim() ?? "")?.[1]?.trim();
     if (raw?.startsWith("botpub_")) {
       const personal = await authenticatePublisherToken(raw);
@@ -123,6 +134,30 @@ async function requireBotToken(req: BotRequest, res: Response, next: NextFunctio
     console.error("[BotDrafts] personal authentication unavailable");
     sendError(res, 503, { code: "server_error", message: "خدمة التحقق من الربط غير متاحة مؤقتًا" });
   }
+}
+
+async function mayViewPublishingReport(userId: string): Promise<boolean> {
+  const [roles, audit] = await Promise.all([getUserRoleNames(userId), userHasPermission(userId, "system.view_audit")]);
+  return canAccessBotDraftAdminReport(roles, audit);
+}
+
+async function requirePersonalBotAdmin(req: BotRequest, res: Response, next: NextFunction) {
+  if (!req.bot?.personal) return sendError(res, 403, { code: "forbidden_action", message: "يتطلب هذا المسار توكن مستخدم شخصي" });
+  try {
+    assertPersonalCapability(req.bot, "read");
+    if (!(await mayViewPublishingReport(req.bot.personal.userId))) {
+      return sendError(res, 403, { code: "forbidden_action", message: "هذه الخدمة لمسؤول النظام فقط" });
+    }
+    next();
+  } catch (error) { handleError(res, error, "admin-authorize"); }
+}
+
+function requirePersonalBotRead(req: BotRequest, res: Response, next: NextFunction) {
+  try {
+    if (!req.bot?.personal) return sendError(res, 403, { code: "forbidden_action", message: "يتطلب هذا المسار توكن مستخدم شخصي" });
+    assertPersonalCapability(req.bot, "read");
+    next();
+  } catch (error) { handleError(res, error, "duplicate-authorize"); }
 }
 
 function requireUploadCapability(req: BotRequest, res: Response, next: NextFunction) {
@@ -187,7 +222,7 @@ function handleError(res: Response, error: unknown, action: string): void {
 }
 
 function requestContext(req: Request) {
-  return { ip: req.ip, userAgent: req.get("user-agent") };
+  return { ip: req.ip, userAgent: (req as Request & { sabqMcpBridge?: unknown }).sabqMcpBridge ? "MCP bridge" : req.get("user-agent") };
 }
 
 async function forNashr(req: BotRequest, res: Response, action: Parameters<typeof runNashrAction>[1], label: string): Promise<boolean> {
@@ -273,13 +308,7 @@ router.post(
   },
 );
 
-router.post(
-  BOT_DRAFTS_IMAGES_PATH,
-  requireBotToken,
-  botWriteLimiter,
-  requireUploadCapability,
-  parseBotImageUpload,
-  async (req: BotRequest, res: Response) => {
+const handleBotImage = async (req: BotRequest, res: Response) => {
     const file = req.file;
     if (!file) {
       return sendError(res, 400, {
@@ -335,8 +364,11 @@ router.post(
     } catch (error) {
       handleError(res, error, "upload-image");
     }
-  },
-);
+  };
+
+router.post(BOT_DRAFTS_IMAGES_PATH, requireBotToken, botWriteLimiter, requireUploadCapability, parseBotImageUpload, handleBotImage);
+router.post(BOT_DRAFTS_IMAGES_PATH + "/from-url", requireBotToken, botWriteLimiter, requireUploadCapability, botDraftImageInput, handleBotImage);
+router.post(BOT_DRAFTS_IMAGES_PATH + "/inline", requireBotToken, botWriteLimiter, requireUploadCapability, botDraftImageInput, handleBotImage);
 
 router.get(`${BOT_DRAFTS_BASE_PATH}/me`, requireBotToken, async (req: BotRequest, res: Response) => {
   const principal = req.bot?.personal;
@@ -352,12 +384,57 @@ router.get(`${BOT_DRAFTS_BASE_PATH}/me`, requireBotToken, async (req: BotRequest
 router.get(`${BOT_DRAFTS_BASE_PATH}/publishers`, requireBotToken, async (req: BotRequest, res: Response) => {
   try {
     const principal = req.bot?.personal;
-    if (principal) return res.json(await listPublisherChoices(principal.userId));
+    if (principal) {
+      const choices = await listPublisherChoices(principal.userId);
+      // Reporting access is independent of permission to move an already published story.
+      const canViewReport = principal.capabilities.includes("read") &&
+        await mayViewPublishingReport(principal.userId).catch(() => false);
+      return res.json({ ...choices, canViewReport });
+    }
     const allowed = await botAllowedPublishers(req.bot!);
     if (!allowed) return sendError(res, 403, { code: "forbidden_action", message: "هذا البوت لا يملك اختيار الناشر" });
     res.json(await choicesFor(allowed));
   } catch (error) {
     handleError(res, error, "publishers");
+  }
+});
+
+const reportStatus = z.enum(["draft", "ready_to_publish", "scheduled", "published", "archived"]);
+const reportDate = z.string().datetime({ offset: true });
+const reportQuery = z.object({
+  from: reportDate.optional(), to: reportDate.optional(), agencyId: z.string().trim().min(1).max(128).optional(), editorId: z.string().trim().min(1).max(128).optional(),
+  status: reportStatus.optional(), limit: z.coerce.number().int().min(1).max(100).optional(), offset: z.coerce.number().int().min(0).max(10000).optional(),
+}).strict();
+
+router.get(`${BOT_DRAFTS_BASE_PATH}/admin/report`, requireBotToken, requirePersonalBotAdmin, async (req: BotRequest, res: Response) => {
+  const parsed = reportQuery.safeParse(req.query);
+  if (!parsed.success) return sendError(res, 400, { code: "validation_error", message: "فلاتر التقرير غير صالحة" });
+  try {
+    const defaults = defaultBotDraftReportFilters();
+    res.json(await getBotDraftAdminReport({ from: parsed.data.from ? new Date(parsed.data.from) : defaults.from, to: parsed.data.to ? new Date(parsed.data.to) : defaults.to, agencyId: parsed.data.agencyId, editorId: parsed.data.editorId, status: parsed.data.status, limit: parsed.data.limit, offset: parsed.data.offset }));
+  } catch (cause) {
+    console.error("[BotDrafts] admin report failed", cause);
+    sendError(res, 500, { code: "server_error", message: "تعذر قراءة تقرير نشر سبق" });
+  }
+});
+
+const duplicateBody = z.object({
+  title: z.string().trim().min(3).max(300), from: reportDate.optional(), to: reportDate.optional(), agencyId: z.string().trim().min(1).max(128).optional(), excludeId: z.string().trim().min(1).max(128).optional(), limit: z.coerce.number().int().min(1).max(20).optional(),
+}).strict();
+
+router.post(`${BOT_DRAFTS_BASE_PATH}/duplicates`, requireBotToken, requirePersonalBotRead, async (req: BotRequest, res: Response) => {
+  const parsed = duplicateBody.safeParse(req.body ?? {});
+  if (!parsed.success) return sendError(res, 400, { code: "validation_error", message: "العنوان وفلاتر التكرار غير صالحة" });
+  try {
+    const defaults = defaultBotDraftReportFilters();
+    const personal = req.bot!.personal!;
+    const now = new Date();
+    const isAdmin = await mayViewPublishingReport(personal.userId);
+    const items = await findBotDraftDuplicates({ title: parsed.data.title, from: parsed.data.from ? new Date(parsed.data.from) : defaults.from, to: parsed.data.to ? new Date(parsed.data.to) : new Date(now.getTime() + 30 * 86_400_000), agencyId: parsed.data.agencyId, excludeId: parsed.data.excludeId, limit: parsed.data.limit }, isAdmin ? "admin" : "personal", isAdmin ? undefined : personalOwnershipWhere(req.bot));
+    res.json({ schemaVersion: 1, scope: isAdmin ? "admin" : "personal", query: { title: parsed.data.title, from: parsed.data.from ?? defaults.from.toISOString(), to: parsed.data.to ?? new Date(now.getTime() + 30 * 86_400_000).toISOString() }, items: isAdmin ? items : items.map(({ agency: _agency, ...item }) => item) });
+  } catch (cause) {
+    console.error("[BotDrafts] duplicate check failed", cause);
+    sendError(res, 500, { code: "server_error", message: "تعذر فحص العناوين المتشابهة" });
   }
 });
 

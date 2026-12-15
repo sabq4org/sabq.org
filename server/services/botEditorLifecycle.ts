@@ -1,4 +1,5 @@
 import { eq, sql } from "drizzle-orm";
+import { currentMcpEditorActor } from "./mcp/editorActor";
 import { articleVersions, articles, categories, enArticles, enCategories } from "@shared/schema";
 import { changedSnapshotFields, snapshotFromArticle } from "@shared/articleHistory";
 import { nashrConcurrencySchema, nashrPublishSchema, nashrScheduleSchema } from "@shared/botEditorLifecycle";
@@ -140,7 +141,7 @@ async function writeArabicHistory(tx: any, before: any, after: any, operation: s
   const insert = async (snapshot: object, action: string, changed: string[], createdAt?: Date) => {
     next += 1;
     await tx.insert(articleVersions).values({
-      articleId: after.id, versionNumber: next, action, actorId: null, snapshot, changedFields: changed, reason,
+      articleId: after.id, versionNumber: next, action, actorId: currentMcpEditorActor()?.userId ?? null, snapshot, changedFields: changed, reason,
       ...(createdAt ? { createdAt } : {}),
     });
   };
@@ -210,8 +211,8 @@ export async function runNashrAction(language: Language, action: Action, id: str
     if (language === "en" && !before.englishSlug && (action === "publish" || action === "schedule")) patch.englishSlug = generateEnglishSlug(before.title);
     if (action === "publish" || action === "schedule") {
       const { denyBannedWords } = await import("./publishBannedWordsService");
-      const banned = await denyBannedWords({ userId: null, nextStatus: patch.status, content: { ...before, ...patch }, previous: before, articleId: language === "ar" ? id : null, actorLabel: ACTOR, surface: "bot" });
-      if (banned) throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", bannedWords: banned.bannedWords });
+      const banned = await denyBannedWords({ userId: null, nextStatus: patch.status, content: { ...before, ...patch }, previous: before, articleId: language === "ar" ? id : null, actorLabel: ACTOR, surface: "bot", hold: { language: "ar", scheduledAt: patch.scheduledAt } });
+      if (banned) throw new BotDraftError(403, "forbidden_action", banned.message, { reason: "banned_word", held: banned.held, bannedWords: banned.bannedWords });
     }
     const [saved] = await tx.update(table).set(patch).where(eq(table.id, id)).returning();
     if (!saved || saved.source !== undefined && language === "ar" && saved.source !== before.source) {

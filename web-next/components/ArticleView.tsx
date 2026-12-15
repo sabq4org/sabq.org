@@ -53,6 +53,7 @@ export function ArticleView({
   const updatedLabel = lang === "en" ? "Updated" : lang === "ur" ? "آخری تازہ کاری" : "آخر تحديث";
   const timezoneLabel = lang === "en" ? "Riyadh time" : lang === "ur" ? "ریاض کا وقت" : "بتوقيت الرياض";
   const aiImageLabel = lang === "en" ? "AI-generated image" : lang === "ur" ? "مصنوعی ذہانت سے تیار کردہ تصویر" : "صورة مولدة بالذكاء الاصطناعي";
+  const displayAuthor = bundle.author?.trim().replace(/\s+/g, " ");
   const siteUrl = process.env.PUBLIC_SITE_URL || "https://sabq.org";
   const homeUrl = lang === "en" ? `${siteUrl}/en` : lang === "ur" ? `${siteUrl}/ur` : siteUrl;
   const breadcrumbItems = [
@@ -87,7 +88,7 @@ export function ArticleView({
 
   return (
     <>
-      <SiteHeader />
+      <SiteHeader locale={lang} />
       <main
         id="main-content"
         role="main"
@@ -113,13 +114,13 @@ export function ArticleView({
             {articleTypeLabel && (
               <span className="font-semibold text-primary">{articleTypeLabel}</span>
             )}
-            {bundle.author &&
+            {displayAuthor &&
               (bundle.reporterHref ? (
                 <a href={bundle.reporterHref} className="hover:text-primary">
-                  {bundle.author}
+                  {displayAuthor}
                 </a>
               ) : (
-                <span>{bundle.author}</span>
+                <span>{displayAuthor}</span>
               ))}
             {published && (
               <time dateTime={bundle.publishedAt ?? undefined}>{published} ({timezoneLabel})</time>
@@ -200,6 +201,7 @@ export function ArticleView({
               >
                 {lang === "en"
                   ? bundle.category ? `Latest in ${bundle.category}` : "Latest news"
+                  : lang === "ur" ? "تازہ ترین خبریں"
                   : bundle.category
                     ? `آخر أخبار ${bundle.category}`
                     : "آخر الأخبار ذات الصلة"}
@@ -227,7 +229,7 @@ export function ArticleView({
           )}
         </article>
       </main>
-      <SiteFooter />
+      <SiteFooter locale={lang} />
 
       <script
         type="application/ld+json"

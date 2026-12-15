@@ -1,0 +1,33 @@
+.landing { min-height: 100vh; background: #f4f7fb; color: #1b2b3a; font-family: "IBM Plex Sans Arabic", Arial, sans-serif; }
+.landing * { box-sizing: border-box; }
+.landing a { color: #0b6fa8; text-decoration: none; }
+.nav { height: 76px; background: #fff; }
+.navInner, .main { width: 90%; max-width: 960px; margin: 0 auto; }
+.navInner { height: 100%; display: flex; align-items: center; justify-content: space-between; }
+.logo { width: 54px; height: auto; display: block; }
+.login { min-height: 44px; display: inline-flex; align-items: center; font-weight: 700; font-size: 15px; }
+.header { padding: 36px 0 26px; text-align: right; }
+.kicker, .description, .card p, .step p { color: #55667a; }
+.kicker { margin: 0; font-size: 14px; }
+.header h1 { font-weight: 700; margin: 0 0 4px; font-size: 40px; line-height: 1.35; }
+.description { margin: 0; line-height: 1.7; }
+.grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 28px; direction: rtl; }
+.card { background: #fff; border-radius: 22px; padding: 28px; box-shadow: 0 6px 26px #1b2b3a08; }
+.card h2 { font-weight: 700; margin: 0; font-size: 21px; line-height: 1.5; }
+.switch { display: flex; align-items: center; gap: 0; background: #f4f7fb; padding: 5px; border-radius: 40px; margin: 18px 0 22px; }
+.switch button { flex: 1; min-height: 44px; border: 0; border-radius: 30px; padding: 0 16px; background: transparent; color: #0b6fa8; font-family: inherit; font-weight: 700; font-size: 15px; cursor: pointer; }
+.switch button[aria-pressed="true"], .actions a.primary { color: #fff; background: #1e9be6; box-shadow: 0 4px 12px #1e9be638; }
+.plan h3 { font-weight: 700; margin: 0; font-size: 24px; line-height: 1.5; }
+.plan p { margin: 7px 0 16px; font-size: 15px; line-height: 1.8; }
+.actions { display: flex; align-items: center; gap: 18px; }
+.actions a { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; }
+.primary { flex: 1; border-radius: 30px; }
+.steps { list-style: none; padding: 0; margin: 6px 0 0; }
+.step { display: flex; gap: 14px; padding: 16px 0; align-items: flex-start; }
+.step + .step { border-top: 1px solid #e4ebf2; }
+.stepNumber { flex: none; width: 34px; height: 34px; border-radius: 50%; background: #e6f4fd; color: #0b6fa8; font: 700 15px/34px Arial, sans-serif; text-align: center; }
+.step strong { display: block; font-size: 15px; line-height: 1.6; }
+.step p { margin: 3px 0 0; font-size: 14px; line-height: 1.8; }
+.footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #e4ebf2; margin: 24px 0; padding: 16px 0; }
+.footer strong, .footer a { font-size: 15px; font-weight: 700; }
+@media (max-width: 750px) { .nav { height: 66px; } .logo { width: 46px; } .header { padding: 20px 0; } .header h1 { font-size: 30px; } .grid { display: block; } .card { padding: 20px; margin-bottom: 24px; } .switch button { padding: 0 7px; font-size: 14px; } .plan h3 { font-size: 21px; } .footer { flex-wrap: wrap; gap: 8px 20px; } }

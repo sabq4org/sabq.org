@@ -1,1084 +1,661 @@
+/**
+ * «المراسلون» في لوحة التحكم (تصور 2026-12-15، البوت رحّال).
+ * إنتاج المراسلين هذا الشهر، صحة تراخيصهم، ما ينتظر قرار المسؤول، والتغطية حسب المدينة.
+ * القائمة من /api/admin/reporters (سريعة)، والأرقام من /api/admin/reporters/pulse.
+ */
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { format } from "date-fns";
-import { ar } from "date-fns/locale";
-import { apiUrl } from "@/lib/queryClient";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { DashboardPageShell } from "@/components/dashboard/DashboardPageShell";
-import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  AsideRow,
+  Num,
+  PageTop,
+  PortalHero,
+  PortalPage,
+  PortalRoot,
+  Sec,
+  Spark,
+  todayLong,
+} from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
+import { apiRequest, apiUrl, queryClient } from "@/lib/queryClient";
+import { isInstitutionalMediaByline } from "@shared/mediaLicense";
+import { useToast } from "@/hooks/use-toast";
 import {
-  AlertTriangle,
-  ArrowUpDown,
-  BadgeCheck,
-  Briefcase,
-  Clock,
-  ExternalLink,
-  Eye,
-  FileCheck2,
-  FileText,
-  Loader2,
-  MapPin,
-  MessageSquare,
-  Mic,
-  Newspaper,
-  RefreshCcw,
-  Search,
-  ShieldAlert,
-  ThumbsUp,
-  Users,
-  X,
-} from "lucide-react";
-import { VerificationChips, VerificationSummary } from "@/components/account/VerificationChips";
-import { cn } from "@/lib/utils";
-import { MediaLicenseAdminActions } from "@/components/MediaLicenseAdminActions";
+  agoAr,
+  daysSince,
+  formatCount,
+  Ico,
+  LICENSE_META,
+  LICENSE_ORDER,
+  licenseKey,
+  LicenseDot,
+  licenseLine,
+  PersonMark,
+  remindedRecently,
+  TEAM_CSS,
+  ToolSearch,
+  ToolTab,
+  useRemind,
+  usePendingApplications,
+  type LicenseKey,
+} from "@/components/team-pages/teamUi";
+import {
+  ReporterFile,
+  REPORTERS_KEY,
+  REPORTERS_PULSE_KEY,
+  type ReporterPulse,
+  type ReporterSummary,
+} from "@/components/team-pages/ReporterFile";
 
-type ReporterSummary = {
+type SortBy = "active" | "login" | "city";
+/** المراسل | المدينة | الترخيص | آخر خبر | آخر 14 يومًا | هذا الشهر | › */
+const REPORTER_COLS = "minmax(200px,1.4fr) minmax(110px,1fr) minmax(110px,.9fr) minmax(100px,.8fr) minmax(130px,1fr) minmax(120px,.9fr) 30px";
+const INACTIVE_DAYS = 30;
+
+type Decision = {
   id: string;
-  name: string;
-  email: string | null;
-  emailVerified?: boolean;
-  phoneNumber?: string | null;
-  phoneVerified?: boolean;
-  profileImageUrl: string | null;
-  jobTitle: string | null;
-  city: string | null;
-  lastLoginAt: string | null;
-  mediaLicense: {
-    hasLicense: boolean;
-    expired: boolean;
-    expiringSoon: boolean;
-    needsCorrection: boolean;
-    pendingReview: boolean;
-    adminNote: string | null;
-    number: string | null;
-    submittedAt: string | null;
-    expiresAt: string | null;
-    hasFile: boolean;
-  };
+  reporter: ReporterSummary;
+  kind: "approve" | "renew" | "inactive";
+  icon: string;
+  tone: string;
+  title: string;
+  line: string;
+  age: { text: string; tone: string };
 };
-
-type ReporterArticlesResponse = {
-  reporter: { id: string; name: string; profileImageUrl: string | null } | null;
-  articles: Array<{
-    id: string;
-    title: string;
-    slug: string | null;
-    status: string;
-    reviewStatus: string | null;
-    publishedAt: string | null;
-    scheduledAt: string | null;
-    createdAt: string | null;
-    views: number;
-    likes: number;
-    comments: number;
-  }>;
-  totals?: {
-    totalArticles?: number;
-    totalViews?: number;
-    totalLikes?: number;
-    totalComments?: number;
-  };
-  pagination?: { page: number; limit: number; total: number };
-};
-
-type LicenseFilter =
-  | "all"
-  | "licensed"
-  | "expired"
-  | "missing"
-  | "needs_correction"
-  | "pending_review";
-
-type SortByOption = "license" | "last_login" | "name";
-
-function formatDate(iso: string | null | undefined, withTime = true) {
-  if (!iso) return "—";
-  try {
-    return format(new Date(iso), withTime ? "EEEE d MMMM yyyy — h:mm a" : "d/M/yyyy", {
-      locale: ar,
-    });
-  } catch {
-    return "—";
-  }
-}
-
-function ReporterArticleStatusBadge({
-  status,
-  reviewStatus,
-}: {
-  status: string;
-  reviewStatus: string | null;
-}) {
-  if (status === "published") {
-    return (
-      <Badge className="border border-emerald-500/25 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 px-2.5 py-0.5 text-xs">
-        منشورة
-      </Badge>
-    );
-  }
-  if (status === "scheduled") {
-    return (
-      <Badge className="border border-blue-500/25 bg-blue-500/15 text-blue-800 dark:text-blue-300 px-2.5 py-0.5 text-xs">
-        مجدولة
-      </Badge>
-    );
-  }
-  if (reviewStatus === "pending_review") {
-    return (
-      <Badge className="border border-amber-500/25 bg-amber-500/15 text-amber-800 dark:text-amber-300 px-2.5 py-0.5 text-xs">
-        بانتظار المراجعة
-      </Badge>
-    );
-  }
-  if (reviewStatus === "needs_changes") {
-    return (
-      <Badge className="border border-orange-500/25 bg-orange-500/15 text-orange-800 dark:text-orange-300 px-2.5 py-0.5 text-xs">
-        تحتاج تعديلات
-      </Badge>
-    );
-  }
-  if (reviewStatus === "rejected") {
-    return (
-      <Badge className="border border-red-500/25 bg-red-500/15 text-red-800 dark:text-red-300 px-2.5 py-0.5 text-xs">
-        مرفوضة
-      </Badge>
-    );
-  }
-  return (
-    <Badge variant="outline" className="px-2.5 py-0.5 text-xs">
-      مسودة
-    </Badge>
-  );
-}
 
 export default function ReportersPage() {
-  const [licenseFilter, setLicenseFilter] = useState<LicenseFilter>("all");
-  const [cityFilter, setCityFilter] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<SortByOption>("license");
+  const [, navigate] = useLocation();
+  const { toast } = useToast();
+  const [licFilter, setLicFilter] = useState<LicenseKey | "all">("all");
+  const [city, setCity] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<SortBy>("active");
   const [search, setSearch] = useState("");
-  const [selectedReporterId, setSelectedReporterId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [openTab, setOpenTab] = useState<"perf" | "news" | "lic">("perf");
+  const [allCards, setAllCards] = useState(false);
 
-  const {
-    data: reportersData,
-    isLoading,
-    isFetching,
-    isError: reportersError,
-    error: reportersErrorDetail,
-    refetch: refetchReporters,
-  } = useQuery<{ reporters: ReporterSummary[] }>({
-    queryKey: ["/api/admin/reporters"],
+  const listQ = useQuery<{ reporters: ReporterSummary[] }>({ queryKey: [REPORTERS_KEY] });
+  const pulseQ = useQuery<{ reporters: Record<string, ReporterPulse> }>({ queryKey: [REPORTERS_PULSE_KEY] });
+  const reporters = Array.isArray(listQ.data?.reporters) ? listQ.data.reporters : [];
+  const pulse = pulseQ.data?.reporters ?? {};
+  const pendingApps = usePendingApplications("/api/admin/correspondent-applications");
+  const remind = useRemind(REPORTERS_PULSE_KEY);
+
+  const approve = useMutation({
+    mutationFn: async (r: ReporterSummary) =>
+      apiRequest(`/api/admin/reporters/${r.id}/media-license-approve`, {
+        method: "POST",
+        body: "{}",
+        headers: { "Content-Type": "application/json" },
+      }),
+    onSuccess: (_d, r) => {
+      queryClient.invalidateQueries({ queryKey: [REPORTERS_KEY] });
+      toast({ title: `اعتُمد ترخيص ${r.name}` });
+    },
+    onError: (e: Error) => toast({ title: "تعذر الاعتماد", description: e.message, variant: "destructive" }),
   });
 
-  const reporters = Array.isArray(reportersData?.reporters) ? reportersData.reporters : [];
+  const p = (id: string): ReporterPulse | undefined => pulse[id];
 
-  const { data: reporterArticles, isLoading: articlesLoading } =
-    useQuery<ReporterArticlesResponse>({
-      queryKey: [`/api/admin/reporters/${selectedReporterId}/articles`],
-      enabled: Boolean(selectedReporterId),
-    });
+  const totals = useMemo(() => {
+    let month = 0;
+    let views = 0;
+    let pending = 0;
+    let active7 = 0;
+    let published = 0;
+    for (const r of reporters) {
+      const x = pulse[r.id];
+      // «صحيفة سبق» حساب مؤسسي: لا يدخل أرقام المراسلين الميدانيين ولا ترتيبهم
+      if (!x || isInstitutionalMediaByline(r.id)) continue;
+      month += x.monthPublished;
+      views += x.monthViews;
+      pending += x.pending;
+      if (x.monthPublished > 0) published += 1;
+      if (x.last14.slice(7).some((v) => v > 0)) active7 += 1;
+    }
+    return { month, views, pending, active7, published, avg: month ? Math.round(views / month) : 0 };
+  }, [reporters, pulse]);
 
-  const reporterArticlesList = Array.isArray(reporterArticles?.articles)
-    ? reporterArticles.articles
-    : [];
-
-  const kpis = useMemo(() => {
-    const now = Date.now();
-    const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
-    const licensed = reporters.filter((r) => r.mediaLicense?.hasLicense).length;
-    const expiredLicense = reporters.filter((r) => r.mediaLicense?.expired).length;
-    const expiringSoon = reporters.filter((r) => r.mediaLicense?.expiringSoon).length;
-    const needsCorrection = reporters.filter((r) => r.mediaLicense?.needsCorrection).length;
-    const pendingReview = reporters.filter((r) => r.mediaLicense?.pendingReview).length;
-    const missingLicense = reporters.filter(
-      (r) =>
-        !r.mediaLicense?.hasLicense &&
-        !r.mediaLicense?.expired &&
-        !r.mediaLicense?.needsCorrection &&
-        !r.mediaLicense?.pendingReview,
-    ).length;
-    const activeWeek = reporters.filter((r) => {
-      const lastLogin = r.lastLoginAt ? new Date(r.lastLoginAt).getTime() : 0;
-      return lastLogin >= weekAgo;
-    }).length;
-    const licensedPct =
-      reporters.length > 0 ? Math.round((licensed / reporters.length) * 100) : 0;
-
-    return {
-      total: reporters.length,
-      licensed,
-      licensedPct,
-      expiredLicense,
-      expiringSoon,
-      needsCorrection,
-      pendingReview,
-      missingLicense,
-      activeWeek,
-    };
+  const licCounts = useMemo(() => {
+    const c = Object.fromEntries(LICENSE_ORDER.map((k) => [k, 0])) as Record<LicenseKey, number>;
+    for (const r of reporters) c[licenseKey(r.mediaLicense)] += 1;
+    return c;
   }, [reporters]);
 
-  const availableCities = useMemo(() => {
-    const counts = new Map<string, number>();
+  const cities = useMemo(() => {
+    const m = new Map<string, { n: number; people: number }>();
     for (const r of reporters) {
-      const city = r.city?.trim();
-      if (city) {
-        counts.set(city, (counts.get(city) ?? 0) + 1);
+      const c = r.city?.trim() || "بلا مدينة";
+      const cur = m.get(c) ?? { n: 0, people: 0 };
+      cur.n += p(r.id)?.monthPublished ?? 0;
+      cur.people += 1;
+      m.set(c, cur);
+    }
+    return Array.from(m.entries())
+      .map(([name, v]) => ({ name, ...v }))
+      .sort((a, b) => b.n - a.n || b.people - a.people || a.name.localeCompare(b.name, "ar"));
+  }, [reporters, pulse]);
+  const coveredCities = cities.filter((c) => c.n > 0 && c.name !== "بلا مدينة").length;
+  const realCities = cities.filter((c) => c.name !== "بلا مدينة").length;
+  const maxCity = Math.max(...cities.map((c) => c.n), 1);
+  const silentCities = cities.filter((c) => c.n === 0 && c.name !== "بلا مدينة");
+
+  const top = useMemo(
+    () =>
+      reporters
+        .filter((r) => !isInstitutionalMediaByline(r.id))
+        .sort((a, b) => (p(b.id)?.monthPublished ?? 0) - (p(a.id)?.monthPublished ?? 0))[0],
+    [reporters, pulse],
+  );
+
+  const decisions: Decision[] = useMemo(() => {
+    const out: Decision[] = [];
+    const rank = { approve: 0, renew: 1, inactive: 2 };
+    for (const r of reporters) {
+      const k = licenseKey(r.mediaLicense);
+      const x = p(r.id);
+      if (k === "rev") {
+        out.push({
+          id: `a-${r.id}`,
+          reporter: r,
+          kind: "approve",
+          icon: "shield",
+          tone: "c-b",
+          title: `${r.name} رفع ترخيصه الجديد`,
+          line: `${r.mediaLicense.number ? `رقم الترخيص ${r.mediaLicense.number}. ` : ""}أخباره تنتظر اعتماده لتُنشر.`,
+          age: { text: agoAr(r.mediaLicense.submittedAt).replace("قبل", "منذ"), tone: "t-a" },
+        });
+      } else if (k === "soon" || k === "exp") {
+        out.push({
+          id: `r-${r.id}`,
+          reporter: r,
+          kind: "renew",
+          icon: "clock",
+          tone: k === "exp" ? "c-r" : "c-a",
+          title: k === "exp" ? `ترخيص ${r.name} منتهٍ` : `ترخيص ${r.name} ${licenseLine(r.mediaLicense)}`,
+          line: k === "exp" ? "أخباره لا تُنشر حتى يجدده." : "بعد انتهائه تتوقف أخباره عن النشر حتى يجدده.",
+          age: { text: r.city || "—", tone: "t-n" },
+        });
+      }
+      const idle = daysSince(x?.lastPublishedAt ?? null);
+      if (x && x.monthPublished === 0 && (idle === null || idle >= INACTIVE_DAYS)) {
+        out.push({
+          id: `i-${r.id}`,
+          reporter: r,
+          kind: "inactive",
+          icon: "mic",
+          tone: "c-n",
+          title: idle === null ? `${r.name} لم ينشر خبرًا بعد` : `${r.name} بلا خبر منذ ${idle} يومًا`,
+          line: k === "none" ? "ولم يرفع ترخيصه بعد. هل ما زال مراسلًا لسبق؟" : "هل ما زال مراسلًا لسبق؟",
+          age: { text: r.city || "—", tone: "t-n" },
+        });
       }
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ar"))
-      .map(([city, count]) => ({ city, count }));
-  }, [reporters]);
+    return out.sort((a, b) => rank[a.kind] - rank[b.kind]);
+  }, [reporters, pulse]);
+  const shownDecisions = allCards ? decisions : decisions.slice(0, 3);
 
-  const filteredReporters = useMemo(() => {
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const filtered = reporters.filter((r) => {
-      if (licenseFilter === "licensed" && !r.mediaLicense?.hasLicense) return false;
-      if (
-        licenseFilter === "expired" &&
-        !r.mediaLicense?.expired &&
-        !r.mediaLicense?.expiringSoon
-      )
-        return false;
-      if (licenseFilter === "needs_correction" && !r.mediaLicense?.needsCorrection)
-        return false;
-      if (licenseFilter === "pending_review" && !r.mediaLicense?.pendingReview)
-        return false;
-      if (
-        licenseFilter === "missing" &&
-        (r.mediaLicense?.hasLicense ||
-          r.mediaLicense?.expired ||
-          r.mediaLicense?.needsCorrection ||
-          r.mediaLicense?.pendingReview)
-      )
-        return false;
-      if (cityFilter !== "all" && (r.city?.trim() || "") !== cityFilter) return false;
+    const list = reporters.filter((r) => {
+      if (licFilter !== "all" && licenseKey(r.mediaLicense) !== licFilter) return false;
+      if (city && (r.city?.trim() || "بلا مدينة") !== city) return false;
       if (!q) return true;
       return (
         r.name.toLowerCase().includes(q) ||
-        (r.email?.toLowerCase().includes(q) ?? false) ||
         (r.city?.toLowerCase().includes(q) ?? false) ||
+        (r.email?.toLowerCase().includes(q) ?? false) ||
         (r.mediaLicense?.number?.toLowerCase().includes(q) ?? false)
       );
     });
-
-    const licenseRank = (r: ReporterSummary) => {
-      if (r.mediaLicense?.pendingReview) return 0;
-      if (r.mediaLicense?.expired) return 1;
-      if (r.mediaLicense?.needsCorrection) return 2;
-      if (r.mediaLicense?.expiringSoon) return 3;
-      if (!r.mediaLicense?.hasLicense) return 4;
-      return 5;
-    };
-    const expiresMs = (r: ReporterSummary) => {
-      const raw = r.mediaLicense?.expiresAt;
-      if (!raw) return Number.POSITIVE_INFINITY;
-      const t = new Date(raw).getTime();
-      return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
-    };
-    const lastLoginMs = (r: ReporterSummary) => {
-      if (!r.lastLoginAt) return 0;
-      const t = new Date(r.lastLoginAt).getTime();
-      return Number.isNaN(t) ? 0 : t;
-    };
-
-    return filtered.sort((a, b) => {
-      if (sortBy === "name") {
-        return a.name.localeCompare(b.name, "ar");
-      }
-      if (sortBy === "last_login") {
-        const diff = lastLoginMs(b) - lastLoginMs(a);
-        if (diff !== 0) return diff;
-        return a.name.localeCompare(b.name, "ar");
-      }
-      const rankDiff = licenseRank(a) - licenseRank(b);
-      if (rankDiff !== 0) return rankDiff;
-      const expDiff = expiresMs(a) - expiresMs(b);
-      if (expDiff !== 0) return expDiff;
-      return a.name.localeCompare(b.name, "ar");
+    const t = (iso: string | null | undefined) => (iso ? new Date(iso).getTime() : 0);
+    return list.sort((a, b) => {
+      const inst = Number(isInstitutionalMediaByline(b.id)) - Number(isInstitutionalMediaByline(a.id));
+      if (inst) return inst;
+      if (sortBy === "login") return t(b.lastLoginAt) - t(a.lastLoginAt);
+      if (sortBy === "city") return (a.city || "ي").localeCompare(b.city || "ي", "ar") || a.name.localeCompare(b.name, "ar");
+      return (
+        (p(b.id)?.monthPublished ?? 0) - (p(a.id)?.monthPublished ?? 0) ||
+        t(p(b.id)?.lastPublishedAt) - t(p(a.id)?.lastPublishedAt) ||
+        a.name.localeCompare(b.name, "ar")
+      );
     });
-  }, [reporters, licenseFilter, cityFilter, sortBy, search]);
+  }, [reporters, pulse, licFilter, city, sortBy, search]);
 
-  const hasActiveFilters =
-    licenseFilter !== "all" || cityFilter !== "all" || Boolean(search.trim());
+  const open = openId ? reporters.find((r) => r.id === openId) : undefined;
+  const openFile = (id: string, tab: "perf" | "news" | "lic" = "perf") => {
+    setOpenTab(tab);
+    setOpenId(id);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const tips: PortalTip[] = [];
+  const firstApprove = decisions.findIndex((d) => d.kind === "approve");
+  if (firstApprove >= 0 && firstApprove < 3) {
+    const d = decisions[firstApprove];
+    tips.push({
+      say: <>{d.reporter.name} رفع ترخيصه الجديد {agoAr(d.reporter.mediaLicense.submittedAt)}، وأخباره موقوفة عن النشر حتى تعتمده.</>,
+      target: `decide-${firstApprove}`,
+      action: { label: "افتح ترخيصه", run: () => openFile(d.reporter.id, "lic") },
+    });
+  }
+  if (silentCities.length && pulseQ.data) {
+    tips.push({
+      say: (
+        <>
+          {silentCities.length === 1 ? `${silentCities[0].name} بلا خبر` : `${silentCities.length} مدن بلا خبر`} هذا الشهر رغم أن فيها مراسلًا.
+        </>
+      ),
+      target: "cities",
+      action: { label: "اعرض مراسليها", run: () => setCity(silentCities[0].name) },
+    });
+  }
+  if (top && (p(top.id)?.monthPublished ?? 0) > 0) {
+    tips.push({
+      say: (
+        <>
+          أنشطهم هذا الشهر {top.name} بـ <Num>{p(top.id)?.monthPublished}</Num> {(p(top.id)?.monthPublished ?? 0) > 10 ? "خبرًا" : "أخبار"}.
+        </>
+      ),
+      target: `rep-${top.id}`,
+      action: { label: "افتح ملفه", run: () => openFile(top.id) },
+    });
+  }
+  if (!tips.length && !listQ.isLoading) {
+    tips.push({ say: <>لا شيء ينتظر قرارك الآن. أخبرك هنا حين يرفع مراسل ترخيصه أو يغيب.</>, home: true });
+  }
+
+  const pageTop = (
+    <PageTop
+      title="المراسلون"
+      sub="مراسلو سبق في المناطق: إنتاجهم، وتراخيصهم، وما ينتظر قرارك."
+      actions={
+        <>
+          <button type="button" className="pp-btn s" onClick={() => navigate("/dashboard/correspondents")} data-testid="button-join-requests">
+            <Ico name="users" />
+            طلبات الانضمام
+            {pendingApps ? <span className="pp-cnt pp-num">{pendingApps}</span> : null}
+          </button>
+          <button
+            type="button"
+            className="pp-btn s"
+            onClick={() => {
+              listQ.refetch();
+              pulseQ.refetch();
+            }}
+            disabled={listQ.isFetching || pulseQ.isFetching}
+            data-testid="button-refresh-reporters"
+          >
+            <Ico name="refresh" />
+            تحديث
+          </button>
+        </>
+      }
+    />
+  );
 
   return (
     <DashboardLayout>
-      <DashboardPageShell
-        maxWidthClassName="max-w-[1600px]"
-        contentClassName="px-4 pb-12 sm:px-6 space-y-6"
-      >
-        <div dir="rtl" className="space-y-6">
-          <DashboardPageHeader
-            icon={Mic}
-            title="إدارة المراسلين والتراخيص الإعلامية"
-            description="متابعة التراخيص المهنية للمراسلين الميدانيين، التوزيع الجغرافي بالمدن، ونشاط الدخول الأخير"
-            titleTestId="text-reporters-title"
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge
-                  variant="outline"
-                  className="rounded-xl border-primary/25 bg-primary/5 px-3 py-1 text-xs font-semibold tabular-nums text-foreground"
-                >
-                  {kpis.total.toLocaleString("en-US")} مراسل ·{" "}
-                  <span className="text-emerald-600 dark:text-emerald-400">
-                    {kpis.activeWeek.toLocaleString("en-US")} نشطون هذا الأسبوع
-                  </span>
-                </Badge>
-                {hasActiveFilters && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setLicenseFilter("all");
-                      setCityFilter("all");
-                      setSearch("");
-                    }}
-                    className="no-min-touch-size h-9 gap-1.5 rounded-xl text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    <span>مسح الفلاتر</span>
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void refetchReporters()}
-                  disabled={isFetching}
-                  className="no-min-touch-size h-9 gap-1.5 rounded-xl border-border/80 text-xs font-medium"
-                >
-                  <RefreshCcw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
-                  <span>تحديث القائمة</span>
-                </Button>
-              </div>
-            }
-          />
-
-          {reportersError ? (
-            <Card className="rounded-2xl border-destructive/40 bg-destructive/5">
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-                <p className="text-sm text-destructive">
-                  تعذر جلب قائمة المراسلين
-                  {reportersErrorDetail instanceof Error && reportersErrorDetail.message
-                    ? `: ${reportersErrorDetail.message}`
-                    : ""}
-                </p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="no-min-touch-size rounded-xl"
-                  onClick={() => void refetchReporters()}
-                >
-                  إعادة المحاولة
-                </Button>
-              </CardContent>
-            </Card>
-          ) : null}
-
-          {/* شريط المؤشرات الرئيسية (4 بطاقات KPI تفاعلية) */}
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-            {/* 1. إجمالي المراسلين */}
-            <Card
-              className={cn(
-                "cursor-pointer rounded-2xl border-border/80 bg-gradient-to-br from-primary/[0.06] via-card to-card shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md group",
-                licenseFilter === "all" && "ring-2 ring-primary/40",
-              )}
-              onClick={() => setLicenseFilter("all")}
-            >
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                    إجمالي المراسلين
-                  </span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/20 transition-transform group-hover:scale-105">
-                    <Users className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-foreground">
-                  {kpis.total.toLocaleString("en-US")}
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-                  <span>نشطون آخر ٧ أيام</span>
-                  <span className="font-bold tabular-nums text-foreground">
-                    {kpis.activeWeek.toLocaleString("en-US")}
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 2. مرخّصون سارون */}
-            <Card
-              className={cn(
-                "cursor-pointer rounded-2xl border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.07] via-card to-card shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md group",
-                licenseFilter === "licensed" && "ring-2 ring-emerald-500/50",
-              )}
-              onClick={() => setLicenseFilter("licensed")}
-            >
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                    مرخّصون سارون
-                  </span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 transition-transform group-hover:scale-105">
-                    <BadgeCheck className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-emerald-700 dark:text-emerald-300">
-                  {kpis.licensed.toLocaleString("en-US")}
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-                  <span>نسبة التغطية النظامية</span>
-                  <span className="font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
-                    {kpis.licensedPct}% من الإجمالي
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 3. بانتظار المراجعة / التصحيح */}
-            <Card
-              className={cn(
-                "cursor-pointer rounded-2xl border-sky-500/25 bg-gradient-to-br from-sky-500/[0.07] via-card to-card shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md group",
-                (licenseFilter === "pending_review" || licenseFilter === "needs_correction") &&
-                  "ring-2 ring-sky-500/50",
-              )}
-              onClick={() =>
-                setLicenseFilter(
-                  kpis.pendingReview > 0 || licenseFilter === "needs_correction"
-                    ? "pending_review"
-                    : "needs_correction",
-                )
-              }
-            >
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                    بانتظار المراجعة / التصحيح
-                  </span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/20 transition-transform group-hover:scale-105">
-                    <FileCheck2 className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-sky-700 dark:text-sky-300">
-                  {(kpis.pendingReview + kpis.needsCorrection).toLocaleString("en-US")}
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setLicenseFilter("pending_review");
-                    }}
-                    className="no-min-touch-size font-medium text-sky-700 hover:underline dark:text-sky-300"
-                  >
-                    مراجعة: <b className="tabular-nums">{kpis.pendingReview}</b>
-                  </button>
-                  <span>·</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setLicenseFilter("needs_correction");
-                    }}
-                    className="no-min-touch-size font-medium text-amber-600 hover:underline dark:text-amber-400"
-                  >
-                    يحتاج تصحيحاً: <b className="tabular-nums">{kpis.needsCorrection}</b>
-                  </button>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 4. منتهي أو غير مرفوع */}
-            <Card
-              className={cn(
-                "cursor-pointer rounded-2xl border-rose-500/25 bg-gradient-to-br from-rose-500/[0.07] via-card to-card shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md group",
-                (licenseFilter === "expired" || licenseFilter === "missing") &&
-                  "ring-2 ring-rose-500/50",
-              )}
-              onClick={() =>
-                setLicenseFilter(
-                  kpis.expiredLicense + kpis.expiringSoon > 0 && licenseFilter !== "expired"
-                    ? "expired"
-                    : "missing",
-                )
-              }
-            >
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                    منتهي أو غير مرفوع
-                  </span>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20 transition-transform group-hover:scale-105">
-                    <ShieldAlert className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-rose-600 dark:text-rose-400">
-                  {(
-                    kpis.expiredLicense +
-                    kpis.expiringSoon +
-                    kpis.missingLicense
-                  ).toLocaleString("en-US")}
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setLicenseFilter("expired");
-                    }}
-                    className="no-min-touch-size font-medium text-rose-600 hover:underline dark:text-rose-400"
-                  >
-                    منتهٍ / جدّد:{" "}
-                    <b className="tabular-nums">{kpis.expiredLicense + kpis.expiringSoon}</b>
-                  </button>
-                  <span>·</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setLicenseFilter("missing");
-                    }}
-                    className="no-min-touch-size font-medium text-amber-600 hover:underline dark:text-amber-400"
-                  >
-                    بدون ترخيص: <b className="tabular-nums">{kpis.missingLicense}</b>
-                  </button>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* دليل المراسلين (بطاقات متجاوبة على الجوال، جدول منظم على الديسكتوب) */}
-          <Card className="rounded-2xl border-border/80 shadow-xs overflow-hidden">
-            <CardHeader className="space-y-3.5 border-b border-border/60 bg-card pb-4">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                  <CardTitle className="flex items-center gap-2 text-base font-bold sm:text-lg">
-                    <span>دليل المراسلين</span>
-                    <Badge
-                      variant="outline"
-                      className="py-0.5 text-xs font-bold tabular-nums text-muted-foreground"
-                    >
-                      {filteredReporters.length.toLocaleString("en-US")}
-                    </Badge>
-                  </CardTitle>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    مراجعة واعتماد التراخيص الإعلامية، التوزيع الجغرافي، واستعراض أخبار كل مراسل
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  {/* حقل البحث */}
-                  <div className="relative w-full sm:w-72">
-                    <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="بحث بالاسم أو البريد أو المدينة أو رقم الترخيص"
-                      className="h-9 rounded-xl pr-9 pl-8 text-xs"
-                      data-testid="input-reporters-search"
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        onClick={() => setSearch("")}
-                        className="no-min-touch-size absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                        title="مسح البحث"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+      <div className="tp-kpis mx-auto max-w-[1240px] pb-10" dir="rtl">
+        <PortalRoot>
+          <style>{TEAM_CSS}</style>
+          {open ? (
+            <>
+              {pageTop}
+              <ReporterFile
+                key={open.id}
+                reporter={open}
+                pulse={p(open.id)}
+                teamAvg={totals.avg}
+                initialTab={openTab}
+                onBack={() => setOpenId(null)}
+              />
+            </>
+          ) : (
+            <PortalPage bot="rahhal" tips={tips} pageKey="admin-reporters-list">
+              {pageTop}
+              {listQ.isError ? (
+                <div className="pp-grp">
+                  <div className="pp-empty">
+                    تعذر جلب قائمة المراسلين.{" "}
+                    <button type="button" className="pp-btn sm sb" onClick={() => listQ.refetch()}>
+                      أعد المحاولة
+                    </button>
                   </div>
+                </div>
+              ) : null}
+              <PortalHero
+                testId="reporters-hero"
+                eyebrow={
+                  <>
+                    <span className="pp-pulse" />
+                    {todayLong()}
+                  </>
+                }
+                big={
+                  <>
+                    <Num>{pulseQ.data ? formatCount(totals.month) : "—"}</Num> {totals.month > 10 || totals.month === 0 ? "خبرًا ميدانيًا" : "أخبار ميدانية"}
+                  </>
+                }
+                unit="هذا الشهر"
+                say={
+                  listQ.isLoading ? (
+                    "…"
+                  ) : (
+                    <>
+                      <b className="pp-num">{totals.published}</b> من <b className="pp-num">{reporters.length}</b> مراسلين نشروا هذا الشهر
+                      {top && (p(top.id)?.monthPublished ?? 0) > 0 ? (
+                        <>
+                          ، وأنشطهم <b>{top.name}</b>
+                          {top.city ? <> من {top.city}</> : null}
+                        </>
+                      ) : null}
+                      .{" "}
+                      {decisions.length ? (
+                        <>
+                          أمامك <b className="pp-num">{decisions.length}</b> {decisions.length === 1 ? "أمر يخص" : "أمور تخص"} التراخيص والغياب.
+                        </>
+                      ) : (
+                        <>لا شيء ينتظر قرارك.</>
+                      )}
+                    </>
+                  )
+                }
+                extra={
+                  <>
+                    <div className="pp-eyebrow" style={{ marginTop: 10 }}>
+                      التراخيص المهنية، اضغط لتصفية القائمة
+                    </div>
+                    <div className="pp-health" data-pp-target="health" role="group" aria-label="التراخيص المهنية">
+                      {LICENSE_ORDER.filter((k) => licCounts[k] > 0).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          title={`${LICENSE_META[k].label}: ${licCounts[k]}`}
+                          aria-label={`${LICENSE_META[k].label}: ${licCounts[k]}`}
+                          style={{ flex: licCounts[k], background: LICENSE_META[k].color }}
+                          className={licFilter !== "all" && licFilter !== k ? "dim" : ""}
+                          onClick={() => setLicFilter(licFilter === k ? "all" : k)}
+                          data-testid={`license-bar-${k}`}
+                        />
+                      ))}
+                    </div>
+                    <div className="pp-legend">
+                      <button type="button" className={licFilter === "all" ? "on" : ""} onClick={() => setLicFilter("all")}>
+                        الكل <Num>{reporters.length}</Num>
+                      </button>
+                      {LICENSE_ORDER.map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          className={licFilter === k ? "on" : ""}
+                          onClick={() => setLicFilter(licFilter === k ? "all" : k)}
+                          data-testid={`license-legend-${k}`}
+                        >
+                          <i style={{ background: LICENSE_META[k].color }} />
+                          {LICENSE_META[k].label} <Num>{licCounts[k]}</Num>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                }
+                aside={
+                  <>
+                    <AsideRow label="قراءات أخبارهم" value={<Num>{pulseQ.data ? formatCount(totals.views) : "—"}</Num>} />
+                    <AsideRow label="بانتظار المحرر" value={<Num>{pulseQ.data ? totals.pending : "—"}</Num>} />
+                    <AsideRow label="نشطون آخر 7 أيام" value={<Num>{pulseQ.data ? totals.active7 : "—"}</Num>} />
+                    <AsideRow
+                      label="مدن مغطاة"
+                      value={
+                        <>
+                          <Num>{coveredCities}</Num> من <Num>{realCities}</Num>
+                        </>
+                      }
+                    />
+                  </>
+                }
+              />
 
-                  {/* فلتر المدينة */}
-                  {availableCities.length > 0 && (
-                    <Select value={cityFilter} onValueChange={setCityFilter}>
-                      <SelectTrigger className="h-9 w-full sm:w-40 rounded-xl text-xs">
-                        <div className="flex items-center gap-1.5 truncate">
-                          <MapPin className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                          <SelectValue placeholder="كل المدن" />
-                        </div>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">كل المدن ({reporters.length})</SelectItem>
-                        {availableCities.map(({ city, count }) => (
-                          <SelectItem key={city} value={city}>
-                            {city} ({count})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-
-                  {/* ترتيب القائمة */}
-                  <Select value={sortBy} onValueChange={(v) => setSortBy(v as SortByOption)}>
-                    <SelectTrigger className="h-9 w-full sm:w-44 rounded-xl text-xs">
-                      <div className="flex items-center gap-1.5 truncate">
-                        <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <SelectValue placeholder="الترتيب" />
+              <div className="pp-grid2">
+                <div>
+                  <Sec title="بانتظار قرارك" aside={decisions.length > 3 ? undefined : decisions.length ? "الأهم أولًا" : undefined} />
+                  <div className="pp-cards" data-testid="reporters-decisions">
+                    {shownDecisions.length === 0 ? (
+                      <div className="pp-grp" style={{ margin: 0 }}>
+                        <div className="pp-empty">{listQ.isLoading ? "جارٍ التحميل…" : "لا شيء ينتظر قرارك الآن."}</div>
                       </div>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="license">أولوية المراجعة والترخيص</SelectItem>
-                      <SelectItem value="last_login">الأحدث دخولاً</SelectItem>
-                      <SelectItem value="name">الاسم (أبجدياً)</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    ) : (
+                      shownDecisions.map((d, i) => {
+                        const r = d.reporter;
+                        const reminded = remindedRecently(p(r.id)?.lastRemindedAt);
+                        return (
+                          <div key={d.id} className="pp-card" data-pp-target={`decide-${i}`} data-testid={`decision-${d.id}`}>
+                            <div className={`pp-ico ${d.tone}`}>
+                              <Ico name={d.icon} />
+                            </div>
+                            <div className="pp-tx">
+                              <b>{d.title}</b>
+                              <small>{d.line}</small>
+                              <div className="pp-meta">
+                                <span className={`pp-age ${d.age.tone}`}>{d.age.text}</span>
+                              </div>
+                            </div>
+                            <div className="pp-end" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+                              {d.kind === "approve" ? (
+                                <>
+                                  {r.mediaLicense.hasFile ? (
+                                    <button
+                                      type="button"
+                                      className="pp-btn sm s"
+                                      onClick={() => window.open(apiUrl(`/api/admin/reporters/${r.id}/media-license-file`), "_blank", "noopener")}
+                                    >
+                                      <Ico name="file" />
+                                      الملف
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    className="pp-btn sm p"
+                                    disabled={approve.isPending || !r.mediaLicense.hasFile}
+                                    onClick={() => approve.mutate(r)}
+                                    data-testid={`button-approve-${r.id}`}
+                                  >
+                                    <Ico name="check" />
+                                    اعتمد
+                                  </button>
+                                </>
+                              ) : d.kind === "renew" ? (
+                                <button
+                                  type="button"
+                                  className="pp-btn sm sb"
+                                  disabled={reminded || remind.isPending}
+                                  onClick={() => remind.mutate({ url: `/api/admin/reporters/${r.id}/remind`, name: r.name })}
+                                  data-testid={`button-remind-${r.id}`}
+                                >
+                                  <Ico name="mail" />
+                                  {reminded ? `ذُكّر ${agoAr(p(r.id)?.lastRemindedAt)}` : "ذكّره بالتجديد"}
+                                </button>
+                              ) : r.email ? (
+                                <a className="pp-btn sm sb" href={`mailto:${r.email}`}>
+                                  <Ico name="mail" />
+                                  راسله
+                                </a>
+                              ) : (
+                                <button type="button" className="pp-btn sm sb" onClick={() => openFile(r.id, "lic")}>
+                                  ملفه
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                    {decisions.length > 3 ? (
+                      <button type="button" className="pp-btn sm s" style={{ alignSelf: "flex-start" }} onClick={() => setAllCards(!allCards)}>
+                        {allCards ? "اعرض أقل" : `اعرض الكل (${decisions.length})`}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                <div>
+                  <Sec title="التغطية حسب المدينة" aside="أخبار هذا الشهر، اضغط لتصفية القائمة" />
+                  <div className="pp-grp" style={{ margin: 0, padding: "14px 16px" }} data-pp-target="cities">
+                    {cities.length === 0 ? (
+                      <div className="pp-empty">لا مراسلين بعد.</div>
+                    ) : (
+                      cities.slice(0, 10).map((c) => (
+                        <button
+                          key={c.name}
+                          type="button"
+                          className="pp-cbar"
+                          onClick={() => setCity(city === c.name ? null : c.name)}
+                          style={{ border: 0, background: city === c.name ? "var(--pp-soft)" : "none", width: "100%", borderRadius: 10, padding: "5px 6px", color: "inherit", textAlign: "right" }}
+                          data-testid={`city-${c.name}`}
+                        >
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                          <div className="pp-bar">
+                            <i style={{ width: `${(c.n / maxCity) * 100}%` }} />
+                          </div>
+                          <b className="pp-num" style={{ color: c.n ? "var(--pp-ink)" : "var(--pp-r)", textAlign: "left" }}>
+                            {pulseQ.data ? c.n : "—"}
+                          </b>
+                        </button>
+                      ))
+                    )}
+                    {silentCities.length && pulseQ.data ? (
+                      <div className="pp-meta" style={{ marginTop: 8 }}>
+                        <Ico name="pin" size={14} />
+                        بلا خبر هذا الشهر: {silentCities.map((c) => c.name).join("، ")}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               </div>
 
-              <VerificationSummary users={reporters} />
-
-              {/* شريط فلاتر حالة الترخيص المهني */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="ml-1 text-xs font-semibold text-muted-foreground">
-                  الترخيص:
-                </span>
-                {(
-                  [
-                    { id: "all" as const, label: "الكل" },
-                    { id: "licensed" as const, label: `ساري (${kpis.licensed})` },
-                    {
-                      id: "pending_review" as const,
-                      label: `تحت المراجعة (${kpis.pendingReview})`,
-                    },
-                    {
-                      id: "expired" as const,
-                      label: `منتهٍ/جدّد (${kpis.expiredLicense + kpis.expiringSoon})`,
-                    },
-                    {
-                      id: "needs_correction" as const,
-                      label: `يحتاج تصحيحاً (${kpis.needsCorrection})`,
-                    },
-                    { id: "missing" as const, label: `بدون ترخيص (${kpis.missingLicense})` },
-                  ] as const
-                ).map((tab) => (
-                  <Button
-                    key={tab.id}
-                    size="sm"
-                    variant={licenseFilter === tab.id ? "default" : "outline"}
-                    onClick={() => setLicenseFilter(tab.id)}
-                    className="no-min-touch-size h-8 rounded-xl px-3 text-xs font-semibold"
-                    data-testid={`filter-license-${tab.id}`}
-                  >
-                    {tab.label}
-                  </Button>
-                ))}
-              </div>
-            </CardHeader>
-
-            <CardContent className="p-0">
-              {isLoading ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-16">
-                  <Loader2 className="h-7 w-7 animate-spin text-primary" />
-                  <p className="text-xs text-muted-foreground">جاري تحميل بيانات المراسلين…</p>
+              <div className="tp-tools">
+                <div className="tp-tabs">
+                  <ToolTab on={sortBy === "active" && licFilter === "all"} onClick={() => { setSortBy("active"); setLicFilter("all"); }} count={reporters.length} testId="sort-active">
+                    الأنشط
+                  </ToolTab>
+                  <ToolTab on={sortBy === "login" && licFilter === "all"} onClick={() => { setSortBy("login"); setLicFilter("all"); }} testId="sort-login">
+                    آخر دخول
+                  </ToolTab>
+                  <ToolTab on={sortBy === "city" && licFilter === "all"} onClick={() => { setSortBy("city"); setLicFilter("all"); }} testId="sort-city">
+                    المدينة
+                  </ToolTab>
+                  {LICENSE_ORDER.some((k) => k !== "ok" && licCounts[k] > 0) ? <span className="tp-sep" /> : null}
+                  {LICENSE_ORDER.filter((k) => k !== "ok" && licCounts[k] > 0).map((k) => (
+                    <ToolTab
+                      key={k}
+                      on={licFilter === k}
+                      onClick={() => setLicFilter(licFilter === k ? "all" : k)}
+                      count={licCounts[k]}
+                      dot={LICENSE_META[k].color}
+                      testId={`lic-filter-${k}`}
+                    >
+                      {LICENSE_META[k].label}
+                    </ToolTab>
+                  ))}
+                  {city ? (
+                    <ToolTab on onClick={() => setCity(null)}>
+                      {city} <Ico name="x" size={14} />
+                    </ToolTab>
+                  ) : null}
                 </div>
-              ) : filteredReporters.length === 0 ? (
-                <div className="space-y-2 py-14 text-center text-sm text-muted-foreground">
-                  <p>
-                    {reporters.length === 0
-                      ? "لا يوجد مراسلون"
-                      : "لا يوجد مراسلون مطابقون للفلتر أو البحث"}
-                  </p>
-                  {hasActiveFilters && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="no-min-touch-size rounded-xl text-xs"
+                <ToolSearch value={search} onChange={setSearch} placeholder="الاسم أو المدينة أو رقم الترخيص" testId="input-search-reporters" />
+              </div>
+              <div className="tp-tbl" style={{ ["--tp-cols" as string]: REPORTER_COLS }} data-testid="reporters-list">
+                <div className="tp-head" aria-hidden="true">
+                  <span>المراسل</span>
+                  <span>المدينة</span>
+                  <span>الترخيص</span>
+                  <span>آخر خبر</span>
+                  <span>آخر 14 يومًا</span>
+                  <span>هذا الشهر</span>
+                  <span />
+                </div>
+                {listQ.isLoading ? (
+                  <div className="pp-empty">جارٍ التحميل…</div>
+                ) : filtered.length === 0 ? (
+                  <div className="pp-empty">
+                    لا مراسلين بهذا الاختيار.{" "}
+                    <button
+                      type="button"
+                      className="pp-btn sm sb"
                       onClick={() => {
-                        setLicenseFilter("all");
-                        setCityFilter("all");
+                        setLicFilter("all");
+                        setCity(null);
                         setSearch("");
                       }}
                     >
-                      إعادة ضبط الفلاتر
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <div className="md:overflow-x-auto">
-                  <table className="block w-full text-sm md:table">
-                    <thead className="hidden md:table-header-group">
-                      <tr className="border-b bg-muted/50 text-xs text-muted-foreground">
-                        <th className="px-4 py-3 text-right font-bold">المراسل</th>
-                        <th className="px-4 py-3 text-right font-bold">الترخيص المهني</th>
-                        <th className="px-4 py-3 text-right font-bold">المدينة</th>
-                        <th className="px-4 py-3 text-right font-bold">آخر دخول</th>
-                        <th className="px-4 py-3 text-right font-bold">الأخبار</th>
-                      </tr>
-                    </thead>
-                    <tbody className="block space-y-3 p-3 md:table-row-group md:space-y-0 md:p-0">
-                      {filteredReporters.map((reporter) => {
-                        const license = reporter.mediaLicense;
-                        const isSelected = selectedReporterId === reporter.id;
-
-                        return (
-                          <tr
-                            key={reporter.id}
-                            className={cn(
-                              "block rounded-2xl border border-border/80 bg-card p-4 shadow-xs transition-colors last:border-0 md:table-row md:rounded-none md:border-0 md:border-b md:p-0 md:shadow-none md:hover:bg-muted/30",
-                              isSelected && "border-primary/40 bg-primary/5",
-                            )}
-                          >
-                            {/* 1. المراسل */}
-                            <td className="block border-b border-border/50 pb-3 md:table-cell md:border-0 md:px-4 md:py-3.5">
-                              <div className="flex items-start justify-between gap-3 md:justify-start">
-                                <div className="flex min-w-0 items-center gap-3">
-                                  <Avatar className="h-10 w-10 shrink-0 ring-2 ring-border/60">
-                                    <AvatarImage src={reporter.profileImageUrl ?? undefined} />
-                                    <AvatarFallback className="bg-primary/10 font-bold text-primary">
-                                      {reporter.name.charAt(0)}
-                                    </AvatarFallback>
-                                  </Avatar>
-                                  <div className="min-w-0 space-y-1">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span className="whitespace-nowrap font-bold text-foreground">
-                                        {reporter.name}
-                                      </span>
-                                      {reporter.jobTitle && (
-                                        <Badge
-                                          variant="secondary"
-                                          className="gap-1 px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
-                                        >
-                                          <Briefcase className="h-2.5 w-2.5 opacity-70" />
-                                          {reporter.jobTitle}
-                                        </Badge>
-                                      )}
-                                    </div>
-                                    <div
-                                      className="truncate text-xs text-muted-foreground"
-                                      dir={reporter.email ? "ltr" : "rtl"}
-                                    >
-                                      {reporter.email || reporter.jobTitle || "مراسل"}
-                                    </div>
-                                    <div className="pt-0.5">
-                                      <VerificationChips user={reporter} idForTest={reporter.id} />
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {reporter.city && (
-                                  <Badge
-                                    variant="outline"
-                                    className="shrink-0 gap-1 border-border/80 bg-muted/40 px-2 py-0.5 text-[11px] font-medium md:hidden"
-                                  >
-                                    <MapPin className="h-3 w-3 text-muted-foreground" />
-                                    {reporter.city}
-                                  </Badge>
-                                )}
-                              </div>
-                            </td>
-
-                            {/* 2. الترخيص المهني */}
-                            <td className="block border-b border-border/40 py-2.5 align-middle md:table-cell md:border-0 md:px-4 md:py-3.5">
-                              <div className="flex items-center justify-between gap-2 md:block">
-                                <span className="text-xs font-semibold text-muted-foreground md:hidden">
-                                  الترخيص المهني:
-                                </span>
-                                <div className="flex max-w-[14rem] flex-col items-end gap-1 md:items-start">
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    {license?.pendingReview ? (
-                                      <Badge
-                                        className="gap-1 border-0 bg-sky-100 text-sky-950 hover:bg-sky-100 dark:bg-sky-900/40 dark:text-sky-100"
-                                        title="أعاد رفع الملف — اطّلع ثم اعتمد أو ارفض"
-                                        data-testid={`badge-pending-review-${reporter.id}`}
-                                      >
-                                        تحت المراجعة
-                                      </Badge>
-                                    ) : license?.needsCorrection ? (
-                                      <Badge
-                                        className="gap-1 border-0 bg-amber-100 text-amber-950 hover:bg-amber-100 dark:bg-amber-900/40 dark:text-amber-100"
-                                        title={
-                                          license.adminNote || "مطلوب إعادة رفع ملف الترخيص"
-                                        }
-                                        data-testid={`badge-needs-correction-${reporter.id}`}
-                                      >
-                                        يحتاج تصحيحاً
-                                      </Badge>
-                                    ) : license?.hasLicense || license?.expired ? (
-                                      license.expired ? (
-                                        <Badge className="gap-1 border-0 bg-rose-100 text-rose-900 hover:bg-rose-100 dark:bg-rose-900/40 dark:text-rose-200">
-                                          منتهٍ
-                                        </Badge>
-                                      ) : license.expiringSoon ? (
-                                        <Badge
-                                          className="gap-1 border-0 bg-red-600 text-white hover:bg-red-600"
-                                          title="أقل من شهرين — يجب التجديد للاستمرار"
-                                        >
-                                          جدّد الترخيص
-                                        </Badge>
-                                      ) : (
-                                        <Badge className="gap-1 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
-                                          <BadgeCheck className="h-3 w-3" />
-                                          مرخّص
-                                        </Badge>
-                                      )
-                                    ) : (
-                                      <Badge className="gap-1 border-0 bg-amber-100 text-amber-900 hover:bg-amber-100 dark:bg-amber-900/40 dark:text-amber-200">
-                                        غير مرخّص
-                                      </Badge>
-                                    )}
-                                    {license?.hasFile && (
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="no-min-touch-size h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
-                                        title="عرض ملف الترخيص"
-                                        onClick={() =>
-                                          window.open(
-                                            apiUrl(
-                                              `/api/admin/reporters/${reporter.id}/media-license-file`,
-                                            ),
-                                            "_blank",
-                                            "noopener",
-                                          )
-                                        }
-                                      >
-                                        <FileText className="h-3.5 w-3.5" />
-                                      </Button>
-                                    )}
-                                    <MediaLicenseAdminActions
-                                      personName={reporter.name}
-                                      invalidateQueryKey={["/api/admin/reporters"]}
-                                      correctionEndpoint={`/api/admin/reporters/${reporter.id}/media-license-correction`}
-                                      approveEndpoint={`/api/admin/reporters/${reporter.id}/media-license-approve`}
-                                      rejectEndpoint={`/api/admin/reporters/${reporter.id}/media-license-reject`}
-                                      existingNote={license?.adminNote}
-                                      needsCorrection={license?.needsCorrection}
-                                      pendingReview={license?.pendingReview}
-                                      hasFile={license?.hasFile}
-                                      testIdPrefix={reporter.id}
-                                    />
-                                  </div>
-                                  {(license?.hasLicense ||
-                                    license?.expired ||
-                                    license?.needsCorrection ||
-                                    license?.pendingReview) && (
-                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                      <div
-                                        className={cn(
-                                          "text-[11px] tabular-nums leading-none",
-                                          !license?.expiresAt ||
-                                            license?.expiringSoon ||
-                                            license?.expired
-                                            ? "font-semibold text-red-700 dark:text-red-300"
-                                            : "text-muted-foreground",
-                                        )}
-                                      >
-                                        {license?.expiresAt
-                                          ? `حتى ${format(new Date(license.expiresAt), "d/M/yyyy", { locale: ar })}`
-                                          : "بلا تاريخ انتهاء"}
-                                      </div>
-                                      {license?.number && (
-                                        <div
-                                          className="truncate text-[11px] tabular-nums leading-none text-muted-foreground"
-                                          dir="ltr"
-                                          title={license.number}
-                                        >
-                                          {license.number}
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-
-                            {/* 3. المدينة */}
-                            <td className="hidden px-4 py-3.5 text-sm md:table-cell">
-                              {reporter.city ? (
-                                <span className="inline-flex items-center gap-1.5 text-foreground">
-                                  <MapPin className="h-3.5 w-3.5 text-muted-foreground" />
-                                  {reporter.city}
-                                </span>
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
-                            </td>
-
-                            {/* 4. آخر دخول */}
-                            <td className="block border-b border-border/40 py-2 text-xs text-muted-foreground whitespace-nowrap md:table-cell md:border-0 md:px-4 md:py-3.5">
-                              <div className="flex items-center justify-between gap-2 md:justify-start">
-                                <span className="font-semibold md:hidden">آخر دخول:</span>
-                                <span className="inline-flex items-center gap-1 tabular-nums">
-                                  <Clock className="h-3 w-3 opacity-60" />
-                                  {reporter.lastLoginAt
-                                    ? formatDate(reporter.lastLoginAt, false)
-                                    : "—"}
-                                </span>
-                              </div>
-                            </td>
-
-                            {/* 5. استعراض أخبار المراسل */}
-                            <td className="block pt-2 md:table-cell md:px-4 md:py-3.5">
-                              <div className="flex items-center justify-between gap-2 md:justify-start">
-                                <span className="text-xs font-semibold text-muted-foreground md:hidden">
-                                  سجل الأخبار:
-                                </span>
-                                <Button
-                                  type="button"
-                                  variant={isSelected ? "default" : "outline"}
-                                  size="sm"
-                                  onClick={() =>
-                                    setSelectedReporterId(isSelected ? null : reporter.id)
-                                  }
-                                  className="no-min-touch-size h-8 gap-1.5 rounded-xl px-2.5 text-xs font-semibold"
-                                  data-testid={`button-reporter-articles-${reporter.id}`}
-                                >
-                                  <Newspaper className="h-3.5 w-3.5" />
-                                  <span>{isSelected ? "إخفاء الأخبار" : "عرض الأخبار"}</span>
-                                </Button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* بطاقة استعراض أخبار المراسل المحدد */}
-          {selectedReporterId && (
-            <Card className="overflow-hidden rounded-2xl border-primary/30 shadow-md animate-in fade-in duration-200">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/60 bg-primary/5 pb-3">
-                <CardTitle className="flex items-center gap-2 text-base font-bold">
-                  <Newspaper className="h-4 w-4 text-primary" />
-                  <span>
-                    أخبار {reporterArticles?.reporter?.name ?? "المراسل"}
-                    {reporterArticles && (
-                      <span className="font-normal tabular-nums text-muted-foreground">
-                        {" "}
-                        ({(reporterArticles.totals?.totalArticles ?? 0).toLocaleString("en-US")})
-                      </span>
-                    )}
-                  </span>
-                </CardTitle>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="no-min-touch-size h-8 w-8 rounded-xl"
-                  onClick={() => setSelectedReporterId(null)}
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </CardHeader>
-              <CardContent className="p-0">
-                {articlesLoading ? (
-                  <div className="flex items-center justify-center py-12">
-                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                      اعرض الكل
+                    </button>
                   </div>
                 ) : (
-                  <>
-                    {reporterArticles && (
-                      <div className="flex flex-wrap gap-x-6 gap-y-2 border-b bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
-                        <span className="flex items-center gap-1.5">
-                          <Eye className="h-4 w-4 text-primary" />
-                          <b className="tabular-nums text-foreground">
-                            {(reporterArticles.totals?.totalViews ?? 0).toLocaleString("en-US")}
-                          </b>{" "}
-                          مشاهدة
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <ThumbsUp className="h-4 w-4 text-emerald-600" />
-                          <b className="tabular-nums text-foreground">
-                            {(reporterArticles.totals?.totalLikes ?? 0).toLocaleString("en-US")}
-                          </b>{" "}
-                          إعجاباً
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <MessageSquare className="h-4 w-4 text-sky-600" />
-                          <b className="tabular-nums text-foreground">
-                            {(reporterArticles.totals?.totalComments ?? 0).toLocaleString("en-US")}
-                          </b>{" "}
-                          تعليقاً
-                        </span>
-                      </div>
-                    )}
-                    {reporterArticlesList.length === 0 ? (
-                      <div className="py-10 text-center text-sm text-muted-foreground">
-                        لا توجد أخبار مسجلة لهذا المراسل
-                      </div>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full min-w-[680px] text-sm">
-                          <thead>
-                            <tr className="border-b bg-muted/50 text-xs text-muted-foreground">
-                              <th className="px-4 py-3 text-right font-bold">العنوان</th>
-                              <th className="px-4 py-3 text-right font-bold">الحالة</th>
-                              <th className="px-4 py-3 text-right font-bold">التاريخ</th>
-                              <th className="px-4 py-3 text-right font-bold">المشاهدات</th>
-                              <th className="px-4 py-3 text-right font-bold">الإعجابات</th>
-                              <th className="px-4 py-3 text-right font-bold">التعليقات</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {reporterArticlesList.map((a) => (
-                              <tr key={a.id} className="border-b last:border-0 hover:bg-muted/30">
-                                <td className="max-w-[320px] px-4 py-3">
-                                  {a.status === "published" && a.slug ? (
-                                    <a
-                                      href={`/article/${a.slug}`}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="no-min-touch-size inline-flex max-w-full items-center gap-1 font-semibold text-foreground hover:text-primary hover:underline"
-                                      title={a.title}
-                                    >
-                                      <span className="truncate">{a.title}</span>
-                                      <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
-                                    </a>
-                                  ) : (
-                                    <span className="block truncate font-medium" title={a.title}>
-                                      {a.title}
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="px-4 py-3">
-                                  <ReporterArticleStatusBadge
-                                    status={a.status}
-                                    reviewStatus={a.reviewStatus}
-                                  />
-                                </td>
-                                <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">
-                                  {formatDate(a.publishedAt ?? a.scheduledAt ?? a.createdAt)}
-                                </td>
-                                <td className="px-4 py-3 font-medium tabular-nums">
-                                  {(a.views ?? 0).toLocaleString("en-US")}
-                                </td>
-                                <td className="px-4 py-3 tabular-nums">
-                                  {(a.likes ?? 0).toLocaleString("en-US")}
-                                </td>
-                                <td className="px-4 py-3 tabular-nums">
-                                  {(a.comments ?? 0).toLocaleString("en-US")}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </>
+                  filtered.map((r) => {
+                    const x = p(r.id);
+                    const inst = isInstitutionalMediaByline(r.id);
+                    const d = (x?.monthPublished ?? 0) - (x?.prevMonthPublished ?? 0);
+                    const last = x?.lastPublishedAt ? agoAr(x.lastPublishedAt) : x ? "لم ينشر بعد" : "—";
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        className={`tp-tr${inst ? " pin" : ""}`}
+                        onClick={() => openFile(r.id)}
+                        data-pp-target={`rep-${r.id}`}
+                        data-testid={`reporter-row-${r.id}`}
+                      >
+                        <div className="tp-who">
+                          <PersonMark name={r.name} img={r.profileImageUrl} />
+                          <div style={{ minWidth: 0 }}>
+                            <b style={inst ? { color: "var(--pp-ink2)" } : undefined}>{r.name}</b>
+                            <small>{inst ? "حساب مؤسسي، خارج الترتيب" : `آخر خبر ${last}`}</small>
+                          </div>
+                        </div>
+                        <div className="tp-cell">
+                          <Ico name="pin" size={14} />
+                          {r.city || "بلا مدينة"}
+                        </div>
+                        <div>{inst ? <span className="tp-st" style={{ color: "var(--pp-ink3)" }}>لا يحتاج</span> : <LicenseDot ml={r.mediaLicense} />}</div>
+                        <div className="tp-cell">{last}</div>
+                        <div className="tp-strip">{x ? <Spark values={x.last14} color={x.monthPublished ? "#1E9BE6" : "#C6D0DA"} deskOnly={false} /> : null}</div>
+                        <div className="tp-num" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span className="tp-n pp-num">{x ? formatCount(x.monthPublished) : "—"}</span>
+                          <small style={{ color: "var(--pp-ink3)", fontSize: 12 }}>{(x?.monthPublished ?? 0) > 10 || !x?.monthPublished ? "خبرًا" : "أخبار"}</small>
+                          {x && !inst ? (
+                            <span className={`tp-delta pp-num${d > 0 ? " up" : ""}`} title="الفرق عن الشهر الماضي">
+                              {d > 0 ? `+${d}` : d}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="tp-go">
+                          <Ico name="chev" size={16} />
+                        </div>
+                        <div className="tp-meta">
+                          <span style={{ display: "inline-flex", gap: 3, alignItems: "center", color: "var(--pp-ink3)" }}>
+                            <Ico name="pin" size={13} />
+                            {r.city || "بلا مدينة"}
+                          </span>
+                          {inst ? null : <LicenseDot ml={r.mediaLicense} />}
+                        </div>
+                      </button>
+                    );
+                  })
                 )}
-              </CardContent>
-            </Card>
+                <div className="tp-foot">
+                  <span>الخط الصغير: أخباره المنشورة آخر 14 يومًا. الرقم ما نشره هذا الشهر، وبجانبه الفرق عن الشهر الماضي.</span>
+                  <span>
+                    عرض <Num>{filtered.length}</Num> من <Num>{reporters.length}</Num>
+                  </span>
+                </div>
+              </div>
+            </PortalPage>
           )}
-        </div>
-      </DashboardPageShell>
+        </PortalRoot>
+      </div>
     </DashboardLayout>
   );
 }
-

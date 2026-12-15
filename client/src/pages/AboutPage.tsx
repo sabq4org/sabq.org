@@ -185,6 +185,10 @@ export default function AboutPage() {
             >
               إرث من المصداقية.. برؤية مستقبلية
             </p>
+            <nav aria-label="خدمات الجهات" className="my-5 flex flex-wrap justify-center gap-5 text-primary font-semibold">
+              <a href="/advertise" className="underline">الإعلان في صحيفة سبق</a>
+              <a href="/publishers" className="underline">ناشرو سبق</a>
+            </nav>
 
             <div className="flex flex-wrap gap-4 justify-center">
               <motion.div

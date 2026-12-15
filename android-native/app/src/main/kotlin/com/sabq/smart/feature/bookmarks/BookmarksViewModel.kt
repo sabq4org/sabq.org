@@ -25,6 +25,7 @@ sealed interface BookmarksUiState {
 class BookmarksViewModel @Inject constructor(
     private val store: BookmarksStore,
     private val api: SabqApi,
+    private val repo: com.sabq.smart.data.ArticleRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<BookmarksUiState>(BookmarksUiState.Loading)
@@ -48,10 +49,19 @@ class BookmarksViewModel @Inject constructor(
                 val localIds = store.current()
                 if (localIds.isEmpty()) {
                     _state.value = BookmarksUiState.Empty
-                } else {
-                    _state.value = BookmarksUiState.Error(
+                    return@launch
+                }
+                // الزائر (أو انقطاع الخادم): مثل iOS bookmarkedArticles(from: allArticles)
+                // نطابق المعرّفات المحفوظة محليًا مع آخر الأخبار بدل إظهار خطأ.
+                val local = runCatching { repo.getArticlesAt(offset = 0, limit = 100).items }
+                    .getOrNull()
+                    ?.filter { it.id in localIds }
+                _state.value = when {
+                    local == null -> BookmarksUiState.Error(
                         readerErrorMessage(e, "تعذّر تحميل المحفوظات")
                     )
+                    local.isEmpty() -> BookmarksUiState.Empty
+                    else -> BookmarksUiState.Loaded(local)
                 }
             }
         }

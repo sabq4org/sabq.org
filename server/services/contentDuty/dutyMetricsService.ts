@@ -65,6 +65,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 /** المسودة المرسلة التي لم يلمسها أحد أسبوعًا لا تُحسب ضمن المنتظر. */
 const PENDING_STALE_MS = 7 * DAY;
+export const countsForDuty = sql`${articles.articleType} is distinct from 'opinion'`;
 const OWN_ACTIONS = ["published", "updated", "created", "restored", "unpublished", "archived"];
 
 // ---------- الصلاحية ----------
@@ -136,16 +137,18 @@ export async function loadDutyData(from: number, to: number, userIds: readonly s
     empty ? [] : db
       .select({ articleId: articleVersions.articleId, actorId: articleVersions.actorId, action: articleVersions.action, at: articleVersions.createdAt })
       .from(articleVersions)
-      .where(and(inArray(articleVersions.actorId, ids), gte(articleVersions.createdAt, fromDate), lt(articleVersions.createdAt, toDate), inArray(articleVersions.action, OWN_ACTIONS))),
+      .innerJoin(articles, eq(articles.id, articleVersions.articleId))
+      .where(and(countsForDuty, inArray(articleVersions.actorId, ids), gte(articleVersions.createdAt, fromDate), lt(articleVersions.createdAt, toDate), inArray(articleVersions.action, OWN_ACTIONS))),
     // زر النشر السريع و«مكتب سبق» والإنشاء منشورًا تسجّل النشر في article_events دون نسخة.
     empty ? [] : db
       .select({ articleId: articleEvents.articleId, actorId: articleEvents.actorId, at: articleEvents.createdAt })
       .from(articleEvents)
-      .where(and(inArray(articleEvents.actorId, ids), eq(articleEvents.eventType, "published"), gte(articleEvents.createdAt, fromDate), lt(articleEvents.createdAt, toDate))),
+      .innerJoin(articles, eq(articles.id, articleEvents.articleId))
+      .where(and(countsForDuty, inArray(articleEvents.actorId, ids), eq(articleEvents.eventType, "published"), gte(articleEvents.createdAt, fromDate), lt(articleEvents.createdAt, toDate))),
     empty ? [] : db
       .select({ reviewedBy: articles.reviewedBy, reviewedAt: articles.reviewedAt })
       .from(articles)
-      .where(and(inArray(articles.reviewedBy, ids), gte(articles.reviewedAt, fromDate), lt(articles.reviewedAt, toDate))),
+      .where(and(countsForDuty, inArray(articles.reviewedBy, ids), gte(articles.reviewedAt, fromDate), lt(articles.reviewedAt, toDate))),
     db
       .select({
         id: articles.id,
@@ -160,11 +163,11 @@ export async function loadDutyData(from: number, to: number, userIds: readonly s
         publishedAt: articles.publishedAt,
       })
       .from(articles)
-      .where(or(
+      .where(and(countsForDuty, or(
         and(eq(articles.status, "draft"), eq(articles.reviewStatus, "pending_review"), gte(articles.updatedAt, new Date(now - PENDING_STALE_MS))),
         and(gte(articles.publishedAt, fromDate), lt(articles.publishedAt, decisionsUntil), lt(articles.createdAt, toDate)),
         and(gte(articles.reviewedAt, fromDate), lt(articles.reviewedAt, decisionsUntil), lt(articles.createdAt, toDate)),
-      ))
+      )))
       .limit(5000),
   ]);
 

@@ -68,7 +68,7 @@ export function isLegible(ink: number[], bgMean: number[], bgStdev: number): boo
   return ratio >= 4.5 || (ratio >= 3 && bgStdev <= 40);
 }
 
-function resolveChrome(): string {
+export function resolveChrome(): string {
   const candidates = [
     process.env.PUPPETEER_EXECUTABLE_PATH,
     process.env.CHROME_PATH,
@@ -82,7 +82,8 @@ function resolveChrome(): string {
 }
 
 let queue: Promise<unknown> = Promise.resolve();
-function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+/** One Chromium job at a time per replica (shared by every studio renderer). */
+export function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   const run = queue.then(fn, fn);
   queue = run.catch(() => undefined);
   return run;

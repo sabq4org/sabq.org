@@ -117,6 +117,7 @@ export type FixtureSyncSummary = {
   created: number;
   rescheduled: number;
   reopened: number;
+  lockedEarly: number;
   resultsSet: number;
   voided: number;
   errors: Array<{ slug: string; error: string }>;
@@ -128,6 +129,7 @@ export async function syncCompetitionFixtures(): Promise<FixtureSyncSummary> {
     created: 0,
     rescheduled: 0,
     reopened: 0,
+    lockedEarly: 0,
     resultsSet: 0,
     voided: 0,
     errors: [],
@@ -247,6 +249,25 @@ export async function syncCompetitionFixtures(): Promise<FixtureSyncSummary> {
               summary.reopened++;
               console.log(
                 `[Prediction Adapter] reopened postponed ${competition.slug}#${fixture.externalRef} → ${action.locksAt.toISOString()}`,
+              );
+            }
+            break;
+          }
+          case "lock": {
+            // المباراة بدأت فعلًا قبل موعدها المسجّل: نقفل الآن. حارس الحالة في
+            // WHERE يمنع السباق مع قفل/تسوية أخرى في اللحظة نفسها.
+            const lockedNow = await db
+              .update(predictionContests)
+              .set({ status: "locked", locksAt: action.locksAt, updatedAt: now })
+              .where(and(
+                eq(predictionContests.id, contest!.id),
+                inArray(predictionContests.status, ["open", "draft"]),
+              ))
+              .returning({ id: predictionContests.id });
+            if (lockedNow.length > 0) {
+              summary.lockedEarly++;
+              console.log(
+                `[Prediction Adapter] locked early (provider ${fixture.statusCode} before kickoff) ${competition.slug}#${fixture.externalRef}`,
               );
             }
             break;

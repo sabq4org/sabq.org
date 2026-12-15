@@ -11,7 +11,7 @@ const inflight = new Map<string, Flight>();
 
 function routeKey(req: Request, generation: number): string {
   const query = new URLSearchParams();
-  for (const key of ["lang", "limit", "page"].filter(key => key in req.query)) {
+  for (const key of ["lang", "limit", "page", "category"].filter(key => key in req.query)) {
     const value = req.query[key];
     if (Array.isArray(value)) value.forEach((v) => query.append(key, String(v)));
     else if (value != null) query.set(key, String(value));
@@ -46,7 +46,7 @@ export const seoProjectionCacheMiddleware: RequestHandler = (req, res, next) => 
     !(
       /^\/api\/(?:articles|categories|reporters|muqtarab)\/[^/]+\/seo-bundle$/.test(req.path) ||
       /^\/api\/muqtarab\/[^/]+\/topic\/[^/]+\/seo-bundle$/.test(req.path) ||
-      req.path === "/api/edge/home-bundle"
+      req.path === "/api/edge/home-bundle" || req.path === "/api/edge/edition-bundle"
     )
   ) {
     return next();

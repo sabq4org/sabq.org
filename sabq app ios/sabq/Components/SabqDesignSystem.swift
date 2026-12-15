@@ -234,6 +234,7 @@ nonisolated enum SabqType {
     static let leadTitle = SabqTextRole(size: 21, weight: .bold, style: .title2, lineSpacing: 2, isNewsHeadline: true)
     static let sectionHeading = SabqTextRole(size: 20, weight: .bold, style: .title3, lineSpacing: 0)
     static let rowTitle = SabqTextRole(size: 16, weight: .medium, style: .headline, lineSpacing: 2, isNewsHeadline: true)
+    static let openedRowTitle = SabqTextRole(size: 16, weight: .regular, style: .headline, lineSpacing: 2, isNewsHeadline: true)
     static let articleBody = SabqTextRole(size: 18, weight: .regular, style: .body, lineSpacing: 5)
     static let excerpt = SabqTextRole(size: 15, weight: .regular, style: .subheadline, lineSpacing: 1)
     static let meta = SabqTextRole(size: 13, weight: .regular, style: .footnote, lineSpacing: 0)

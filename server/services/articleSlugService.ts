@@ -1,6 +1,9 @@
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "../db";
 import { articles, enArticles, urArticles } from "@shared/schema";
+import { arabicSlugFromTitle } from "@shared/arabicSlug";
+
+export { arabicSlugFromTitle };
 
 const MAX_SLUG_LENGTH = 150;
 
@@ -12,6 +15,15 @@ export function formatSlugCandidate(base: string, counter: number, maxLen: numbe
   const allowedBaseLen = Math.max(1, maxLen - suffix.length);
   const trimmedBase = base.slice(0, allowedBaseLen).replace(/-+$/, "");
   return `${trimmedBase}${suffix}`;
+}
+
+/**
+ * رابط فريد لخبر يُنشأ بلا slug (نموذج بوابة الوكالة لا يرسله، و
+ * insertArticleSchema يشترطه فكان الإرسال يفشل بـ«بيانات غير صحيحة»).
+ */
+export async function slugForNewArticle(title: unknown, fallbackPrefix = "article"): Promise<string> {
+  const base = arabicSlugFromTitle(typeof title === "string" ? title : "") || `${fallbackPrefix}-${Date.now()}`;
+  return resolveUniqueArticleSlug(base);
 }
 
 export type ArticleTable = typeof articles | typeof enArticles | typeof urArticles;

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useAuth, hasAnyPermission } from "@/hooks/useAuth";
@@ -33,16 +33,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Edit, Trash2, Send, Star, Bell, Plus, Archive, Trash, GripVertical, Sparkles, Newspaper, Clock, FilePenLine, Brain, MessageCircle, Mail, ChevronLeft, ChevronRight, Camera, BarChart3, Images, Building2, Languages, Loader2, Smartphone, Share2, BookOpen, HeartPulse, Zap, UserRound, ImageOff, AlertTriangle, Eye, EyeOff, Bot, Video, Undo2 } from "lucide-react";
+import { Send, Star, Plus, Archive, Trash, GripVertical, Sparkles, Newspaper, Clock, FilePenLine, Brain, MessageCircle, Mail, ChevronLeft, ChevronRight, Camera, BarChart3, Images, Building2, Loader2, Smartphone, BookOpen, Zap, UserRound, ImageOff, AlertTriangle, Eye, EyeOff, Bot, Video, CornerUpLeft } from "lucide-react";
 import { BOT_DRAFT_READY_STATUS } from "@shared/botDrafts";
 import { buildCloudflareUrl, normalizeImageSrc } from "@/lib/cdnImage";
 import { SocialPublishDialog } from "@/components/social/SocialPublishDialog";
-import { ViewsCount } from "@/components/ViewsCount";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { useIsTouchTablet } from "@/hooks/use-touch-tablet";
 import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader";
+import DutyRail from "@/components/dashboard/content-duty/DutyRail";
 import { DashboardPageShell } from "@/components/dashboard/DashboardPageShell";
 import { BreakingSwitch } from "@/components/admin/BreakingSwitch";
 import { RowActions } from "@/components/admin/RowActions";
@@ -52,6 +51,9 @@ import { isAwaitingContributorRevision, isResubmittedAfterRevision } from "@/lib
 import { fmtSocialDateTime } from "@/components/social/socialFormat";
 import { cn } from "@/lib/utils";
 import { DraftLockBadge, DraftLockButton, DraftLockFilterChip, useDraftLockSummary } from "@/components/articles/DraftLockControls";
+import { HeldFilterChip, PublishHoldBadge, usePendingHoldCount, usePublishHoldMap } from "@/components/articles/PublishHoldBadge";
+import { ChiefReferralBoard, useChiefBoard } from "@/components/articles/ChiefReferralBoard";
+import { ArchiveReasonLine, useArchiverMap } from "@/components/articles/ArchiveReasonLine";
 import { TitleCheckBadge, useTitleCheckFlags } from "@/components/articles/TitleCheckBadge";
 import { draftLockBlocksUser } from "@shared/draftLock";
 import { EditRequestLabel, EditRequestsFilter, RequestEditButton, RequestEditDialog, ReviewEditRequestDialog, useArticleEditRequests } from "@/components/articles/ArticleEditRequests";
@@ -307,78 +309,6 @@ function riyadhWireLabel(date: Date, now = new Date()) {
   return { label: full, full, iso };
 }
 
-function wireMoment(article: Article, desktop: boolean) {
-  const id = desktop ? "desktop" : "mobile";
-  if (article.status === "scheduled") {
-    const when = parseArticleDate(article.scheduledAt);
-    if (!when) return {
-      label: "غير محدد",
-      full: "هذه المادة مجدولة بلا موعد نشر صالح",
-      iso: undefined,
-      prefix: "موعد النشر",
-      testId: `scheduled-label-${id === "desktop" ? "desktop-" : ""}${article.id}`,
-    };
-    return {
-      ...riyadhWireLabel(when),
-      prefix: "موعد النشر",
-      testId: `scheduled-label-${id === "desktop" ? "desktop-" : ""}${article.id}`,
-    };
-  }
-  if (article.status === BOT_DRAFT_READY_STATUS) {
-    const saved = parseArticleDate(article.updatedAt) ?? parseArticleDate(article.createdAt);
-    if (!saved) return null;
-    return {
-      ...riyadhWireLabel(saved),
-      prefix: "جاهزة",
-      testId: `ready-date-${id === "desktop" ? "desktop-" : ""}${article.id}`,
-    };
-  }
-  if (article.status === "draft") {
-    const weeklyAt = article.articleType === "opinion"
-      ? article.scheduledAt || article.writerWeeklySlot?.nextSlot || null
-      : null;
-    const weekly = parseArticleDate(weeklyAt);
-    if (weekly) {
-      const when = riyadhWireLabel(weekly);
-      const parts = riyadhParts(weekly);
-      const compactLabel = `${parts.day} ${parts.monthName}، ${parts.clock}`;
-      return {
-        label: desktop && parts.year === riyadhParts(new Date()).year ? compactLabel : when.full,
-        full: when.full,
-        iso: when.iso,
-        prefix: "موعد الكاتب",
-        testId: `weekly-slot-${id === "desktop" ? "desktop-" : ""}${article.id}`,
-      };
-    }
-    if (article.articleType === "opinion") {
-      return {
-        label: "غير محدد",
-        full: "لم يُحدد موعد نشر لهذا الكاتب",
-        iso: undefined,
-        prefix: "موعد الكاتب",
-        testId: `weekly-slot-${id === "desktop" ? "desktop-" : ""}${article.id}`,
-      };
-    }
-    const created = parseArticleDate(article.createdAt);
-    if (!created) return null;
-    return {
-      ...riyadhWireLabel(created),
-      prefix: "حُفظت",
-      testId: `draft-date-${id === "desktop" ? "desktop-" : ""}${article.id}`,
-    };
-  }
-  if (article.status === "published") {
-    const published = parseArticleDate(article.publishedAt);
-    if (!published) return null;
-    return {
-      ...riyadhWireLabel(published),
-      prefix: "نُشر",
-      testId: `published-date-${id === "desktop" ? "desktop-" : ""}${article.id}`,
-    };
-  }
-  return null;
-}
-
 function personName(article: Article) {
   const meta = article.sourceMetadata;
   if (meta?.firstName || meta?.lastName) return `${meta.firstName || ""} ${meta.lastName || ""}`.trim();
@@ -565,56 +495,101 @@ function wireAttribution(article: Article) {
   };
 }
 
-function SourceAttributionBadge({
-  who,
-  compact = false,
-}: {
-  who: ReturnType<typeof wireAttribution>;
-  compact?: boolean;
-}) {
-  const WhoIcon = who.Icon ?? UserRound;
+type WhoPill = { key: string; label: string; value: string | null; tone: string; testId?: string; title?: string };
+
+const WHO_TONE = {
+  email: "bg-sky-50 text-sky-900 dark:bg-sky-950/50 dark:text-sky-200",
+  whatsapp: "bg-emerald-50 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200",
+  bot: "bg-indigo-50 text-indigo-900 dark:bg-indigo-950/50 dark:text-indigo-200",
+  ai: "bg-purple-50 text-purple-900 dark:bg-purple-950/50 dark:text-purple-200",
+  mobile: "bg-blue-50 text-blue-900 dark:bg-blue-950/50 dark:text-blue-200",
+  opinion: "bg-violet-50 text-violet-900 dark:bg-violet-950/50 dark:text-violet-200",
+  plain: "bg-slate-100 text-slate-800 dark:bg-muted dark:text-foreground/85",
+  agency: "border border-teal-200 bg-teal-50 text-teal-900 dark:border-teal-800 dark:bg-teal-950/45 dark:text-teal-200",
+} as const;
+
+/**
+ * شارة لكل شخص/جهة في المادة (تصميم 2026-12-11): المصدر ومن أدخلها،
+ * ثم «أدخله» أو «باسم» إن وُجدا، ثم «الناشر» (الوكالة) بلون مستقل.
+ * البيانات نفسها من wireAttribution — لا يُحذف شيء مما كان يظهر.
+ */
+function whoPills(article: Article): WhoPill[] {
+  const who = wireAttribution(article);
+  const pills: WhoPill[] = [];
+  const primaryTone = who.sourceGroup === "manual"
+    ? (who.prefix === "الكاتب" ? WHO_TONE.opinion : WHO_TONE.plain)
+    : who.sourceGroup === "publisher" ? WHO_TONE.agency : WHO_TONE[who.sourceGroup];
+  const value = who.botName
+    ? `${who.botName}${who.personalPublisher ? ` · ${who.personalPublisher}` : ""}`
+    : who.channel === "iOS" || who.channel === "أندرويد"
+      ? `${who.name} · ${who.channel}`
+      : who.name || null;
+  pills.push({
+    key: "source",
+    label: who.sourceGroup === "publisher" ? "الناشر" : who.prefix,
+    value,
+    tone: primaryTone,
+    testId: who.testId,
+    title: who.title,
+  });
+  if (who.enteredBy) pills.push({ key: "entered", label: "أدخله", value: who.enteredBy, tone: WHO_TONE.plain, testId: `entered-by-${article.id}` });
+  if ("byline" in who && who.byline) pills.push({ key: "byline", label: "باسم", value: who.byline, tone: WHO_TONE.plain, testId: `byline-${article.id}` });
+  if (who.agencyName) pills.push({ key: "agency", label: "الناشر", value: who.agencyName, tone: WHO_TONE.agency, testId: `agency-${article.id}`, title: `الناشر: ${who.agencyName}` });
+  return pills;
+}
+
+/** سطر البيانات: التصنيف ثم شارة لكل شخص، يلتف ولا يُقص */
+function ArticleMetaLine({ article, className }: { article: Article; className?: string }) {
+  const categoryName = article.category?.nameAr;
+  const categoryColor = article.category?.color && /^#([0-9a-fA-F]{6})$/.test(article.category.color)
+    ? article.category.color
+    : null;
   return (
-    <>
-      <span
-        data-testid={who.testId}
-        title={who.title}
-        className={cn(
-          "inline-flex min-w-0 max-w-full items-center gap-1 rounded-[5px] border px-1.5 font-medium transition-colors",
-          compact ? "text-[11px] leading-5" : "min-h-6 px-2 py-0.5 text-xs leading-5",
-          who.badgeTone,
-        )}
-      >
-        <WhoIcon className={cn("h-3 w-3 shrink-0", who.iconTone)} aria-hidden="true" />
-        <span className="shrink-0 opacity-85">{who.prefix}</span>
-        {who.botName ? (
-          <>
-            <span className="shrink-0 font-bold">{who.botName}</span>
-            {who.personalPublisher ? (
-              <span className="inline-flex min-w-0 items-center gap-1 rounded-[4px] border border-teal-500/35 bg-teal-500/15 px-1.5 text-[10.5px] font-bold leading-4 text-teal-900 dark:text-teal-200">
-                <Building2 className="h-2.5 w-2.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-                <span className="truncate">{" · "}{who.personalPublisher}</span>
-              </span>
-            ) : null}
-          </>
-        ) : who.name ? (
-          <span className="truncate font-semibold">{who.name}</span>
-        ) : null}
-        {who.channel === "iOS" || who.channel === "أندرويد" ? (
-          <span className="shrink-0 font-semibold opacity-90">· {who.channel}</span>
-        ) : null}
-      </span>
-      {who.agencyName ? (
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 rounded-[5px] border border-teal-500/30 bg-teal-500/10 px-1.5 font-semibold text-teal-800 dark:border-teal-500/35 dark:bg-teal-500/15 dark:text-teal-200",
-            compact ? "text-[11px] leading-5" : "min-h-6 px-2 py-0.5 text-xs leading-5",
-          )}
-          title={`الناشر: ${who.agencyName}`}
-        >
-          <Building2 className="h-3 w-3 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-          <span className="truncate">الناشر: {who.agencyName}</span>
+    <div className={cn("flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] leading-[22px]", className)}>
+      {categoryName ? (
+        <span className="inline-flex shrink-0 items-center gap-1.5 pl-1 font-medium text-foreground/80">
+          <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: categoryColor ?? "currentColor" }} aria-hidden="true" />
+          {categoryName}
         </span>
       ) : null}
+      {whoPills(article).map((pill) => (
+        <span
+          key={pill.key}
+          data-testid={pill.testId}
+          title={pill.title ?? (pill.value ? `${pill.label}: ${pill.value}` : pill.label)}
+          className={cn("inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2", pill.tone)}
+        >
+          <span className="shrink-0 opacity-70">{pill.label}</span>
+          {pill.value ? <span className="truncate font-semibold">{pill.value}</span> : null}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** شارات بجانب العنوان: عاجل، نوع المادة (غير الخبر)، جاهز للنشر، ومراجعة الكاتب — عناصر مستقلة لا تُقص */
+function ArticleTitleTags({ article, mobile = false }: { article: Article; mobile?: boolean }) {
+  const type = article.articleType && article.articleType !== "news" ? TYPE_CHIP[article.articleType] : null;
+  const isBreaking = article.newsType === "breaking";
+  const ready = article.status === BOT_DRAFT_READY_STATUS;
+  const tag = "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11px] font-bold leading-[22px]";
+  return (
+    <>
+      {isBreaking ? (
+        <span className={cn(tag, "bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300")}>عاجل</span>
+      ) : null}
+      {type ? (
+        <span className={cn(tag, "border", type.tone)}>
+          {type.icon ? <type.icon className="h-3 w-3" aria-hidden="true" /> : null}
+          {type.label}
+        </span>
+      ) : null}
+      {ready ? (
+        <span className={cn(tag, "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200")} data-testid={`badge-ready-${mobile ? "mobile-" : ""}${article.id}`}>
+          جاهز للنشر
+        </span>
+      ) : null}
+      <EditorialDraftReviewCue article={article} layout="inline" testId={`badge-review-${mobile ? "mobile" : "desktop"}-${article.id}`} />
     </>
   );
 }
@@ -655,114 +630,6 @@ function ArticleFlags({ article, omit = [] }: { article: Article; omit?: string[
         </span>
       ))}
     </>
-  );
-}
-
-function ArticleWireRow({
-  article,
-  desktop,
-  onTitleClick,
-  editorView = true,
-}: {
-  article: Article;
-  desktop: boolean;
-  onTitleClick?: () => void;
-  /** ملصق «مخفي من الرئيسية» قرار تحريري يظهر للمحررين فقط. */
-  editorView?: boolean;
-}) {
-  const moment = wireMoment(article, desktop);
-  const who = wireAttribution(article);
-  const type = TYPE_CHIP[article.articleType] ?? {
-    label: "مادة",
-    tone: "border-border bg-muted/50 text-foreground/80",
-  };
-  const categoryName = article.category?.nameAr;
-  const categoryColor = article.category?.color && /^#([0-9a-fA-F]{6})$/.test(article.category.color)
-    ? article.category.color
-    : null;
-  const aiImage = Boolean(article.isAiGeneratedThumbnail || (article as { isAiGeneratedImage?: boolean }).isAiGeneratedImage);
-  const momentTone = article.status === "scheduled"
-    ? "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/45 dark:text-sky-200"
-    : article.status === BOT_DRAFT_READY_STATUS
-      ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/45 dark:text-emerald-200"
-    : article.status === "draft" && article.articleType === "opinion"
-      ? "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/45 dark:text-violet-200"
-      : article.status === "draft"
-        ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/45 dark:text-amber-200"
-        : "border-border/80 bg-muted/45 text-foreground/85";
-  const momentClass = cn("inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs leading-5", momentTone);
-  const momentContent = moment && (
-    <>
-      <Clock className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
-      <span className="shrink-0 font-semibold">{moment.prefix}</span>
-      <span className="tabular-nums font-medium">{moment.label}</span>
-    </>
-  );
-  const categoryChip = categoryName ? (
-    <span className="inline-flex min-h-6 shrink-0 items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-xs font-medium leading-5 text-foreground/85">
-      <span
-        className="h-2 w-2 rounded-full"
-        style={{ backgroundColor: categoryColor ?? "currentColor" }}
-        aria-hidden="true"
-      />
-      {categoryName}
-    </span>
-  ) : null;
-
-  return (
-    <div className="min-w-0">
-      <div className="flex items-start gap-1.5 sm:gap-2">
-        <span className={cn("mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold leading-5", type.tone)}>
-          {type.icon ? <type.icon className="h-3 w-3" aria-hidden="true" /> : null}
-          {type.label}
-        </span>
-        {article.status === BOT_DRAFT_READY_STATUS ? (
-          <span className="mt-0.5 shrink-0 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold leading-5 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200" data-testid={`badge-ready-mobile-${article.id}`}>
-            جاهز للنشر
-          </span>
-        ) : null}
-        <h3
-          title={article.title}
-          onClick={onTitleClick}
-          className={cn(
-            "min-w-0 flex-1 text-[14px] sm:text-[15px] font-bold leading-snug text-foreground",
-            desktop ? "truncate" : "line-clamp-2",
-            onTitleClick && "cursor-pointer hover:text-primary transition-colors",
-          )}
-        >
-          {article.title}
-        </h3>
-        {desktop && aiImage ? (
-          <span title="صورة مولّدة بالذكاء الاصطناعي" data-testid={`badge-ai-image-${article.id}`}>
-            <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0 text-purple-600 dark:text-purple-400" aria-hidden="true" />
-          </span>
-        ) : null}
-        <EditorialDraftReviewCue
-          article={article}
-          layout="inline"
-          testId={`badge-review-${desktop ? "desktop" : "mobile"}-${article.id}`}
-        />
-      </div>
-      <div className={cn("mt-2 flex min-w-0 items-center gap-1.5", desktop ? "flex-nowrap" : "flex-wrap")}>
-        {moment?.iso ? (
-          <time
-            dateTime={moment.iso}
-            title={moment.full}
-            data-testid={moment.testId}
-            className={momentClass}
-          >
-            {momentContent}
-          </time>
-        ) : moment ? (
-          <span title={moment.full} data-testid={moment.testId} className={momentClass}>
-            {momentContent}
-          </span>
-        ) : null}
-        <SourceAttributionBadge who={who} />
-        {categoryChip}
-        {!desktop ? <ArticleFlags article={article} omit={editorView ? ["featured", "reading"] : ["featured", "reading", "hidden"]} /> : null}
-      </div>
-    </div>
   );
 }
 
@@ -902,22 +769,29 @@ const DESK_TONE: Record<DeskTone, string> = {
 function DeskTimeCell({ moment }: { moment: DeskMoment | null }) {
   if (!moment) return <span className="text-xs text-muted-foreground">—</span>;
   const tone = DESK_TONE[moment.tone];
+  // موعد النشر/فات الموعد (المجدولة): مربع وقت بارز بخط كبير — الجدولة تُراجَع بالأوقات
+  const isSchedule = moment.kicker === "موعد النشر" || moment.kicker === "فات الموعد";
+  const boxClass = isSchedule
+    ? moment.overdue
+      ? "rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 dark:border-red-800 dark:bg-red-950/40"
+      : "rounded-lg border border-sky-200 bg-sky-50 px-2 py-1.5 dark:border-sky-800 dark:bg-sky-950/45"
+    : "";
   const body = (
     <>
       <span className={cn("flex items-center gap-1 text-[11px] font-medium leading-4", moment.tone === "neutral" ? "text-muted-foreground" : tone)}>
         <Clock className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
         {moment.kicker}
       </span>
-      <span className={cn("block text-[13.5px] font-bold leading-5 tabular-nums", tone)}>{moment.clock}</span>
+      <span className={cn("block font-bold leading-5 tabular-nums", isSchedule ? "text-[17px] font-extrabold leading-6" : "text-[13.5px]", tone)}>{moment.clock}</span>
       {moment.sub ? (
         <span className={cn("block text-[11px] leading-4 tabular-nums", moment.subTone ? DESK_TONE[moment.subTone] : "text-muted-foreground")}>{moment.sub}</span>
       ) : null}
     </>
   );
   return moment.iso ? (
-    <time dateTime={moment.iso} title={moment.full} data-testid={moment.testId} className="block">{body}</time>
+    <time dateTime={moment.iso} title={moment.full} data-testid={moment.testId} className={cn("block", boxClass)}>{body}</time>
   ) : (
-    <span title={moment.full} data-testid={moment.testId} className="block">{body}</span>
+    <span title={moment.full} data-testid={moment.testId} className={cn("block", boxClass)}>{body}</span>
   );
 }
 
@@ -951,65 +825,29 @@ function ArticleDeskMain({
   onTitleClick?: () => void;
   editorView?: boolean;
 }) {
-  const who = wireAttribution(article);
-  const type = article.articleType && article.articleType !== "news" ? TYPE_CHIP[article.articleType] : null;
-  const isBreaking = article.newsType === "breaking";
-  const categoryName = article.category?.nameAr;
-  const categoryColor = article.category?.color && /^#([0-9a-fA-F]{6})$/.test(article.category.color)
-    ? article.category.color
-    : null;
-
+  const flagsOmit = editorView ? [] : ["hidden"];
+  const hasFlags = articleFlags(article).some((flag) => !flagsOmit.includes(flag.key));
   return (
     <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-1.5">
-        {isBreaking ? (
-          <span className="shrink-0 rounded-[5px] bg-red-50 px-1.5 text-[11px] font-bold leading-5 text-red-700 dark:bg-red-950/50 dark:text-red-300">عاجل</span>
-        ) : null}
-        {type ? (
-          <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 text-[11px] font-bold leading-5", type.tone)}>
-            {type.icon ? <type.icon className="h-3 w-3" aria-hidden="true" /> : null}
-            {type.label}
-          </span>
-        ) : null}
-        {article.status === BOT_DRAFT_READY_STATUS ? (
-          <span className="shrink-0 rounded-[5px] bg-emerald-50 px-1.5 text-[11px] font-bold leading-5 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200" data-testid={`badge-ready-${article.id}`}>
-            جاهز للنشر
-          </span>
-        ) : null}
+      <div className="flex min-w-0 items-start gap-1.5 [&>span]:mt-[1px]">
+        <ArticleTitleTags article={article} />
         <h3
           title={article.title}
           onClick={onTitleClick}
           className={cn(
-            "min-w-0 flex-1 truncate text-[14.5px] font-semibold leading-6 text-foreground",
+            "min-w-0 flex-1 line-clamp-2 text-[14.5px] font-semibold leading-6 text-foreground",
             onTitleClick && "cursor-pointer hover:text-primary transition-colors",
           )}
         >
           {article.title}
         </h3>
-        <EditorialDraftReviewCue article={article} layout="inline" testId={`badge-review-desktop-${article.id}`} />
       </div>
-      <div className="mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
-        {categoryName ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-[5px] border border-border/80 bg-muted/45 px-1.5 text-[11px] font-medium leading-5 text-foreground/85">
-            <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: categoryColor ?? "currentColor" }} aria-hidden="true" />
-            {categoryName}
-          </span>
-        ) : null}
-        <SourceAttributionBadge who={who} compact />
-        {who.enteredBy ? (
-          <span className="inline-flex min-w-0 shrink items-center gap-1 rounded-[5px] bg-muted/40 px-1.5 text-[11px] leading-5" data-testid={`entered-by-${article.id}`}>
-            <span className="shrink-0">· أدخله</span>
-            <span className="truncate font-medium text-foreground/80">{who.enteredBy}</span>
-          </span>
-        ) : null}
-        {"byline" in who && who.byline ? (
-          <span className="inline-flex min-w-0 shrink items-center gap-1 rounded-[5px] bg-muted/40 px-1.5 text-[11px] leading-5" data-testid={`byline-${article.id}`}>
-            <span className="shrink-0">· باسم</span>
-            <span className="truncate font-medium text-foreground/80">{who.byline}</span>
-          </span>
-        ) : null}
-        <ArticleFlags article={article} omit={editorView ? [] : ["hidden"]} />
-      </div>
+      <ArticleMetaLine article={article} className="mt-1" />
+      {hasFlags ? (
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          <ArticleFlags article={article} omit={flagsOmit} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1021,7 +859,7 @@ function DeskViewsCell({ article, now }: { article: Article; now: Date }) {
   const hours = published ? (now.getTime() - published.getTime()) / HOUR_MS : 0;
   const perHour = hours >= 1 && hours <= 48 && views > 0 ? Math.round(views / hours) : null;
   return (
-    <div className="text-left tabular-nums" data-testid={`views-article-${article.id}`}>
+    <div className="text-center tabular-nums" data-testid={`views-article-${article.id}`}>
       <span className="block text-sm font-semibold">{views.toLocaleString("en-US")}</span>
       {perHour !== null ? (
         <span className="block text-[11px] text-muted-foreground" title="متوسط القراءات في الساعة منذ النشر">{perHour.toLocaleString("en-US")} بالساعة</span>
@@ -1110,6 +948,17 @@ function useMinuteClock() {
   return now;
 }
 
+const SOURCE_FILTERS = [
+  { key: "all", label: "الكل", Icon: Newspaper },
+  { key: "bot", label: "بوت «نشر سبق»", Icon: Bot },
+  { key: "publisher", label: "الناشرون والوكالات", Icon: Building2 },
+  { key: "email", label: "البريد الذكي", Icon: Mail },
+  { key: "whatsapp", label: "واتساب", Icon: MessageCircle },
+  { key: "mobile", label: "تطبيق المراسل", Icon: Smartphone },
+  { key: "ai", label: "الذكاء الاصطناعي", Icon: Sparkles },
+  { key: "manual", label: "التحرير والكتّاب", Icon: UserRound },
+] as const;
+
 export default function ArticlesManagement() {
   const { user, isLoading: isUserLoading } = useAuth({ redirectToLogin: true });
   const { toast } = useToast();
@@ -1183,10 +1032,9 @@ export default function ArticlesManagement() {
 
   // State for dialogs and filters
   const [deletingArticle, setDeletingArticle] = useState<Article | null>(null);
+  const [quickPublishing, setQuickPublishing] = useState<Article | null>(null);
   const [revisionArticle, setRevisionArticle] = useState<Article | null>(null);
   const [socialPublishArticle, setSocialPublishArticle] = useState<Article | null>(null);
-  const [notifyArticle, setNotifyArticle] = useState<Article | null>(null);
-  const [isSendingNotification, setIsSendingNotification] = useState(false);
   const [revisionNotes, setRevisionNotes] = useState("");
   const [revisionNotesError, setRevisionNotesError] = useState<string | null>(null);
   // Reason captured in the archive dialog. Required by the backend
@@ -1283,10 +1131,22 @@ export default function ArticlesManagement() {
   const [draftLockedOnly, setDraftLockedOnly] = useState(false);
   const draftLockSummary = useDraftLockSummary(!!canViewArticles);
   const { data: titleCheckFlags } = useTitleCheckFlags(!!user && hasAnyPermission(user, "articles.view"));
+  // «موقوفة عندي» (12-07): المسودات المحجوزة لكلمة محظورة، لصاحب الاعتماد.
+  const [heldOnly, setHeldOnly] = useState(false);
+  const canApproveHeld = !!user && hasAnyPermission(user, "articles.approve_held");
+  // تبويب «لرئيس التحرير» (12-10): يراه المعتمِد ومن يحرر أي خبر (مدراء المحتوى).
+  const canSeeChiefBoard = !!user && (canApproveHeld || hasAnyPermission(user, "articles.edit_any"));
+  const [chiefView, setChiefView] = useState(false);
+  const chiefBoard = useChiefBoard(canSeeChiefBoard);
+  const pendingHoldCount = usePendingHoldCount(!!canViewArticles && canApproveHeld);
   useEffect(() => {
-    if (activeStatus !== "draft") setDraftLockedOnly(false);
+    if (activeStatus !== "draft") {
+      setDraftLockedOnly(false);
+      setHeldOnly(false);
+    }
   }, [activeStatus]);
-  const articlesQueryKey = ["/api/admin/articles", user?.id, listParams.search, activeStatus, typeFilter, categoryFilter, currentPage, draftLockedOnly ? "locked" : "all"];
+  const draftChip = draftLockedOnly ? "locked" : heldOnly ? "held" : "all";
+  const articlesQueryKey = ["/api/admin/articles", user?.id, listParams.search, activeStatus, typeFilter, categoryFilter, currentPage, draftChip];
   const { data: articlesData, isLoading: articlesLoading, isFetching: articlesFetching, isPlaceholderData, isError: articlesError, refetch: refetchArticles } = useQuery<ArticlesPage>({
     queryKey: articlesQueryKey,
     queryFn: async ({ signal }) => {
@@ -1298,6 +1158,7 @@ export default function ArticlesManagement() {
       params.append("page", currentPage.toString());
       params.append("limit", "30");
       if (draftLockedOnly) params.append("draftLocked", "true");
+      else if (heldOnly) params.append("held", "true");
       
       const url = `/api/admin/articles?${params.toString()}`;
       const response = await fetch(apiUrl(url), { credentials: "include", signal });
@@ -1324,6 +1185,23 @@ export default function ArticlesManagement() {
     () => (canViewArticles && Array.isArray(articlesData?.articles) ? articlesData.articles : []),
     [canViewArticles, articlesData?.articles],
   );
+  const publishHolds = usePublishHoldMap(rawArticles);
+  // «نشر» من القائمة: مسودة خبر عربية لمن يملك النشر. المحجوزة لرئيس التحرير
+  // يراها بزر النشر صاحب الاعتماد فقط؛ غيره يرى الشارة.
+  const canQuickPublishDraft = (article: Article) =>
+    !!canPublishArticle &&
+    article.status === "draft" &&
+    article.articleType !== "opinion" &&
+    !draftLockBlocksUser(article, user?.id) &&
+    (publishHolds[article.id]?.status !== "pending" || canApproveHeld);
+  const missingForPublish = (article: Article): string[] => {
+    const missing: string[] = [];
+    if (!article.title?.trim()) missing.push("العنوان");
+    if (!article.category?.id) missing.push("التصنيف");
+    if (article.articleType === "news" && !article.imageUrl && !article.thumbnailUrl) missing.push("الصورة البارزة");
+    return missing;
+  };
+  const archivers = useArchiverMap(rawArticles);
 
   const sourceCounts = useMemo(() => {
     const counts = {
@@ -1371,19 +1249,26 @@ export default function ArticlesManagement() {
   const deskList = useMemo(() => buildDeskList(articles, activeStatus, now), [articles, activeStatus, now]);
 
   // نفس أزرار الصف في الموضعين: عمود «الإجراءات» على الديسكتوب، وسطر تحت العنوان على الآيباد.
-  const renderRowActions = (article: Article, wireAlign: "start" | "end") => draftLockBlocksUser(article, user?.id) ? (
+  const renderRowActions = (
+    article: Article,
+    wireAlign: "start" | "end",
+    deskLayout: "row" | "card" = "row",
+    breakingNode?: ReactNode,
+  ) => draftLockBlocksUser(article, user?.id) ? (
     // «قفل المسودات»: لا أزرار على مسودة زميل مقفلة (الخادم يرفض على أي حال)
     <div className={cn("flex flex-wrap items-center gap-2", wireAlign === "end" ? "justify-end" : "justify-start")} data-testid={`draft-locked-actions-${article.id}`}>
       <span className="text-xs leading-5 text-amber-900 dark:text-amber-100">لا تعديل ولا نشر ولا حذف حتى يُفك القفل</span>
       <DraftLockButton article={article} userId={user?.id} canLock={false} isSystemAdmin={isSystemAdmin} />
     </div>
   ) : (
-    <div className={cn("flex flex-wrap items-center gap-2", wireAlign === "end" ? "justify-end" : "justify-start")}>
+    <div className={cn("flex items-center gap-2", deskLayout === "card" ? "flex-col items-stretch" : "flex-wrap", wireAlign === "end" ? "justify-end" : "justify-start")}>
     {article.status === "draft" && canEditArticle(article) && (
       <DraftLockButton article={article} userId={user?.id} canLock isSystemAdmin={isSystemAdmin} />
     )}
     <RowActions
-      variant="wire"
+      variant="desk"
+      deskLayout={deskLayout}
+      breakingNode={breakingNode}
       wireAlign={wireAlign}
       articleId={article.id}
       articleTitle={article.title}
@@ -1400,6 +1285,7 @@ export default function ArticlesManagement() {
           : undefined
       }
       onSocialPublish={() => setSocialPublishArticle(article)}
+      onPublishDraft={canQuickPublishDraft(article) ? () => setQuickPublishing(article) : undefined}
       canEdit={canEditArticle(article)}
       canDelete={!!(canDeleteArticle || canArchiveArticle)}
       canFeature={!!canFeatureArticle}
@@ -1456,49 +1342,6 @@ export default function ArticlesManagement() {
         title: "خطأ",
         description: error.message || "فشل نشر المقال",
         variant: "destructive",
-      });
-    },
-  });
-
-  const revertReadyMutation = useMutation({
-    mutationFn: async (id: string) => {
-      return await apiRequest(`/api/admin/articles/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "draft" }),
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/articles"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/articles/metrics"] });
-      toast({
-        title: "أُعيدت مسودة",
-        description: "عادت المادة إلى المسودات ويمكن للبوت تعديلها من جديد",
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "تعذر الإرجاع",
-        description: error.message || "لم تُرجع المادة إلى المسودة",
-        variant: "destructive",
-      });
-    },
-  });
-
-  // Feature mutation
-  const featureMutation = useMutation({
-    mutationFn: async ({ id, featured }: { id: string; featured: boolean }) => {
-      return await apiRequest(`/api/admin/articles/${id}/feature`, {
-        method: "POST",
-        body: JSON.stringify({ featured }),
-        headers: { "Content-Type": "application/json" },
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/articles"] });
-      toast({
-        title: "تم التحديث",
-        description: "تم تحديث حالة التمييز بنجاح",
       });
     },
   });
@@ -1786,55 +1629,6 @@ export default function ArticlesManagement() {
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 5000),
   });
 
-  // نافذة «ترجمة» (إنجليزي أو أوردو) لبطاقات الجوال
-  const [translateTarget, setTranslateTarget] = useState<{ id: string; title: string } | null>(null);
-
-  const resurfaceMutation = useMutation({
-    mutationFn: async (articleId: string) => {
-      return await apiRequest(`/api/articles/${articleId}/resurface`, {
-        method: "POST",
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/articles"] });
-      toast({
-        title: "تم الإنعاش",
-        description: "عاد الخبر إلى صدارة الموجز وبدأ دورة جديدة",
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "خطأ",
-        description: error.message || "فشل إنعاش الخبر",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleSendNotification = async (article: Article) => {
-    setIsSendingNotification(true);
-    try {
-      const data = await apiRequest<{ message?: string }>(`/api/admin/push/quick-send`, {
-        method: "POST",
-        body: JSON.stringify({ articleId: article.id }),
-        headers: { "Content-Type": "application/json" },
-      });
-
-      toast({
-        title: "بدأ الإرسال",
-        description: data?.message || "جارٍ إرسال الإشعار للمستخدمين في الخلفية",
-      });
-      setNotifyArticle(null);
-    } catch (error: any) {
-      toast({
-        title: "خطأ",
-        description: error.message || "فشل إرسال الإشعار",
-        variant: "destructive",
-      });
-    } finally {
-      setIsSendingNotification(false);
-    }
-  };
 
   // Selection handlers
   const toggleArticleSelection = (articleId: string) => {
@@ -1933,7 +1727,8 @@ export default function ArticlesManagement() {
 
   return (
     <DashboardLayout>
-      <DashboardPageShell maxWidthClassName="max-w-[1600px]" contentClassName="overflow-x-hidden px-4 pb-10 sm:px-6 space-y-4">
+      {/* overflow-clip لا overflow-hidden: الأخير يمنع شريط المناوبة من الثبات أعلى الصفحة عند التمرير. */}
+      <DashboardPageShell className="overflow-clip" maxWidthClassName="max-w-[1600px]" contentClassName="overflow-x-clip px-4 pb-10 sm:px-6 space-y-4">
         {/* Header */}
         <DashboardPageHeader
           icon={Newspaper}
@@ -1953,6 +1748,8 @@ export default function ArticlesManagement() {
           ) : undefined}
         />
 
+        <DutyRail />
+
         <div className="flex flex-wrap items-start gap-2">
           <EditRequestsFilter pending={editRequests.reviewer ? editRequests.pending : []} onOpen={setReviewRequestId} />
           <DraftLockFilterChip
@@ -1961,7 +1758,18 @@ export default function ArticlesManagement() {
             onToggle={() => {
               const next = !draftLockedOnly;
               setDraftLockedOnly(next);
+              if (next) setHeldOnly(false);
               // القفل للمسودات فقط: الشريحة تفتح تبويب «مسودة»
+              setListParams((previous) => ({ ...previous, ...(next ? { status: "draft" as const } : {}), page: 1 }));
+            }}
+          />
+          <HeldFilterChip
+            total={pendingHoldCount}
+            active={heldOnly}
+            onToggle={() => {
+              const next = !heldOnly;
+              setHeldOnly(next);
+              if (next) setDraftLockedOnly(false);
               setListParams((previous) => ({ ...previous, ...(next ? { status: "draft" as const } : {}), page: 1 }));
             }}
           />
@@ -1969,18 +1777,13 @@ export default function ArticlesManagement() {
 
         {/* Status KPIs — compact selectable chips */}
         {metricsLoading ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <Card key={i} className="rounded-2xl border-border/80 bg-card shadow-xs">
-                <CardContent className="p-3.5">
-                  <Skeleton className="mb-2 h-3.5 w-14" />
-                  <Skeleton className="h-7 w-16" />
-                </CardContent>
-              </Card>
+          <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:items-center" aria-hidden="true">
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <Skeleton key={i} className="h-[52px] rounded-2xl sm:h-9 sm:w-28 sm:rounded-full" />
             ))}
           </div>
         ) : metrics ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="تصفية حسب الحالة">
+          <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:items-center" role="tablist" aria-label="تصفية حسب الحالة">
             {([
               {
                 key: "published" as const,
@@ -2043,37 +1846,63 @@ export default function ArticlesManagement() {
                 testId: "card-stat-archived",
               },
             ]).map((card) => {
-              const isActive = activeStatus === card.key;
+              const isActive = !chiefView && activeStatus === card.key;
               return (
                 <button
                   key={card.key}
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => changeFilters({ status: card.key })}
+                  onClick={() => { setChiefView(false); changeFilters({ status: card.key }); }}
                   className={cn(
-                    "rounded-2xl border p-3.5 sm:p-4 text-start transition-all duration-200 cursor-pointer select-none",
+                    "flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl border px-1.5 py-2 text-center transition-all duration-200 cursor-pointer select-none sm:inline-flex sm:shrink-0 sm:flex-row sm:gap-2 sm:rounded-full sm:px-3 sm:py-1.5 sm:text-start",
                     isActive ? card.active : card.idle,
                   )}
                   data-testid={card.testId}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs sm:text-sm font-semibold text-muted-foreground">{card.label}</span>
-                    <span className={cn("rounded-xl p-1.5 transition-colors", isActive ? card.iconActive : card.iconIdle)}>
-                      <card.Icon className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                  </div>
-                  <div
+                  <span className={cn("hidden rounded-full p-1 transition-colors sm:inline-flex", isActive ? card.iconActive : card.iconIdle)}>
+                    <card.Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <span className="max-w-full truncate whitespace-nowrap text-[12px] font-semibold text-muted-foreground sm:text-[13px]">{card.label}</span>
+                  <span
                     className={cn(
-                      "mt-2 text-2xl sm:text-3xl font-bold tabular-nums tracking-tight leading-none transition-colors",
+                      "text-[15px] font-bold tabular-nums leading-none transition-colors sm:text-[13px]",
                       isActive ? card.valueClass : "text-foreground"
                     )}
                   >
                     {card.value.toLocaleString("en-US")}
-                  </div>
+                  </span>
                 </button>
               );
             })}
+            {canSeeChiefBoard && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chiefView}
+                onClick={() => setChiefView(true)}
+                className={cn(
+                  "flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl border px-1.5 py-2 text-center transition-all duration-200 cursor-pointer select-none sm:inline-flex sm:shrink-0 sm:flex-row sm:gap-2 sm:rounded-full sm:px-3 sm:py-1.5 sm:text-start",
+                  chiefView
+                    ? "border-[#CFC6F6] bg-[#F1EEFD] text-[#1B2B3A] ring-2 ring-[#6D5BD0]/15 shadow-xs"
+                    : "border-border/80 bg-card/90 hover:border-[#CFC6F6] hover:bg-[#F1EEFD]/60 text-foreground",
+                )}
+                data-testid="card-stat-chief"
+              >
+                <span className={cn("hidden rounded-full p-1 transition-colors sm:inline-flex", chiefView ? "bg-[#6D5BD0] text-white shadow-xs" : "bg-[#F1EEFD] text-[#6D5BD0]")}>
+                  <CornerUpLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+                <span className="max-w-full truncate whitespace-nowrap text-[12px] font-semibold text-muted-foreground sm:text-[13px]">لرئيس التحرير</span>
+                <span
+                  className={cn(
+                    "text-[15px] font-bold tabular-nums leading-none transition-colors sm:text-[13px]",
+                    chiefView || chiefBoard.pendingCount > 0 ? "text-[#6D5BD0]" : "text-foreground",
+                  )}
+                >
+                  {chiefBoard.pendingCount.toLocaleString("en-US")}
+                </span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="rounded-lg bg-destructive/10 p-4 text-destructive">
@@ -2081,8 +1910,12 @@ export default function ArticlesManagement() {
           </div>
         )}
 
+        {chiefView && canSeeChiefBoard ? (
+          <ChiefReferralBoard board={chiefBoard.board} isLoading={chiefBoard.isLoading} error={chiefBoard.error} />
+        ) : null}
+
         {/* Search + filters + Quick Source Filter Pills */}
-        <div className="rounded-xl border border-border/80 bg-card p-3 shadow-xs sm:p-3.5 space-y-3">
+        <div className={cn("rounded-xl border border-border/80 bg-card p-3 shadow-xs sm:p-3.5 space-y-3", chiefView && canSeeChiefBoard && "hidden")}>
           <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
             <Input
               placeholder="البحث عن مقال بالاسم أو المقتطف..."
@@ -2092,7 +1925,7 @@ export default function ArticlesManagement() {
               className="h-10 flex-1 text-sm"
             />
             {isNewsroomEditor && (
-            <div className="grid grid-cols-3 gap-2 lg:flex lg:shrink-0">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:flex lg:shrink-0">
               <Select value={typeFilter} onValueChange={type => changeFilters({ type })}>
                 <SelectTrigger data-testid="select-type-filter" className="h-10 lg:w-[140px]">
                   <SelectValue placeholder="النوع" />
@@ -2120,6 +1953,28 @@ export default function ArticlesManagement() {
                 </SelectContent>
               </Select>
 
+              {/* المصدر: قائمة بعداداتها بدل صف الشرائح (تصميم 2026-12-11) */}
+              <Select value={sourceFilter} onValueChange={(value) => setSourceFilter(value as typeof sourceFilter)}>
+                <SelectTrigger data-testid="select-source-filter" className="h-10 lg:w-[190px]">
+                  <span className="truncate">
+                    المصدر: {SOURCE_FILTERS.find((src) => src.key === sourceFilter)?.label ?? "الكل"}
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  {SOURCE_FILTERS.map((src) => (
+                    <SelectItem key={src.key} value={src.key} data-testid={`filter-source-${src.key}`}>
+                      <span className="flex w-full items-center gap-2">
+                        <src.Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span>{src.label}</span>
+                        <span className="mr-auto rounded-full bg-muted px-1.5 text-[11px] font-bold tabular-nums text-muted-foreground">
+                          {sourceCounts[src.key]}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
               <Button
                 variant="outline"
                 className="h-10"
@@ -2136,104 +1991,10 @@ export default function ArticlesManagement() {
             )}
           </div>
 
-          {/* Quick Source Filter Bar */}
-          {isNewsroomEditor && (
-          <div className={cn("flex items-center gap-1.5 pb-0.5 pt-2 border-t border-border/50", isTouchTablet ? "flex-wrap" : "overflow-x-auto no-scrollbar")} data-testid="source-filter-bar">
-            <span className="shrink-0 text-[11px] font-semibold text-muted-foreground ml-1">
-              المصدر:
-            </span>
-            {([
-              {
-                key: "all" as const,
-                label: "الكل",
-                count: sourceCounts.all,
-                Icon: Newspaper,
-                activeClass: "border-primary/40 bg-primary/10 text-primary font-bold",
-                idleClass: "border-border/70 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-              },
-              {
-                key: "bot" as const,
-                label: "بوت «نشر سبق»",
-                count: sourceCounts.bot,
-                Icon: Bot,
-                activeClass: "border-indigo-500/45 bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 font-bold",
-                idleClass: "border-indigo-500/20 bg-indigo-500/5 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10",
-              },
-              {
-                key: "publisher" as const,
-                label: "الناشرون والوكالات",
-                count: sourceCounts.publisher,
-                Icon: Building2,
-                activeClass: "border-teal-500/45 bg-teal-500/15 text-teal-800 dark:text-teal-200 font-bold",
-                idleClass: "border-teal-500/20 bg-teal-500/5 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10",
-              },
-              {
-                key: "email" as const,
-                label: "البريد الذكي",
-                count: sourceCounts.email,
-                Icon: Mail,
-                activeClass: "border-sky-500/45 bg-sky-500/15 text-sky-800 dark:text-sky-200 font-bold",
-                idleClass: "border-sky-500/20 bg-sky-500/5 text-sky-700 dark:text-sky-300 hover:bg-sky-500/10",
-              },
-              {
-                key: "whatsapp" as const,
-                label: "واتساب",
-                count: sourceCounts.whatsapp,
-                Icon: MessageCircle,
-                activeClass: "border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 font-bold",
-                idleClass: "border-emerald-500/20 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10",
-              },
-              {
-                key: "mobile" as const,
-                label: "تطبيق المراسل",
-                count: sourceCounts.mobile,
-                Icon: Smartphone,
-                activeClass: "border-blue-500/45 bg-blue-500/15 text-blue-800 dark:text-blue-200 font-bold",
-                idleClass: "border-blue-500/20 bg-blue-500/5 text-blue-700 dark:text-blue-300 hover:bg-blue-500/10",
-              },
-              {
-                key: "ai" as const,
-                label: "الذكاء الاصطناعي",
-                count: sourceCounts.ai,
-                Icon: Sparkles,
-                activeClass: "border-purple-500/45 bg-purple-500/15 text-purple-800 dark:text-purple-200 font-bold",
-                idleClass: "border-purple-500/20 bg-purple-500/5 text-purple-700 dark:text-purple-300 hover:bg-purple-500/10",
-              },
-              {
-                key: "manual" as const,
-                label: "التحرير والكتّاب",
-                count: sourceCounts.manual,
-                Icon: UserRound,
-                activeClass: "border-violet-500/40 bg-violet-500/15 text-violet-800 dark:text-violet-200 font-bold",
-                idleClass: "border-border/70 bg-muted/30 text-foreground/80 hover:bg-muted/60",
-              },
-            ]).map((src) => {
-              const isSelected = sourceFilter === src.key;
-              return (
-                <button
-                  key={src.key}
-                  type="button"
-                  onClick={() => setSourceFilter(src.key)}
-                  data-testid={`filter-source-${src.key}`}
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-all cursor-pointer select-none",
-                    isSelected ? src.activeClass : src.idleClass,
-                  )}
-                >
-                  <src.Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{src.label}</span>
-                  <span className="rounded-full bg-background/80 px-1.5 py-0 text-[10px] font-bold tabular-nums">
-                    {src.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          )}
         </div>
 
         {/* Articles List Section */}
-        <div className="space-y-3">
+        <div className={cn("space-y-3", chiefView && canSeeChiefBoard && "hidden")}>
           <div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
             <div>
               <h2 className="text-lg font-bold tracking-tight sm:text-xl">قائمة المقالات</h2>
@@ -2341,10 +2102,10 @@ export default function ArticlesManagement() {
                       <th className={cn("px-1 py-2.5", isTouchTablet ? "w-[72px]" : "w-[84px]")}><span className="sr-only">الصورة</span></th>
                       <th className="px-3 py-2.5 text-right text-xs font-semibold">المادة</th>
                       {!isTouchTablet && (
-                        <th className="w-24 px-2 py-2.5 text-left text-xs font-semibold">{activeStatus === "published" ? "القراءات" : ""}</th>
+                        <th className="w-[84px] px-2 py-2.5 text-center text-xs font-semibold">{activeStatus === "published" ? "القراءات" : ""}</th>
                       )}
                       {!isTouchTablet && (
-                        <th className={cn("px-3 py-2.5 text-left text-xs font-semibold", activeStatus === "published" ? "w-[372px]" : "w-[212px]")}>الإجراءات</th>
+                        <th className={cn("px-3 py-2.5 text-left text-xs font-semibold", activeStatus === "published" ? "w-[300px]" : "w-[250px]")}>الإجراءات</th>
                       )}
                     </tr>
                   </thead>
@@ -2357,7 +2118,7 @@ export default function ArticlesManagement() {
                         if (item.kind === "group") {
                           return (
                             <tr key={`group-${item.key}`} className="border-b border-border/70 bg-muted/30" data-testid={`group-${item.key}`}>
-                              <td colSpan={isTouchTablet ? 5 : 7} className={cn("px-4 py-2 text-xs font-semibold", item.tone ? DESK_TONE[item.tone] : "text-foreground")}>
+                              <td colSpan={isTouchTablet ? 5 : 7} className={cn(activeStatus === "scheduled" ? "px-4 py-2.5 text-sm font-bold" : "px-4 py-2 text-xs font-semibold", item.tone ? DESK_TONE[item.tone] : "text-foreground")}>
                                 {item.label}
                               </td>
                             </tr>
@@ -2428,6 +2189,7 @@ export default function ArticlesManagement() {
                               />
                               {renderEditRequestRow(article)}
                               <DraftLockBadge article={article} userId={user?.id} testId={`draft-lock-badge-desktop-${article.id}`} />
+                              <PublishHoldBadge hold={publishHolds[article.id]} testId={`publish-hold-badge-desktop-${article.id}`} />
                               {article.status === "published" && <TitleCheckBadge articleId={article.id} flags={titleCheckFlags} testId={`badge-title-check-desktop-${article.id}`} />}
                               {article.status === "draft" && (
                                 <EditorialDraftReviewCue
@@ -2436,17 +2198,13 @@ export default function ArticlesManagement() {
                                   testId={`meta-review-desktop-${article.id}`}
                                 />
                               )}
-                              {article.status === "archived" && (article as any).reviewNotes && (
-                                <div
+                              {article.status === "archived" && (
+                                <ArchiveReasonLine
+                                  reason={(article as any).reviewNotes}
+                                  archiver={archivers[article.id]}
                                   className="flex items-start gap-1 text-sm text-red-600 dark:text-red-400"
-                                  data-testid={`archive-reason-desktop-${article.id}`}
-                                >
-                                  <Archive className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                                  <span>
-                                    <span className="font-semibold">سبب الأرشفة:</span>{" "}
-                                    {(article as any).reviewNotes}
-                                  </span>
-                                </div>
+                                  testId={`archive-reason-desktop-${article.id}`}
+                                />
                               )}
                             </div>
                           </td>
@@ -2485,305 +2243,187 @@ export default function ArticlesManagement() {
                 {articlesError ? "تعذّر تحميل المقالات" : "لا توجد مقالات"}
               </div>
             ) : (
-              articles.map((article) => (
-                <div 
-                  key={article.id} 
-                  className={`space-y-2 rounded-xl border border-r-4 p-3 shadow-sm transition-colors ${
+              deskList.map((item) => {
+                if (item.kind === "group") {
+                  return (
+                    <div
+                      key={`mgroup-${item.key}`}
+                      className={cn(
+                        "col-span-full mt-1 flex items-center gap-2 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-[13px] font-bold first:mt-0",
+                        item.tone ? DESK_TONE[item.tone] : "text-foreground",
+                        activeStatus === "scheduled" && "py-2.5 text-sm",
+                      )}
+                      data-testid={`group-mobile-${item.key}`}
+                    >
+                      <Clock className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
+                      {item.label}
+                    </div>
+                  );
+                }
+                const article = item.article;
+                const moment = deskMoment(article, now);
+                const thumb = article.thumbnailUrl || article.imageUrl;
+                const viewsCount = Number(article.views) || 0;
+                const publishedDate = parseArticleDate(article.publishedAt);
+                const hoursSince = publishedDate ? (now.getTime() - publishedDate.getTime()) / HOUR_MS : 0;
+                const perHour = hoursSince >= 1 && hoursSince <= 48 && viewsCount > 0 ? Math.round(viewsCount / hoursSince) : null;
+                const flagsOmit = isNewsroomEditor ? [] : ["hidden"];
+                const hasFlags = articleFlags(article).some((flag) => !flagsOmit.includes(flag.key));
+                const momentBody = moment ? (
+                  <>
+                    <span className="shrink-0">{moment.kicker}</span>
+                    <span className="font-bold tabular-nums text-foreground">{moment.clock}</span>
+                    {moment.sub ? (
+                      <span className={cn("tabular-nums", moment.subTone ? DESK_TONE[moment.subTone] : "text-muted-foreground")}>· {moment.sub}</span>
+                    ) : null}
+                  </>
+                ) : null;
+                const momentClass = cn(
+                  "flex min-w-0 flex-1 items-center gap-1.5 truncate",
+                  moment && moment.tone !== "neutral" ? DESK_TONE[moment.tone] : "text-muted-foreground",
+                  moment?.kicker === "موعد النشر" && "w-fit flex-none rounded-lg bg-sky-50 px-2 dark:bg-sky-950/45",
+                  moment?.overdue && "w-fit flex-none rounded-lg bg-red-50 px-2 dark:bg-red-950/40",
+                );
+                const mobileTestId = moment?.testId.replace("-desktop-", "-");
+                const breakingNode = canPublishArticle ? (
+                  <button
+                    type="button"
+                    onClick={() => toggleBreakingMutation.mutate({
+                      id: article.id,
+                      currentState: article.newsType === "breaking",
+                    })}
+                    disabled={toggleBreakingMutation.isPending}
+                    title={article.newsType === "breaking" ? "إلغاء العاجل" : "عاجل"}
+                    aria-pressed={article.newsType === "breaking"}
+                    className={cn(
+                      "no-min-touch-size inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-full border px-3 text-[12px] font-semibold leading-none transition-colors disabled:opacity-60 hover:border-red-300 hover:text-red-700",
+                      article.newsType === "breaking"
+                        ? "border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/45 dark:text-red-300"
+                        : "border-border bg-card text-foreground/75",
+                    )}
+                    data-testid={`button-breaking-mobile-${article.id}`}
+                  >
+                    <Zap className={cn("h-3.5 w-3.5", article.newsType === "breaking" && "fill-current")} aria-hidden="true" />
+                    عاجل
+                  </button>
+                ) : null;
+                return (
+                <div
+                  key={article.id}
+                  className={cn(
+                    "rounded-2xl border border-r-[3px] p-3 shadow-xs transition-colors",
                     isResubmittedAfterRevision(article)
                       ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30"
                       : isAwaitingContributorRevision(article)
                         ? "border-orange-300 bg-orange-50 dark:border-orange-800 dark:bg-orange-950/30"
-                        : article.articleType === "opinion"
-                          ? "border-border border-r-violet-400 bg-card dark:border-r-violet-700"
-                          : "border-border border-r-sky-300 bg-card dark:border-r-sky-800"
-                  }`}
+                        : article.newsType === "breaking" || moment?.overdue
+                          ? "border-border/80 border-r-red-300 bg-card dark:border-r-red-800"
+                          : article.status === "scheduled"
+                            ? "border-border/80 border-r-sky-300 bg-card dark:border-r-sky-700"
+                            : article.status === "draft"
+                              ? "border-border/80 border-r-amber-300 bg-card dark:border-r-amber-700"
+                              : article.status === "archived"
+                                ? "border-border/80 border-r-rose-200 bg-card dark:border-r-rose-800"
+                                : "border-border/80 border-r-emerald-300 bg-card dark:border-r-emerald-700",
+                  )}
                   data-testid={`card-article-${article.id}`}
                 >
-                  {/* Header: Checkbox + Title/Source/Date + Thumbnail */}
-                  <div className="flex items-start gap-2.5">
+                  {/* سطر الوقت والقراءات أعلى البطاقة */}
+                  <div className="flex items-center gap-2 text-[12px] leading-6">
                     {/* هدف اللمس 44px يوفره الغلاف؛ بدونه قاعدة الـWCAG العامة
                         تضخّم المربع نفسه إلى 44px فيبدو كصورة مكسورة */}
                     <div
-                      className="-m-2.5 shrink-0 cursor-pointer p-2.5"
+                      className="-m-2 shrink-0 cursor-pointer p-2"
                       onClick={(e) => {
-                        // نقرات الفأرة/اللمس تصل للغلاف فقط (المربع pointer-events-none)،
-                        // أما click المصطنع من كيبورد المربع فيتكفل به onCheckedChange
                         if (e.target === e.currentTarget) toggleArticleSelection(article.id);
                       }}
                     >
                       <Checkbox
-                        className="no-min-touch-size pointer-events-none mt-1"
+                        className="no-min-touch-size pointer-events-none"
                         checked={selectedArticles.has(article.id)}
                         onCheckedChange={() => toggleArticleSelection(article.id)}
                         data-testid={`checkbox-article-mobile-${article.id}`}
                       />
                     </div>
-                    <div className="flex-1 min-w-0 space-y-2">
-                      <ArticleWireRow
-                        article={article}
-                        desktop={false}
-                        onTitleClick={canEditArticle(article) ? () => handleEdit(article) : undefined}
-                        editorView={isNewsroomEditor}
-                      />
-                      <EditorialDraftReviewCue
-                        article={article}
-                        layout="banner"
-                        testId={`banner-review-mobile-${article.id}`}
-                      />
-                      {renderEditRequestRow(article)}
-                      <DraftLockBadge article={article} userId={user?.id} testId={`draft-lock-badge-mobile-${article.id}`} />
-                      {article.status === "published" && <TitleCheckBadge articleId={article.id} flags={titleCheckFlags} testId={`badge-title-check-mobile-${article.id}`} />}
+                    {moment?.iso ? (
+                      <time dateTime={moment.iso} title={moment.full} data-testid={mobileTestId} className={momentClass}>{momentBody}</time>
+                    ) : moment ? (
+                      <span title={moment.full} data-testid={mobileTestId} className={momentClass}>{momentBody}</span>
+                    ) : <span className="flex-1" />}
+                    {article.status === "published" ? (
+                      <span className="mr-auto shrink-0 tabular-nums text-muted-foreground" title={perHour !== null ? "متوسط القراءات في الساعة منذ النشر" : undefined}>
+                        {viewsCount.toLocaleString("en-US")} قراءة{perHour !== null ? ` · ${perHour.toLocaleString("en-US")} بالساعة` : ""}
+                      </span>
+                    ) : null}
+                  </div>
 
-                      {article.status === "archived" && (article as any).reviewNotes && (
-                        <div
-                          className="text-xs text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/20 rounded-md p-2 flex items-start gap-1 mt-1"
-                          data-testid={`archive-reason-${article.id}`}
-                        >
-                          <Archive className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
-                          <span>
-                            <span className="font-semibold">سبب الأرشفة:</span>{" "}
-                            {(article as any).reviewNotes}
-                          </span>
-                        </div>
-                      )}
+                  {/* الشارات فوق العنوان، والصورة بحجم ثابت أعلى البطاقة مهما قصر العنوان */}
+                  <div className="mt-2 flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1 flex flex-wrap items-center gap-1 empty:hidden">
+                        <ArticleTitleTags article={article} mobile />
+                      </div>
+                      <h3
+                        title={article.title}
+                        onClick={canEditArticle(article) ? () => handleEdit(article) : undefined}
+                        className={cn(
+                          "line-clamp-3 text-[15px] font-bold leading-6 text-foreground",
+                          canEditArticle(article) && "cursor-pointer hover:text-primary transition-colors",
+                        )}
+                      >
+                        {article.title}
+                      </h3>
                     </div>
-                    {(article.thumbnailUrl || article.imageUrl) ? (
+                    {thumb ? (
                       <img
-                        src={article.thumbnailUrl || article.imageUrl || ""}
+                        src={buildCloudflareUrl(normalizeImageSrc(thumb), { width: 144, height: 144, quality: 70 })}
                         alt=""
                         loading="lazy"
                         decoding="async"
-                        className="h-14 w-16 shrink-0 rounded-lg border border-border/60 bg-muted object-cover shadow-2xs"
+                        className="h-[72px] w-[72px] shrink-0 rounded-xl border border-border/50 bg-muted object-cover"
                       />
                     ) : null}
                   </div>
-                  
-                  {/* Stats Row */}
-                  <div className="flex items-center justify-between gap-2 text-xs pt-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {article.newsType === "breaking" && (
-                        <Badge variant="destructive" className="text-[11px] px-2 py-0.5">
-                          <Bell className="h-3 w-3 ml-1" />
-                          عاجل
-                        </Badge>
-                      )}
-                      {article.isFeatured && (
-                        <Badge variant="secondary" className="text-[11px] px-2 py-0.5">
-                          <Star className="h-3 w-3 ml-1 fill-current" />
-                          مميز
-                        </Badge>
-                      )}
-                      {article.isReading && (
-                        <Badge variant="outline" className="text-[11px] px-2 py-0.5 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10">
-                          <BookOpen className="h-3 w-3 ml-1" />
-                          قراءة
-                        </Badge>
-                      )}
-                      {(article.isAiGeneratedThumbnail || (article as any).isAiGeneratedImage) && (
-                        <Badge className="text-[11px] px-2 py-0.5 bg-violet-500/90 hover:bg-violet-600 text-white border-0">
-                          <Brain className="h-3 w-3 ml-1" />
-                          صورة AI
-                        </Badge>
-                      )}
+
+                  <ArticleMetaLine article={article} className="mt-2" />
+                  {hasFlags ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <ArticleFlags article={article} omit={flagsOmit} />
                     </div>
-                    <ViewsCount 
-                      views={article.views}
-                      iconClassName="h-3.5 w-3.5"
-                      className="text-xs font-medium tabular-nums text-muted-foreground"
+                  ) : null}
+
+                  <div className="mt-2 space-y-1.5 empty:hidden">
+                    <EditorialDraftReviewCue
+                      article={article}
+                      layout="banner"
+                      testId={`banner-review-mobile-${article.id}`}
                     />
-                  </div>
-                  
-                  {/* «قفل المسودات»: مسودة زميل مقفلة = بلا أزرار، مع فك القفل لمسؤول النظام */}
-                  {draftLockBlocksUser(article, user?.id) ? (
-                    <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2" data-testid={`draft-locked-actions-mobile-${article.id}`}>
-                      <span className="text-xs text-amber-900 dark:text-amber-100">لا تعديل ولا نشر ولا حذف حتى يُفك القفل</span>
-                      <DraftLockButton article={article} userId={user?.id} canLock={false} isSystemAdmin={isSystemAdmin} />
-                    </div>
-                  ) : (
-                  <div className="space-y-1.5 pt-2 border-t border-border/60">
-                    {article.status === "draft" && canEditArticle(article) && (
-                      <DraftLockButton article={article} userId={user?.id} canLock isSystemAdmin={isSystemAdmin} />
+                    {renderEditRequestRow(article)}
+                    <DraftLockBadge article={article} userId={user?.id} testId={`draft-lock-badge-mobile-${article.id}`} />
+                    <PublishHoldBadge hold={publishHolds[article.id]} testId={`publish-hold-badge-mobile-${article.id}`} />
+                    {article.status === "published" && <TitleCheckBadge articleId={article.id} flags={titleCheckFlags} testId={`badge-title-check-mobile-${article.id}`} />}
+                    {article.status === "archived" && (
+                      <ArchiveReasonLine
+                        reason={(article as any).reviewNotes}
+                        archiver={archivers[article.id]}
+                        className="text-xs text-red-600 dark:text-red-400 bg-red-500/10 border border-red-500/20 rounded-md p-2 flex items-start gap-1"
+                        testId={`archive-reason-${article.id}`}
+                      />
                     )}
-                    {/* Primary Action Buttons Grid */}
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {canEditArticle(article) && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleEdit(article)}
-                          className="h-9 font-medium text-xs sm:text-sm"
-                          data-testid={`button-edit-mobile-${article.id}`}
-                        >
-                          <Edit className="ml-1.5 h-3.5 w-3.5" />
-                          تعديل
-                        </Button>
-                      )}
-
-                      {canPublishArticle && article.status === BOT_DRAFT_READY_STATUS && (
-                        <Button
-                          size="sm"
-                          onClick={() => publishMutation.mutate(article.id)}
-                          disabled={publishMutation.isPending}
-                          className="h-9 font-medium text-xs sm:text-sm"
-                          data-testid={`button-publish-mobile-${article.id}`}
-                        >
-                          <Send className="ml-1.5 h-3.5 w-3.5" />
-                          نشر
-                        </Button>
-                      )}
-
-                      {canEditArticle(article) && article.status === BOT_DRAFT_READY_STATUS && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => revertReadyMutation.mutate(article.id)}
-                          disabled={revertReadyMutation.isPending}
-                          className="h-9 font-medium text-xs sm:text-sm"
-                          data-testid={`button-revert-draft-mobile-${article.id}`}
-                        >
-                          <Undo2 className="ml-1.5 h-3.5 w-3.5" />
-                          إرجاع لمسودة
-                        </Button>
-                      )}
-                      
-                      {canPublishArticle && (
-                        <Button
-                          size="sm"
-                          variant={article.newsType === "breaking" ? "destructive" : "outline"}
-                          onClick={() => toggleBreakingMutation.mutate({ 
-                            id: article.id, 
-                            currentState: article.newsType === "breaking"
-                          })}
-                          disabled={toggleBreakingMutation.isPending}
-                          className="h-9 font-medium text-xs sm:text-sm"
-                          data-testid={`button-breaking-mobile-${article.id}`}
-                        >
-                          <Zap className="ml-1.5 h-3.5 w-3.5" />
-                          {article.newsType === "breaking" ? "إلغاء العاجل" : "عاجل"}
-                        </Button>
-                      )}
-
-                      {canSocialPublish && article.status === "published" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setSocialPublishArticle(article)}
-                          className="h-9 font-medium text-xs sm:text-sm text-sky-700 dark:text-sky-400 border-sky-200 dark:border-sky-800 hover:bg-sky-50 dark:hover:bg-sky-950/50"
-                          data-testid={`button-social-publish-mobile-${article.id}`}
-                        >
-                          <Share2 className="ml-1.5 h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                          نشر على X
-                        </Button>
-                      )}
-
-                      {canPublishArticle && article.status === "published" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setNotifyArticle(article)}
-                          className="h-9 font-medium text-xs sm:text-sm text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950/50"
-                          data-testid={`button-notify-mobile-${article.id}`}
-                        >
-                          <Bell className="ml-1.5 h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                          إرسال إشعار
-                        </Button>
-                      )}
-                    </div>
-
-                    {/* Secondary Action Icons Row */}
-                    <div className="flex items-center justify-between gap-1 pt-1 border-t border-border/40">
-                      <div className="flex items-center gap-1">
-                        {canFeatureArticle && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => featureMutation.mutate({ id: article.id, featured: !article.isFeatured })}
-                            disabled={featureMutation.isPending}
-                            data-testid={`button-feature-mobile-${article.id}`}
-                            title={article.isFeatured ? "إلغاء التمييز" : "تمييز"}
-                          >
-                            <Star className={`h-4 w-4 ${article.isFeatured ? 'text-yellow-500 fill-yellow-500' : 'text-muted-foreground'}`} />
-                          </Button>
-                        )}
-                        
-                        {canPublishArticle && article.status === "published" && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => setTranslateTarget({ id: article.id, title: article.title })}
-                            data-testid={`button-translate-mobile-${article.id}`}
-                            title="ترجمة"
-                          >
-                            <Languages className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                          </Button>
-                        )}
-
-                        {canPublishArticle && article.status === "published" && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => resurfaceMutation.mutate(article.id)}
-                            disabled={resurfaceMutation.isPending}
-                            data-testid={`button-resurface-mobile-${article.id}`}
-                            title="إنعاش (عودة لصدارة الموجز)"
-                          >
-                            {resurfaceMutation.isPending ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-rose-500" />
-                            ) : (
-                              <HeartPulse className="h-4 w-4 text-rose-500" />
-                            )}
-                          </Button>
-                        )}
-
-                        {canEditAny && activeStatus !== "archived" && article.status !== "archived" && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => setRevisionArticle(article)}
-                            data-testid={`button-revision-mobile-${article.id}`}
-                            title="طلب تعديل"
-                          >
-                            <FilePenLine className="h-4 w-4 text-amber-600" />
-                          </Button>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        {canArchiveArticle && article.status !== "archived" && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => setDeletingArticle(article)}
-                            data-testid={`button-archive-mobile-${article.id}`}
-                            title="أرشفة"
-                          >
-                            <Archive className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-                          </Button>
-                        )}
-                        
-                        {canDeleteArticle && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => setDeletingArticle(article)}
-                            data-testid={`button-delete-mobile-${article.id}`}
-                            title="حذف"
-                          >
-                            <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
                   </div>
-                  )}
+
+                  {/* صف واحد: تعديل، والخطوة التالية ظاهرة («نشر» لا يختفي)، وإشعار/X، ثم عاجل و«⋯» */}
+                  <div className="mt-2.5 border-t border-border/60 pt-2.5" data-testid={`card-actions-${article.id}`}>
+                    {draftLockBlocksUser(article, user?.id) ? (
+                      <div className="flex items-center justify-between gap-2" data-testid={`draft-locked-actions-mobile-${article.id}`}>
+                        <span className="text-xs text-amber-900 dark:text-amber-100">لا تعديل ولا نشر ولا حذف حتى يُفك القفل</span>
+                        <DraftLockButton article={article} userId={user?.id} canLock={false} isSystemAdmin={isSystemAdmin} />
+                      </div>
+                    ) : renderRowActions(article, "start", "card", breakingNode)}
+                  </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
           )}
@@ -2865,6 +2505,57 @@ export default function ArticlesManagement() {
           </div>
         </div>
       )}
+
+      {/* «نشر» من القائمة: تأكيد، أو النواقص مع «افتح في المحرر». النشر نفسه
+          بمسار النشر السريع (الصلاحية، القفل، الكلمات المحظورة). */}
+      <AlertDialog open={!!quickPublishing} onOpenChange={(open) => !open && setQuickPublishing(null)}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>نشر «{quickPublishing?.title || "المادة"}» الآن؟</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-1 text-sm">
+                {quickPublishing && missingForPublish(quickPublishing).length === 0 ? (
+                  <p className="text-[#55667A]">✓ العنوان والصورة والتصنيف مكتملة.</p>
+                ) : (
+                  <>
+                    <p className="font-semibold text-[#BF3038]">ينقصها قبل النشر:</p>
+                    <ul className="list-inside list-disc text-[#1B2B3A]">
+                      {quickPublishing && missingForPublish(quickPublishing).map((item) => <li key={item}>{item}</li>)}
+                    </ul>
+                  </>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>تراجع</AlertDialogCancel>
+            {quickPublishing && missingForPublish(quickPublishing).length === 0 ? (
+              <AlertDialogAction
+                disabled={publishMutation.isPending}
+                onClick={() => {
+                  const article = quickPublishing;
+                  setQuickPublishing(null);
+                  if (article) publishMutation.mutate(article.id);
+                }}
+                data-testid="button-confirm-quick-publish"
+              >
+                انشر الآن
+              </AlertDialogAction>
+            ) : (
+              <AlertDialogAction
+                onClick={() => {
+                  const article = quickPublishing;
+                  setQuickPublishing(null);
+                  if (article) handleEdit(article);
+                }}
+                data-testid="button-quick-publish-open-editor"
+              >
+                افتح في المحرر
+              </AlertDialogAction>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Archive Confirmation Dialog — captures the reason that's pushed
           back to the author/reporter as a notification body. */}
@@ -3142,15 +2833,6 @@ export default function ArticlesManagement() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {translateTarget && (
-        <TranslateArticleDialog
-          articleId={translateTarget.id}
-          articleTitle={translateTarget.title}
-          open
-          onOpenChange={(open) => { if (!open) setTranslateTarget(null); }}
-        />
-      )}
-
       {/* AI Classification Results Dialog */}
       <Dialog open={showClassificationDialog} onOpenChange={setShowClassificationDialog}>
         <DialogContent className="max-w-2xl" data-testid="dialog-classification-results">
@@ -3231,62 +2913,6 @@ export default function ArticlesManagement() {
         />
       )}
 
-      {/* إرسال إشعار للمستخدمين - موبايل */}
-      <AlertDialog
-        open={!!notifyArticle}
-        onOpenChange={(open) => {
-          if (!open && !isSendingNotification) {
-            setNotifyArticle(null);
-          }
-        }}
-      >
-        <AlertDialogContent dir="rtl" className="sm:max-w-md w-[95vw] rounded-2xl p-4 sm:p-6">
-          <AlertDialogHeader className="text-right space-y-1.5">
-            <AlertDialogTitle className="text-base sm:text-lg font-bold flex items-center gap-2">
-              <Bell className="h-5 w-5 text-blue-600" />
-              <span>إرسال إشعار للمستخدمين</span>
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-xs sm:text-sm text-muted-foreground text-right">
-              سيتم إرسال إشعار فوري بهذا الخبر لجميع مستخدمي التطبيق ومتابعي سبق.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {notifyArticle && (
-            <div className="py-2">
-              <div className="p-3 rounded-xl border bg-muted/40 text-xs sm:text-sm font-semibold text-foreground leading-relaxed">
-                "{notifyArticle.title}"
-              </div>
-            </div>
-          )}
-          <AlertDialogFooter className="flex flex-row items-center justify-end gap-2 pt-2 border-t border-border/60">
-            <AlertDialogCancel disabled={isSendingNotification} className="text-xs h-9 px-3 mt-0">
-              إلغاء
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                if (notifyArticle) {
-                  handleSendNotification(notifyArticle);
-                }
-              }}
-              disabled={isSendingNotification}
-              className="text-xs font-bold h-9 px-4 bg-blue-600 hover:bg-blue-700 text-white"
-              data-testid="button-confirm-send-notification"
-            >
-              {isSendingNotification ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 ml-1.5 animate-spin" />
-                  جاري الإرسال...
-                </>
-              ) : (
-                <>
-                  <Bell className="w-3.5 h-3.5 ml-1.5" />
-                  إرسال الإشعار
-                </>
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </DashboardLayout>
   );
 }

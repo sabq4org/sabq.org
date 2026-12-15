@@ -18,6 +18,8 @@ export const NOINDEX_EXACT: ReadonlySet<string> = new Set<string>([
   '/nd96-preview',
   // نسخة تجريبية من الواجهة لعرض بطاقة إنفاذ على العميل — لا تُفهرس
   '/v2',
+  // صفحات عرض تجريبي عامة الوصول: معاينة الولاء، استوديو البرومبتات، عرض الإنفوجرافيك
+  '/loyalty-preview', '/prompt-studio', '/infographic-demo',
   '/profile', '/bookmarks', '/reading-history',
   '/my-follows', '/my-keywords', '/my-votes',
   '/notification-settings', '/recommendation-settings',
@@ -27,6 +29,8 @@ export const NOINDEX_EXACT: ReadonlySet<string> = new Set<string>([
 ]);
 
 export const NOINDEX_PREFIXES: readonly string[] = [
+  '/publisher',
+  '/advertise/create', '/advertise/packages', '/advertise/dashboard', '/advertise/payment', '/advertise/login', '/advertise/register', '/advertise/done',
   '/dashboard',
   '/admin',
   '/ifox',
@@ -53,6 +57,8 @@ export const NOINDEX_PREFIXES: readonly string[] = [
   '/survey',
   // روابط دعوة الاجتماعات (توكن سري لكل اجتماع) — لا فهرسة ولا تخزين على الحافة.
   '/meet',
+  // تقرير المعلن في «إعلانات سبق» (رابط برمز سري لكل إعلان) — لا فهرسة ولا تخزين على الحافة.
+  '/ads-report',
   // «مكتب سبق» على الويب للمنسوبين (sabq.org/desk) — لا فهرسة ولا تخزين على الحافة.
   '/desk',
 ];

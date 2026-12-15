@@ -49,12 +49,21 @@ export default function LanguageSwitcher() {
         {others.map((edition) => (
           <DropdownMenuItem
             key={edition.key}
-            onSelect={() => go(edition)}
+            asChild
             dir={edition.dir}
-            className="cursor-pointer justify-center text-sm"
-            data-testid={`language-option-${edition.key}`}
           >
-            {edition.label}
+            <a
+              href={edition.path}
+              onClick={(event) => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                event.preventDefault();
+                go(edition);
+              }}
+              className="cursor-pointer justify-center text-sm"
+              data-testid={`language-option-${edition.key}`}
+            >
+              {edition.label}
+            </a>
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

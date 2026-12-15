@@ -3,6 +3,9 @@ import useEmblaCarousel from "embla-carousel-react";
 import { Link } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Zap, Star, Clock, Flame } from "lucide-react";
+import { OptimizedImage } from "@/components/OptimizedImage";
+import { HERO_SIZES_ATTR } from "@/lib/cdnImage";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { UrArticle } from "@shared/schema";
 import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 import { getObjectPosition } from "@/lib/imageUtils";
@@ -26,6 +29,7 @@ export function UrduHeroCarousel({ articles }: UrduHeroCarouselProps) {
     direction: "rtl"
   });
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const isMobile = useIsMobile();
 
   const onSelect = useCallback(() => {
     if (!emblaApi) return;
@@ -66,7 +70,7 @@ export function UrduHeroCarousel({ articles }: UrduHeroCarouselProps) {
       <div className="relative w-full overflow-hidden rounded-xl border border-border/60 shadow-sm bg-card">
         <div className="embla overflow-hidden" ref={emblaRef}>
           <div className="embla__container flex">
-            {articles.map((article) => (
+            {articles.map((article, index) => (
               <div key={article.id} className="embla__slide relative flex-shrink-0 flex-grow-0" style={{ flexBasis: '100%' }}>
               <Link href={`/ur/article/${article.englishSlug || article.slug}`}>
                 {/* Mobile: Vertical Layout */}
@@ -74,12 +78,18 @@ export function UrduHeroCarousel({ articles }: UrduHeroCarouselProps) {
                   {/* Image */}
                   {article.imageUrl && (
                     <div className="relative h-48 overflow-hidden rounded-t-lg">
-                      <img
+                      <OptimizedImage
                         src={article.imageUrl}
                         alt={article.title}
                         className="w-full h-full object-cover"
-                        style={{ objectPosition: getObjectPosition(article) }}
-                        loading="eager"
+                        wrapperClassName="h-full w-full"
+                        objectPosition={getObjectPosition(article)}
+                        priority={isMobile && index === 0}
+                        fetchPriority={isMobile && index === 0 ? "high" : "auto"}
+                        sizes={HERO_SIZES_ATTR}
+                        quality={72}
+                        width={960}
+                        height={540}
                       />
                     </div>
                   )}
@@ -146,12 +156,18 @@ export function UrduHeroCarousel({ articles }: UrduHeroCarouselProps) {
                     {/* Image - 50% of width */}
                     <div className="w-1/2 h-full relative overflow-hidden">
                       {article.imageUrl ? (
-                        <img
+                        <OptimizedImage
                           src={article.imageUrl}
                           alt={article.title}
                           className="w-full h-full object-cover"
-                          style={{ objectPosition: getObjectPosition(article) }}
-                          loading="eager"
+                          wrapperClassName="h-full w-full"
+                          objectPosition={getObjectPosition(article)}
+                          priority={!isMobile && index === 0}
+                          fetchPriority={!isMobile && index === 0 ? "high" : "auto"}
+                          sizes={HERO_SIZES_ATTR}
+                          quality={72}
+                          width={960}
+                          height={540}
                         />
                       ) : (
                         <div className="w-full h-full bg-gradient-to-br from-primary/20 to-primary/5" />

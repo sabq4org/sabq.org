@@ -1,7 +1,7 @@
 {
   "$schemaNote": "Machine-readable catalog of Sabq product systems. Consumed by scripts/systems-inventory.mjs and /api/admin/systems-catalog. aiFeatureKeys must be exclusive (one system owner) to avoid double-counting.",
   "version": 2,
-  "updatedAt": "2026-11-29",
+  "updatedAt": "2026-12-13",
   "systems": [
     {
       "id": "account-center",
@@ -152,7 +152,7 @@
       "nameEn": "Editorial / Newsroom",
       "status": "active",
       "category": "content",
-      "summary": "غرفة الأخبار + أدوات التحرير بالذكاء الاصطناعي: عناوين، مقالات، تصنيف، SEO، روابط ذكية، صور، وكلاء بريد/واتساب، ورأي الكاتب. الموجز العام يتزامن من excerpt عند الحفظ؛ BotDrafts يعيد حقلي SEO canonical ويحافظ على ضوابط التوكن والملكية والحصة. تطبيق الديسك يضيف للمشرفين صحة النظام وتنبيهات الإدارة وتفضيلاتها (ai_hub.view).",
+      "summary": "غرفة الأخبار + أدوات التحرير بالذكاء الاصطناعي: عناوين، مقالات، تصنيف، SEO، روابط ذكية، صور، وكلاء بريد/واتساب، ورأي الكاتب. الموجز العام يتزامن من excerpt عند الحفظ؛ BotDrafts يعيد حقلي SEO canonical ويحافظ على ضوابط التوكن والملكية والحصة. تقارير نشر سبق وفحص العناوين قراءة فقط مع حراسة مسؤول النظام والملكية. تطبيق الديسك يضيف للمشرفين صحة النظام وتنبيهات الإدارة وتفضيلاتها (ai_hub.view).",
       "docPath": "docs/systems/editorial/SYSTEM.md",
       "relatedDocs": [
         "docs/editorial/sabq-unified-editorial-prompt.md",
@@ -290,6 +290,11 @@
         "server/routes/authorsPublic.ts",
         "server/routes/reporterMediaLicense.ts",
         "server/routes/reportersAdmin.ts",
+        "server/services/teamPulseService.ts",
+        "client/src/components/team-pages/teamUi.tsx",
+        "client/src/components/team-pages/ReporterFile.tsx",
+        "client/src/components/team-pages/WriterFile.tsx",
+        "tests/unit/teamPulseService.test.ts",
         "client/src/pages/AuthorArticlesPage.tsx",
         "client/src/pages/OpinionPage.tsx",
         "server/routes/opinionFront.ts",
@@ -418,6 +423,9 @@
         "shared/publisherApplications.ts",
         "tests/unit/publisherApplications.test.ts",
         "client/src/components/publisher/**",
+        "client/src/components/publishers-portal/**",
+        "server/services/publisherAnalyticsService.ts",
+        "server/services/publisherAgencyFileService.ts",
         "server/services/articleSlugService.ts",
         "tests/unit/articleSlugService.test.ts",
         "docs/editorial/**",
@@ -493,6 +501,7 @@
         "server/services/articleReadOverlay.ts",
         "tests/unit/articleReadOverlay.test.ts",
         "server/routes/botDrafts.ts",
+        "server/services/botDraftReportingService.ts",
         "server/routes/enBotDrafts.ts",
         "server/services/botDraftsService.ts",
         "server/services/enBotDraftsService.ts",
@@ -500,6 +509,8 @@
         "server/services/enBotDraftPublishEffects.ts",
         "tests/unit/enBotDrafts.test.ts",
         "tests/unit/enBotDrafts.integration.test.ts",
+        "tests/unit/botDraftReporting.test.ts",
+        "tests/unit/botDrafts.test.ts",
         "migrations/20261110_en_bot_publish_operations.sql",
         "shared/botDrafts.ts",
         "shared/publishFirst.ts",
@@ -516,7 +527,7 @@
         "tests/unit/articleHistory.test.ts",
         "migrations/20261021_article_versions.sql",
         "client/src/components/article-editor/PublishFirstPanel.tsx",
-        "client/src/components/admin/PublishFirstFlagsCard.tsx",
+        "client/src/components/admin/system-settings/EditorialSection.tsx",
         "scripts/bot-drafts-client.ts",
         "server/ai/prompts/editorialRequest.ts",
         "scripts/prompt-audit/**",
@@ -552,6 +563,32 @@
         "server/services/staffAppPushService.ts",
         "docs/systems/editorial/STAFF_APP_API.md",
         "tests/unit/staffAppMobile.test.ts",
+        "shared/staffPublishers.ts",
+        "server/routes/staffPublisherExtras.ts",
+        "server/services/publisherPushDigest.ts",
+        "server/services/staffPublisherInsights.ts",
+        "server/services/staffPublisherInvite.ts",
+        "server/services/staffPublisherQueue.ts",
+        "server/services/staffPublisherReview.ts",
+        "shared/staffPublisherInsights.ts",
+        "shared/staffPublisherReview.ts",
+        "tests/unit/publisherPushPrefs.test.ts",
+        "tests/unit/staffPublisherDelivery.test.ts",
+        "tests/unit/staffPublisherExtras.test.ts",
+        "tests/unit/staffPublisherInsights.test.ts",
+        "tests/unit/staffPublisherReview.test.ts",
+        "tests/unit/staffPublisherQueue.integration.test.ts",
+        "server/routes/staffPublishers.ts",
+        "server/services/staffPublishersService.ts",
+        "server/services/publishersAppPushService.ts",
+        "server/jobs/publishersAppPushJob.ts",
+        "tests/unit/staffPublishers.test.ts",
+        "shared/staffPublishersAdmin.ts",
+        "server/routes/staffPublishersAdmin.ts",
+        "server/services/staffPublishersAdminService.ts",
+        "tests/unit/staffPublishersAdmin.test.ts",
+        "sabq publishers ios/**",
+        ".github/workflows/sabq-publishers-ios-build.yml",
         "shared/staffNews.ts",
         "server/routes/staffNewsDesk.ts",
         "server/services/staffNewsDeskService.ts",
@@ -629,7 +666,12 @@
         "server/services/enArticleEditLocksSchema.ts",
         "client/src/hooks/useEnglishArticleEditLock.ts",
         "tests/unit/botNewsEditor.test.ts",
-        "migrations/20261118_bot_editor_search_indexes.sql"
+        "migrations/20261118_bot_editor_search_indexes.sql",
+        "shared/newsAsk.ts",
+        "server/routes/newsAsk.ts",
+        "server/services/newsAsk/**",
+        "client/src/components/newsroom/AskSabq.tsx",
+        "tests/unit/newsAsk.test.ts"
       ],
       "aiFeatureKeys": [
         "content-tools",
@@ -658,6 +700,7 @@
         "opinion-writer-first-reader",
         "opinion-writer-style-profile",
         "coverage-gap-matcher",
+        "news-ask",
         "editor-openai-images",
         "proofread",
         "editorial-research",
@@ -682,7 +725,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-02"
+      "lastReviewed": "2026-12-15"
     },
     {
       "id": "ifox",
@@ -888,7 +931,7 @@
         "server/services/elevenlabs.ts",
         "server/services/googleTts.ts",
         "server/routes/summaryAudioSettings.ts",
-        "client/src/components/admin/SummaryAudioSettings.tsx",
+        "client/src/components/admin/system-settings/VoiceSection.tsx",
         "tests/unit/humainTts.test.ts",
         "tests/unit/summaryAudio*.test.ts",
         "tests/unit/articleSummaryAudioRoute.test.ts",
@@ -929,7 +972,7 @@
       "owners": [
         "content"
       ],
-      "lastReviewed": "2026-12-03"
+      "lastReviewed": "2026-12-07"
     },
     {
       "id": "media-library",
@@ -983,7 +1026,8 @@
         "docs/gulf-live-guide.md",
         "docs/MATCH_EVENT_ALERTS.md"
       ],
-      "pathGlobs": [
+      "pathGlobs": ["shared/sportsPages.ts", "client/src/pages/sports/**", "client/src/styles/sports-pages.css", "server/routes/sportsPages.ts", "server/services/sportsPagesService.ts", 
+        "server/utils/providerBackpressureReply.ts",
         "server/services/sportsComponentSnapshot.ts",
         "client/src/hooks/useSportsHomeQuery.ts",
         "client/src/components/kingscup/KingsCupHomeSection.tsx",
@@ -1074,7 +1118,7 @@
       "owners": [
         "sports"
       ],
-      "lastReviewed": "2026-11-17"
+      "lastReviewed": "2026-12-14"
     },
     {
       "id": "push-notifications",
@@ -1121,7 +1165,7 @@
       "nameEn": "Ads",
       "status": "active",
       "category": "monetization",
-      "summary": "إعلانات عادية ومدمجة، بوابة المعلنين، وتحليلات الحملات.",
+      "summary": "«إعلانات سبق» الموحدة (2026-12-13): البنرات والمحتوى المدفوع وطلبات المعلنين وعدّ الظهور الحقيقي وتقرير المعلن في /dashboard/ads مع البوت «لافت». النظام القديم للحملات يبقى للرجوع.",
       "docPath": "docs/systems/ads/SYSTEM.md",
       "relatedDocs": [],
       "pathGlobs": [
@@ -1130,19 +1174,44 @@
         "server/routes/nativeAds.ts",
         "server/routes/advertiserAuth.ts",
         "server/routes/advertiserPayments.ts",
+        "server/routes/advertiserPortal.ts",
+        "server/services/advertiserLoginCode.ts",
+        "server/services/advertiserPortalService.ts",
+        "server/services/publicAdPackages.ts",
+        "shared/advertisingOffers.ts",
+        "client/src/pages/AdvertiserLanding.tsx",
         "client/src/pages/dashboard/ads/**",
         "client/src/pages/dashboard/NativeAdsManagement.tsx",
         "client/src/pages/dashboard/AdvertiserDashboard.tsx",
         "client/src/hooks/useDmsTopAdsVisibility.ts",
         "client/src/styles/dms-top-ads.css",
-        "tests/unit/routeAccessAndPaymentSettlement.test.ts"
+        "tests/unit/routeAccessAndPaymentSettlement.test.ts",
+        "tests/unit/adsAuthGuards.test.ts",
+        "shared/sabqAds.ts",
+        "server/routes/sabqAds.ts",
+        "server/services/sabqAds*.ts",
+        "server/jobs/sabqAdsWeeklyReportJob.ts",
+        "client/src/pages/dashboard/SabqAdsPage.tsx",
+        "client/src/pages/AdsReportPage.tsx",
+        "client/src/components/sabq-ads/**",
+        "client/src/components/SabqAdSlot.tsx",
+        "client/src/components/NativeAdsSection.tsx",
+        "client/src/lib/sabqAdsTracking.ts",
+        "migrations/20261213_sabq_ads_unified.sql",
+        "tests/unit/sabqAds.test.ts",
+        "shared/sabqAdsTransfer.ts",
+        "tests/unit/sabqAdsTransfer.test.ts",
+        "shared/sabqAdsInvoice.ts",
+        "server/services/sabqAdsInvoice.ts",
+        "migrations/20261213_advertiser_invoice_info.sql",
+        "tests/unit/sabqAdsInvoice.test.ts"
       ],
       "aiFeatureKeys": [],
       "dashboardPath": "/dashboard/ads",
       "owners": [
         "monetization"
       ],
-      "lastReviewed": "2026-10-24"
+      "lastReviewed": "2026-12-15"
     },
     {
       "id": "auth-rbac",
@@ -1239,7 +1308,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-11-29"
+      "lastReviewed": "2026-12-13"
     },
     {
       "id": "seo-ssr",
@@ -1256,6 +1325,11 @@
       ],
       "pathGlobs": [
         "server/routes/sitemapIndex.ts",
+        "server/routes/newsSitemap.ts",
+        "server/services/newsSitemapService.ts",
+        "server/services/newsSitemapMemoryCache.ts",
+        "server/utils/newsSitemap.ts",
+        "tests/unit/newsSitemap.test.ts",
         "tests/unit/sitemapIndex.test.ts",
         "shared/seoWeekly.ts",
         "server/services/seoWeeklyService.ts",
@@ -1264,9 +1338,25 @@
         "client/src/pages/dashboard/SeoWeeklyReport.tsx",
         "tests/unit/seoWeekly.test.ts",
         "migrations/20261124_seo_weekly_reports.sql",
+        "shared/seoIndexChecks.ts",
+        "server/services/seoIndexCheckService.ts",
+        "server/jobs/seoIndexCheckJob.ts",
+        "tests/unit/seoIndexChecks.test.ts",
+        "migrations/20261211_seo_index_checks.sql",
         "server/seoInjector.ts",
         "server/middleware/slugRedirect.ts",
         "server/routes/edgeMeta.ts",
+        "server/services/editionSeo.ts",
+        "shared/editionHero.ts",
+        "shared/publisherLanding.ts",
+        "client/src/pages/PublishersLanding.tsx",
+        "client/src/pages/PublishersLanding.css",
+        "tests/unit/seoCommercial.integration.test.ts",
+        "tests/unit/seoLanding.test.ts",
+        "client/src/hooks/useLocalizedCategoryBundle.ts",
+        "client/src/pages/en/EnglishCategoryPage.tsx",
+        "client/src/pages/ur/CategoryPage.tsx",
+        "tests/unit/localizedCategoryBundle.test.ts",
         "server/utils/noindexPaths.ts",
         "web-next/**",
         "functions/_middleware.js",
@@ -1300,20 +1390,38 @@
         "tests/unit/categoryCardPreload.test.ts",
         "tests/unit/slugRedirectQuery.test.ts",
         "server/routes/rssFeedRoutes.ts",
+        "server/services/rssFeedService.ts",
+        "server/services/websubPing.ts",
+        "cloudflare-worker/legacy-rss-redirect.js",
+        "tests/unit/legacyRssRedirect.test.ts",
+        "client/src/pages/DevelopersPage.tsx",
+        "client/src/styles/developers-feeds.css",
+        "server/routes/newsroom.ts",
+        "server/services/newsroom/**",
+        "tests/unit/newsroom*.test.ts",
         "server/utils/rssXml.ts",
         "tests/unit/rssFeedReadiness.test.ts",
         "tests/unit/edgeAiReadiness.test.ts",
         "docs/ai-readiness-acceptance-ar.md",
         "client/public/.well-known/agent-index.json",
         "client/public/llms.txt",
-        "docs/agent-discovery-dns-ops-ar.md"
+        "docs/agent-discovery-dns-ops-ar.md",
+        "shared/entityPages.ts",
+        "shared/leaderLinks.ts",
+        "server/services/entityPagesService.ts",
+        "server/routes/entityPages.ts",
+        "server/services/entityImageService.ts",
+        "server/utils/publicImageFetch.ts",
+        "tests/unit/entityImage.test.ts",
+        "client/src/pages/entity/**",
+        "tests/unit/entityPages.test.ts"
       ],
       "aiFeatureKeys": [],
       "dashboardPath": null,
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-11-24"
+      "lastReviewed": "2026-12-14"
     },
     {
       "id": "comments",
@@ -1408,15 +1516,27 @@
       "nameEn": "Mawaeed",
       "status": "active",
       "category": "content",
-      "summary": "مواعيد الرواتب وحساب المواطن والضمان والتقاعد والإجازات، وصفحات خدمة مخفية تُفتح بالرابط المباشر وتقرأ السجل نفسه.",
+      "summary": "مواعيد الرواتب وحساب المواطن والضمان والتقاعد والإجازات، ودليل سبق للخدمات وأسئلة القراء وأخبار كل موضوع ومصادر مُعين.",
       "docPath": "docs/systems/mawaeed/SYSTEM.md",
       "relatedDocs": [
+        "docs/systems/mawaeed/MUSE.md",
         "docs/systems/seo-ssr/SYSTEM.md",
         "docs/systems/auth-rbac/SYSTEM.md"
       ],
       "pathGlobs": [
         "shared/mawaeed/**",
         "shared/servicePages/**",
+        "server/routes/serviceGuides.ts",
+        "server/routes/serviceGuideAdmin.ts",
+        "server/routes/serviceGuideDesk.ts",
+        "migrations/20261213_service_guide_desk.sql",
+        "migrations/20261213_service_mueen_role.sql",
+        "client/src/pages/dashboard/ServiceGuideDesk*.tsx",
+        "client/src/styles/service-guide-desk.css",
+        "client/src/pages/dashboard/ServiceGuideManagement*.tsx",
+        "server/services/serviceGuide*.ts",
+        "migrations/20261213_service_guides*.sql",
+        "tests/unit/serviceGuide*.test.ts",
         "server/services/mawaeedService.ts",
         "server/services/servicePageOgImage.ts",
         "server/services/servicePageEdgeMeta.ts",
@@ -1427,6 +1547,13 @@
         "client/src/components/mawaeed/**",
         "client/src/lib/mawaeedRegion.ts",
         "client/src/styles/mawaeed-page.css",
+        "client/src/styles/service-guide.css",
+        "client/src/styles/service-payment.css",
+        "web-next/components/ServiceGuideView.tsx",
+        "web-next/lib/servicePage.ts",
+        "tests/unit/guideEntries.test.ts",
+        "tests/unit/mawaeedEvidence.test.ts",
+        "tests/unit/serviceRelated.test.ts",
         "client/src/pages/ServiceDatePage.tsx",
         "web-next/app/services/**",
         "web-next/components/ServiceDateView.tsx",
@@ -1455,7 +1582,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-10-22"
+      "lastReviewed": "2026-12-13"
     },
     {
       "id": "infath",
@@ -1598,7 +1725,7 @@
         "editorial",
         "platform"
       ],
-      "lastReviewed": "2026-12-03"
+      "lastReviewed": "2026-12-15"
     },
     {
       "id": "sahraa-tv-block",
@@ -1757,6 +1884,7 @@
         "server/shutdown.ts",
         "server/routes.ts",
         "server/storage.ts",
+        "server/services/articleStorageReads.ts",
         "server/routes/mobileApiRoutes.ts",
         "server/utils/freshWindowCache.ts",
         "server/utils/postgresPoolErrors.ts",
@@ -1766,6 +1894,8 @@
         "tests/unit/redisSubscription.test.ts",
         "server/utils/livenessFastPath.ts",
         "tests/unit/livenessFastPath.test.ts",
+        "server/utils/sentryHttpFailures.ts",
+        "tests/unit/sentryHttpFailures.test.ts",
         "server/services/mobileCommentTreeService.ts",
         "tests/unit/freshWindowCache.test.ts",
         "client/src/lib/earlyErrorBuffer.ts",
@@ -1787,7 +1917,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-11-29"
+      "lastReviewed": "2026-12-13"
     },
     {
       "id": "mobile-analytics",
@@ -1845,6 +1975,58 @@
         "platform"
       ],
       "lastReviewed": "2026-11-27"
+    },
+    {
+      "id": "promise-tracker",
+      "nameAr": "سجل الوعود",
+      "nameEn": "Promise Tracker",
+      "status": "active",
+      "category": "content",
+      "summary": "وعود الجهات الملتقطة من الأخبار المنشورة بتواريخها، وتذكيرات المسؤول، ودورة حياة الوعد، وبوت الخدمة «وفيّ».",
+      "docPath": "docs/systems/promise-tracker/SYSTEM.md",
+      "relatedDocs": [],
+      "pathGlobs": [
+        "shared/promiseTracker.ts",
+        "server/services/promiseTracker*.ts",
+        "server/services/promiseExtractor.ts",
+        "server/routes/promiseTracker.ts",
+        "server/jobs/promiseTrackerJob.ts",
+        "client/src/pages/dashboard/PromiseTracker.tsx",
+        "client/src/components/promises/**",
+        "migrations/20261206_news_promises.sql",
+        "tests/unit/promiseTracker.test.ts"
+      ],
+      "aiFeatureKeys": [
+        "promise-tracker-extract"
+      ],
+      "dashboardPath": "/dashboard/promises",
+      "owners": [
+        "editorial"
+      ],
+      "lastReviewed": "2026-12-06"
+    },
+    {
+      "id": "mcp-connector",
+      "nameAr": "موصل MCP للوحة التحكم",
+      "nameEn": "Dashboard MCP connector",
+      "status": "active",
+      "category": "ai",
+      "summary": "نقطة MCP واحدة (/api/mcp) يُشبك بها أي بوت بتوكن botpub_ لحساب موظف مخصص؛ كتالوج آلي لمسارات اللوحة وواجهات البوتات المحددة، والتنفيذ بإذن لكل بوت عبر جسر داخلي؛ العمليات الحساسة بمنح صريح أو صلاحية كاملة.",
+      "docPath": "docs/systems/mcp-connector/SYSTEM.md",
+      "relatedDocs": [
+        "docs/systems/agent-studio/SYSTEM.md"
+      ],
+      "pathGlobs": [
+        "shared/mcpDashboard.ts",
+        "server/services/mcp/**",
+        "server/routes/mcp.ts",
+        "server/routes/mcpBotsAdmin.ts",
+        "shared/mcpBotsAdmin.ts",
+        "client/src/pages/dashboard/McpBotsPermissions.tsx",
+        "tests/unit/mcpDashboard.test.ts",
+        "tests/unit/mcpBotsAdmin.test.ts"
+      ],
+      "lastReviewed": "2026-12-13"
     }
   ]
 }

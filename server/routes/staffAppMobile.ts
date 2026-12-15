@@ -85,9 +85,13 @@ import {
 import { staffDeskClearSchema, staffDeskNotificationsQuerySchema, staffDeskUnreadQuerySchema } from "@shared/staffNotifications";
 import { registerStaffNewsRoutes } from "./staffNewsDesk";
 import { registerStaffDeskCountsRoutes } from "./staffDeskCounts";
+import { registerStaffPublishHoldsRoutes } from "./staffPublishHolds";
 import { registerDeskAgentsRoutes } from "./deskAgents";
 import { registerStaffAgentStudioRoutes } from "./staffAgentStudio";
 import { registerStaffOpinionTitleRoutes } from "./staffOpinionTitle";
+import { registerPublisherExtrasRoutes } from "./staffPublisherExtras";
+import { registerStaffPublishersRoutes } from "./staffPublishers";
+import { registerStaffPublishersAdminRoutes } from "./staffPublishersAdmin";
 import {
   AiBalanceInputError,
   auditSnapshot as auditBalanceSnapshot,
@@ -1377,6 +1381,31 @@ registerStaffOpinionTitleRoutes(subRouter, {
 // ── 5ب) تبويب «الأخبار» (/news) — 2026-10-31 ─────────────────────────
 // مسودات المراسلين والبريد وطلبات التعديل؛ المسارات في routes/staffNewsDesk.ts.
 registerStaffNewsRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+
+// ── 5ب1) «بانتظار قرارك» (/holds*): أخبار فيها كلمة محظورة — routes/staffPublishHolds.ts.
+registerStaffPublishHoldsRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+
+// ── 5ب2) «ناشرو سبق» (/publishers/*) — المسار في routes/staffPublishers.ts.
+registerStaffPublishersRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+registerPublisherExtrasRoutes(subRouter, {
+  requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
+  sendError,
+  audit: auditStaffAppWrite,
+});
+// إدارة الوكالة وأرشيف الأخبار (2026-12-07) — routes/staffPublishersAdmin.ts.
+registerStaffPublishersAdminRoutes(subRouter, {
   requireStaffAuth: requireStaffAuth as unknown as RequestHandler,
   sendError,
   audit: auditStaffAppWrite,

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T17:32:01.372Z",
+  "generatedAt": "2026-12-06T09:02:09.449Z",
   "systems": [
     {
       "id": "account-center",
@@ -59,7 +59,7 @@
     },
     {
       "id": "editorial",
-      "fileCount": 624,
+      "fileCount": 705,
       "samplePaths": [
         "server/routes/videoResolver.ts",
         "server/services/videoResolverService.ts",
@@ -87,16 +87,16 @@
     },
     {
       "id": "ai-hub",
-      "fileCount": 44,
+      "fileCount": 45,
       "samplePaths": [
         "server/ai/gateway/adapters/anthropic.ts",
         "server/ai/gateway/adapters/elevenlabs.ts",
         "server/ai/gateway/adapters/gemini.ts",
         "server/ai/gateway/adapters/openai.ts",
+        "server/ai/gateway/botAiContext.ts",
         "server/ai/gateway/circuitBreaker.ts",
         "server/ai/gateway/claudeModelRules.ts",
-        "server/ai/gateway/configStore.ts",
-        "server/ai/gateway/costs.ts"
+        "server/ai/gateway/configStore.ts"
       ]
     },
     {
@@ -115,7 +115,7 @@
     },
     {
       "id": "radar",
-      "fileCount": 42,
+      "fileCount": 52,
       "samplePaths": [
         "server/services/radar/aiChain.ts",
         "server/services/radar/alerts.ts",
@@ -185,7 +185,7 @@
     },
     {
       "id": "ads",
-      "fileCount": 18,
+      "fileCount": 19,
       "samplePaths": [
         "server/services/adsAnalytics.ts",
         "server/ads-routes.ts",
@@ -213,7 +213,7 @@
     },
     {
       "id": "seo-ssr",
-      "fileCount": 93,
+      "fileCount": 97,
       "samplePaths": [
         "server/routes/sitemapIndex.ts",
         "tests/unit/sitemapIndex.test.ts",
@@ -292,7 +292,7 @@
     },
     {
       "id": "systems-catalog",
-      "fileCount": 53,
+      "fileCount": 55,
       "samplePaths": [
         "docs/systems/AUDIT-2026-07-17.md",
         "docs/systems/GOVERNANCE.md",
@@ -376,7 +376,7 @@
     },
     {
       "id": "agent-studio",
-      "fileCount": 12,
+      "fileCount": 26,
       "samplePaths": [
         "shared/agentStudio.ts",
         "server/services/agentStudio/actions.ts",
@@ -404,7 +404,7 @@
     },
     {
       "id": "platform-runtime",
-      "fileCount": 44,
+      "fileCount": 45,
       "samplePaths": [
         "server/index.ts",
         "server/bootstrap.ts",
@@ -440,6 +440,33 @@
         "shared/irab.ts",
         "tests/unit/irab.test.ts",
         "docs/systems/irab/SYSTEM.md"
+      ]
+    },
+    {
+      "id": "promise-tracker",
+      "fileCount": 9,
+      "samplePaths": [
+        "shared/promiseTracker.ts",
+        "server/services/promiseTrackerService.ts",
+        "server/services/promiseExtractor.ts",
+        "server/routes/promiseTracker.ts",
+        "server/jobs/promiseTrackerJob.ts",
+        "client/src/pages/dashboard/PromiseTracker.tsx",
+        "client/src/components/promises/WafiBot.tsx",
+        "migrations/20261206_news_promises.sql"
+      ]
+    },
+    {
+      "id": "mcp-connector",
+      "fileCount": 7,
+      "samplePaths": [
+        "shared/mcpDashboard.ts",
+        "server/services/mcp/bridge.ts",
+        "server/services/mcp/catalog.ts",
+        "server/services/mcp/server.ts",
+        "server/services/mcp/store.ts",
+        "server/routes/mcp.ts",
+        "tests/unit/mcpDashboard.test.ts"
       ]
     }
   ]

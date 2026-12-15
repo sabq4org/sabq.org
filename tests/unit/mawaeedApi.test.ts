@@ -3,6 +3,10 @@ import express from "express";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
+vi.mock("../../server/services/serviceGuideStore", () => ({
+  loadGuideEntries: async () => (await import("@shared/servicePages/guideEntries")).GUIDE_ENTRIES,
+}));
+
 const mocks = vi.hoisted(() => ({
   getPublicPage: vi.fn(),
   getAdminBundle: vi.fn(),
@@ -183,6 +187,8 @@ describe("mawaeed API", () => {
     const xml = await response.text();
     expect(response.status).toBe(200);
     expect(xml).toContain("https://sabq.org/mawaeed");
+    expect(xml).toContain("<loc>https://sabq.org/services/guide</loc>");
+    expect(xml).toContain("<loc>https://sabq.org/services/etimad-salary-inquiry</loc>");
     expect(xml).toContain("2026-09-26T21:00:00.000Z");
   });
 });

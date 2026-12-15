@@ -1,4 +1,5 @@
-import { useState, useMemo, useRef } from "react";
+import { useCanonical } from "@/hooks/useCanonical";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -94,6 +95,8 @@ function getFileIcon(type: string) {
 }
 
 export default function ContactPage() {
+  useCanonical("https://sabq.org/contact");
+  useEffect(() => { document.title = "اتصل بنا — سبق"; }, []);
   const { toast } = useToast();
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -110,14 +113,15 @@ export default function ContactPage() {
     return { num1, num2, answer: num1 + num2 };
   }, [isSubmitted]);
 
+  const isQuote = new URLSearchParams(window.location.search).get("service") === "publishers";
   const form = useForm<ContactFormData>({
     resolver: zodResolver(contactFormSchema),
     defaultValues: {
       name: "",
       phone: "+966",
       email: "",
-      subject: undefined,
-      message: "",
+      subject: isQuote ? "شراكات إعلامية" : undefined,
+      message: isQuote ? "أرغب في عرض سعر لباقات ناشرو سبق. " : "",
       captchaAnswer: "",
     },
   });
@@ -279,6 +283,10 @@ export default function ContactPage() {
             <p className="text-muted-foreground text-lg" data-testid="text-contact-subtitle">
               نسعد بتواصلك معنا ونحرص على الرد على استفساراتك في أسرع وقت
             </p>
+            <nav aria-label="خدمات الجهات" className="my-5 flex flex-wrap justify-center gap-5 text-primary font-semibold">
+              <a href="/advertise" className="underline">الإعلان في صحيفة سبق</a>
+              <a href="/publishers" className="underline">ناشرو سبق</a>
+            </nav>
           </div>
 
           {/* Contact Methods - 2 Cards */}

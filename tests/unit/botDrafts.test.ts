@@ -5,6 +5,10 @@ import express from "express";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
+  roles: vi.fn(),
+  audit: vi.fn(),
+  report: vi.fn(),
+  duplicates: vi.fn(),
   personalAuth: vi.fn(),
   create: vi.fn(),
   get: vi.fn(),
@@ -29,7 +33,20 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("../../server/services/botPublisherTokenService", () => ({ authenticatePublisherToken: state.personalAuth }));
 vi.mock("../../server/db", () => ({ db: {} }));
-vi.mock("../../server/rbac", () => ({ logActivity: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../../server/rbac", () => ({
+  logActivity: vi.fn().mockResolvedValue(undefined),
+  getUserRoleNames: state.roles,
+  userHasPermission: state.audit,
+}));
+vi.mock("../../server/services/publisherOnBehalfService", async (original) => ({
+  ...(await original<typeof import("../../server/services/publisherOnBehalfService")>()),
+  listPublisherChoices: async () => ({ mode: "choose", publishers: [], canChangeAfterPublish: true }),
+}));
+vi.mock("../../server/services/botDraftReportingService", async (original) => ({
+  ...(await original<typeof import("../../server/services/botDraftReportingService")>()),
+  getBotDraftAdminReport: state.report,
+  findBotDraftDuplicates: state.duplicates,
+}));
 vi.mock("../../server/memoryCache", () => ({ memoryCache: { invalidatePattern: state.invalidate }, CACHE_TTL: {} }));
 vi.mock("../../server/services/articleEventsService", () => ({ logArticleEvent: vi.fn().mockResolvedValue([]) }));
 vi.mock("../../server/services/newsImageStorageService", async (original) => {
@@ -147,7 +164,7 @@ const GROK = "grok-secret-token-0123456789abcdef-QWERTY";
 const TOKENS = `legacy-bot:${NASHR}, grok-bot:${GROK}`;
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "25mb" }));
 app.use(router);
 const server = createServer(app);
 let base = "";
@@ -333,6 +350,22 @@ describe("POST /api/internal/bot-drafts", () => {
 });
 
 describe("POST /api/internal/bot-drafts/images", () => {
+  it("accepts a JSON image through the same storage path and rejects invalid inputs", async () => {
+    state.uploadImage.mockResolvedValue({ success: true, provider: "r2", deliveryUrl: "https://media.sabq.org/news/test.jpg" });
+    const send = (body: unknown) => fetch(`${base}${BOT_DRAFTS_IMAGES_PATH}/inline`, {
+      method: "POST", headers: { authorization: `Bearer ${NASHR}`, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const jpeg = await tinyJpeg();
+    const response = await send({ dataBase64: jpeg.toString("base64"), mimeType: "image/jpeg", filename: "a.jpg" });
+    expect(response.status).toBe(201);
+    expect(state.uploadImage).toHaveBeenCalledWith(expect.objectContaining({ buffer: jpeg, filename: "a.jpg", forceR2: true }));
+    state.uploadImage.mockClear();
+    expect((await send({ dataBase64: "%%%", mimeType: "image/jpeg" })).status).toBe(400);
+    expect((await send({ dataBase64: jpeg.toString("base64"), mimeType: "application/pdf" })).status).toBe(400);
+    expect((await send({ dataBase64: Buffer.alloc(BOT_DRAFTS_IMAGE_MAX_BYTES + 1).toString("base64"), mimeType: "image/jpeg" })).status).toBe(400);
+    expect(state.uploadImage).not.toHaveBeenCalled();
+  });
+
   it("returns 401 and never reaches storage when the token is missing or wrong", async () => {
     const jpeg = new Blob([await tinyJpeg()], { type: "image/jpeg" });
     for (const token of [null, "wrong-token-that-is-long-enough-0123456789"]) {
@@ -1397,6 +1430,50 @@ describe("personal publisher token routing", () => {
     state.get.mockResolvedValue(null);
     expect((await call("GET", "/api/internal/bot-drafts/other-id", undefined, "botpub_valid_personal_credential")).status).toBe(404);
     expect(state.get).toHaveBeenCalledWith("other-id", { name: "publisher-u-1", personal: principal });
+  });
+  it("advertises report access separately and keeps the picker available on audit failure", async () => {
+    state.personalAuth.mockResolvedValue(principal);
+    state.roles.mockResolvedValue(["system_admin"]);
+    state.audit.mockResolvedValue(true);
+    const choices = () => call("GET", "/api/internal/bot-drafts/publishers", undefined, "botpub_valid_personal_credential");
+    expect(await (await choices()).json()).toMatchObject({ canViewReport: true });
+    state.audit.mockRejectedValueOnce(new Error("audit unavailable"));
+    expect(await (await choices()).json()).toMatchObject({ canChangeAfterPublish: true, canViewReport: false });
+  });
+  it("serves private reports only after checking current roles and audit access", async () => {
+    const path = "/api/internal/bot-drafts/admin/report?from=2026-12-10T21:00:00Z&limit=50";
+    const token = "botpub_valid_personal_credential";
+    state.personalAuth.mockResolvedValue(principal);
+    state.roles.mockResolvedValue(["system_admin"]);
+    state.audit.mockResolvedValue(false);
+    expect((await call("GET", path, undefined, NASHR)).status).toBe(403);
+    expect((await call("GET", path, undefined, token)).status).toBe(403);
+    expect(state.report).not.toHaveBeenCalled();
+    state.audit.mockResolvedValue(true);
+    state.report.mockResolvedValue({ schemaVersion: 1 });
+    const response = await call("GET", path, undefined, token);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(state.audit).toHaveBeenCalledWith(principal.userId, "system.view_audit");
+    expect(state.report).toHaveBeenCalledWith(expect.objectContaining({ from: new Date("2026-12-10T21:00:00Z"), limit: 50 }));
+    state.roles.mockResolvedValue(["editor"]);
+    expect((await call("GET", path, undefined, token)).status).toBe(403);
+    expect(state.report).toHaveBeenCalledTimes(1);
+  });
+  it("scopes similar stories to the personal publisher and omits agency metadata", async () => {
+    state.personalAuth.mockResolvedValue(principal);
+    state.roles.mockResolvedValue(["editor"]);
+    state.audit.mockResolvedValue(false);
+    state.duplicates.mockResolvedValue([{ id: "story", status: "scheduled", agency: { name: "وكالة" } }]);
+    const path = "/api/internal/bot-drafts/duplicates";
+    const body = { title: "سبق تعلن إطلاق منتدى الإعلام", excludeId: "current" };
+    const response = await call("POST", path, body, "botpub_valid_personal_credential");
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.scope).toBe("personal");
+    expect(data.items[0]).not.toHaveProperty("agency");
+    expect(state.duplicates).toHaveBeenCalledWith(expect.objectContaining(body), "personal", expect.anything());
+    expect((await call("POST", path, body, NASHR)).status).toBe(403);
   });
   it("returns bounded history through the personal token only", async () => {
     state.personalAuth.mockResolvedValue(principal);

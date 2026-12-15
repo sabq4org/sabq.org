@@ -13,6 +13,8 @@
  * verify domain ownership (not a secret, just a unique token).
  */
 
+import { scheduleWebSubPing } from './services/websubPing';
+
 export const BASE_URL = 'https://sabq.org';
 
 // The IndexNow key — env-only (no built-in default; hardcoded fallbacks were
@@ -83,5 +85,7 @@ export async function notifySearchEngines(
   canonicalSlug: string,
   locale: 'ar' | 'en' | 'ur' = 'ar',
 ): Promise<void> {
+  // Arabic publishes change the public Arabic feeds; tell feed readers too.
+  if (locale === 'ar') scheduleWebSubPing();
   await pingIndexNow(canonicalSlug, locale);
 }

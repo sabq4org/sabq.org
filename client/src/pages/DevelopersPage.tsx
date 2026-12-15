@@ -1,676 +1,321 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Header } from "@/components/Header";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { 
-  Code, 
-  Shield, 
-  Zap, 
-  Book, 
-  Terminal, 
-  Server, 
-  Lock, 
-  Clock, 
-  FileJson, 
-  Globe,
-  Key,
-  MessageSquare,
-  Newspaper,
-  FolderTree,
-  Brain,
-  Rss,
-  Mail,
-  ExternalLink,
-  Copy,
-  CheckCircle,
-  XCircle,
-  AlertTriangle,
-  Ban,
-  Timer,
-  ServerCrash,
-  Gauge,
-  Archive,
-  GitBranch,
-  Layers,
-  HelpCircle
-} from "lucide-react";
-import { useState } from "react";
-import { useToast } from "@/hooks/use-toast";
+import { Footer } from "@/components/Footer";
+import { NavigationBar } from "@/components/NavigationBar";
+import { useAuth } from "@/hooks/useAuth";
+import { useCanonical } from "@/hooks/useCanonical";
+import "@/styles/developers-feeds.css";
 
-function CodeBlock({ code, id, language }: { code: string; id: string; language: string }) {
-  const [copied, setCopied] = useState(false);
+// صفحة واحدة لـ /developers و /rss: خلاصات سبق وطريقة استخدامها.
+// كل الأرقام والروابط هنا من /api/rss/feeds والخلاصة نفسها، لا من قائمة ثابتة.
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
+const FEED_BASE = "https://sabq.org/api/rss";
+const MASCOT = "/desk-assets/mascots/pip.webp";
 
-  return (
-    <div className="relative">
-      <div className="absolute top-2 left-2 flex items-center gap-2">
-        <Badge variant="secondary" className="text-xs">{language}</Badge>
-        <Button
-          size="icon"
-          variant="ghost"
-          className="h-6 w-6"
-          onClick={handleCopy}
-          data-testid={`button-copy-${id}`}
-        >
-          {copied ? (
-            <CheckCircle className="h-3 w-3 text-green-500" />
-          ) : (
-            <Copy className="h-3 w-3" />
-          )}
-        </Button>
-      </div>
-      <pre className="bg-gray-900 text-gray-100 p-4 pt-10 rounded-lg overflow-x-auto text-sm font-mono leading-relaxed" dir="ltr">
-        <code>{code}</code>
-      </pre>
-    </div>
-  );
-}
+type FeedLink = { title: string; description: string; rss: string; json: string };
+type FeedsMeta = {
+  main?: FeedLink;
+  audio?: FeedLink;
+  featured?: (FeedLink & { id: string })[];
+  languages?: (FeedLink & { id: string })[];
+  categories?: { id: string; title: string; titleEn?: string | null; slug: string; rss: string; json: string }[];
+  limits?: { refreshMinutes: number; maxItems: number };
+};
+type JsonFeedItem = {
+  id: string; url: string; title: string; summary?: string; image?: string;
+  date_published?: string; tags?: string[]; authors?: { name: string }[];
+};
 
-export default function DevelopersPage() {
-  const { toast } = useToast();
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+const FALLBACK_MAIN: FeedLink[] = [
+  { title: "كل الأخبار", description: "آخر 50 خبرًا من كل الأقسام", rss: `${FEED_BASE}/articles`, json: `${FEED_BASE}/articles.json` },
+];
+const NEW_FEEDS = new Set(["breaking", "most-read", "opinion"]);
 
-  const copyToClipboard = (code: string, id: string) => {
-    navigator.clipboard.writeText(code);
-    setCopiedCode(id);
-    toast({
-      title: "تم النسخ",
-      description: "تم نسخ الكود إلى الحافظة",
-    });
-    setTimeout(() => setCopiedCode(null), 2000);
-  };
+const CODE = `const res = await fetch(
+  "https://sabq.org/api/rss/articles.json?limit=20"
+);
+const feed = await res.json();
 
-  const endpoints = [
-    {
-      name: "المصادقة",
-      nameEn: "Authentication",
-      path: "/api/auth/*",
-      description: "تسجيل الدخول والتسجيل وإدارة الجلسات",
-      icon: Key,
-      color: "text-blue-500"
-    },
-    {
-      name: "المقالات",
-      nameEn: "Articles",
-      path: "/api/articles/*",
-      description: "إنشاء وتحديث وقراءة المقالات والأخبار",
-      icon: Newspaper,
-      color: "text-green-500"
-    },
-    {
-      name: "التصنيفات",
-      nameEn: "Categories",
-      path: "/api/categories/*",
-      description: "إدارة وعرض التصنيفات الإخبارية",
-      icon: FolderTree,
-      color: "text-purple-500"
-    },
-    {
-      name: "التعليقات",
-      nameEn: "Comments",
-      path: "/api/comments/*",
-      description: "إضافة وإدارة التعليقات على المقالات",
-      icon: MessageSquare,
-      color: "text-orange-500"
-    },
-    {
-      name: "الذكاء الاصطناعي",
-      nameEn: "AI Features",
-      path: "/api/ai/*",
-      description: "التلخيص الذكي والتحليل والتوصيات",
-      icon: Brain,
-      color: "text-pink-500"
-    },
-    {
-      name: "RSS Feeds",
-      nameEn: "RSS",
-      path: "/api/rss/*",
-      description: "خلاصات RSS للاشتراك في الأخبار",
-      icon: Rss,
-      color: "text-amber-500"
-    }
-  ];
-
-  const statusCodes = [
-    { code: 200, name: "Success", nameAr: "نجاح", description: "العملية تمت بنجاح", icon: CheckCircle, color: "text-green-500" },
-    { code: 201, name: "Created", nameAr: "تم الإنشاء", description: "تم إنشاء المورد بنجاح", icon: CheckCircle, color: "text-green-500" },
-    { code: 400, name: "Bad Request", nameAr: "طلب غير صالح", description: "بيانات الطلب غير صحيحة", icon: AlertTriangle, color: "text-yellow-500" },
-    { code: 401, name: "Unauthorized", nameAr: "غير مصرح", description: "يجب تسجيل الدخول أولاً", icon: Lock, color: "text-red-500" },
-    { code: 403, name: "Forbidden", nameAr: "محظور", description: "ليس لديك صلاحية لهذا الإجراء", icon: Ban, color: "text-red-500" },
-    { code: 404, name: "Not Found", nameAr: "غير موجود", description: "المورد المطلوب غير موجود", icon: XCircle, color: "text-gray-500" },
-    { code: 429, name: "Rate Limited", nameAr: "تجاوز الحد", description: "تم تجاوز عدد الطلبات المسموح", icon: Timer, color: "text-orange-500" },
-    { code: 500, name: "Server Error", nameAr: "خطأ في الخادم", description: "حدث خطأ داخلي في الخادم", icon: ServerCrash, color: "text-red-600" }
-  ];
-
-  const jsCode = `// الحصول على قائمة المقالات
-const response = await fetch('https://sabq.org/api/articles?page=1&limit=10', {
-  method: 'GET',
-  headers: {
-    'Content-Type': 'application/json',
-    'Accept-Language': 'ar'
-  }
-});
-
-const articles = await response.json();
-console.log(articles);`;
-
-  const jsAuthCode = `// إنشاء مقال جديد (يتطلب مصادقة)
-const response = await fetch('https://sabq.org/api/articles', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-    'Authorization': 'Bearer YOUR_JWT_TOKEN'
-  },
-  body: JSON.stringify({
-    title: 'عنوان المقال',
-    content: 'محتوى المقال هنا...',
-    categoryId: 'category-uuid'
-  })
-});
-
-const newArticle = await response.json();`;
-
-  const pythonCode = `import requests
-
-# الحصول على قائمة المقالات
-response = requests.get(
-    'https://sabq.org/api/articles',
-    params={'page': 1, 'limit': 10},
-    headers={
-        'Content-Type': 'application/json',
-        'Accept-Language': 'ar'
-    }
-)
-
-articles = response.json()
-print(articles)`;
-
-  const pythonAuthCode = `import requests
-
-# إنشاء مقال جديد (يتطلب مصادقة)
-response = requests.post(
-    'https://sabq.org/api/articles',
-    headers={
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer YOUR_JWT_TOKEN'
-    },
-    json={
-        'title': 'عنوان المقال',
-        'content': 'محتوى المقال هنا...',
-        'categoryId': 'category-uuid'
-    }
-)
-
-new_article = response.json()`;
-
-  const curlCode = `# الحصول على قائمة المقالات
-curl -X GET "https://sabq.org/api/articles?page=1&limit=10" \\
-  -H "Content-Type: application/json" \\
-  -H "Accept-Language: ar"`;
-
-  const curlAuthCode = `# إنشاء مقال جديد (يتطلب مصادقة)
-curl -X POST "https://sabq.org/api/articles" \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \\
-  -d '{
-    "title": "عنوان المقال",
-    "content": "محتوى المقال هنا...",
-    "categoryId": "category-uuid"
-  }'`;
-
-  const errorResponseExample = `{
-  "message": "التحقق من صحة البيانات فشل",
-  "code": "VALIDATION_ERROR",
-  "errors": [
-    {
-      "field": "title",
-      "message": "العنوان مطلوب"
-    }
-  ]
+for (const item of feed.items) {
+  console.log(item.title, item.url);
 }`;
 
+const timeFmt = new Intl.DateTimeFormat("ar-SA-u-nu-latn", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Riyadh" });
+const riyadhTime = (iso?: string) => (iso ? timeFmt.format(new Date(iso)) : "");
+
+function sinceText(iso?: string, now = Date.now()) {
+  if (!iso) return null;
+  const min = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
+  if (min < 1) return "الآن";
+  if (min === 1) return "دقيقة";
+  if (min === 2) return "دقيقتين";
+  if (min <= 10) return `${min} دقائق`;
+  if (min < 60) return `${min} دقيقة`;
+  const h = Math.round(min / 60);
+  if (h === 1) return "ساعة";
+  if (h === 2) return "ساعتين";
+  return h <= 10 ? `${h} ساعات` : `${h} ساعة`;
+}
+
+const xmlEsc = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c] as string);
+const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+function rssPreview(item: JsonFeedItem) {
+  return [
+    "<item>",
+    `  <title><![CDATA[${item.title}]]></title>`,
+    `  <link>${item.url}</link>`,
+    `  <description><![CDATA[${short(item.summary || item.title, 60)}]]></description>`,
+    item.tags?.[0] ? `  <category>${xmlEsc(item.tags[0])}</category>` : null,
+    `  <dc:creator>${xmlEsc(item.authors?.[0]?.name || "سبق")}</dc:creator>`,
+    item.date_published ? `  <pubDate>${new Date(item.date_published).toUTCString()}</pubDate>` : null,
+    `  <source url="${FEED_BASE}/articles">المصدر: سبق</source>`,
+    item.image ? `  <media:content url="${short(item.image, 48)}" medium="image"/>` : null,
+    "</item>",
+  ].filter(Boolean).join("\n");
+}
+
+function jsonPreview(item: JsonFeedItem) {
+  return JSON.stringify({
+    id: item.id,
+    url: item.url,
+    title: item.title,
+    summary: short(item.summary || "", 50),
+    tags: item.tags,
+    date_published: item.date_published,
+    authors: item.authors,
+    _sabq: { credit: "المصدر: سبق" },
+  }, null, 2);
+}
+
+const RssIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+    <path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16" /><circle cx="5" cy="19" r="1.5" />
+  </svg>
+);
+
+export default function DevelopersPage() {
+  const { user } = useAuth();
+  useCanonical("https://sabq.org/developers");
+  useEffect(() => {
+    document.title = "سبق للمطورين والخلاصات | خلاصات RSS وJSON";
+  }, []);
+
+  const { data: metaRaw } = useQuery<FeedsMeta | null>({ queryKey: ["/api/rss/feeds"], staleTime: 5 * 60_000 });
+  const { data: latestRaw, isLoading: latestLoading, isError: latestError } = useQuery<{ items?: JsonFeedItem[] } | null>({
+    queryKey: ["/api/rss/articles.json", { limit: 4 }],
+    staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
+  });
+
+  const meta = metaRaw && typeof metaRaw === "object" ? metaRaw : null;
+  const items = Array.isArray(latestRaw?.items) ? latestRaw.items : [];
+  const categories = Array.isArray(meta?.categories) ? meta.categories : [];
+  const featured = Array.isArray(meta?.featured) ? meta.featured : [];
+  const languages = Array.isArray(meta?.languages) ? meta.languages : [];
+  const mainFeeds: (FeedLink & { id?: string })[] = meta?.main
+    ? [meta.main, ...featured, ...(meta.audio ? [meta.audio] : []), ...languages]
+    : FALLBACK_MAIN;
+  const refresh = meta?.limits?.refreshMinutes ?? 5;
+  const maxItems = meta?.limits?.maxItems ?? 100;
+
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(t);
+  }, []);
+  const latest = items[0];
+  const since = sinceText(latest?.date_published, now);
+
+  const [view, setView] = useState<"reader" | "rss" | "json">("reader");
+  const [query, setQuery] = useState("");
+  const shownCats = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return categories;
+    return categories.filter((c) => `${c.title} ${c.titleEn || ""} ${c.slug}`.toLowerCase().includes(q));
+  }, [categories, query]);
+
+  const [copied, setCopied] = useState<string | null>(null);
+  const [toast, setToast] = useState(false);
+  const timer = useRef<number>();
+  async function copy(text: string, key: string) {
+    try { await navigator.clipboard.writeText(text); } catch { /* ignore: the button state still confirms */ }
+    setCopied(key);
+    setToast(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => { setCopied(null); setToast(false); }, 1600);
+  }
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const copyBtn = (text: string, key: string, label: string, done = "تم النسخ") => (
+    <button type="button" className={copied === key ? "ok" : undefined} onClick={() => copy(text, key)}>
+      {copied === key ? done : label}
+    </button>
+  );
+
   return (
-    <div className="min-h-screen bg-background" dir="rtl">
-      <Header />
-      
-      <main className="container mx-auto px-4 py-8 max-w-6xl">
-        <section className="text-center mb-16" data-testid="section-hero">
-          <div className="flex justify-center mb-4">
-            <Badge variant="outline" className="text-sm px-3 py-1" data-testid="badge-version">
-              <Code className="h-3 w-3 ml-1" />
-              v1.0
-            </Badge>
-          </div>
-          <h1 className="text-4xl md:text-5xl font-bold mb-4" data-testid="text-hero-title">
-            بوابة المطورين - Sabq API
-          </h1>
-          <p className="text-xl text-muted-foreground mb-8 max-w-2xl mx-auto" data-testid="text-hero-subtitle">
-            واجهة برمجة تطبيقات RESTful v1.0 للوصول إلى محتوى منصة سبق الإخبارية
-          </p>
-          <div className="flex flex-wrap gap-4 justify-center">
-            <Button asChild size="lg" data-testid="button-swagger-docs">
-              <a href="/api-docs" target="_blank" rel="noopener noreferrer">
-                <Book className="h-5 w-5 ml-2" />
-                التوثيق التفاعلي
-                <ExternalLink className="h-4 w-4 mr-2" />
-              </a>
-            </Button>
-            <Button variant="outline" size="lg" data-testid="button-quick-start" onClick={() => document.getElementById('code-examples')?.scrollIntoView({ behavior: 'smooth' })}>
-              <Zap className="h-5 w-5 ml-2" />
-              البدء السريع
-            </Button>
-          </div>
-        </section>
-
-        <section className="mb-16" data-testid="section-api-type">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Server className="h-6 w-6 text-primary" />
-                نوع الـ API
-              </CardTitle>
-              <CardDescription>مواصفات واجهة برمجة التطبيقات</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="flex items-start gap-3 p-4 rounded-lg bg-muted/50">
-                  <Globe className="h-6 w-6 text-blue-500 mt-1" />
-                  <div>
-                    <h3 className="font-semibold">RESTful API</h3>
-                    <p className="text-sm text-muted-foreground">معمارية REST كاملة</p>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3 p-4 rounded-lg bg-muted/50">
-                  <FileJson className="h-6 w-6 text-green-500 mt-1" />
-                  <div>
-                    <h3 className="font-semibold">JSON Format</h3>
-                    <p className="text-sm text-muted-foreground">جميع الاستجابات بصيغة JSON</p>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3 p-4 rounded-lg bg-muted/50">
-                  <Terminal className="h-6 w-6 text-purple-500 mt-1" />
-                  <div>
-                    <h3 className="font-semibold">HTTP Methods</h3>
-                    <p className="text-sm text-muted-foreground">GET, POST, PUT, DELETE</p>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3 p-4 rounded-lg bg-muted/50">
-                  <Code className="h-6 w-6 text-orange-500 mt-1" />
-                  <div>
-                    <h3 className="font-semibold">UTF-8 Encoding</h3>
-                    <p className="text-sm text-muted-foreground">دعم كامل للغة العربية</p>
-                  </div>
-                </div>
+    <div className="min-h-screen bg-background">
+      <Header user={user || undefined} />
+      <NavigationBar />
+      <main dir="rtl" className="dv">
+        <div className="dv-wrap">
+          <section className="dv-hero">
+            <div>
+              <small>سبق للمطورين والخلاصات</small>
+              <h1>أخبار سبق في قارئك وتطبيقك</h1>
+              <p>خلاصات RSS وJSON مجانية لكل الأقسام، تتحدث كل {refresh} دقائق، مع شروط استخدام واضحة.</p>
+              <div className="dv-acts">
+                <button type="button" className="dv-btn" onClick={() => copy(`${FEED_BASE}/articles`, "hero-main")}>
+                  {copied === "hero-main" ? "تم النسخ" : "نسخ خلاصة كل الأخبار"}
+                </button>
+                <button type="button" className="dv-btn s" onClick={() => copy(`${FEED_BASE}/feeds.opml`, "hero-opml")}>
+                  {copied === "hero-opml" ? "تم النسخ" : "ملف OPML لكل الخلاصات"}
+                </button>
               </div>
-            </CardContent>
-          </Card>
-        </section>
-
-        <section className="mb-16" data-testid="section-endpoints">
-          <h2 className="text-2xl font-bold mb-6 flex items-center gap-2">
-            <Layers className="h-6 w-6 text-primary" />
-            نقاط النهاية
-          </h2>
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {endpoints.map((endpoint, index) => (
-              <Card key={endpoint.path} className="hover-elevate transition-all" data-testid={`card-endpoint-${index}`}>
-                <CardHeader className="pb-2">
-                  <CardTitle className="flex items-center gap-2 text-lg">
-                    <endpoint.icon className={`h-5 w-5 ${endpoint.color}`} />
-                    {endpoint.name}
-                  </CardTitle>
-                  <CardDescription className="text-xs font-mono bg-muted px-2 py-1 rounded w-fit" dir="ltr">
-                    {endpoint.path}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-sm text-muted-foreground">{endpoint.description}</p>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </section>
-
-        <section className="mb-16" data-testid="section-auth">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Shield className="h-6 w-6 text-primary" />
-                الأمان والمصادقة
-              </CardTitle>
-              <CardDescription>طرق المصادقة المدعومة في الـ API</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="grid md:grid-cols-3 gap-4">
-                <div className="p-4 rounded-lg border">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Lock className="h-5 w-5 text-blue-500" />
-                    <h3 className="font-semibold">Session Cookies</h3>
-                  </div>
-                  <p className="text-sm text-muted-foreground">مصادقة بالجلسات عبر الكوكيز للتطبيقات الويب</p>
-                </div>
-                <div className="p-4 rounded-lg border">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Key className="h-5 w-5 text-green-500" />
-                    <h3 className="font-semibold">JWT Bearer</h3>
-                  </div>
-                  <p className="text-sm text-muted-foreground">رموز JWT للتطبيقات والخدمات</p>
-                </div>
-                <div className="p-4 rounded-lg border">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Globe className="h-5 w-5 text-purple-500" />
-                    <h3 className="font-semibold">OAuth2</h3>
-                  </div>
-                  <p className="text-sm text-muted-foreground">دعم Google و Apple Sign-In</p>
-                </div>
+              <div className="dv-stats">
+                {categories.length > 0 && <span><b>{categories.length}</b> قسمًا</span>}
+                <span><b>3</b> لغات</span>
+                {latest?.date_published && <span>آخر تحديث <b>{riyadhTime(latest.date_published)}</b></span>}
               </div>
-              <div>
-                <h4 className="font-semibold mb-2">مثال على رأس المصادقة:</h4>
-                <CodeBlock 
-                  code={`Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...`}
-                  id="auth-header"
-                  language="HTTP Header"
-                />
+            </div>
+            <div className="dv-bot">
+              <div className="dv-say" aria-live="polite">
+                {since ? (since === "الآن" ? <>وصل خبر جديد <b>الآن</b></> : <>وصل آخر خبر قبل <b>{since}</b></>) : "أجهّز لك آخر الأخبار"}
               </div>
-            </CardContent>
-          </Card>
-        </section>
+              <img src={MASCOT} alt="ساعي، بوت الخلاصات" width={150} height={150} />
+              <div className="nm">ساعي، بوت الخلاصات</div>
+            </div>
+          </section>
 
-        <section className="mb-16" id="code-examples" data-testid="section-code-examples">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Terminal className="h-6 w-6 text-primary" />
-                أمثلة عملية
-              </CardTitle>
-              <CardDescription>أمثلة برمجية بلغات مختلفة</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Tabs defaultValue="javascript" dir="ltr">
-                <TabsList className="mb-4" data-testid="tabs-languages">
-                  <TabsTrigger value="javascript" data-testid="tab-javascript">JavaScript</TabsTrigger>
-                  <TabsTrigger value="python" data-testid="tab-python">Python</TabsTrigger>
-                  <TabsTrigger value="curl" data-testid="tab-curl">cURL</TabsTrigger>
-                </TabsList>
-                
-                <TabsContent value="javascript" className="space-y-6">
+          <section className="dv-sec" aria-labelledby="dv-preview">
+            <small>كما سيصل إلى قارئك</small>
+            <div className="dv-two">
+              <div className="dv-card">
+                <div className="dv-head">
                   <div>
-                    <h4 className="font-semibold mb-2 text-right">الحصول على المقالات</h4>
-                    <CodeBlock code={jsCode} id="js-get" language="JavaScript" />
+                    <h2 id="dv-preview">معاينة حية</h2>
+                    <span className="dv-live"><i />تتحدث كل {refresh} دقائق</span>
                   </div>
-                  <div>
-                    <h4 className="font-semibold mb-2 text-right">إنشاء مقال (مصادقة)</h4>
-                    <CodeBlock code={jsAuthCode} id="js-post" language="JavaScript" />
-                  </div>
-                </TabsContent>
-                
-                <TabsContent value="python" className="space-y-6">
-                  <div>
-                    <h4 className="font-semibold mb-2 text-right">الحصول على المقالات</h4>
-                    <CodeBlock code={pythonCode} id="py-get" language="Python" />
-                  </div>
-                  <div>
-                    <h4 className="font-semibold mb-2 text-right">إنشاء مقال (مصادقة)</h4>
-                    <CodeBlock code={pythonAuthCode} id="py-post" language="Python" />
-                  </div>
-                </TabsContent>
-                
-                <TabsContent value="curl" className="space-y-6">
-                  <div>
-                    <h4 className="font-semibold mb-2 text-right">الحصول على المقالات</h4>
-                    <CodeBlock code={curlCode} id="curl-get" language="cURL" />
-                  </div>
-                  <div>
-                    <h4 className="font-semibold mb-2 text-right">إنشاء مقال (مصادقة)</h4>
-                    <CodeBlock code={curlAuthCode} id="curl-post" language="cURL" />
-                  </div>
-                </TabsContent>
-              </Tabs>
-            </CardContent>
-          </Card>
-        </section>
-
-        <section className="mb-16" data-testid="section-errors">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <AlertTriangle className="h-6 w-6 text-primary" />
-                إدارة الأخطاء
-              </CardTitle>
-              <CardDescription>رموز الحالة HTTP ومعانيها</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="overflow-x-auto">
-                <Table data-testid="table-status-codes">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="text-right">الرمز</TableHead>
-                      <TableHead className="text-right">الاسم</TableHead>
-                      <TableHead className="text-right">الوصف</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {statusCodes.map((status) => (
-                      <TableRow key={status.code} data-testid={`row-status-${status.code}`}>
-                        <TableCell className="font-mono">
-                          <Badge variant={status.code < 300 ? "default" : status.code < 500 ? "secondary" : "destructive"}>
-                            {status.code}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <status.icon className={`h-4 w-4 ${status.color}`} />
-                            {status.nameAr}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">{status.description}</TableCell>
-                      </TableRow>
+                  <div className="dv-seg" role="group" aria-label="طريقة العرض">
+                    {([["reader", "القارئ"], ["rss", "RSS"], ["json", "JSON"]] as const).map(([v, label]) => (
+                      <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{label}</button>
                     ))}
-                  </TableBody>
-                </Table>
-              </div>
-              <div>
-                <h4 className="font-semibold mb-2">مثال على استجابة خطأ:</h4>
-                <CodeBlock code={errorResponseExample} id="error-example" language="JSON" />
-              </div>
-            </CardContent>
-          </Card>
-        </section>
-
-        <section className="mb-16" data-testid="section-rate-limit">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Clock className="h-6 w-6 text-primary" />
-                حدود الاستخدام
-              </CardTitle>
-              <CardDescription>قيود معدل الطلبات لحماية الخدمة</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid md:grid-cols-2 gap-6">
-                <div className="space-y-4">
-                  <div className="p-4 rounded-lg border">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-semibold">API العام</span>
-                      <Badge variant="outline">500 طلب / 15 دقيقة</Badge>
-                    </div>
-                    <p className="text-sm text-muted-foreground">جميع نقاط النهاية العامة</p>
-                  </div>
-                  <div className="p-4 rounded-lg border">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-semibold">المصادقة</span>
-                      <Badge variant="outline">5 محاولات / 15 دقيقة</Badge>
-                    </div>
-                    <p className="text-sm text-muted-foreground">تسجيل الدخول والتسجيل</p>
                   </div>
                 </div>
-                <div>
-                  <h4 className="font-semibold mb-2">رؤوس الاستجابة:</h4>
-                  <CodeBlock 
-                    code={`X-RateLimit-Limit: 500
-X-RateLimit-Remaining: 498
-X-RateLimit-Reset: 1703856000`}
-                    id="rate-headers"
-                    language="HTTP Headers"
-                  />
+                {latestLoading && <p className="dv-empty">جارٍ جلب آخر الأخبار…</p>}
+                {!latestLoading && (latestError || !latest) && <p className="dv-empty">تعذّر جلب المعاينة الآن. الخلاصة نفسها تعمل على الرابط أدناه.</p>}
+                {latest && view === "reader" && (
+                  <div className="dv-reader">
+                    {items.slice(0, 4).map((it) => (
+                      <a key={it.id} className="dv-it" href={it.url}>
+                        <span className="dv-th">
+                          {it.image ? <img src={it.image} alt="" loading="lazy" /> : it.tags?.[0] || "سبق"}
+                        </span>
+                        <span>
+                          <b>{it.title}</b>
+                          <span>{[it.tags?.[0], riyadhTime(it.date_published), "المصدر: سبق"].filter(Boolean).join(" · ")}</span>
+                        </span>
+                      </a>
+                    ))}
+                  </div>
+                )}
+                {latest && view === "rss" && <pre>{rssPreview(latest)}</pre>}
+                {latest && view === "json" && <pre>{jsonPreview(latest)}</pre>}
+              </div>
+              <div className="dv-card">
+                <h2>كل خبر في الخلاصة يحمل</h2>
+                <p className="d">بيانات تكفي القارئ والتطبيق دون نسخ الخبر كاملًا</p>
+                <div className="dv-grp flat">
+                  <div className="dv-fr"><span className="dv-ic">ع</span><div><b>العنوان والمقتطف</b><p>أقل من 50 كلمة، لا نص كامل</p></div></div>
+                  <div className="dv-fr"><span className="dv-ic">ص</span><div><b>الصورة الرئيسية</b><p>بمقاس واضح للعرض في القارئ</p></div></div>
+                  <div className="dv-fr"><span className="dv-ic">ق</span><div><b>القسم والكاتب</b><p>مع تاريخ النشر وآخر تحديث</p></div></div>
+                  <div className="dv-fr"><span className="dv-ic">س</span><div><b>الإسناد والرابط</b><p>«المصدر: سبق» ورابط الخبر الأصلي</p></div></div>
                 </div>
               </div>
-            </CardContent>
-          </Card>
-        </section>
+            </div>
+          </section>
 
-        <section className="mb-16" data-testid="section-versioning">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <GitBranch className="h-6 w-6 text-primary" />
-                إصدارات الـ API
-              </CardTitle>
-              <CardDescription>نظام إدارة الإصدارات</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid md:grid-cols-2 gap-6">
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2">
-                    <Badge className="bg-green-500">v1.0</Badge>
-                    <span className="font-semibold">الإصدار الحالي</span>
-                  </div>
-                  <p className="text-muted-foreground">
-                    نستخدم نظام إصدارات مبني على URL. الإصدار الحالي هو v1.0 ومتوفر على المسار الأساسي /api/.
-                  </p>
-                  <div className="p-4 rounded-lg bg-muted/50">
-                    <h4 className="font-semibold mb-2">التزامنا:</h4>
-                    <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
-                      <li>الحفاظ على التوافق العكسي</li>
-                      <li>إشعار مسبق قبل أي تغييرات جوهرية</li>
-                      <li>فترة انتقالية لا تقل عن 6 أشهر</li>
-                    </ul>
-                  </div>
-                </div>
-                <div>
-                  <h4 className="font-semibold mb-2">مثال على المسار:</h4>
-                  <CodeBlock 
-                    code={`# الإصدار الحالي (v1.0)
-https://sabq.org/api/articles
-
-# الإصدارات المستقبلية
-https://sabq.org/api/v2/articles`}
-                    id="version-example"
-                    language="URLs"
-                  />
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </section>
-
-        <section className="mb-16" data-testid="section-performance">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Gauge className="h-6 w-6 text-primary" />
-                الأداء
-              </CardTitle>
-              <CardDescription>تحسينات الأداء والتخزين المؤقت</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid md:grid-cols-3 gap-4">
-                <div className="p-4 rounded-lg border">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Archive className="h-5 w-5 text-blue-500" />
-                    <h3 className="font-semibold">التخزين المؤقت</h3>
-                  </div>
-                  <p className="text-sm text-muted-foreground">رؤوس Cache-Control للاستجابات القابلة للتخزين</p>
-                  <code className="text-xs bg-muted px-2 py-1 rounded mt-2 block" dir="ltr">Cache-Control: max-age=300</code>
-                </div>
-                <div className="p-4 rounded-lg border">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Zap className="h-5 w-5 text-green-500" />
-                    <h3 className="font-semibold">الضغط</h3>
-                  </div>
-                  <p className="text-sm text-muted-foreground">ضغط gzip للاستجابات لتقليل حجم البيانات</p>
-                  <code className="text-xs bg-muted px-2 py-1 rounded mt-2 block" dir="ltr">Content-Encoding: gzip</code>
-                </div>
-                <div className="p-4 rounded-lg border">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Layers className="h-5 w-5 text-purple-500" />
-                    <h3 className="font-semibold">التصفح</h3>
-                  </div>
-                  <p className="text-sm text-muted-foreground">دعم التصفح بالصفحات للقوائم الكبيرة</p>
-                  <code className="text-xs bg-muted px-2 py-1 rounded mt-2 block" dir="ltr">?page=1&limit=20</code>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </section>
-
-        <section className="mb-16" data-testid="section-support">
-          <Card className="bg-primary/5 border-primary/20">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <HelpCircle className="h-6 w-6 text-primary" />
-                الدعم الفني
-              </CardTitle>
-              <CardDescription>هل تحتاج مساعدة؟ نحن هنا للمساعدة</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid md:grid-cols-3 gap-4">
-                <a 
-                  href="mailto:developers@sabq.org" 
-                  className="p-4 rounded-lg border bg-background hover-elevate flex items-center gap-3"
-                  data-testid="link-email-support"
-                >
-                  <Mail className="h-6 w-6 text-primary" />
+          <section className="dv-sec">
+            <small>الخلاصات الرئيسية</small>
+            <div className="dv-grp">
+              {mainFeeds.map((f) => (
+                <div className="dv-fr" key={f.rss}>
+                  <span className="dv-ic"><RssIcon /></span>
                   <div>
-                    <h3 className="font-semibold">البريد الإلكتروني</h3>
-                    <p className="text-sm text-muted-foreground" dir="ltr">developers@sabq.org</p>
+                    <b>{f.title}{f.id && NEW_FEEDS.has(f.id) && <span className="dv-tag">جديد</span>}</b>
+                    <p>{f.description}</p>
                   </div>
-                </a>
-                <a 
-                  href="/api-docs" 
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-4 rounded-lg border bg-background hover-elevate flex items-center gap-3"
-                  data-testid="link-swagger"
-                >
-                  <Book className="h-6 w-6 text-green-500" />
-                  <div>
-                    <h3 className="font-semibold">توثيق Swagger</h3>
-                    <p className="text-sm text-muted-foreground">التوثيق التفاعلي الكامل</p>
+                  <div className="dv-cp">
+                    {copyBtn(f.rss, `rss:${f.rss}`, "نسخ RSS", "نُسخ")}
+                    {copyBtn(f.json, `json:${f.json}`, "JSON", "نُسخ")}
                   </div>
-                </a>
-                <Link 
-                  href="/contact"
-                  className="p-4 rounded-lg border bg-background hover-elevate flex items-center gap-3"
-                  data-testid="link-contact"
-                >
-                  <MessageSquare className="h-6 w-6 text-purple-500" />
-                  <div>
-                    <h3 className="font-semibold">تواصل معنا</h3>
-                    <p className="text-sm text-muted-foreground">صفحة التواصل</p>
-                  </div>
-                </Link>
-              </div>
-            </CardContent>
-          </Card>
-        </section>
-      </main>
+                </div>
+              ))}
+            </div>
+          </section>
 
-      <footer className="bg-footer text-footer-foreground py-8 border-t">
-        <div className="container mx-auto px-4 text-center">
-          <p className="text-sm text-muted-foreground">
-            © {new Date().getFullYear()} سبق الإلكترونية. جميع الحقوق محفوظة.
+          <section className="dv-sec">
+            <small>خلاصات الأقسام</small>
+            <label className="dv-srch">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#55667A" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ابحث عن قسم، مثل رياضة" aria-label="ابحث عن قسم" />
+            </label>
+            <div className="dv-chips">
+              {shownCats.map((c) => (
+                <button key={c.id} type="button" className={`dv-chip${copied === `cat:${c.slug}` ? " ok" : ""}`} onClick={() => copy(c.rss, `cat:${c.slug}`)}>
+                  {c.title}<em>{copied === `cat:${c.slug}` ? "نُسخ" : "نسخ"}</em>
+                </button>
+              ))}
+              {meta && shownCats.length === 0 && <p className="dv-empty">لا يوجد قسم بهذا الاسم.</p>}
+            </div>
+          </section>
+
+          <section className="dv-sec">
+            <small>للمطورين</small>
+            <div className="dv-two">
+              <div className="dv-card">
+                <h2>اقرأ أخبار سبق في تطبيقك</h2>
+                <p className="d">خلاصة JSON Feed القياسية، بلا مفتاح وبلا تسجيل</p>
+                <pre>{CODE}</pre>
+                <div className="dv-acts" style={{ marginTop: 10 }}>
+                  <button type="button" className="dv-btn s" onClick={() => copy(CODE, "code")}>
+                    {copied === "code" ? "تم النسخ" : "نسخ المثال"}
+                  </button>
+                </div>
+              </div>
+              <div className="dv-card">
+                <h2>الحدود الحقيقية</h2>
+                <p className="d">أرقام من الخادم كما هي اليوم</p>
+                <div className="dv-facts">
+                  <div><b>{refresh} د</b><span>مدة التحديث</span></div>
+                  <div><b>{maxItems}</b><span>أقصى عدد أخبار في الطلب</span></div>
+                  <div><b>50</b><span>أقصى كلمات المقتطف</span></div>
+                </div>
+                <h3 style={{ marginTop: 16 }}>شروط الاستخدام والإسناد</h3>
+                <ul className="dv-rules">
+                  <li>اعرض العنوان والمقتطف فقط، مع رابط الخبر في سبق</li>
+                  <li>اذكر «المصدر: سبق» بجانب كل خبر</li>
+                  <li>لا تستخدم المحتوى في تدريب نماذج الذكاء الاصطناعي</li>
+                </ul>
+                <div className="dv-ok-row">
+                  <span className="y">أخبار سبق</span>
+                  <span className="x">لا رأي في الخلاصة العامة</span>
+                  <span className="x">لا أخبار وكالات</span>
+                  <span className="x">لا محتوى مدفوع</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <p className="dv-foot">
+            تحتاج شيئًا آخر؟ <Link href="/contact">راسل فريق سبق</Link> · <Link href="/ai-policy">سياسة الذكاء الاصطناعي</Link> · <Link href="/ai/news">مركز سبق للذكاء الاصطناعي</Link>
           </p>
         </div>
-      </footer>
+        <div className={`dv-toast${toast ? " on" : ""}`} role="status">تم نسخ الرابط</div>
+      </main>
+      <Footer />
     </div>
   );
 }

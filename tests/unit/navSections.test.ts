@@ -102,3 +102,29 @@ describe("توزيع القائمة الجانبية حسب المجال", () =>
     expect(analytics?.children?.every((c) => !c.sectionLabel)).toBe(true);
   });
 });
+
+describe("إدارة دليل سبق", () => {
+  it("shows only the desk to a delegated reviewer with both role and grant", () => {
+    const supervisor = "service_desk_supervisor";
+    const review = "service_desk.review";
+    for (const role of ["guest", "editor"] as const) {
+      const paths = (roles: string[], perms: string[]) => leaves(staffTree(role, perms, roles)).map(i => i.path);
+      const granted = paths([role, supervisor], [review]);
+      expect(granted).toContain("/dashboard/service-desk");
+      expect(granted).not.toContain("/dashboard/service-guides");
+      expect(paths([role], [review])).not.toContain("/dashboard/service-desk");
+      expect(paths([supervisor], [])).not.toContain("/dashboard/service-desk");
+    }
+  });
+
+  it("shows the guide in publishing for both admin and system-admin-only accounts", () => {
+    for (const raw of ["system_admin", "admin", "superadmin", "system.admin"]) {
+      const section = staffTree("admin", ["*"], [raw]).find(item => item.labelAr === "التحرير والنشر");
+      expect(leaves(section?.children ?? []).map(item => item.path), raw).toContain("/dashboard/service-guides");
+      expect(leaves(section?.children ?? []).map(item => item.path), raw).toContain("/dashboard/service-desk");
+    }
+    const editorPaths = leaves(staffTree("editor", ["*"], ["editor"])).map(item => item.path);
+    expect(editorPaths).not.toContain("/dashboard/service-guides");
+    expect(editorPaths).not.toContain("/dashboard/service-desk");
+  });
+});

@@ -67,6 +67,23 @@ final class FollowedKeywordsStore {
         UserDefaults.standard.removeObject(forKey: key)
     }
 
+    /// مسح فعلي للكلمات المتابعة محلياً ومن الخادم (للمستخدم المسجّل).
+    func clearIncludingServer() async {
+        let keywordsToRemove = followed
+        await MainActor.run { clear() }
+
+        guard APIClient.shared.hasSession, !keywordsToRemove.isEmpty else { return }
+
+        await withTaskGroup(of: Void.self) { group in
+            for keyword in keywordsToRemove {
+                group.addTask {
+                    try? await APIClient.shared.setKeywordFollow(keyword, followed: false)
+                }
+            }
+        }
+        await MainActor.run { clear() }
+    }
+
     private func persist() {
         UserDefaults.standard.set(followed, forKey: key)
     }

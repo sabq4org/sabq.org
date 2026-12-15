@@ -1,0 +1,18 @@
+/* صفحة «انضم كاتب رأي»: تبني على لغة صفحة المراسل (CorrespondentRegister.css)
+   وتضيف ما يخص بطاقة الكاتب وبوت «مِداد» فقط. */
+.oa-page .cr-bubble-name,
+.oa-page .cr-bubble-side b { color: #b03a62; }
+
+.oa-card { padding-top: 24px; }
+.oa-card .cr-badge-top { margin-top: 0; }
+.oa-tag { font-size: 12px; font-weight: 700; color: var(--cr-link); background: #fff; border-radius: 999px; padding: 5px 12px; white-space: nowrap; }
+.oa-tag-sm { font-size: 11px; padding: 4px 10px; }
+.oa-by { font-size: 13px; color: var(--cr-text-2); line-height: 1.4; }
+.oa-quote { margin-top: 16px; background: rgba(255, 255, 255, 0.7); border-radius: 16px; padding: 12px 14px; display: flex; gap: 10px; align-items: flex-start; }
+.oa-quote svg { flex-shrink: 0; margin-top: 2px; }
+.oa-quote p { margin: 0; font-size: 14px; line-height: 1.75; color: var(--cr-text); overflow-wrap: anywhere; }
+.oa-quote p.is-empty { color: var(--cr-text-3); }
+.oa-page .cr-field textarea.oa-bio { height: 110px; }
+.oa-count { align-self: flex-end; }
+.oa-page .cr-success-card .cr-badge { padding-top: 24px; }
+.oa-page .cr-success-card .cr-badge-logo { margin-top: 0; }

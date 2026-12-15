@@ -32,6 +32,19 @@ export function takePendingDutyChat(): string | null {
   return id;
 }
 
+/**
+ * شريط المناوبة في «الأخبار والمقالات» يعرض المحادثة كما تعرضها بطاقة الرئيسية:
+ * ما دام ظاهرًا لا يُرسَل إشعار متصفح ولا ينتقل الضغط على الإشعار إلى الرئيسية.
+ */
+let dutyRailCount = 0;
+export function markDutyRailMounted(): () => void {
+  dutyRailCount += 1;
+  return () => {
+    dutyRailCount = Math.max(0, dutyRailCount - 1);
+  };
+}
+export const isDutyRailMounted = () => dutyRailCount > 0;
+
 /** يطلب إذن إشعارات المتصفح مرة واحدة، ضمن نقرة من المستخدم (شرط Safari). */
 export function askDutyChatNotificationPermission() {
   try {

@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// «أخباري» — لوحة المراسل في تطبيق «سبق»، نسخة من صفحة الويب
-/// (/dashboard/reporter/articles): ملخّص «يحتاج تعديلك» أعلى، ثم الشرائح
-/// نفسها، ثم قائمة واحدة فيها ملاحظة المحرر وملصق طلب التعديل على صف الخبر،
-/// والأداء مطوي في الأسفل. الكلمات من `EditorialStates` (قاموس الويب).
-/// المصدر: GET /api/v1/editorial/my-news.
+/// لوحة المراسل في تطبيق «سبق» بشكل «لوحة واحدة، قائمة واحدة» (التصور المعتمد
+/// 12-07): «يحتاج تعديلك» وأرقامها هي التنقل، ثم الشرائح نفسها التي في الويب
+/// (/dashboard/reporter/articles)، ثم بطاقات الأخبار، ثم «إعدادات اللوحة».
+/// الكلمات من `EditorialStates` (قاموس الويب). المصدر: GET /api/v1/editorial/my-news.
 struct ReporterNewsView: View {
     @Environment(AuthStore.self) private var authStore
     @State private var board = MyNewsBoard()
@@ -21,71 +20,86 @@ struct ReporterNewsView: View {
     @State private var actionError: String?
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: SabqLayout.space16) {
-                    header
-                    if boardFilter == nil || error?.keepsVisibleContent == false {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                DashHeader(eyebrow: Dash.eyebrow("مراسل"))
+                    .padding(.bottom, 2)
+                if boardFilter == nil || error?.keepsVisibleContent == false {
+                    EditorialStatusView(error: error, loading: error == nil) { Task { await load() } }
+                } else {
+                    DashHero(
+                        label: "يحتاج تعديلك",
+                        total: board.counts.needs_changes,
+                        unit: board.counts.needs_changes == 1 ? "خبر" : "أخبار",
+                        calmText: "لا شيء يحتاج تعديلك الآن",
+                        tiles: [
+                            DashTile(id: MyNewsFilter.needs_changes.rawValue, count: board.counts.needs_changes, label: "يحتاج تعديلك"),
+                            DashTile(id: MyNewsFilter.pending.rawValue, count: board.counts.pending, label: "قيد المراجعة"),
+                            DashTile(id: MyNewsFilter.scheduled.rawValue, count: board.counts.scheduled, label: "مجدولة"),
+                        ],
+                        selected: filter.rawValue,
+                        onSelect: select
+                    )
+                    DashChipRow(
+                        chips: MyNewsFilter.allCases.map { DashChip(id: $0.rawValue, title: $0.title, count: board.counts.count(for: $0)) },
+                        selected: filter.rawValue,
+                        onSelect: select
+                    )
+                    if let actionError {
+                        DashNote(text: actionError, tone: .red)
+                    }
+                    if boardFilter != filter {
+                        // فلتر جديد قيد التحميل: لا نعرض قائمة فلتر آخر تحته.
                         EditorialStatusView(error: error, loading: error == nil) { Task { await load() } }
                     } else {
-                        summary
-                        chips
-                        if let actionError {
-                            Text(actionError)
-                                .sabqText(SabqType.meta)
-                                .foregroundStyle(SabqTheme.danger)
+                        if let error {
+                            // فشل التحديث: تبقى القائمة الحالية ومعها السبب.
+                            DashNote(text: error.localizedDescription, tone: .red)
                         }
-                        if boardFilter != filter {
-                            // فلتر جديد قيد التحميل: لا نعرض قائمة فلتر آخر تحته.
-                            EditorialStatusView(error: error, loading: error == nil) { Task { await load() } }
+                        if board.items.isEmpty {
+                            DashEmpty(text: filter == .all ? "لا توجد أخبار بعد" : "لا شيء هنا الآن",
+                                      detail: "أرسل خبرك من زر «خبر جديد» ويصل للمحررين فورًا.")
                         } else {
-                            if let error {
-                                // فشل التحديث: تبقى القائمة الحالية ومعها السبب.
-                                Text(error.localizedDescription)
-                                    .sabqText(SabqType.meta)
-                                    .foregroundStyle(SabqTheme.warning)
-                            }
-                            if board.items.isEmpty {
-                                emptyState
-                            } else {
-                                LazyVStack(spacing: 0) {
-                                    ForEach(board.items) { item in
-                                        if item.id != board.items.first?.id {
-                                            Divider().overlay(SabqTheme.separator)
-                                        }
-                                        newsRow(item)
-                                    }
-                                }
-                                .sabqNewsSurface()
+                            LazyVStack(spacing: 10) {
+                                ForEach(board.items) { item in card(item) }
                             }
                         }
-                        performanceLink
+                    }
+                    DashSettingsGroup {
+                        NavigationLink(value: EditorialNotificationsRoute()) {
+                            DashSettingsRow(title: "إشعاراتي التحريرية", value: "افتح")
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(Dash.hairline)
+                        NavigationLink(value: ContributorDashboardRoute()) {
+                            DashSettingsRow(title: "أداء أخباري", value: "المشاهدات والتفاعل")
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, SabqLayout.pageMargin)
-                .padding(.top, SabqLayout.space8)
-                .padding(.bottom, 120)
             }
-            .refreshable { await load() }
-
-            if error == nil {
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 40)
+            .frame(maxWidth: SabqLayout.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .refreshable { await load() }
+        .dashPage()
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
                 Button { showCompose = true } label: {
-                    Label("خبر جديد", systemImage: "plus")
-                        .sabqText(SabqType.button)
-                        .foregroundStyle(SabqTheme.onAction)
-                        .padding(.horizontal, SabqLayout.space24)
-                        .frame(minHeight: 52)
-                        .background(Capsule().fill(SabqTheme.actionFill))
-                        .shadow(color: SabqTheme.shadow, radius: 12, y: 4)
+                    Text("+ خبر جديد")
+                        .font(SabqFonts.app(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 34)
+                        .background(Capsule(style: .continuous).fill(Dash.blue))
                 }
                 .buttonStyle(.plain)
-                .padding(.leading, SabqLayout.pageMargin)
-                .padding(.bottom, SabqLayout.space24)
+                .accessibilityLabel("خبر جديد")
             }
         }
-        .background(SabqTheme.background)
-        .sabqRTL()
-        .navigationBarTitleDisplayMode(.inline)
         // يُلغى طلب الفلتر (أو الحساب) السابق تلقائيًا عند تبديله.
         .task(id: "\(filter.rawValue)|\(authStore.currentUser?.id ?? "")") { await load() }
         .sheet(isPresented: $showCompose, onDismiss: { Task { await load() } }) {
@@ -106,127 +120,67 @@ struct ReporterNewsView: View {
         }
     }
 
-    // MARK: - Sections
+    private func select(_ id: String) {
+        guard let next = MyNewsFilter(rawValue: id), next != filter else { return }
+        withAnimation(.snappy(duration: 0.2)) { filter = next }
+    }
 
-    private var header: some View {
-        HStack(spacing: SabqLayout.space8) {
-            Text("أخباري")
-                .font(SabqType.pageTitle)
-                .foregroundStyle(SabqTheme.textPrimary)
-            Spacer(minLength: 0)
-            NavigationLink(value: EditorialNotificationsRoute()) {
-                Image(systemName: "bell")
-                    .font(SabqFonts.app(size: 17, weight: .semibold))
-                    .foregroundStyle(SabqTheme.textPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(SabqTheme.surface))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("إشعاراتي التحريرية")
+    // MARK: - البطاقة
+
+    private func tone(_ state: MyNewsState) -> Dash.Tone {
+        switch state {
+        case .needs_changes: return .amber
+        case .pending: return .blue
+        case .scheduled, .published: return .green
+        default: return .gray
         }
     }
 
-    /// نفس ملخّص الويب: ما يحتاج تعديلك أولًا، ويفتح شريحته عند اللمس.
-    private var summary: some View {
-        Button {
-            guard filter != .needs_changes else { return }
-            filter = .needs_changes
-        } label: {
-            HStack(spacing: SabqLayout.space12) {
-                Image(systemName: "pencil.line")
-                    .font(SabqFonts.app(size: 19, weight: .semibold))
-                    .foregroundStyle(SabqTheme.primary)
-                    .frame(width: 44, height: 44)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SabqTheme.surface))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: SabqLayout.space8) {
-                        Text("\(board.counts.needs_changes)")
-                            .font(SabqFonts.app(size: 30, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(SabqTheme.textPrimary)
-                        Text("خبر يحتاج تعديلك")
-                            .sabqText(SabqType.rowTitle)
-                            .foregroundStyle(SabqTheme.textSecondary)
-                    }
-                    Text("و\(board.counts.pending) قيد المراجعة عند المحرر، و\(board.counts.scheduled) مجدول للنشر")
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(SabqLayout.space16)
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(LinearGradient(colors: [SabqTheme.primary.opacity(0.12), Color.purple.opacity(0.07)],
-                                         startPoint: .trailing, endPoint: .leading))
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: SabqLayout.space8) {
-                ForEach(MyNewsFilter.allCases) { option in
-                    EditorialChip(title: option.title, count: board.counts.count(for: option), selected: filter == option) {
-                        guard filter != option else { return }
-                        filter = option
-                    }
-                }
-            }
-        }
-    }
-
-    private func newsRow(_ item: MyNewsItem) -> some View {
+    private func card(_ item: MyNewsItem) -> some View {
+        let hasPending = item.pendingEditRequest != nil
         let returned = item.state == .needs_changes
-        return VStack(alignment: .leading, spacing: SabqLayout.space8) {
-            HStack(alignment: .top, spacing: SabqLayout.space12) {
-                VStack(alignment: .leading, spacing: SabqLayout.space8) {
-                    Text(item.title)
-                        .sabqText(SabqType.rowTitle)
-                        .foregroundStyle(SabqTheme.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: SabqLayout.space8) {
-                        EditorialStatePill(item.stateLabel)
-                        Text(metaLine(item))
-                            .sabqText(SabqType.meta)
+        return DashCard(
+            pills: [(item.stateLabel, tone(item.state))],
+            title: item.title,
+            meta: metaLine(item),
+            extra: {
+                if returned, let notes = item.reviewNotes, !notes.isEmpty {
+                    DashNote(text: "ملاحظة المحرر: " + notes)
+                }
+                if let badge = requestBadge(item) {
+                    badge
+                    if let reason = item.lastEditRequest?.decisionNote, item.lastEditRequest?.outcome == .rejected, !reason.isEmpty {
+                        Text("السبب: \(reason)")
+                            .font(SabqFonts.app(size: 12))
                             .foregroundStyle(SabqTheme.textSecondary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+            },
+            actions: {
+                if returned {
+                    NavigationLink(value: DraftDeepLinkRoute(articleId: item.id)) {
+                        DashActionLabel(title: EditorialStates.resubmit)
+                    }
+                    .buttonStyle(.plain)
+                } else if item.canRequestEdit && !hasPending {
+                    Button { editTarget = item } label: { DashActionLabel(title: EditorialStates.requestEdit) }
+                        .buttonStyle(.plain)
+                }
+                if let slug = item.publishedSlug {
+                    NavigationLink(value: ArticleSlugRoute(slug: slug)) {
+                        DashActionLabel(title: "عرض", soft: true)
+                    }
+                    .buttonStyle(.plain)
+                }
                 Spacer(minLength: 0)
-                if item.thumbnailURL != nil {
-                    EditorialThumbnail(url: item.thumbnailURL, size: 60)
+                if hasPending {
+                    Menu {
+                        Button(EditorialStates.cancelRequest, role: .destructive) { cancelTarget = item }
+                    } label: { DashMoreLabel() }
                 }
             }
-
-            if returned, let notes = item.reviewNotes, !notes.isEmpty {
-                (Text("ملاحظة المحرر: ").bold() + Text(notes))
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, SabqLayout.space12)
-                    .padding(.vertical, SabqLayout.space8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SabqTheme.warning.opacity(0.12)))
-            }
-
-            if let badge = requestBadge(item) {
-                badge
-                if let reason = item.lastEditRequest?.decisionNote, item.lastEditRequest?.outcome == .rejected, !reason.isEmpty {
-                    Text("السبب: \(reason)")
-                        .sabqText(SabqType.meta)
-                        .foregroundStyle(SabqTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            actions(item)
-        }
-        .padding(.horizontal, SabqLayout.cardInset)
-        .padding(.vertical, SabqLayout.space12)
-        .background(returned ? SabqTheme.warning.opacity(0.05) : Color.clear)
+        )
     }
 
     /// الملصق كما في الويب. سيرفر أقدم بلا lastEditRequest: المفتوح فقط.
@@ -243,84 +197,6 @@ struct ReporterNewsView: View {
             return EditRequestBadge(outcome: .pending, detail: pending.label)
         }
         return nil
-    }
-
-    @ViewBuilder
-    private func actions(_ item: MyNewsItem) -> some View {
-        let hasPending = item.pendingEditRequest != nil
-        if item.state == .needs_changes || item.canRequestEdit || item.publishedSlug != nil || hasPending {
-            HStack(spacing: SabqLayout.space8) {
-                if item.state == .needs_changes {
-                    NavigationLink(value: DraftDeepLinkRoute(articleId: item.id)) {
-                        Text(EditorialStates.resubmit)
-                            .sabqText(SabqType.button)
-                            .foregroundStyle(SabqTheme.onAction)
-                            .padding(.horizontal, SabqLayout.space16)
-                            .frame(minHeight: 40)
-                            .background(Capsule().fill(SabqTheme.actionFill))
-                    }
-                    .buttonStyle(.plain)
-                }
-                if item.canRequestEdit && !hasPending {
-                    Button { editTarget = item } label: {
-                        EditorialPillButtonLabel(title: EditorialStates.requestEdit, systemImage: "pencil", emphasized: true)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if let slug = item.publishedSlug {
-                    NavigationLink(value: ArticleSlugRoute(slug: slug)) {
-                        EditorialPillButtonLabel(title: EditorialStates.openArticle)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if hasPending {
-                    Button(EditorialStates.cancelRequest) { cancelTarget = item }
-                        .sabqText(SabqType.metaEmphasis)
-                        .foregroundStyle(SabqTheme.danger)
-                        .frame(minHeight: 36)
-                }
-            }
-        }
-    }
-
-    /// الأداء مطوي كما في الويب: المشاهدات والتفاعل في شاشة مستقلة.
-    private var performanceLink: some View {
-        NavigationLink(value: ContributorDashboardRoute()) {
-            HStack(spacing: SabqLayout.space8) {
-                Text("أداء أخباري")
-                    .sabqText(SabqType.rowTitle)
-                    .foregroundStyle(SabqTheme.textPrimary)
-                Text("المشاهدات والتفاعل والجمهور")
-                    .sabqText(SabqType.meta)
-                    .foregroundStyle(SabqTheme.textSecondary)
-                Spacer(minLength: 0)
-                Text("عرض")
-                    .sabqText(SabqType.metaEmphasis)
-                    .foregroundStyle(SabqTheme.primary)
-            }
-            .padding(SabqLayout.cardInset)
-            .frame(minHeight: 56)
-            .sabqNewsSurface()
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: SabqLayout.space8) {
-            Image(systemName: "newspaper")
-                .font(SabqFonts.app(size: 28, weight: .semibold))
-                .foregroundStyle(SabqTheme.primary)
-                .accessibilityHidden(true)
-            Text(filter == .all ? "لا توجد أخبار بعد" : "لا توجد أخبار هنا")
-                .sabqText(SabqType.rowTitle)
-                .foregroundStyle(SabqTheme.textPrimary)
-            Text("أرسل خبرك من زر «خبر جديد» ويصل للمحررين فورًا.")
-                .sabqText(SabqType.meta)
-                .foregroundStyle(SabqTheme.textSecondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, SabqLayout.space32)
-        .sabqNewsSurface()
     }
 
     // MARK: - Helpers

@@ -153,7 +153,15 @@ export default function MawaeedPage() {
       <Header user={user || undefined} />
       <main className="article-detail-main mawaeed-home container mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-7xl">
         {viewQuery.isLoading ? (
-          <p className="public-meta">جارٍ تحميل المواعيد…</p>
+          <div className="mw-loading-shell" role="status" aria-live="polite" aria-label="جارٍ تحميل المواعيد">
+            <span className="mw-skeleton mw-skeleton-breadcrumb" />
+            <div className="mw-skeleton mw-skeleton-title" />
+            <div className="mw-skeleton mw-skeleton-lede" />
+            <div className="mw-skeleton-grid" aria-hidden="true">
+              {Array.from({ length: 5 }, (_, index) => <span key={index} className="mw-skeleton mw-skeleton-card" />)}
+            </div>
+            <div className="mw-skeleton mw-skeleton-hero" />
+          </div>
         ) : !view ? (
           <article className="article-detail-content">
             <h1 className="article-detail-title">تعذر تحميل المواعيد</h1>
@@ -214,6 +222,8 @@ function MawaeedBody({
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
       <nav aria-label="مسار التنقل" className="article-breadcrumbs">
         <Link href="/">الرئيسية</Link>
+        <ChevronRight aria-hidden="true" />
+        <Link href="/services/guide">دليل سبق</Link>
         <ChevronRight aria-hidden="true" />
         <span aria-current="page">مواعيدك</span>
       </nav>

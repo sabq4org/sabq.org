@@ -45,7 +45,7 @@ export default function TermsPage() {
   useEffect(() => {
     document.title = "الشروط والأحكام | سبق";
   }, []);
-  useCanonical("https://sabq.org/ar/terms");
+  useCanonical("https://sabq.org/terms");
 
   return (
     <div className="min-h-screen bg-background flex flex-col overflow-x-hidden" dir="rtl">
@@ -81,7 +81,7 @@ export default function TermsPage() {
             <span>تخضع لأنظمة المملكة العربية السعودية</span>
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
-            <Link href="/ar/privacy">
+            <Link href="/privacy">
               <Button variant="outline" size="sm" data-testid="button-privacy-link">
                 سياسة الخصوصية
               </Button>
@@ -123,7 +123,7 @@ export default function TermsPage() {
                 تستخدم سبق تقنيات الذكاء الاصطناعي لتحليل المحتوى وتقديم توصيات مخصصة وتحسين جودة
                 التجربة — بما في ذلك ميزات مثل الموجز والتخصيص وإشراف التعليقات والصوت، وفق ما هو
                 موضّح في{" "}
-                <Link href="/ar/privacy" className="text-primary font-semibold hover:underline underline-offset-2">
+                <Link href="/privacy" className="text-primary font-semibold hover:underline underline-offset-2">
                   سياسة الخصوصية
                 </Link>
                 .
@@ -213,7 +213,7 @@ export default function TermsPage() {
                     <ArrowUpLeft className="w-4 h-4" aria-hidden="true" />
                   </Button>
                 </Link>
-                <Link href="/ar/privacy">
+                <Link href="/privacy">
                   <Button variant="outline" data-testid="button-privacy-footer">
                     سياسة الخصوصية
                   </Button>

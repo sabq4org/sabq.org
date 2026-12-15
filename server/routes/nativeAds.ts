@@ -12,10 +12,11 @@ import crypto from "crypto";
 import sharp from "sharp";
 import rateLimit from "express-rate-limit";
 import { cfKeyGenerator, cfValidate } from "../utils/rateLimiting";
-import { objectStorageClient } from "../objectStorage";
+import { ObjectStorageService, objectStorageClient } from "../objectStorage";
 import { setObjectAclPolicy } from "../objectAcl";
 import { paginationOrReject, parsePage, parseLimit } from "../utils/pagination";
 import { partialWithoutDefaults } from "@shared/zodPartial";
+import { notifyNewAdvertiserRequest } from "../services/sabqAdsNotify";
 
 const router = Router();
 
@@ -166,7 +167,7 @@ function weightedRandomShuffle<T extends { priority: number }>(items: T[]): T[] 
 
 // Helper function to check and update daily spend for budget enforcement
 // Uses atomic database operations to prevent race conditions
-async function checkAndUpdateDailySpend(adId: string, eventType: 'impression' | 'click', costPerClick: number): Promise<{ allowed: boolean; dailySpend: number; dailyBudget: number }> {
+export async function checkAndUpdateDailySpend(adId: string, eventType: 'impression' | 'click', costPerClick: number): Promise<{ allowed: boolean; dailySpend: number; dailyBudget: number }> {
   // Get today's date in Saudi Arabia timezone (UTC+3)
   const now = new Date();
   const saudiOffset = 3 * 60 * 60 * 1000; // UTC+3
@@ -557,39 +558,44 @@ router.post("/upload", advertiserUploadLimiter, advertiserUpload.single('file'),
     const randomId = crypto.randomBytes(6).toString("hex");
     const filename = `${timestamp}-${randomId}.${extension}`;
 
-    // Try to upload to GCS for persistent storage
+    // التخزين الدائم: R2/S3 العام (media.sabq.org). قرص الحاوية على Render يُمسح مع كل نشر
+    // ولا تراه النسخة الثانية، فالصور المحفوظة محليًا كانت تختفي (13-12).
+    try {
+      const stored = await new ObjectStorageService().uploadFile(
+        `${ADVERTISER_UPLOADS_PATH}/${filename}`,
+        file.buffer,
+        verifiedContentType,
+        "public",
+      );
+      if (/^https:\/\//i.test(stored.url)) {
+        console.log(`[NativeAds] Advertiser uploaded image to object storage: ${filename}`);
+        return res.json({ success: true, url: stored.url, filename });
+      }
+      console.warn("[NativeAds] Object storage returned a non-https URL; trying fallbacks");
+    } catch (storageError) {
+      console.error("[NativeAds] Object storage upload failed:", storageError);
+    }
+
+    // GCS (Replit القديم) إن وُجد.
     if (GCS_BUCKET_ID) {
       try {
         const objectPath = `public/${ADVERTISER_UPLOADS_PATH}/${filename}`;
         const bucket = objectStorageClient.bucket(GCS_BUCKET_ID);
         const gcsFile = bucket.file(objectPath);
-
         await gcsFile.save(file.buffer, {
           contentType: verifiedContentType,
-          metadata: {
-            cacheControl: 'public, max-age=31536000',
-          },
+          metadata: { cacheControl: 'public, max-age=31536000' },
         });
-
-        // Make the file publicly accessible
-        await setObjectAclPolicy(gcsFile, {
-          owner: 'system',
-          visibility: 'public',
-        });
-
-        // Return proxy URL that works through our object storage proxy
-        const publicUrl = `/public-objects/${ADVERTISER_UPLOADS_PATH}/${filename}`;
-        
-        console.log(`[NativeAds] Advertiser uploaded image to GCS: ${filename}`);
-        
-        return res.json({ 
-          success: true,
-          url: publicUrl,
-          filename: filename
-        });
+        await setObjectAclPolicy(gcsFile, { owner: 'system', visibility: 'public' });
+        return res.json({ success: true, url: `/public-objects/${ADVERTISER_UPLOADS_PATH}/${filename}`, filename });
       } catch (gcsError) {
-        console.error("[NativeAds] GCS upload failed, falling back to local storage:", gcsError);
+        console.error("[NativeAds] GCS upload failed:", gcsError);
       }
+    }
+
+    // في الإنتاج لا نحفظ على قرص الحاوية: الصورة ستضيع. نطلب إعادة المحاولة بدل رابط مكسور.
+    if (process.env.NODE_ENV === "production") {
+      return res.status(503).json({ message: "تعذر حفظ الصورة الآن. حاول بعد قليل." });
     }
 
     // Fallback to local storage if GCS is not configured or fails
@@ -713,7 +719,9 @@ router.post("/submit", async (req: Request, res: Response) => {
       dailyBudget: normalizedDailyBudget,
     }).returning();
 
-    console.log(`[NativeAds] New self-serve ad submitted: ${newAd.id} by ${validatedData.advertiserEmail}`);
+    console.log(`[NativeAds] New self-serve ad submitted: ${newAd.id}`);
+    // «لافت» ينبّه الإدارة (الصندوق + الديسك) بدل أن يبقى الطلب بلا علم أحد.
+    notifyNewAdvertiserRequest(newAd);
 
     res.status(201).json({ 
       success: true, 
@@ -953,10 +961,16 @@ router.get("/", requireAuth, isAdminOrEditor, async (req: Request, res: Response
     const limitNum = parseLimit(limit, 20, 100);
     const offset = (pageNum - 1) * limitNum;
 
+    // طلبات «أعلن معنا» غير المسددة أو الملغاة تُدار في «إعلانات سبق» (/dashboard/ads?tab=awaiting)، فلا تظهر هنا (2026-12-14).
+    const managedElsewhere = and(eq(nativeAds.isSelfServe, true), inArray(nativeAds.status, ["pending_payment", "cancelled"]));
+    const visible = sql`NOT (${managedElsewhere})`;
+
     let query = db.select().from(nativeAds);
 
     if (status && typeof status === "string") {
-      query = query.where(eq(nativeAds.status, status)) as typeof query;
+      query = query.where(and(eq(nativeAds.status, status), visible)) as typeof query;
+    } else {
+      query = query.where(visible) as typeof query;
     }
 
     const ads = await query
@@ -975,7 +989,8 @@ router.get("/", requireAuth, isAdminOrEditor, async (req: Request, res: Response
 
     const [countResult] = await db
       .select({ count: sql<number>`count(*)::int` })
-      .from(nativeAds);
+      .from(nativeAds)
+      .where(visible);
 
     res.json({
       ads: enrichedAds,

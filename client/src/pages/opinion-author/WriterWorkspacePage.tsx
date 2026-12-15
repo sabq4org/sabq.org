@@ -128,6 +128,8 @@ type TrackingArticle = {
   reviewedAt: string | null;
   updatedAt: string;
   createdAt: string;
+  /** نُشر مقترح التغريدة أو جُدول: لا مقترح آخر لهذا المقال. */
+  socialPostLive?: boolean;
 };
 
 type WriterIdea = {
@@ -912,7 +914,7 @@ function WriterTrackingCard({
             )}
             {article.status === "published" && (
               <>
-                {isWithinSocialWindow && onSocialProposal && (
+                {isWithinSocialWindow && !article.socialPostLive && onSocialProposal && (
                   <Button
                     variant="outline"
                     size="sm"

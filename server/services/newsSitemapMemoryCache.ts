@@ -1,21 +1,23 @@
-// كاش الذاكرة لـ sitemap-news.xml (3 دقائق). منفصل عن كائن Express حتى
-// تستطيع أرشفة البوت إسقاطه فور تغيّر status دون انتظار المهلة.
+// كاش الذاكرة لخرائط أخبار Google (3 دقائق، نسخة لكل لغة). منفصل عن كائن Express
+// حتى تستطيع أرشفة البوت والترجمة إسقاطه فور تغيّر status دون انتظار المهلة.
+import type { NewsSitemapLang } from "../utils/newsSitemap";
 
 export interface NewsSitemapMemoryEntry {
   xml: string;
   ts: number;
 }
 
-let entry: NewsSitemapMemoryEntry | null = null;
+const entries = new Map<NewsSitemapLang, NewsSitemapMemoryEntry>();
 
-export function readNewsSitemapMemoryCache(): NewsSitemapMemoryEntry | null {
-  return entry;
+export function readNewsSitemapMemoryCache(lang: NewsSitemapLang): NewsSitemapMemoryEntry | null {
+  return entries.get(lang) ?? null;
 }
 
-export function writeNewsSitemapMemoryCache(value: NewsSitemapMemoryEntry): void {
-  entry = value;
+export function writeNewsSitemapMemoryCache(lang: NewsSitemapLang, value: NewsSitemapMemoryEntry): void {
+  entries.set(lang, value);
 }
 
+/** يسقط نسخ اللغات كلها: المستدعون (نشر، أرشفة، ترجمة) لا يمررون اللغة. */
 export function clearNewsSitemapMemoryCache(): void {
-  entry = null;
+  entries.clear();
 }

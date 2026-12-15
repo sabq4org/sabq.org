@@ -13,7 +13,8 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import rateLimit from "express-rate-limit";
 import { isBotPublisherToken } from "@shared/botPublisherTokens";
 import { parseEditRequestInput } from "@shared/articleEditRequests";
-import { myNewsQuerySchema, type MobileEditorialMe } from "@shared/mobileEditorial";
+import { isEditorialPushTarget } from "@shared/editorialSupervisorPush";
+import { isMobilePublishedAction, myNewsQuerySchema, type MobileEditorialMe } from "@shared/mobileEditorial";
 import type { StaffAppErrorBody } from "@shared/staffApp";
 import { logActivity } from "../rbac";
 import { verifyMemberBearer } from "../services/memberSessionService";
@@ -26,6 +27,7 @@ import {
   type StaffAuthContext,
 } from "../services/staffAppService";
 import { registerStaffNewsRoutes } from "./staffNewsDesk";
+import { registerMobileOpinionRoutes } from "./mobileEditorialOpinion";
 
 // خدمة طلبات التعديل تحمّل عميل OpenAI؛ تُحمَّل عند الطلب فقط.
 const editRequests = () => import("../services/articleEditRequestsService");
@@ -138,7 +140,7 @@ const auth = requireEditorialAuth as unknown as RequestHandler;
 const reporter = requireReporter as unknown as RequestHandler;
 const owner = requireContentOwner as unknown as RequestHandler;
 
-router.get("/me", auth, (req: EditorialRequest, res) => {
+router.get("/me", auth, async (req: EditorialRequest, res) => {
   const ctx = req.staffAuth!;
   const me: MobileEditorialMe = {
     userId: ctx.user.id,
@@ -146,8 +148,51 @@ router.get("/me", auth, (req: EditorialRequest, res) => {
     canReport: ctx.capabilities.canReport || ctx.capabilities.canNews,
     canNews: ctx.capabilities.canNews,
     twoFactorEnabled: Boolean(ctx.user.twoFactorEnabled),
+    canWrite: ctx.capabilities.canWrite,
+    canOpinion: ctx.capabilities.canOpinion,
   };
+  if (ctx.capabilities.canNews) {
+    try {
+      const prefs = await import("../services/editorialPushPrefsService");
+      const holdService = await import("../services/publishHoldService");
+      const [target, desk, canApproveHolds] = await Promise.all([
+        prefs.getEditorialPushTarget(ctx.user.id),
+        prefs.usersWithActiveDesk([ctx.user.id]),
+        holdService.canApprovePublishHolds(ctx.user.id),
+      ]);
+      me.pushTarget = target;
+      me.hasDesk = desk.has(ctx.user.id);
+      me.canApproveHolds = canApproveHolds;
+    } catch (error) {
+      console.error("[MobileEditorial] push target lookup failed:", error);
+    }
+  }
   res.json(me);
+});
+
+// أين يصل إشعار «خبر جديد / طلب تعديل» للمحرر: تلقائي، تطبيق سبق، مكتب سبق، الاثنان (12-07).
+router.put("/push-target", auth, writeLimiter, async (req: EditorialRequest, res) => {
+  if (!req.staffAuth!.capabilities.canNews) {
+    return sendError(res, 403, { code: "forbidden", message: "هذا الإعداد للمحررين" });
+  }
+  const target = (req.body as { target?: unknown } | undefined)?.target;
+  if (!isEditorialPushTarget(target)) {
+    return sendError(res, 400, { code: "validation_error", message: "اختيار غير معروف" });
+  }
+  try {
+    const prefs = await import("../services/editorialPushPrefsService");
+    const saved = await prefs.setEditorialPushTarget(req.staffAuth!.user.id, target);
+    await audit(req, {
+      action: "mobile_editorial.push_target.update",
+      entityType: "user",
+      entityId: req.staffAuth!.user.id,
+      newValue: { target: saved },
+    });
+    res.json({ pushTarget: saved });
+  } catch (error) {
+    console.error("[MobileEditorial] push target save failed:", error);
+    sendError(res, 500, { code: "server_error", message: "تعذر حفظ الاختيار" });
+  }
 });
 
 // ── المراسل ────────────────────────────────────────────────────────────
@@ -221,6 +266,130 @@ router.post("/edit-requests/:id/cancel", auth, owner, requireId("id"), writeLimi
 
 // ── المشرف: نفس مسارات «الأخبار» في «مكتب سبق» (/news/*، articles.publish) ──
 
+// ── أدوات المدير (المرحلة ٥، 12-07) ───────────────────────────────────
+
+const requireNewsEditor = (req: EditorialRequest, res: Response, next: NextFunction) => {
+  if (!req.staffAuth?.capabilities.canNews) {
+    return sendError(res, 403, { code: "forbidden", message: "هذه اللوحة للمحررين" });
+  }
+  return next();
+};
+const newsEditor = requireNewsEditor as unknown as RequestHandler;
+const holds = () => import("../services/publishHoldService");
+const manager = () => import("../services/mobileEditorialManagerService");
+
+function sendServiceError(res: Response, error: unknown, label: string): void {
+  const status = (error as { status?: unknown })?.status;
+  const name = (error as { name?: unknown })?.name;
+  if (typeof status === "number" && (name === "PublishHoldError" || name === "MobileManagerError")) {
+    return sendError(res, status, { code: failCode(status), message: (error as Error).message });
+  }
+  console.error(`[MobileEditorial] ${label}:`, error);
+  sendError(res, 500, { code: "server_error", message: "تعذر تنفيذ الطلب الآن" });
+}
+
+// «أخبار محجوزة»: طُلب نشرها وفيها كلمة محظورة. يراها كل محرر، ويقرر من يملك الاعتماد.
+router.get("/holds", auth, newsEditor, async (req: EditorialRequest, res) => {
+  try {
+    const service = await holds();
+    const [canApprove, board] = await Promise.all([
+      service.canApprovePublishHolds(req.staffAuth!.user.id),
+      service.listPublishHolds(),
+    ]);
+    res.json({ canApprove, pending: board.pending, recent: canApprove ? board.recent : [] });
+  } catch (error) {
+    sendServiceError(res, error, "holds list failed");
+  }
+});
+
+const requireHoldApprover = async (req: EditorialRequest, res: Response, next: NextFunction) => {
+  try {
+    if (!(await (await holds()).canApprovePublishHolds(req.staffAuth!.user.id))) {
+      return sendError(res, 403, { code: "forbidden", message: "اعتماد الأخبار المحجوزة لرئيس التحرير ومن مُنح صلاحيته" });
+    }
+    return next();
+  } catch (error) {
+    return sendServiceError(res, error, "holds permission failed");
+  }
+};
+const holdApprover = requireHoldApprover as unknown as RequestHandler;
+
+router.post("/holds/:id/decide", auth, holdApprover, requireId("id"), writeLimiter, async (req: EditorialRequest, res) => {
+  const ctx = req.staffAuth!;
+  const action = (req.body as { action?: unknown } | undefined)?.action;
+  try {
+    const hold = await (await holds()).decidePublishHold(req.params.id, { id: ctx.user.id, name: ctx.user.name }, action);
+    await audit(req, {
+      action: "mobile_editorial.publish_hold.decide",
+      entityType: "article",
+      entityId: hold.articleId,
+      newValue: { holdId: hold.id, action },
+    });
+    res.json({ hold });
+  } catch (error) {
+    sendServiceError(res, error, "hold decide failed");
+  }
+});
+
+router.post("/holds/:id/return", auth, holdApprover, requireId("id"), writeLimiter, async (req: EditorialRequest, res) => {
+  const ctx = req.staffAuth!;
+  try {
+    const hold = await (await holds()).returnPublishHold(req.params.id, ctx.user.id, (req.body as { note?: unknown } | undefined)?.note);
+    await audit(req, {
+      action: "mobile_editorial.publish_hold.return",
+      entityType: "article",
+      entityId: hold.articleId,
+      newValue: { holdId: hold.id, note: hold.returnNote },
+    });
+    res.json({ hold });
+  } catch (error) {
+    sendServiceError(res, error, "hold return failed");
+  }
+});
+
+// أرقام «اليوم» وصندوق الإدارة للوحة المشرف (تصوّر 12-07). الصندوق لمسؤول المنصة وحده.
+const PLATFORM_ADMIN_ROLES = new Set(["admin", "system_admin", "system.admin", "superadmin"]);
+router.get("/summary", auth, newsEditor, async (req: EditorialRequest, res) => {
+  try {
+    const ctx = req.staffAuth!;
+    const isPlatformAdmin = [...ctx.roles, ctx.user.role ?? ""].some((r) => PLATFORM_ADMIN_ROLES.has(r));
+    res.json(await (await manager()).getAdminSummary(isPlatformAdmin));
+  } catch (error) {
+    sendServiceError(res, error, "summary failed");
+  }
+});
+
+// «المنشور»: آخر ٤٨ ساعة، مع عاجل / مميز / إخفاء من الرئيسية حسب صلاحية المستخدم.
+router.get("/published", auth, newsEditor, async (req: EditorialRequest, res) => {
+  try {
+    res.json(await (await manager()).getPublishedBoard(req.staffAuth!.user.id));
+  } catch (error) {
+    sendServiceError(res, error, "published list failed");
+  }
+});
+
+router.post("/published/:id/action", auth, newsEditor, requireId("id"), writeLimiter, async (req: EditorialRequest, res) => {
+  const action = (req.body as { action?: unknown } | undefined)?.action;
+  if (!isMobilePublishedAction(action)) {
+    return sendError(res, 400, { code: "validation_error", message: "إجراء غير معروف" });
+  }
+  try {
+    const result = await (await manager()).applyPublishedAction({ userId: req.staffAuth!.user.id, articleId: req.params.id, action });
+    await audit(req, {
+      action: `mobile_editorial.published.${action}`,
+      entityType: "article",
+      entityId: req.params.id,
+      oldValue: result.before,
+      newValue: result.after,
+    });
+    res.json({ item: result.after });
+  } catch (error) {
+    sendServiceError(res, error, "published action failed");
+  }
+});
+
 registerStaffNewsRoutes(router, { requireStaffAuth: auth, sendError, audit });
+// مقالات الرأي بانتظار التحرير (المرحلة ٥ب): خدمات تبويب «الرأي» في «مكتب سبق».
+registerMobileOpinionRoutes(router, { auth, writeLimiter, sendError, audit });
 
 export default router;

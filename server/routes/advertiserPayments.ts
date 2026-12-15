@@ -1,3 +1,4 @@
+import { getPublicAdPackages } from "../services/publicAdPackages";
 import { Router, Request, Response, raw } from "express";
 import { z } from "zod";
 import crypto from "crypto";
@@ -77,7 +78,23 @@ async function getOrCreateWallet(advertiserId: string) {
   return wallet;
 }
 
-router.get("/packages", async (_req: Request, res: Response) => {
+// لا أسعار للعلن (قراره 2026-12-15): الباقات للمعلن المسجل دخوله فقط. 403 لا 401 حتى لا تحوّل الواجهة لصفحة الدخول.
+const SIGNUP_FIRST = { error: "سجّل كمعلن لترى الباقات وأسعارها", locked: true };
+
+router.get("/public-packages", async (req: Request, res: Response) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!(await getAdvertiserId(req))) return res.status(403).json(SIGNUP_FIRST);
+  try {
+    const data = await getPublicAdPackages();
+    res.json({ data });
+  } catch {
+    res.status(503).set("Cache-Control", "no-store").json({ error: "تعذّر تحميل الباقات" });
+  }
+});
+
+router.get("/packages", async (req: Request, res: Response) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!(await getAdvertiserId(req))) return res.status(403).json(SIGNUP_FIRST);
   try {
     const packages = await db
       .select()
@@ -273,14 +290,18 @@ router.post("/purchase-package", async (req: Request, res: Response) => {
   }
 });
 
-async function settleAdvertiserTransaction(
+// تُستعمل أيضًا من «أعلن معنا» (server/services/sabqAdsOrders.ts) لتسوية الدفع عند عودة المعلن.
+export async function settleAdvertiserTransaction(
   transaction: typeof advertiserTransactions.$inferSelect,
   chargeId: string,
   verifiedStatus: string,
 ): Promise<void> {
   if (tapService.isPaymentSuccessful(verifiedStatus)) {
-    const metadata = transaction.metadata as { baseAmount?: number; vatAmount?: number } | null;
+    const metadata = transaction.metadata as { baseAmount?: number; vatAmount?: number; impressions?: number } | null;
     const creditAmount = metadata?.baseAmount || transaction.amountHalalas;
+    // «إعلانات سبق»: ظهور الباقة يصبح هدف الإعلان (يتوقف العرض عند بلوغه).
+    const packageImpressions = Number.isFinite(Number(metadata?.impressions)) ? Math.max(0, Math.round(Number(metadata?.impressions))) : 0;
+    let settledAdId: string | null = null;
 
     await db.transaction(async (tx) => {
       const [claimed] = await tx
@@ -321,6 +342,11 @@ async function settleAdvertiserTransaction(
           .update(nativeAds)
           .set({
             totalBudget: sql`COALESCE(${nativeAds.totalBudget}, 0) + ${creditAmount}`,
+            ...(packageImpressions > 0
+              ? { goalImpressions: sql`COALESCE(${nativeAds.goalImpressions}, 0) + ${packageImpressions}` }
+              : {}),
+            // طلب «أعلن معنا» ينتظر الدفع: بعد الدفع ينتقل إلى قائمة المراجعة.
+            status: sql`CASE WHEN ${nativeAds.status} = 'pending_payment' THEN 'pending_approval' ELSE ${nativeAds.status} END`,
             updatedAt: new Date(),
           })
           .where(
@@ -329,10 +355,29 @@ async function settleAdvertiserTransaction(
               eq(nativeAds.advertiserId, transaction.advertiserId),
             ),
           );
+        settledAdId = transaction.adId;
       }
 
       console.log(`[Advertiser Payments] Transaction ${transaction.id} completed, added ${creditAmount} halalas (base, VAT=${metadata?.vatAmount || 0}) to wallet`);
     });
+
+    if (settledAdId) {
+      const adId = settledAdId;
+      // تنبيه «لافت» للإدارة بعد الدفع (أفضل جهد، خارج المعاملة).
+      void import("../services/sabqAdsService")
+        .then(async ({ getAd }) => {
+          const ad = await getAd(adId);
+          if (!ad) return;
+          const { notifyAdvertiserPaid, emailAdvertiserOrderPaid } = await import("../services/sabqAdsNotify");
+          notifyAdvertiserPaid(ad, Math.round(transaction.amountHalalas / 100));
+          if (ad.isSelfServe) await emailAdvertiserOrderPaid(ad, Math.round(transaction.amountHalalas / 100));
+          if (ad.isSelfServe) {
+            const { notifyAccounting } = await import("../services/sabqAdsAccounting");
+            void notifyAccounting("payment.confirmed", ad.id);
+          }
+        })
+        .catch((err) => console.error("[Advertiser Payments] paid notify failed", err));
+    }
   } else if (tapService.isPaymentFailed(verifiedStatus)) {
     const [updated] = await db
       .update(advertiserTransactions)

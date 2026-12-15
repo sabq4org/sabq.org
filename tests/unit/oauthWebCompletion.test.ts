@@ -52,6 +52,44 @@ describe("createOAuthWebCompletion", () => {
     expect(res.redirect).not.toHaveBeenCalled();
   });
 
+  it("redirects Apple authorization cancellation without logging its description", () => {
+    const { req, res } = fakeReqRes(undefined);
+    const next = vi.fn();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    createOAuthTokenErrorHandler("apple")(
+      {
+        name: "AuthorizationError",
+        code: "user_cancelled_authorize",
+        status: 400,
+        description: "sensitive provider response",
+      },
+      req,
+      res,
+      next,
+    );
+    expect(res.redirect).toHaveBeenCalledWith("/ar/login?error=apple_auth_failed");
+    expect(next).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      "[apple OAuth AuthorizationError] code=user_cancelled_authorize status=400",
+    );
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("sensitive provider response");
+    warn.mockRestore();
+  });
+
+  it("passes unsupported Apple authorization errors to next", () => {
+    const { req, res } = fakeReqRes(undefined);
+    const next = vi.fn();
+    const error = {
+      name: "AuthorizationError",
+      code: "invalid_request",
+      status: 400,
+      description: "sensitive provider response",
+    };
+    createOAuthTokenErrorHandler("apple")(error, req, res, next);
+    expect(next).toHaveBeenCalledWith(error);
+    expect(res.redirect).not.toHaveBeenCalled();
+  });
+
   it("passes unexpected errors and unsupported TokenError codes to next", () => {
     const { req, res } = fakeReqRes(undefined);
     const next = vi.fn();

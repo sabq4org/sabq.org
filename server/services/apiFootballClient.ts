@@ -93,6 +93,17 @@ function backpressureError(message: string): ApiFootballBackpressureError {
   return new ApiFootballBackpressureError(message);
 }
 
+/**
+ * رفض مقصود من حواجز العميل (تهدئة حد المزوّد، تشبّع الطابور، قاطع الدائرة) —
+ * لا عطل في الكود. المسارات العامة تحوّله إلى 503 + Retry-After بدل 502.
+ */
+export function isApiFootballBackpressureError(error: unknown): boolean {
+  return (
+    error instanceof ApiFootballBackpressureError ||
+    (error instanceof Error && error.name === "ApiFootballBackpressureError")
+  );
+}
+
 /** الحدّ الفعلي بالدقيقة كما رصدناه من ترويسات المزوّد (يتكيّف مع الخطة تلقائيًا). */
 let observedRpm: number | null = null;
 /** لا نداءات جديدة قبل هذا الوقت — يُرفع عندما يصرّح المزوّد بتجاوز الحدّ. */

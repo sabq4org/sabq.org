@@ -707,9 +707,9 @@ actor APIClient {
 
     // MARK: - Paginated News
 
-    func fetchPaginatedNews(page: Int = 1, ignoreCache: Bool = false) async throws -> APIPaginatedList<APIArticle> {
+    func fetchPaginatedNews(page: Int = 1, limit: Int = 20, ignoreCache: Bool = false) async throws -> APIPaginatedList<APIArticle> {
         try await get(APIPaginatedList<APIArticle>.self, path: "/news/paginated", query: [
-            "page": "\(page)"
+            "page": "\(page)", "limit": "\(limit)"
         ], ignoreCache: ignoreCache)
     }
 
@@ -1993,6 +1993,8 @@ nonisolated struct ArticleDraftPayload: Decodable {
     let id: String
     let title: String
     let body: String
+    /// النص المنسّق كما هو مخزن (معقّم) — يفتحه المحرر المنسّق بتنسيقه.
+    let bodyHtml: String?
     let excerpt: String
     let imageURL: String?
     let albumImages: [String]?
@@ -2009,7 +2011,7 @@ nonisolated struct ArticleDraftPayload: Decodable {
     let updatedAt: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, excerpt
+        case id, title, body, bodyHtml, excerpt
         case imageURL = "imageUrl"
         case albumImages, kind, reviewNotes, requestedAt, reviewStatus, status, updatedAt
     }
@@ -2094,6 +2096,13 @@ extension APIUser {
     /// superadmin) — excludes editors. Gates the in-app admin dashboard.
     var isPlatformAdmin: Bool {
         allRoleKeys.contains { APIUser.platformAdminRoleIdentifiers.contains($0) }
+    }
+
+    /// أي دور غير «قارئ»: يستحق سؤال الخادم عن قدراته التحريرية (/editorial/me)
+    /// حتى تظهر اللوحة لأدوار مخصصة لا تعرفها القوائم أعلاه (12-07).
+    var mayHaveEditorialAccess: Bool {
+        let readerKeys: Set<String> = ["reader", "user", "member", "subscriber", "guest"]
+        return allRoleKeys.contains { !readerKeys.contains($0) } || canSubmitContent
     }
 
     /// True when the user has a role that lets them submit content from the

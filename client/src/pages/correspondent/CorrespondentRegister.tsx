@@ -1,95 +1,62 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiUrl } from "@/lib/queryClient";
-import { Camera, Loader2, CheckCircle, UserPlus, FileText, BadgeCheck, Upload } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import sabqLogo from "@assets/sabq-logo.png";
+import {
+  FILE_REQUIRED_MESSAGE,
+  SAUDI_REGIONS,
+  SPECIALIZATIONS,
+  STEP_FIELDS,
+  STEP_FILES,
+  completionPercent,
+  formatFileSize,
+  formatLicenseDate,
+  minLicenseDate,
+  normalizeNumberInput,
+  registrationSchema,
+  stepOf,
+  type FileKind,
+  type RegistrationFormData,
+  type StepNumber,
+} from "./correspondentRegisterForm";
+import { prepareRegistrationImage } from "../opinion-author/registrationUpload";
+import "./CorrespondentRegister.css";
 
-const SAUDI_REGIONS = [
-  "الرياض",
-  "مكة المكرمة",
-  "المدينة المنورة",
-  "القصيم",
-  "المنطقة الشرقية",
-  "عسير",
-  "تبوك",
-  "حائل",
-  "الحدود الشمالية",
-  "جازان",
-  "نجران",
-  "الباحة",
-  "الجوف",
-];
+const MASCOT = "/desk-assets/mascots/nugget.webp";
+const STEP_LABELS: Record<StepNumber, string> = { 1: "هويتك", 2: "الترخيص المهني", 3: "خبرتك والإرسال" };
+const BOT_LINES: Record<StepNumber, string> = {
+  1: "أهلًا، أنا رحّال. أرافقك حتى ترسل طلبك. ابدأ بصورة واضحة لوجهك، فهي تظهر مع اسمك في كل خبر.",
+  2: "الترخيص من هيئة تنظيم الإعلام شرط للانضمام. تأكد أن تاريخ انتهائه لم يمر.",
+  3: "آخر خطوة! اختر المجالات التي تغطيها فعلًا، ثم أرفق سيرتك.",
+};
+const BOT_FIX_LINE = "بقي شيء صغير. تجده بالأحمر تحت الخانة.";
 
-const SPECIALIZATIONS = [
-  "محليات",
-  "سياسة",
-  "اقتصاد",
-  "رياضة",
-  "تقنية",
-  "ثقافة وفن",
-  "صحة",
-  "تعليم",
-  "سياحة وسفر",
-  "منوعات",
-];
+type Files = Record<FileKind, File | null>;
 
-const registrationSchema = z.object({
-  arabicName: z.string().min(3, "الاسم بالعربية يجب أن يكون 3 أحرف على الأقل"),
-  englishName: z.string().min(3, "الاسم بالإنجليزية يجب أن يكون 3 أحرف على الأقل"),
-  email: z.string().email("البريد الإلكتروني غير صحيح"),
-  phone: z.string().min(10, "رقم الهاتف يجب أن يكون 10 أرقام على الأقل"),
-  nationalId: z.string().regex(/^[12]\d{9}$/, "رقم الهوية/الإقامة يجب أن يكون 10 أرقام ويبدأ بـ 1 أو 2"),
-  region: z.string().min(1, "المنطقة مطلوبة"),
-  city: z.string().min(2, "المدينة مطلوبة"),
-  jobTitle: z.string().default("مراسل صحفي"),
-  licenseNumber: z.string().min(3, "رقم الترخيص المهني مطلوب"),
-  licenseExpiresAt: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ انتهاء الترخيص مطلوب")
-    .refine((v) => {
-      const n = new Date();
-      const today = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
-      return v >= today;
-    }, "لا يمكن إدخال ترخيص منتهٍ — اختر تاريخ انتهاء لاحق"),
-  specializations: z.array(z.string()).min(1, "اختر مجال تغطية واحداً على الأقل"),
-  yearsOfExperience: z.string().optional(),
-  currentEmployer: z.string().optional(),
-  portfolioLinks: z.string().optional(),
-  bio: z.string().optional(),
-  consent: z.boolean().refine((v) => v === true, {
-    message: "يجب الإقرار بصحة البيانات والموافقة على معالجتها",
-  }),
-});
-
-type RegistrationFormData = z.infer<typeof registrationSchema>;
+function Optional() {
+  return <span className="cr-optional">(اختياري)</span>;
+}
 
 export default function CorrespondentRegister() {
   const { toast } = useToast();
+  const [step, setStep] = useState<StepNumber>(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
-  const [profilePhoto, setProfilePhoto] = useState<File | null>(null);
+  const [files, setFiles] = useState<Files>({ photo: null, license: null, cv: null });
+  const [fileErrors, setFileErrors] = useState<Partial<Record<FileKind, string>>>({});
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
-  const [licenseFile, setLicenseFile] = useState<File | null>(null);
-  const [cvFile, setCvFile] = useState<File | null>(null);
+  const [needsFix, setNeedsFix] = useState(false);
+  const topRef = useRef<HTMLDivElement>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const licenseInput = useRef<HTMLInputElement>(null);
+  const cvInput = useRef<HTMLInputElement>(null);
 
   const form = useForm<RegistrationFormData>({
     resolver: zodResolver(registrationSchema) as Resolver<RegistrationFormData>,
+    mode: "onTouched",
     defaultValues: {
       arabicName: "",
       englishName: "",
@@ -109,81 +76,98 @@ export default function CorrespondentRegister() {
       consent: false,
     },
   });
+  const { register, formState, watch, setValue, trigger, handleSubmit } = form;
+  const errors = formState.errors;
+  const values = watch();
 
-  const validateSize = (file: File, maxMb: number, label: string): boolean => {
-    if (file.size > maxMb * 1024 * 1024) {
-      toast({
-        variant: "destructive",
-        title: "حجم الملف كبير",
-        description: `${label} يجب أن يكون أقل من ${maxMb} ميجابايت`,
-      });
-      return false;
-    }
-    return true;
+  useEffect(() => {
+    const previous = document.title;
+    document.title = "انضم مراسلًا | سبق";
+    return () => {
+      document.title = previous;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (photoPreview) URL.revokeObjectURL(photoPreview);
+    };
+  }, [photoPreview]);
+
+  const percent = useMemo(
+    () => completionPercent(values, { photo: !!files.photo, license: !!files.license, cv: !!files.cv }),
+    [values, files],
+  );
+
+  const goTo = (next: StepNumber) => {
+    setStep(next);
+    setNeedsFix(false);
+    topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && validateSize(file, 5, "حجم الصورة الشخصية")) {
-      setProfilePhoto(file);
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setPhotoPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
+  const missingFiles = (kinds: FileKind[]) => {
+    const missing: Partial<Record<FileKind, string>> = {};
+    for (const k of kinds) if (!files[k]) missing[k] = FILE_REQUIRED_MESSAGE[k];
+    setFileErrors((prev) => ({ ...prev, ...missing }));
+    return Object.keys(missing) as FileKind[];
   };
 
-  const handleLicenseChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/") && file.type !== "application/pdf") {
-      toast({ variant: "destructive", title: "نوع الملف غير مدعوم", description: "الترخيص المهني يجب أن يكون صورة أو ملف PDF" });
+  const handleNext = async () => {
+    const fieldsOk = await trigger(STEP_FIELDS[step]);
+    const missing = missingFiles(STEP_FILES[step]);
+    if (!fieldsOk || missing.length > 0) {
+      setNeedsFix(true);
       return;
     }
-    if (validateSize(file, 10, "حجم ملف الترخيص")) setLicenseFile(file);
+    if (step < 3) goTo((step + 1) as StepNumber);
   };
 
-  const handleCvChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const pickFile = (kind: FileKind, file: File | undefined) => {
     if (!file) return;
-    if (file.type !== "application/pdf") {
-      toast({ variant: "destructive", title: "نوع الملف غير مدعوم", description: "السيرة الذاتية يجب أن تكون ملف PDF" });
+    const limits: Record<FileKind, number> = { photo: 5, license: 10, cv: 10 };
+    let error = "";
+    if (kind === "photo" && !file.type.startsWith("image/")) error = "الصورة الشخصية يجب أن تكون ملف صورة";
+    if (kind === "license" && !file.type.startsWith("image/") && file.type !== "application/pdf")
+      error = "الترخيص المهني صورة أو ملف PDF";
+    if (kind === "cv" && file.type !== "application/pdf") error = "السيرة الذاتية ملف PDF فقط";
+    if (!error && file.size > limits[kind] * 1024 * 1024) error = `الملف أكبر من ${limits[kind]} ميجابايت`;
+    if (error) {
+      setFileErrors((prev) => ({ ...prev, [kind]: error }));
       return;
     }
-    if (validateSize(file, 10, "حجم السيرة الذاتية")) setCvFile(file);
+    setFileErrors((prev) => ({ ...prev, [kind]: undefined }));
+    setFiles((prev) => ({ ...prev, [kind]: file }));
+    if (kind === "photo") setPhotoPreview(URL.createObjectURL(file));
   };
 
   const onSubmit = async (data: RegistrationFormData) => {
-    if (!profilePhoto) {
-      toast({ variant: "destructive", title: "الصورة مطلوبة", description: "يرجى رفع صورة شخصية" });
+    const missing = missingFiles(["photo", "license", "cv"]);
+    if (missing.length > 0) {
+      setNeedsFix(true);
+      goTo(stepOf(missing[0]));
+      setNeedsFix(true);
       return;
     }
-    if (!licenseFile) {
-      toast({ variant: "destructive", title: "الترخيص مطلوب", description: "يرجى إرفاق صورة الترخيص المهني" });
-      return;
-    }
-    if (!cvFile) {
-      toast({ variant: "destructive", title: "السيرة الذاتية مطلوبة", description: "يرجى إرفاق السيرة الذاتية (PDF)" });
-      return;
-    }
-
     try {
       setIsLoading(true);
-
+      // Shrink large phone photos before upload (one at a time to limit memory
+      // on iPhones); the license keeps more detail so its text stays readable.
+      // PDFs and images the browser cannot decode are sent unchanged.
+      const preparedPhoto = await prepareRegistrationImage(files.photo as File, 1200);
+      const preparedLicense = await prepareRegistrationImage(files.license as File, 2400);
       const formData = new FormData();
-      formData.append("profilePhoto", profilePhoto);
-      formData.append("licenseFile", licenseFile);
-      formData.append("cvFile", cvFile);
-      formData.append("arabicName", data.arabicName);
-      formData.append("englishName", data.englishName);
-      formData.append("email", data.email);
+      formData.append("profilePhoto", preparedPhoto);
+      formData.append("licenseFile", preparedLicense);
+      formData.append("cvFile", files.cv as File);
+      formData.append("arabicName", data.arabicName.trim());
+      formData.append("englishName", data.englishName.trim());
+      formData.append("email", data.email.trim());
       formData.append("phone", data.phone);
       formData.append("nationalId", data.nationalId);
       formData.append("region", data.region);
-      formData.append("city", data.city);
-      formData.append("jobTitle", data.jobTitle || "مراسل صحفي");
-      formData.append("licenseNumber", data.licenseNumber);
+      formData.append("city", data.city.trim());
+      formData.append("jobTitle", data.jobTitle?.trim() || "مراسل صحفي");
+      formData.append("licenseNumber", data.licenseNumber.trim());
       formData.append("licenseExpiresAt", data.licenseExpiresAt);
       formData.append("specializations", data.specializations.join("، "));
       if (data.yearsOfExperience) formData.append("yearsOfExperience", data.yearsOfExperience);
@@ -196,484 +180,465 @@ export default function CorrespondentRegister() {
         method: "POST",
         body: formData,
       });
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.message || "حدث خطأ في تقديم الطلب");
-      }
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "حدث خطأ في تقديم الطلب");
 
       setIsSubmitted(true);
-      toast({
-        title: "تم تقديم الطلب بنجاح",
-        description: result.message,
-      });
-    } catch (error: any) {
+      window.scrollTo({ top: 0 });
+    } catch (error: unknown) {
       toast({
         variant: "destructive",
-        title: "فشل في تقديم الطلب",
-        description: error.message || "حدث خطأ غير متوقع",
+        title: "لم يُرسل الطلب",
+        description: error instanceof Error ? error.message : "حدث خطأ غير متوقع",
       });
     } finally {
       setIsLoading(false);
     }
   };
 
+  const onInvalid = (errs: Partial<Record<keyof RegistrationFormData, unknown>>) => {
+    missingFiles(["photo", "license", "cv"]);
+    const first = (Object.keys(errs) as (keyof RegistrationFormData)[])[0];
+    if (first) goTo(stepOf(first));
+    setNeedsFix(true);
+  };
+
+  const firstName = values.arabicName.trim().split(/\s+/)[0] || "";
+  const initial = firstName.charAt(0) || "س";
+  const placeLine = [values.city.trim(), values.region].filter(Boolean).join("، ");
+  const licenseLine = values.licenseExpiresAt
+    ? `ساري حتى ${formatLicenseDate(values.licenseExpiresAt)}`
+    : "لم يُضف بعد";
+
+  const avatar = (size: "lg" | "md") => (
+    <div className={`cr-avatar cr-avatar-${size}`}>
+      {photoPreview ? <img src={photoPreview} alt="" /> : <span>{initial}</span>}
+    </div>
+  );
+
   if (isSubmitted) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4" dir="rtl">
-        <Card className="w-full max-w-md">
-          <CardContent className="pt-6">
-            <div className="flex flex-col items-center text-center space-y-4">
-              <div className="w-16 h-16 bg-green-100 dark:bg-green-900 rounded-full flex items-center justify-center">
-                <CheckCircle className="w-8 h-8 text-green-600 dark:text-green-400" />
-              </div>
-              <h2 className="text-xl font-bold" data-testid="text-success-title">تم تقديم طلبك بنجاح</h2>
-              <p className="text-muted-foreground" data-testid="text-success-message">
-                شكراً لتقديم طلبك للانضمام كمراسل. سيتم مراجعة طلبك من قبل فريق الإدارة والرد عليك قريباً على البريد الإلكتروني المسجل.
-              </p>
-              <Button
-                variant="outline"
-                onClick={() => window.location.href = "/"}
-                data-testid="button-go-home"
-              >
-                العودة للرئيسية
-              </Button>
+      <div className="cr-page" dir="rtl">
+        <TopBar />
+        <main className="cr-success">
+          <div className="cr-success-text">
+            <span className="cr-chip-ok">وصلنا طلبك</span>
+            <h1 data-testid="text-success-title">
+              شكرًا{firstName ? ` يا ${firstName}` : ""}، طلبك الآن عند فريق التحرير
+            </h1>
+            <p data-testid="text-success-message">سنراسلك على البريد الذي سجلته. هذا ما سيحدث بعد الآن:</p>
+            <ol className="cr-group cr-next-rows">
+              <li>
+                <span className="cr-num is-done">✓</span>
+                <span className="cr-next-title">استلمنا طلبك ومستنداتك</span>
+                <span className="cr-next-when">الآن</span>
+              </li>
+              <li>
+                <span className="cr-num">2</span>
+                <span className="cr-next-title">مراجعة الطلب والترخيص</span>
+                <span className="cr-next-when">خلال 48 ساعة عمل</span>
+              </li>
+              <li>
+                <span className="cr-num">3</span>
+                <span className="cr-next-title">
+                  رسالة القبول وبيانات الدخول
+                  <small>حساب القارئ بالبريد نفسه يُرقّى ولا تفقد بياناتك</small>
+                </span>
+                <span className="cr-next-when">على بريدك</span>
+              </li>
+            </ol>
+            <div className="cr-success-actions">
+              <a href="/news" className="cr-btn cr-btn-primary">تصفح آخر الأخبار</a>
+              <a href="/" className="cr-btn cr-btn-ghost" data-testid="button-go-home">العودة للرئيسية</a>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+          <div className="cr-success-card">
+            <img className="cr-bot cr-bot-hop" src={MASCOT} alt="" width={112} height={112} />
+            <div className="cr-badge">
+              <span className="cr-badge-slot" aria-hidden="true" />
+              <img className="cr-badge-logo" src={sabqLogo} alt="" />
+              <div className="cr-badge-person">
+                {avatar("lg")}
+                <div>
+                  <div className="cr-badge-name">{values.arabicName || "مراسل سبق"}</div>
+                  <div className="cr-badge-meta">{values.jobTitle || "مراسل صحفي"}{values.city ? ` · ${values.city}` : ""}</div>
+                </div>
+              </div>
+              <span className="cr-stamp">قيد المراجعة</span>
+            </div>
+          </div>
+        </main>
       </div>
     );
   }
 
+  const fieldError = (name: keyof RegistrationFormData) => {
+    const message = errors[name]?.message;
+    return message ? <span className="cr-error" role="alert">{String(message)}</span> : null;
+  };
+  const fileError = (kind: FileKind) =>
+    fileErrors[kind] ? <span className="cr-error" role="alert">{fileErrors[kind]}</span> : null;
+
+  const selected = values.specializations || [];
+  const toggleSpec = (spec: string) => {
+    const next = selected.includes(spec) ? selected.filter((s) => s !== spec) : [...selected, spec];
+    setValue("specializations", next, { shouldValidate: formState.isSubmitted || !!errors.specializations });
+  };
+
+  const fileRow = (kind: "license" | "cv", file: File | null, input: React.RefObject<HTMLInputElement>, emptyTitle: string, emptyHint: string) =>
+    file ? (
+      <div className="cr-file is-attached">
+        <span className="cr-file-icon is-ok" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l4 4 10-10" /></svg>
+        </span>
+        <span className="cr-file-text">
+          <span className="cr-file-name" dir="auto">{file.name}</span>
+          <span className="cr-hint">{formatFileSize(file.size)} · أُرفق</span>
+        </span>
+        <button type="button" className="cr-btn cr-btn-ghost cr-btn-sm" onClick={() => input.current?.click()} data-testid={`button-upload-${kind}`}>
+          استبدال
+        </button>
+      </div>
+    ) : (
+      <button
+        type="button"
+        className={`cr-file is-empty${fileErrors[kind] ? " has-error" : ""}`}
+        onClick={() => input.current?.click()}
+        data-testid={`button-upload-${kind}`}
+      >
+        <span className="cr-file-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" /></svg>
+        </span>
+        <span className="cr-file-text">
+          <span className="cr-file-name">{emptyTitle}</span>
+          <span className="cr-hint">{emptyHint}</span>
+        </span>
+      </button>
+    );
+
+  const steps = [1, 2, 3] as StepNumber[];
+
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-muted/30" dir="rtl">
-      <Card className="w-full max-w-2xl">
-        <CardHeader className="text-center">
-          <div className="w-12 h-12 mx-auto mb-4 bg-primary/10 rounded-full flex items-center justify-center">
-            <UserPlus className="w-6 h-6 text-primary" />
+    <div className="cr-page" dir="rtl">
+      <TopBar />
+      <main className="cr-main" ref={topRef}>
+        <section className="cr-form-col">
+          <div className="cr-intro">
+            <div className="cr-eyebrow">شبكة مراسلي سبق</div>
+            <h1 data-testid="text-page-title">كن عين سبق في مدينتك</h1>
+            <p data-testid="text-page-description">
+              انضم إلى مراسلي سبق في مناطق المملكة، وانشر أخبارك باسمك بعد مراجعة فريق التحرير.
+            </p>
           </div>
-          <CardTitle className="text-2xl" data-testid="text-page-title">التسجيل كمراسل</CardTitle>
-          <CardDescription data-testid="text-page-description">
-            قم بتعبئة النموذج أدناه للتقدم بطلب الانضمام كمراسل صحفي
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-              <div className="flex flex-col items-center mb-6">
-                <div
-                  className="relative w-32 h-32 rounded-full border-2 border-dashed border-muted-foreground/50 flex items-center justify-center overflow-hidden cursor-pointer hover:border-primary transition-colors"
-                  onClick={() => document.getElementById('photo-upload')?.click()}
-                  data-testid="button-upload-photo"
+
+          <div className="cr-prep">
+            <strong>جهّز قبل أن تبدأ:</strong>
+            <span>صورة شخصية واضحة</span>
+            <span className="cr-dot" aria-hidden="true">•</span>
+            <span>ترخيص هيئة تنظيم الإعلام</span>
+            <span className="cr-dot" aria-hidden="true">•</span>
+            <span>سيرتك الذاتية PDF</span>
+            <span className="cr-prep-time">5 دقائق تقريبًا</span>
+          </div>
+
+          {/* بطاقة مصغرة + رحّال للجوال */}
+          <div className="cr-mobile-only">
+            <div className="cr-mini-badge">
+              <div className="cr-mini-row">
+                {avatar("md")}
+                <div className="cr-mini-text">
+                  <div className="cr-mini-name">{values.arabicName || "اسمك هنا"}</div>
+                  <div className="cr-badge-meta">{values.jobTitle || "مراسل صحفي"}{placeLine ? ` · ${placeLine}` : ""}</div>
+                </div>
+                <span className="cr-press" dir="ltr">PRESS</span>
+              </div>
+              <div className="cr-progress-line"><span>اكتمل طلبك</span><span dir="ltr">{percent}%</span></div>
+              <div className="cr-bar"><div style={{ width: `${percent}%` }} /></div>
+            </div>
+            <div className="cr-bot-row">
+              <img className="cr-bot" src={MASCOT} alt="" width={70} height={70} />
+              <div className="cr-bubble cr-bubble-side" aria-live="polite">
+                <b>رحّال: </b>{needsFix ? BOT_FIX_LINE : BOT_LINES[step]}
+              </div>
+            </div>
+          </div>
+
+          <nav className="cr-steps" aria-label="خطوات الطلب">
+            {steps.map((n) => {
+              const state = n === step ? "is-current" : n < step ? "is-done" : "";
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  className={`cr-step ${state}`}
+                  aria-current={n === step ? "step" : undefined}
+                  disabled={n > step}
+                  onClick={() => n < step && goTo(n)}
+                  data-testid={`step-${n}`}
                 >
-                  {photoPreview ? (
-                    <img src={photoPreview} alt="معاينة الصورة" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="flex flex-col items-center text-muted-foreground">
-                      <Camera className="w-8 h-8 mb-2" />
-                      <span className="text-xs">اضغط لرفع صورة</span>
-                    </div>
-                  )}
-                </div>
-                <input
-                  id="photo-upload"
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={handlePhotoChange}
-                  data-testid="input-photo"
-                />
-                <p className="text-xs text-muted-foreground mt-2">الصورة الشخصية (مطلوبة - أقصى حجم 5 ميجابايت)</p>
-              </div>
+                  <span className="cr-step-dot">{n < step ? "✓" : n}</span>
+                  {STEP_LABELS[n]}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="cr-steps-bars" aria-hidden="true">
+            {steps.map((n) => <span key={n} className={n <= step ? "is-on" : ""} />)}
+          </div>
+          <div className="cr-steps-caption"><strong>{STEP_LABELS[step]}</strong><span>الخطوة {step} من 3</span></div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="arabicName"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>الاسم بالعربية *</FormLabel>
-                      <FormControl>
-                        <Input placeholder="محمد أحمد" {...field} data-testid="input-arabic-name" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+          <form className="cr-group cr-form" onSubmit={handleSubmit(onSubmit, onInvalid)} noValidate>
+            <input ref={photoInput} type="file" accept="image/*" hidden onChange={(e) => { pickFile("photo", e.target.files?.[0]); e.target.value = ""; }} data-testid="input-photo" />
+            <input ref={licenseInput} type="file" accept="image/*,application/pdf" hidden onChange={(e) => { pickFile("license", e.target.files?.[0]); e.target.value = ""; }} data-testid="input-license-file" />
+            <input ref={cvInput} type="file" accept="application/pdf" hidden onChange={(e) => { pickFile("cv", e.target.files?.[0]); e.target.value = ""; }} data-testid="input-cv-file" />
 
-                <FormField
-                  control={form.control}
-                  name="englishName"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>الاسم بالإنجليزية *</FormLabel>
-                      <FormControl>
-                        <Input placeholder="Mohammed Ahmed" {...field} data-testid="input-english-name" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="email"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>البريد الإلكتروني *</FormLabel>
-                      <FormControl>
-                        <Input type="email" placeholder="email@example.com" {...field} data-testid="input-email" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="phone"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>رقم الهاتف *</FormLabel>
-                      <FormControl>
-                        <Input type="tel" placeholder="+966 5xxxxxxxx" {...field} data-testid="input-phone" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="nationalId"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>رقم الهوية / الإقامة *</FormLabel>
-                      <FormControl>
-                        <Input
-                          inputMode="numeric"
-                          maxLength={10}
-                          placeholder="1xxxxxxxxx"
-                          {...field}
-                          data-testid="input-national-id"
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="jobTitle"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>المسمى الوظيفي</FormLabel>
-                      <FormControl>
-                        <Input placeholder="مراسل صحفي" {...field} data-testid="input-job-title" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="region"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>المنطقة *</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-region">
-                            <SelectValue placeholder="اختر المنطقة" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {SAUDI_REGIONS.map((r) => (
-                            <SelectItem key={r} value={r}>{r}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="city"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>المدينة *</FormLabel>
-                      <FormControl>
-                        <Input placeholder="الرياض" {...field} data-testid="input-city" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* — الترخيص المهني — */}
-              <div className="rounded-xl border bg-muted/20 p-4 space-y-4">
-                <div className="flex items-center gap-2 font-medium">
-                  <BadgeCheck className="w-4 h-4 text-primary" />
-                  الترخيص المهني (هيئة تنظيم الإعلام)
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="licenseNumber"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>رقم الترخيص المهني *</FormLabel>
-                        <FormControl>
-                          <Input placeholder="رقم الترخيص" {...field} data-testid="input-license-number" />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name="licenseExpiresAt"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>تاريخ انتهاء الترخيص *</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="date"
-                            min={(() => {
-                              const n = new Date();
-                              return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
-                            })()}
-                            {...field}
-                            data-testid="input-license-expiry"
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div>
-                  <input
-                    id="license-upload"
-                    type="file"
-                    accept="image/*,application/pdf"
-                    className="hidden"
-                    onChange={handleLicenseChange}
-                    data-testid="input-license-file"
-                  />
-                  <Button
+            {step === 1 && (
+              <div className="cr-step-body">
+                <div className="cr-photo-row">
+                  <button
                     type="button"
-                    variant="outline"
-                    className="w-full justify-start gap-2"
-                    onClick={() => document.getElementById("license-upload")?.click()}
-                    data-testid="button-upload-license"
+                    className={`cr-photo${photoPreview ? " has-photo" : ""}${fileErrors.photo ? " has-error" : ""}`}
+                    onClick={() => photoInput.current?.click()}
+                    aria-label="رفع الصورة الشخصية"
+                    data-testid="button-upload-photo"
                   >
-                    <Upload className="w-4 h-4" />
-                    {licenseFile ? licenseFile.name : "إرفاق صورة الترخيص المهني * (صورة أو PDF)"}
-                  </Button>
+                    {photoPreview ? (
+                      <img src={photoPreview} alt="معاينة الصورة" />
+                    ) : (
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
+                    )}
+                  </button>
+                  <div className="cr-photo-text">
+                    <div className="cr-photo-title">صورتك الشخصية</div>
+                    <div className="cr-hint">تظهر بجانب اسمك في الأخبار. وجه واضح وخلفية فاتحة، حتى 5 ميجابايت.</div>
+                    <button type="button" className="cr-link-btn" onClick={() => photoInput.current?.click()}>
+                      {photoPreview ? "تغيير الصورة" : "اختر صورة"}
+                    </button>
+                    {fileError("photo")}
+                  </div>
+                </div>
+                <div className="cr-grid">
+                  <div className="cr-field">
+                    <label htmlFor="cr-an">الاسم بالعربية</label>
+                    <input id="cr-an" autoComplete="name" aria-invalid={!!errors.arabicName} {...register("arabicName")} data-testid="input-arabic-name" />
+                    {fieldError("arabicName")}
+                  </div>
+                  <div className="cr-field">
+                    <label htmlFor="cr-en">الاسم بالإنجليزية</label>
+                    <input id="cr-en" dir="ltr" lang="en" aria-invalid={!!errors.englishName} {...register("englishName")} data-testid="input-english-name" />
+                    {fieldError("englishName")}
+                  </div>
+                  <div className="cr-field">
+                    <label htmlFor="cr-em">البريد الإلكتروني</label>
+                    <input id="cr-em" type="email" dir="ltr" autoComplete="email" placeholder="name@example.com" aria-invalid={!!errors.email} {...register("email")} data-testid="input-email" />
+                    {fieldError("email")}
+                  </div>
+                  <div className="cr-field">
+                    <label htmlFor="cr-ph">رقم الجوال</label>
+                    <input
+                      id="cr-ph"
+                      type="tel"
+                      dir="ltr"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="05xxxxxxxx"
+                      aria-invalid={!!errors.phone}
+                      {...register("phone")}
+                      onChange={(e) => setValue("phone", normalizeNumberInput(e.target.value, true), { shouldValidate: !!errors.phone })}
+                      data-testid="input-phone"
+                    />
+                    {fieldError("phone") ?? <span className="cr-hint">تقبل الأرقام العربية والإنجليزية</span>}
+                  </div>
+                  <div className="cr-field">
+                    <label htmlFor="cr-nid">رقم الهوية أو الإقامة</label>
+                    <input
+                      id="cr-nid"
+                      dir="ltr"
+                      inputMode="numeric"
+                      maxLength={10}
+                      placeholder="1xxxxxxxxx"
+                      aria-invalid={!!errors.nationalId}
+                      {...register("nationalId")}
+                      onChange={(e) => setValue("nationalId", normalizeNumberInput(e.target.value).slice(0, 10), { shouldValidate: !!errors.nationalId })}
+                      data-testid="input-national-id"
+                    />
+                    {fieldError("nationalId") ?? <span className="cr-hint">10 أرقام تبدأ بـ 1 أو 2</span>}
+                  </div>
+                  <div className="cr-field">
+                    <label htmlFor="cr-jt">المسمى <Optional /></label>
+                    <input id="cr-jt" {...register("jobTitle")} data-testid="input-job-title" />
+                  </div>
+                  <div className="cr-field">
+                    <label htmlFor="cr-rg">المنطقة</label>
+                    <select id="cr-rg" aria-invalid={!!errors.region} {...register("region")} data-testid="select-region">
+                      <option value="">اختر المنطقة</option>
+                      {SAUDI_REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                    {fieldError("region")}
+                  </div>
+                  <div className="cr-field">
+                    <label htmlFor="cr-ct">المدينة</label>
+                    <input id="cr-ct" aria-invalid={!!errors.city} {...register("city")} data-testid="input-city" />
+                    {fieldError("city")}
+                  </div>
                 </div>
               </div>
+            )}
 
-              {/* — الخبرة المهنية — */}
-              <div className="rounded-xl border bg-muted/20 p-4 space-y-4">
-                <div className="flex items-center gap-2 font-medium">
-                  <FileText className="w-4 h-4 text-primary" />
-                  الخبرة المهنية
+            {step === 2 && (
+              <div className="cr-step-body">
+                <div className="cr-section-head">
+                  <h2>الترخيص المهني</h2>
+                  <p className="cr-hint">صادر من هيئة تنظيم الإعلام، ويجب أن يكون ساريًا يوم التقديم.</p>
                 </div>
-
-                <FormField
-                  control={form.control}
-                  name="specializations"
-                  render={() => (
-                    <FormItem>
-                      <FormLabel>مجالات التغطية * (اختر مجالاً أو أكثر)</FormLabel>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        {SPECIALIZATIONS.map((spec) => (
-                          <FormField
-                            key={spec}
-                            control={form.control}
-                            name="specializations"
-                            render={({ field }) => (
-                              <FormItem className="flex flex-row items-center gap-2 space-y-0">
-                                <FormControl>
-                                  <Checkbox
-                                    checked={field.value?.includes(spec)}
-                                    onCheckedChange={(checked) => {
-                                      const current = field.value || [];
-                                      field.onChange(
-                                        checked
-                                          ? [...current, spec]
-                                          : current.filter((v) => v !== spec),
-                                      );
-                                    }}
-                                    data-testid={`checkbox-spec-${spec}`}
-                                  />
-                                </FormControl>
-                                <FormLabel className="text-sm font-normal cursor-pointer">{spec}</FormLabel>
-                              </FormItem>
-                            )}
-                          />
-                        ))}
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="yearsOfExperience"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>سنوات الخبرة (اختياري)</FormLabel>
-                        <FormControl>
-                          <Input type="number" min={0} max={60} placeholder="5" {...field} data-testid="input-experience" />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name="currentEmployer"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>جهة العمل الحالية / الأخيرة (اختياري)</FormLabel>
-                        <FormControl>
-                          <Input placeholder="اسم الجهة" {...field} data-testid="input-employer" />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                <div className="cr-grid">
+                  <div className="cr-field">
+                    <label htmlFor="cr-ln">رقم الترخيص</label>
+                    <input id="cr-ln" dir="ltr" aria-invalid={!!errors.licenseNumber} {...register("licenseNumber")} data-testid="input-license-number" />
+                    {fieldError("licenseNumber")}
+                  </div>
+                  <div className="cr-field">
+                    <label htmlFor="cr-le">تاريخ انتهاء الترخيص</label>
+                    <input id="cr-le" type="date" dir="ltr" min={minLicenseDate()} aria-invalid={!!errors.licenseExpiresAt} {...register("licenseExpiresAt")} data-testid="input-license-expiry" />
+                    {fieldError("licenseExpiresAt") ?? (values.licenseExpiresAt ? <span className="cr-hint is-ok">{licenseLine}</span> : null)}
+                  </div>
                 </div>
+                {fileRow("license", files.license, licenseInput, "أرفق صورة الترخيص المهني", "صورة أو PDF حتى 10 ميجابايت")}
+                {fileError("license")}
+              </div>
+            )}
 
-                <FormField
-                  control={form.control}
-                  name="portfolioLinks"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>روابط أعمال منشورة (اختياري — رابط في كل سطر)</FormLabel>
-                      <FormControl>
-                        <Textarea
-                          placeholder={"https://...\nhttps://..."}
-                          className="min-h-[80px] resize-none"
-                          dir="ltr"
-                          {...field}
-                          data-testid="input-portfolio"
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+            {step === 3 && (
+              <div className="cr-step-body">
+                <fieldset className="cr-specs">
+                  <legend>ما المجالات التي تغطيها؟ <span className="cr-optional">اختر مجالًا أو أكثر</span></legend>
+                  <div className="cr-pills">
+                    {SPECIALIZATIONS.map((spec) => {
+                      const on = selected.includes(spec);
+                      return (
+                        <button key={spec} type="button" className={`cr-pill${on ? " is-on" : ""}`} aria-pressed={on} onClick={() => toggleSpec(spec)} data-testid={`checkbox-spec-${spec}`}>
+                          {spec}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {fieldError("specializations")}
+                </fieldset>
+                <div className="cr-grid">
+                  <div className="cr-field">
+                    <label htmlFor="cr-yx">سنوات الخبرة <Optional /></label>
+                    <input
+                      id="cr-yx"
+                      dir="ltr"
+                      inputMode="numeric"
+                      maxLength={2}
+                      {...register("yearsOfExperience")}
+                      onChange={(e) => setValue("yearsOfExperience", normalizeNumberInput(e.target.value).slice(0, 2))}
+                      data-testid="input-experience"
+                    />
+                  </div>
+                  <div className="cr-field">
+                    <label htmlFor="cr-cw">جهة العمل الحالية أو الأخيرة <Optional /></label>
+                    <input id="cr-cw" placeholder="اسم الجهة" {...register("currentEmployer")} data-testid="input-employer" />
+                  </div>
+                </div>
+                <div className="cr-field">
+                  <label htmlFor="cr-pl">روابط أعمال منشورة <span className="cr-optional">(اختياري، رابط في كل سطر)</span></label>
+                  <textarea id="cr-pl" dir="ltr" placeholder="https://" {...register("portfolioLinks")} data-testid="input-portfolio" />
+                </div>
+                {fileRow("cv", files.cv, cvInput, "أرفق سيرتك الذاتية", "PDF حتى 10 ميجابايت")}
+                {fileError("cv")}
+                <div className="cr-field">
+                  <label htmlFor="cr-bio">نبذة عنك <span className="cr-optional">(اختياري، تظهر في صفحتك)</span></label>
+                  <textarea id="cr-bio" placeholder="سطران عن خبرتك وما تغطيه" {...register("bio")} data-testid="input-bio" />
+                </div>
+                <label className="cr-consent">
+                  <input type="checkbox" {...register("consent")} data-testid="checkbox-consent" />
+                  <span>
+                    أقر بصحة البيانات والمستندات، وأوافق على معالجتها والاحتفاظ بها لدراسة طلبي وفق{" "}
+                    <a href="/privacy" target="_blank" rel="noreferrer">سياسة الخصوصية</a> و<a href="/terms" target="_blank" rel="noreferrer">شروط الخدمة</a>.
+                  </span>
+                </label>
+                {fieldError("consent")}
+              </div>
+            )}
 
-                <div>
-                  <input
-                    id="cv-upload"
-                    type="file"
-                    accept="application/pdf"
-                    className="hidden"
-                    onChange={handleCvChange}
-                    data-testid="input-cv-file"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full justify-start gap-2"
-                    onClick={() => document.getElementById("cv-upload")?.click()}
-                    data-testid="button-upload-cv"
-                  >
-                    <Upload className="w-4 h-4" />
-                    {cvFile ? cvFile.name : "إرفاق السيرة الذاتية * (PDF)"}
-                  </Button>
+            <div className="cr-actions">
+              {step > 1 && (
+                <button type="button" className="cr-btn cr-btn-ghost" onClick={() => goTo((step - 1) as StepNumber)} data-testid="button-back">
+                  السابق
+                </button>
+              )}
+              <span className="cr-actions-caption">الخطوة {step} من 3</span>
+              {step < 3 ? (
+                <button key="next" type="button" className="cr-btn cr-btn-primary cr-btn-main" onClick={handleNext} data-testid="button-next">
+                  <span>التالي<span className="cr-mobile-inline">: {STEP_LABELS[(step + 1) as StepNumber]}</span></span>
+                </button>
+              ) : (
+                <button key="submit" type="submit" className="cr-btn cr-btn-primary cr-btn-main" disabled={isLoading} data-testid="button-submit">
+                  {isLoading ? (<><Loader2 className="cr-spin" aria-hidden="true" /> جارٍ الإرسال…</>) : "أرسل الطلب"}
+                </button>
+              )}
+            </div>
+          </form>
+        </section>
+
+        <aside className="cr-side" aria-label="بطاقتك الصحفية">
+          <div className="cr-side-badge">
+            <div className="cr-bot-perch">
+              <img className="cr-bot" src={MASCOT} alt="" width={104} height={104} />
+              <div className="cr-bubble" aria-live="polite">
+                <div className="cr-bubble-name">رحّال</div>
+                {needsFix ? BOT_FIX_LINE : BOT_LINES[step]}
+              </div>
+            </div>
+            <div className="cr-badge">
+              <span className="cr-badge-slot" aria-hidden="true" />
+              <div className="cr-badge-top">
+                <img className="cr-badge-logo" src={sabqLogo} alt="" />
+                <span className="cr-press" dir="ltr">PRESS · مراسل</span>
+              </div>
+              <div className="cr-badge-person">
+                {avatar("lg")}
+                <div className="cr-badge-id">
+                  <div className="cr-badge-name">{values.arabicName || "اسمك هنا"}</div>
+                  {values.englishName && <div className="cr-badge-meta" dir="ltr">{values.englishName}</div>}
+                  <div className="cr-badge-meta">{values.jobTitle || "مراسل صحفي"}{placeLine ? ` · ${placeLine}` : ""}</div>
                 </div>
               </div>
-
-              <FormField
-                control={form.control}
-                name="bio"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>نبذة عنك (اختياري)</FormLabel>
-                    <FormControl>
-                      <Textarea
-                        placeholder="اكتب نبذة مختصرة عن خبراتك وتخصصاتك..."
-                        className="min-h-[100px] resize-none"
-                        {...field}
-                        data-testid="input-bio"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="consent"
-                render={({ field }) => (
-                  <FormItem>
-                    <div className="flex flex-row items-start gap-3 rounded-lg border p-4">
-                      <FormControl>
-                        <Checkbox
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                          data-testid="checkbox-consent"
-                        />
-                      </FormControl>
-                      <div className="space-y-1 leading-relaxed">
-                        <FormLabel className="text-sm font-normal cursor-pointer">
-                          أقر بأن جميع البيانات والمستندات المقدمة صحيحة، وأوافق على معالجتها والاحتفاظ بها لأغراض دراسة طلب الانضمام وفق سياسة الخصوصية وشروط الخدمة. *
-                        </FormLabel>
-                      </div>
-                    </div>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <Alert>
-                <AlertDescription className="text-sm text-muted-foreground">
-                  سيتم مراجعة طلبك خلال 48 ساعة عمل.
-                  إذا كان لديك حساب قارئ مسجّل بنفس البريد الإلكتروني فستتم ترقيته تلقائياً إلى حساب مراسل عند قبول الطلب — لن تفقد بياناتك.
-                </AlertDescription>
-              </Alert>
-
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={isLoading}
-                data-testid="button-submit"
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="ml-2 h-4 w-4 animate-spin" />
-                    جاري تقديم الطلب...
-                  </>
-                ) : (
-                  "تقديم الطلب"
-                )}
-              </Button>
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
+              {selected.length > 0 && (
+                <div className="cr-badge-chips">
+                  {selected.map((s) => <span key={s}>{s}</span>)}
+                </div>
+              )}
+              <div className="cr-badge-foot">
+                <span>الترخيص: {licenseLine}</span>
+                <span dir="ltr">{percent}%</span>
+              </div>
+              <div className="cr-bar"><div style={{ width: `${percent}%` }} /></div>
+            </div>
+          </div>
+          <div className="cr-group cr-after">
+            <div className="cr-eyebrow">بعد الإرسال</div>
+            <ol>
+              <li><span>1</span>يراجع فريق التحرير طلبك خلال 48 ساعة عمل.</li>
+              <li><span>2</span>تصلك النتيجة على بريدك.</li>
+              <li><span>3</span>إن كان لك حساب قارئ بالبريد نفسه يُرقّى إلى حساب مراسل، ولا تفقد بياناتك.</li>
+            </ol>
+          </div>
+        </aside>
+      </main>
     </div>
+  );
+}
+
+function TopBar() {
+  return (
+    <header className="cr-top">
+      <div className="cr-top-inner">
+        <a href="/" aria-label="صحيفة سبق، الصفحة الرئيسية"><img src={sabqLogo} alt="صحيفة سبق" /></a>
+        <a href="/" className="cr-top-back">العودة إلى سبق ←</a>
+      </div>
+    </header>
   );
 }

@@ -11,6 +11,8 @@ import { UrduQuadCategoriesBlock } from "@/components/ur/UrduQuadCategoriesBlock
 import { UrduFooter } from "@/components/ur/UrduFooter";
 import { useCanonical } from "@/hooks/useCanonical";
 import { useAnalyticsPageMetadata } from "@/hooks/use-analytics";
+import { editionHeroStories } from "@shared/editionHero";
+import { useHeroPreload } from "@/hooks/useHeroPreload";
 import { getObjectPosition } from "@/lib/imageUtils";
 import type { UrArticleWithDetails } from "@shared/schema";
 import { formatUrduTimeAgo } from "@shared/urRelativeTime";
@@ -30,26 +32,20 @@ export default function UrduHome() {
   useAnalyticsPageMetadata("سبق سمارٹ - ذہین خبروں کا پلیٹ فارم");
 
   const { data: articlesRaw, isLoading: articlesLoading } = useQuery<UrArticleWithDetails[]>({
-    queryKey: ["/api/ur/articles", { limit: LATEST_FETCH_LIMIT }],
+    queryKey: ["/api/ur/articles", { limit: LATEST_FETCH_LIMIT, homepage: 1 }],
   });
   const articles = Array.isArray(articlesRaw) ? articlesRaw : [];
 
   // Hero: featured stories from the last 3 days; when there are none, the newest story.
   const published = articles.filter((article) => article.status === "published");
-  const heroCutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
-  const recentFeatured = published
-    .slice(0, 20)
-    .filter(
-      (article) =>
-        article.isFeatured &&
-        article.publishedAt &&
-        new Date(article.publishedAt).getTime() >= heroCutoff,
-    );
-  const featuredArticles = recentFeatured.length > 0 ? recentFeatured : published.slice(0, 1);
+  const featuredArticles = editionHeroStories(published, "ur");
   const heroIds = new Set(featuredArticles.map((article) => article.id));
   const regularArticles = published
     .filter((article) => !heroIds.has(article.id))
     .slice(0, LATEST_NEWS_COUNT);
+
+  // Keep the edge preload and the rendered first hero image on the same URL.
+  useHeroPreload(featuredArticles[0]?.imageUrl || null);
 
   if (articlesLoading) {
     return (
@@ -70,8 +66,9 @@ export default function UrduHome() {
 
   return (
     <UrduLayout>
-      <div className="flex-1">
+      <div className="flex-1 min-w-0 min-h-screen">
         <div className="container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4">
+          <h1 className="sr-only">سبق نیوز — تازہ ترین خبریں</h1>
           {featuredArticles.length > 0 && (
             <UrduHeroCarousel articles={featuredArticles} />
           )}

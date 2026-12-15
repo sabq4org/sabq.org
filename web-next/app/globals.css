@@ -4,29 +4,30 @@
 
 /* Design tokens copied from client/src/index.css (light + dark core set).
  * Keep in sync when the SPA theme changes. Only the subset used by the public
- * SSR surfaces (article/category/home) is mirrored here. */
+ * SSR surfaces (article/category/home) is mirrored here.
+ * tests/unit/designTokensParity.test.ts fails if a shared token drifts. */
 :root {
   color-scheme: light;
   --background: 0 0% 100%;
   --foreground: 210 25% 7.8431%;
-  --border: 201.4286 30.4348% 90.9804%;
+  --border: 201.4286 22% 84%;
   --input: 200 23.0769% 97.4510%;
   --ring: 202.8169 89.1213% 53.1373%;
   --card: 180 6.6667% 97.0588%;
   --card-foreground: 210 25% 7.8431%;
-  --card-border: 220 24% 88%;
+  --card-border: 220 18% 82%;
   --popover: 0 0% 100%;
   --popover-foreground: 210 25% 7.8431%;
-  --primary: 203.8863 88.2845% 53.1373%;
+  --primary: 200.78 91.79% 38.24%;
   --primary-foreground: 0 0% 100%;
   --secondary: 210deg 4.94% 68.24%;
-  --secondary-foreground: 0 0% 100%;
+  --secondary-foreground: 210 25% 7.8431%;
   --muted: 240 1.9608% 90%;
-  --muted-foreground: 210 25% 7.8431%;
+  --muted-foreground: 209 15% 40%;
   --footer: 220 15% 96%;
   --footer-foreground: 220 20% 25%;
   --accent: 211.5789 51.3514% 92.7451%;
-  --accent-foreground: 203.8863 88.2845% 53.1373%;
+  --accent-foreground: 200.78 91.79% 38.24%;
   --destructive: 356.3033 90.5579% 54.3137%;
   --destructive-foreground: 0 0% 100%;
   --radius: 1.3rem;

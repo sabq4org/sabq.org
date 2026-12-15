@@ -1,13 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { usePublisherAccess } from "@/hooks/usePublisherAccess";
 import { PublisherLayout } from "@/components/publisher/PublisherLayout";
-import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,34 +15,20 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Plus,
-  Search,
-  Eye,
-  Edit,
-  FileText,
-  User,
-  Trash2,
-  Loader2,
-  Share2,
-} from "lucide-react";
-import { formatDateShort, formatNumber, formatTime } from "@/lib/format";
+import { BarChart3, Eye, Info, Loader2, PenLine, Plus, Share2, Trash2 } from "lucide-react";
+import { formatNumber } from "@/lib/format";
 import { apiRequest } from "@/lib/queryClient";
-import { PublisherPageHeader, PublisherStatusStrip } from "@/components/publisher/PublisherPageHeader";
-import { cn } from "@/lib/utils";
-import {
-  PlacementChips,
-  UsualBar,
-  type ArticlePlacements,
-  type VsUsual,
-} from "@/components/publisher/ArticleInsights";
+import type { ArticlePlacements, VsUsual } from "@/components/publisher/ArticleInsights";
+import { Chip, Num, PageTop, PortalHero, PortalPage, SearchBox } from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
+import { Thumb, ratioText, shortDateTime } from "@/components/publishers-portal/agencyUi";
 
 interface Article {
   id: string;
   title: string;
   status: string;
   englishSlug: string | null;
+  imageUrl?: string | null;
   publisherStatus: string | null;
   publisherReviewNotes: string | null;
   publisherSubmittedAt: string | null;
@@ -55,11 +38,17 @@ interface Article {
   publishedAt: string | null;
   categoryName: string | null;
   authorName: string | null;
+  authorId?: string | null;
+  isFeatured?: boolean | null;
   vsUsual?: VsUsual | null;
   placements?: ArticlePlacements | null;
+  /** للخبر تغريدة منشورة أو مجدولة: يختفي زر «نشر اجتماعي». */
+  socialPostLive?: boolean;
 }
 
-function deriveState(article: Article): "published" | "pending" | "needs_changes" | "rejected" | "draft" {
+type State = "published" | "pending" | "needs_changes" | "rejected" | "draft";
+
+function deriveState(article: Article): State {
   if (article.status === "published") return "published";
   if (article.status === "archived" || article.publisherStatus === "rejected") return "rejected";
   if (article.publisherStatus === "needs_changes") return "needs_changes";
@@ -67,9 +56,37 @@ function deriveState(article: Article): "published" | "pending" | "needs_changes
   return "draft";
 }
 
-function formatDateTime(value: string | null) {
-  if (!value) return null;
-  return `${formatDateShort(value)} ${formatTime(value, { format24: true })}`;
+const STATE_TAG: Record<State, [string, string]> = {
+  published: ["منشور", "t-g"],
+  needs_changes: ["تحتاج تعديلاتك", "t-a"],
+  pending: ["عند المحرر", "t-b"],
+  rejected: ["مرفوض", "t-r"],
+  draft: ["مسودة", "t-n"],
+};
+
+function stamp(article: Article, state: State) {
+  if (state === "published") return shortDateTime(article.publishedAt || article.createdAt);
+  if (state === "pending") return `أُرسل ${shortDateTime(article.publisherSubmittedAt || article.createdAt)}`;
+  return `أُنشئ ${shortDateTime(article.createdAt)}`;
+}
+
+/** قراءات الخبر مع خط المعتاد في قسمه: الخط الداكن = 1×. */
+function ReadsBar({ views, value }: { views: number | null; value?: VsUsual | null }) {
+  const ratio = value?.ratio ?? null;
+  return (
+    <div style={{ width: 128 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <b className="pp-num" style={{ fontSize: 16 }}>{formatNumber(views ?? 0)}</b>
+        <small className="pp-num" style={{ fontSize: 12, color: ratio !== null && ratio >= 2 ? "var(--pp-g)" : "var(--pp-ink3)" }}>
+          {ratio !== null ? ratioText(ratio) : "مبكر"}
+        </small>
+      </div>
+      <div className="pp-bar" style={{ marginTop: 6 }} title={value ? `المعتاد في القسم: ${formatNumber(value.median)} قراءة` : "مبكر للحكم"}>
+        <i style={{ width: `${ratio !== null ? Math.max(3, Math.min(100, ratio * 25)) : 3}%` }} />
+        <span style={{ position: "absolute", top: -2, bottom: -2, right: "25%", width: 2, background: "#1B2B3A", opacity: 0.35 }} />
+      </div>
+    </div>
+  );
 }
 
 export default function PublisherArticles() {
@@ -86,17 +103,16 @@ export default function PublisherArticles() {
   const { data: overview } = useQuery<{
     publisher: { autoPublish: boolean; agencyName?: string | null };
     stats?: {
+      totalArticles?: number;
       publishedArticles: number;
       publishedThisMonth: number;
       draftArticles: number;
       needsChanges: number;
       pendingReview: number;
     };
-  }>({
-    queryKey: ["/api/publisher/portal/overview"],
-  });
+  }>({ queryKey: ["/api/publisher/portal/overview"], refetchOnMount: "always" });
   const autoPublish = overview?.publisher?.autoPublish === true;
-  const agencyName = overview?.publisher?.agencyName ?? null;
+  const { user } = useAuth();
   const stats = overview?.stats ?? null;
   const { data: socialSettings } = useQuery<{ mode: "off" | "approval" | "direct" }>({
     queryKey: ["/api/publisher/portal/social/settings"],
@@ -110,381 +126,338 @@ export default function PublisherArticles() {
     return left > 0 ? Math.max(1, Math.ceil(left / 3600_000)) : null;
   };
 
-  const articlesQueryKey = [
-    "/api/publisher/portal/articles",
-    {
-      status: statusFilter !== "all" ? statusFilter : undefined,
-      searchQuery,
-      page,
-      limit,
-    },
-  ] as const;
-
   const { data, isLoading, error } = useQuery<{ articles: Article[]; total: number }>({
-    queryKey: articlesQueryKey,
+    queryKey: [
+      "/api/publisher/portal/articles",
+      { status: statusFilter !== "all" ? statusFilter : undefined, searchQuery, page, limit },
+    ],
   });
 
   const deleteMutation = useMutation({
-    mutationFn: async (articleId: string) =>
-      apiRequest(`/api/publisher/portal/articles/${articleId}`, { method: "DELETE" }),
+    mutationFn: async (articleId: string) => apiRequest(`/api/publisher/portal/articles/${articleId}`, { method: "DELETE" }),
     onSuccess: async (res: { message?: string }) => {
-      toast({
-        title: "تم الحذف",
-        description: res?.message || "تم حذف المادة بنجاح",
-      });
+      toast({ title: "تم الحذف", description: res?.message || "تم حذف المادة بنجاح" });
       setDeletingArticle(null);
       await queryClient.invalidateQueries({ queryKey: ["/api/publisher/portal/articles"] });
       await queryClient.invalidateQueries({ queryKey: ["/api/publisher/portal/overview"] });
     },
     onError: (err: Error) => {
-      toast({
-        variant: "destructive",
-        title: "تعذر الحذف",
-        description: err.message || "فشل حذف المادة",
-      });
+      toast({ variant: "destructive", title: "تعذر الحذف", description: err.message || "فشل حذف المادة" });
     },
   });
 
-  if (error) {
-    toast({
-      variant: "destructive",
-      title: "خطأ",
-      description: "حدث خطأ أثناء تحميل المقالات",
-    });
-  }
-
-  const getStatusBadge = (state: ReturnType<typeof deriveState>) => {
-    const variants: Record<string, { label: string; className: string }> = {
-      draft: { label: "مسودة", className: "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200" },
-      pending: {
-        label: "عند المحرر",
-        className: "bg-yellow-100 text-yellow-800 border-yellow-300 dark:bg-yellow-900/40 dark:text-yellow-200",
-      },
-      needs_changes: {
-        label: "تحتاج تعديلات",
-        className: "bg-orange-100 text-orange-800 border-orange-300 dark:bg-orange-900/40 dark:text-orange-200",
-      },
-      published: {
-        label: "منشور",
-        className: "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200",
-      },
-      rejected: {
-        label: "مرفوض",
-        className: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200",
-      },
-    };
-    const config = variants[state];
-    return (
-      <Badge variant="outline" className={cn("rounded-full border-0 font-semibold", config.className)} data-testid={`badge-status-${state}`}>
-        {config.label}
-      </Badge>
-    );
-  };
+  useEffect(() => {
+    if (error) toast({ variant: "destructive", title: "خطأ", description: "حدث خطأ أثناء تحميل المقالات" });
+  }, [error, toast]);
 
   const totalPages = data ? Math.ceil(data.total / limit) : 0;
   const articles = Array.isArray(data?.articles) ? data!.articles : [];
 
   const filters: Array<{ value: string; label: string; count?: number }> = [
-    { value: "all", label: "الكل" },
+    { value: "all", label: "الكل", count: stats?.totalArticles },
     { value: "published", label: "منشور", count: stats?.publishedArticles },
-    { value: "draft", label: "مسودة / عند المحرر", count: stats ? stats.draftArticles : undefined },
-    { value: "archived", label: "مرفوض" },
+    { value: "needs_changes", label: "تحتاج تعديلاتك", count: stats?.needsChanges },
+    { value: "pending", label: "عند المحرر", count: stats?.pendingReview },
+    { value: "rejected", label: "مرفوض" },
   ];
+
+  const rows = articles.map((article) => {
+    const state = deriveState(article);
+    const canPortalEdit = state === "draft" || state === "needs_changes" || state === "pending";
+    const canMainEdit = state === "published" && autoPublish;
+    const canEdit = canPortalEdit || canMainEdit;
+    const canDelete = canPortalEdit || (state === "published" && autoPublish);
+    // مواد الحساب نفسه تُحرر في المحرر الكامل (وفيه «إرسال للمراجعة» للوكالة
+    // «بموافقة»)؛ مادة زميل في الوكالة تبقى في محرر البوابة لأن المحرر الكامل
+    // لا يسمح بتعديل مادة كاتب آخر.
+    const ownArticle = Boolean(user?.id && article.authorId === user.id);
+    const editHref =
+      canMainEdit || (canPortalEdit && ownArticle)
+        ? `/dashboard/articles/${article.id}/edit`
+        : `/dashboard/publisher/article/${article.id}/edit`;
+    const viewHref = article.englishSlug ? `/article/${article.englishSlug}` : `/article/${article.id}`;
+    const socialHoursLeft =
+      state === "published" && socialEnabled && !article.socialPostLive ? socialHoursRemaining(article.publishedAt) : null;
+    return { article, state, canEdit, canDelete, editHref, viewHref, socialHoursLeft };
+  });
+
+  // أقوى خبر ما زالت مهلة تغريدته مفتوحة
+  const tweetPick = rows
+    .filter((r) => r.socialHoursLeft !== null)
+    .sort((a, b) => (b.article.vsUsual?.ratio ?? 0) - (a.article.vsUsual?.ratio ?? 0))[0];
+  const firstReturned = rows.find((r) => r.state === "needs_changes");
+
+  const tips: PortalTip[] = [];
+  if (firstReturned) {
+    tips.push({
+      say: <>هذا الخبر عاد من المحرر{firstReturned.article.publisherReviewNotes ? " بملاحظة تحته" : ""}. عدّلوه ثم أعيدوا الإرسال.</>,
+      target: `nw-${firstReturned.article.id}`,
+      action: { label: "عدّل", run: () => navigate(firstReturned.editHref) },
+    });
+  }
+  if (tweetPick) {
+    const r = tweetPick.article.vsUsual?.ratio;
+    tips.push({
+      say: (
+        <>
+          {r && r >= 1.5 ? <>هذا الخبر قرأه {ratioText(r)} المعتاد. </> : null}
+          اطلبوا له تغريدة على حساب سبق قبل أن تنتهي المهلة، باقٍ {formatNumber(tweetPick.socialHoursLeft ?? 0)} ساعة.
+        </>
+      ),
+      target: `nw-${tweetPick.article.id}`,
+      action: { label: "اطلب تغريدة", run: () => navigate(`/dashboard/publisher/articles/${tweetPick.article.id}/social`) },
+    });
+  }
+  if (!tips.length) {
+    tips.push({ say: <>الخط الداكن على شريط القراءات هو المعتاد لخبر في القسم نفسه داخل سبق. ما تجاوزه قُرئ أكثر من المعتاد.</>, home: true });
+  }
 
   return (
     <PublisherLayout>
-      <div className="w-full space-y-6" dir="rtl">
-        <PublisherPageHeader
-          icon={FileText}
-          eyebrow="أخباري"
-          title={agencyName ? `أخبار ${agencyName} في سبق` : "أخباري"}
-          description="كل ما أرسلتموه، وأين وصل، وكيف قُرئ."
+      <PortalPage bot="sanad" tips={tips} pageKey={`agency-articles-${statusFilter}`}>
+        <PageTop
+          crumb="أخبار الوكالة في سبق"
+          title="أخباري"
+          sub="كل ما أرسلتموه، وأين وصل، وكيف قُرئ."
           actions={
-            <Link href={autoPublish ? "/dashboard/articles/new" : "/dashboard/publisher/article/new"}>
-              <Button className="rounded-xl shadow-sm" data-testid="button-create-article">
-                <Plus className="ml-2 h-4 w-4" />
-                خبر جديد
-              </Button>
+            <Link href="/dashboard/articles/new" className="pp-btn p" data-testid="button-create-article">
+              <Plus size={18} />
+              خبر جديد
             </Link>
           }
         />
 
-        {stats ? (
-          <PublisherStatusStrip
-            testId="articles-status-strip"
-            items={[
-              { label: "منشور", value: formatNumber(stats.publishedArticles) },
-              { label: "هذا الشهر", value: formatNumber(stats.publishedThisMonth) },
-              { label: "تحتاج تعديلاتك", value: formatNumber(stats.needsChanges) },
-              { label: "عند المحرر", value: formatNumber(stats.pendingReview) },
-            ]}
-          />
-        ) : null}
+        <PortalHero
+          compact
+          testId="articles-status-strip"
+          eyebrow="هذا الشهر"
+          big={
+            <>
+              <Num>{formatNumber(stats?.publishedThisMonth ?? 0)}</Num> منشورة
+            </>
+          }
+          unit={
+            <>
+              · <Num>{formatNumber(stats?.needsChanges ?? 0)}</Num> تحتاج تعديلاتك · <Num>{formatNumber(stats?.pendingReview ?? 0)}</Num> عند المحرر
+            </>
+          }
+          say={
+            tweetPick ? (
+              <>
+                «{tweetPick.article.title.length > 40 ? `${tweetPick.article.title.slice(0, 40)}…` : tweetPick.article.title}» ما زال أمامه{" "}
+                <b className="pp-num">{formatNumber(tweetPick.socialHoursLeft ?? 0)}</b> ساعة لطلب تغريدة على حساب سبق.
+              </>
+            ) : (
+              <>إجمالي المنشور <b className="pp-num">{formatNumber(stats?.publishedArticles ?? 0)}</b> خبرًا.</>
+            )
+          }
+        />
 
-        <Card className="overflow-hidden border-border/60 shadow-sm" data-testid="card-articles-table">
-          <div
-            className="flex flex-col gap-3 border-b border-border/60 px-4 py-3 md:flex-row md:items-center md:justify-between"
-            data-testid="card-filters"
-          >
-            <div className="flex flex-wrap gap-0.5 rounded-xl bg-muted/70 p-1" role="group" aria-label="الحالة">
-              {filters.map((f) => (
-                <button
-                  key={f.value}
-                  type="button"
-                  aria-pressed={statusFilter === f.value}
-                  onClick={() => {
-                    setStatusFilter(f.value);
-                    setPage(1);
-                  }}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors",
-                    statusFilter === f.value
-                      ? "bg-card font-semibold text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  data-testid={`filter-${f.value}`}
-                >
-                  {f.label}
-                  {typeof f.count === "number" ? (
-                    <span className="text-[11px] tabular-nums text-muted-foreground">{formatNumber(f.count)}</span>
-                  ) : null}
-                </button>
-              ))}
-            </div>
-            <div className="relative w-full md:max-w-xs">
-              <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="ابحث في العناوين"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
+        <div className="pp-tools" data-testid="card-filters">
+          <div className="pp-chips" role="group" aria-label="الحالة">
+            {filters.map((f) => (
+              <Chip
+                key={f.value}
+                on={statusFilter === f.value}
+                count={typeof f.count === "number" ? f.count : undefined}
+                onClick={() => {
+                  setStatusFilter(f.value);
                   setPage(1);
                 }}
-                className="rounded-xl pr-10"
-                data-testid="input-search"
-              />
-            </div>
+                testId={`filter-${f.value}`}
+              >
+                {f.label}
+              </Chip>
+            ))}
           </div>
+          <SearchBox
+            value={searchQuery}
+            onChange={(v) => {
+              setSearchQuery(v);
+              setPage(1);
+            }}
+            placeholder="ابحث في العناوين"
+            testId="input-search"
+          />
+        </div>
 
+        <div className="pp-grp" data-testid="card-articles-table">
           {isLoading ? (
-            <div className="space-y-3 p-4">
-              {[...Array(5)].map((_, i) => (
-                <Skeleton key={i} className="h-20" />
-              ))}
-            </div>
-          ) : articles.length === 0 ? (
-            <div className="py-14 text-center" data-testid="text-no-articles">
-              <FileText className="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
-              <p className="font-medium">لا توجد أخبار هنا</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {statusFilter === "all" && !searchQuery ? "ابدؤوا بإرسال أول خبر" : "جرّبوا حالة أخرى أو كلمة بحث مختلفة"}
-              </p>
+            <div className="pp-empty">جارٍ التحميل…</div>
+          ) : rows.length === 0 ? (
+            <div className="pp-empty" data-testid="text-no-articles">
+              {statusFilter === "all" && !searchQuery ? "لا أخبار بعد. ابدؤوا بإرسال أول خبر." : "لا أخبار في هذه الحالة أو بهذه الكلمة."}
             </div>
           ) : (
-            <>
-              <ul className="divide-y divide-border/60">
-                {articles.map((article) => {
-                  const state = deriveState(article);
-                  const canPortalEdit = state === "draft" || state === "needs_changes" || state === "pending";
-                  const canMainEdit = state === "published" && autoPublish;
-                  const canEdit = canPortalEdit || canMainEdit;
-                  const canDelete =
-                    state === "draft" ||
-                    state === "needs_changes" ||
-                    state === "pending" ||
-                    (state === "published" && autoPublish);
-                  const editHref = canMainEdit
-                    ? `/dashboard/articles/${article.id}/edit`
-                    : `/dashboard/publisher/article/${article.id}/edit`;
-                  const viewHref = article.englishSlug ? `/article/${article.englishSlug}` : `/article/${article.id}`;
-                  const publishedAt = formatDateTime(article.publishedAt || article.createdAt);
-                  const socialHoursLeft =
-                    state === "published" && socialEnabled ? socialHoursRemaining(article.publishedAt) : null;
-
-                  return (
-                    <li
-                      key={article.id}
-                      className="grid grid-cols-1 gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_150px] lg:grid-cols-[minmax(0,1fr)_170px_120px_auto] lg:items-center lg:gap-5"
-                      data-testid={`row-article-${article.id}`}
+            rows.map(({ article, state, canEdit, canDelete, editHref, viewHref, socialHoursLeft }) => (
+              <div key={article.id} className="pp-row" data-pp-target={`nw-${article.id}`} data-testid={`row-article-${article.id}`}>
+                <Thumb src={article.imageUrl} />
+                <div className="pp-tx">
+                  {state === "published" ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/dashboard/publisher/articles/${article.id}/report`)}
+                      style={{ border: 0, background: "none", padding: 0, textAlign: "start", font: "inherit", color: "inherit", cursor: "pointer" }}
+                      title="عرض تقرير أداء الخبر"
+                      data-testid={`link-report-${article.id}`}
                     >
-                      <div className="min-w-0">
-                        {state === "published" ? (
-                          <button
-                            type="button"
-                            className="text-start font-semibold leading-relaxed hover:text-primary hover:underline"
-                            onClick={() => navigate(`/dashboard/publisher/articles/${article.id}/report`)}
-                            data-testid={`link-report-${article.id}`}
-                          >
-                            {article.title}
-                          </button>
-                        ) : (
-                          <p className="font-semibold leading-relaxed">{article.title}</p>
-                        )}
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-                          {article.categoryName ? (
-                            <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">
-                              {article.categoryName}
-                            </span>
-                          ) : null}
-                          {publishedAt ? <span className="tabular-nums">{publishedAt}</span> : null}
-                          {article.authorName ? (
-                            <span className="inline-flex items-center gap-1">
-                              <User className="h-3 w-3" />
-                              {article.authorName}
-                            </span>
-                          ) : null}
-                          {state === "published" ? <PlacementChips value={article.placements} /> : null}
-                        </div>
-                        {(state === "needs_changes" || state === "rejected") && article.publisherReviewNotes && (
-                          <p className="mt-2 line-clamp-2 rounded-lg bg-orange-50 px-2.5 py-1.5 text-xs text-orange-800 dark:bg-orange-950/40 dark:text-orange-200">
-                            {article.publisherReviewNotes}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="sm:row-span-2 lg:row-span-1">
-                        {state === "published" ? (
-                          <UsualBar views={article.views} value={article.vsUsual} />
-                        ) : (
-                          <span className="text-sm text-muted-foreground">—</span>
-                        )}
-                      </div>
-
-                      <div>{getStatusBadge(state)}</div>
-
-                      <div className="flex flex-wrap items-center gap-1 lg:justify-end">
-                        {socialHoursLeft !== null ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-8 gap-1.5 rounded-lg border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary"
-                            data-testid={`button-social-${article.id}`}
-                            title="نشر اجتماعي على X"
-                            onClick={() => navigate(`/dashboard/publisher/articles/${article.id}/social`)}
-                          >
-                            <Share2 className="h-3.5 w-3.5" />
-                            نشر اجتماعي
-                            <span className="text-[11px] tabular-nums opacity-75">باقي {socialHoursLeft} س</span>
-                          </Button>
-                        ) : null}
-                        {state === "published" ? (
-                          <Button variant="ghost" size="icon" asChild data-testid={`button-view-${article.id}`} title="عرض">
-                            <a href={viewHref} target="_blank" rel="noreferrer">
-                              <Eye className="h-4 w-4" />
-                            </a>
-                          </Button>
-                        ) : null}
-                        {canEdit ? (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            data-testid={`button-edit-${article.id}`}
-                            title="تعديل"
-                            onClick={() => navigate(editHref)}
-                          >
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                        ) : null}
-                        {canDelete ? (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            data-testid={`button-delete-${article.id}`}
-                            title="حذف"
-                            onClick={() => setDeletingArticle(article)}
-                          >
-                            <Trash2 className="h-4 w-4 text-destructive" />
-                          </Button>
-                        ) : null}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between border-t border-border/60 px-4 py-3">
-                  <p className="text-sm text-muted-foreground" data-testid="text-pagination-info">
-                    صفحة {page} من {totalPages}
-                  </p>
-                  <div className="flex gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      disabled={page === 1}
-                      data-testid="button-prev-page"
-                    >
-                      السابق
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                      disabled={page === totalPages}
-                      data-testid="button-next-page"
-                    >
-                      التالي
-                    </Button>
+                      <b>{article.title}</b>
+                    </button>
+                  ) : (
+                    <b>{article.title}</b>
+                  )}
+                  <div className="pp-meta">
+                    {article.categoryName ? <span className="pp-tag t-b">{article.categoryName}</span> : null}
+                    <span className="pp-num">{stamp(article, state)}</span>
+                    {article.authorName ? <span>{article.authorName}</span> : null}
+                    {state === "published" && article.placements?.featured ? <span className="pp-tag t-v">مميز في الرئيسية</span> : null}
+                    {state === "published" && article.placements?.breaking ? <span className="pp-tag t-r">عاجل</span> : null}
+                    {state === "published" && article.placements?.x ? <span className="pp-tag t-n">منشور على X</span> : null}
                   </div>
+                  {(state === "needs_changes" || state === "rejected") && article.publisherReviewNotes ? (
+                    <div className="pp-meta" style={{ color: state === "rejected" ? "var(--pp-r)" : "var(--pp-a)" }}>
+                      ملاحظة المحرر: {article.publisherReviewNotes}
+                    </div>
+                  ) : null}
                 </div>
-              )}
-            </>
-          )}
-        </Card>
-        <p className="text-xs text-muted-foreground">
-          الخط الداكن على شريط القراءات هو المعتاد في قسم الخبر داخل سبق. يمكن طلب تغريدة للخبر خلال 72 ساعة من نشره.
-        </p>
-
-        <AlertDialog
-          open={!!deletingArticle}
-          onOpenChange={(open) => {
-            if (!open && !deleteMutation.isPending) setDeletingArticle(null);
-          }}
-        >
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>تأكيد الحذف</AlertDialogTitle>
-              <AlertDialogDescription className="text-right space-y-2">
-                <span className="block">
-                  {deletingArticle?.status === "published"
-                    ? "ستُأرشف المادة وتُزال من الموقع. لا يمكن التراجع بسهولة."
-                    : "سيتم حذف هذه المسودة من قائمة موادكم."}
-                </span>
-                {deletingArticle ? (
-                  <span className="block font-medium text-foreground">
-                    «{deletingArticle.title}»
+                <div className="pp-end">
+                  {state === "published" ? (
+                    <ReadsBar views={article.views} value={article.vsUsual} />
+                  ) : (
+                    <span style={{ width: 128, color: "var(--pp-ink3)", fontSize: 13 }}>{state === "rejected" ? "لم يُنشر" : "بعد النشر"}</span>
+                  )}
+                  <span className={`pp-tag ${STATE_TAG[state][1]}`} style={{ minWidth: 92, justifyContent: "center" }} data-testid={`badge-status-${state}`}>
+                    {STATE_TAG[state][0]}
                   </span>
-                ) : null}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter className="gap-2">
-              <AlertDialogCancel disabled={deleteMutation.isPending}>إلغاء</AlertDialogCancel>
-              <AlertDialogAction
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                disabled={deleteMutation.isPending || !deletingArticle}
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (deletingArticle) deleteMutation.mutate(deletingArticle.id);
-                }}
-                data-testid="button-confirm-delete"
-              >
-                {deleteMutation.isPending ? (
-                  <>
-                    <Loader2 className="ml-2 h-4 w-4 animate-spin" />
-                    جاري الحذف...
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="ml-2 h-4 w-4" />
-                    حذف
-                  </>
-                )}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </div>
+                  {socialHoursLeft !== null ? (
+                    <button
+                      type="button"
+                      className="pp-btn sm sb"
+                      onClick={() => navigate(`/dashboard/publisher/articles/${article.id}/social`)}
+                      title={`باقٍ ${socialHoursLeft} ساعة لطلب التغريدة`}
+                      data-testid={`button-social-${article.id}`}
+                    >
+                      <Share2 size={16} />
+                      تغريدة
+                    </button>
+                  ) : null}
+                  {state === "published" ? (
+                    <>
+                      <button
+                        type="button"
+                        className="pp-btn sm s"
+                        title="تقرير الأداء"
+                        aria-label="تقرير الأداء"
+                        onClick={() => navigate(`/dashboard/publisher/articles/${article.id}/report`)}
+                      >
+                        <BarChart3 size={16} />
+                      </button>
+                      <a className="pp-btn sm s" href={viewHref} target="_blank" rel="noreferrer" title="عرض الخبر في سبق" aria-label="عرض الخبر في سبق" data-testid={`button-view-${article.id}`}>
+                        <Eye size={16} />
+                      </a>
+                    </>
+                  ) : null}
+                  {canEdit ? (
+                    <button
+                      type="button"
+                      className={`pp-btn sm ${state === "needs_changes" ? "p" : "s"}`}
+                      onClick={() => navigate(editHref)}
+                      title="تعديل"
+                      aria-label="تعديل"
+                      data-testid={`button-edit-${article.id}`}
+                    >
+                      <PenLine size={16} />
+                      {state === "needs_changes" ? "عدّل" : null}
+                    </button>
+                  ) : null}
+                  {canDelete ? (
+                    <button
+                      type="button"
+                      className="pp-btn sm t"
+                      style={{ color: "var(--pp-r)" }}
+                      onClick={() => setDeletingArticle(article)}
+                      title="حذف"
+                      aria-label="حذف"
+                      data-testid={`button-delete-${article.id}`}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ))
+          )}
+
+          {totalPages > 1 ? (
+            <div className="pp-row" style={{ justifyContent: "space-between" }}>
+              <small style={{ color: "var(--pp-ink3)" }} data-testid="text-pagination-info">
+                صفحة <Num>{page}</Num> من <Num>{totalPages}</Num>
+              </small>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="pp-btn sm s" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1} data-testid="button-prev-page">
+                  السابق
+                </button>
+                <button type="button" className="pp-btn sm s" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page === totalPages} data-testid="button-next-page">
+                  التالي
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="pp-foot">
+            <Info size={15} style={{ flex: "none", marginTop: 2 }} />
+            <span>
+              الخط الداكن على الشريط هو المعتاد لخبر في القسم نفسه داخل سبق. يمكن طلب تغريدة للخبر خلال 72 ساعة من نشره.
+              {typeof data?.total === "number" ? <> إجمالي النتائج: <Num>{formatNumber(data.total)}</Num>.</> : null}
+            </span>
+          </div>
+        </div>
+      </PortalPage>
+
+      <AlertDialog
+        open={!!deletingArticle}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) setDeletingArticle(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>تأكيد الحذف</AlertDialogTitle>
+            <AlertDialogDescription className="text-right space-y-2">
+              <span className="block">
+                {deletingArticle?.status === "published"
+                  ? "ستُأرشف المادة وتُزال من الموقع. لا يمكن التراجع بسهولة."
+                  : "سيتم حذف هذه المسودة من قائمة موادكم."}
+              </span>
+              {deletingArticle ? <span className="block font-medium text-foreground">«{deletingArticle.title}»</span> : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2">
+            <AlertDialogCancel disabled={deleteMutation.isPending}>إلغاء</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={deleteMutation.isPending || !deletingArticle}
+              onClick={(e) => {
+                e.preventDefault();
+                if (deletingArticle) deleteMutation.mutate(deletingArticle.id);
+              }}
+              data-testid="button-confirm-delete"
+            >
+              {deleteMutation.isPending ? (
+                <>
+                  <Loader2 className="ml-2 h-4 w-4 animate-spin" />
+                  جاري الحذف...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="ml-2 h-4 w-4" />
+                  حذف
+                </>
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </PublisherLayout>
   );
 }

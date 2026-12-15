@@ -3,21 +3,25 @@
  * بسرعة القراءة، و«تعرّف على كاتب»، وقائمة الكتّاب أبجديًا.
  * القواعد الخالصة في shared/opinionFront.ts.
  */
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { db } from "../db";
 import { articles, categories, users } from "@shared/schema";
 import { memoryCache } from "../memoryCache";
 import {
+  OPINION_STRIP_DAYS,
   pickHotArticles,
   pickSpotlight,
   riyadhDayKey,
-  riyadhWeekDays,
+  riyadhDaysBefore,
+  riyadhDayWindowUtcBounds,
+  riyadhRecentDays,
   rotateByHour,
   sortRosterByName,
 } from "@shared/opinionFront";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CACHE_TTL_MS = 60_000;
+const WINDOW_CACHE_TTL_MS = 5 * 60_000;
 
 export type OpinionFrontArticle = {
   id: string;
@@ -65,7 +69,18 @@ function displayName(firstName: string | null, lastName: string | null): string 
   return `${firstName || ""} ${lastName || ""}`.trim();
 }
 
-async function loadRecentArticles(since: Date): Promise<(OpinionFrontArticle & { views: number; authorId: string | null })[]> {
+async function loadRecentArticles(
+  since: Date,
+  beforeExclusive?: Date,
+): Promise<(OpinionFrontArticle & { views: number; authorId: string | null })[]> {
+  const conditions = [
+    eq(articles.articleType, "opinion"),
+    eq(articles.status, "published"),
+    gte(articles.publishedAt, since),
+  ];
+  if (beforeExclusive) {
+    conditions.push(lt(articles.publishedAt, beforeExclusive));
+  }
   const rows = await db
     .select({
       id: articles.id,
@@ -93,13 +108,7 @@ async function loadRecentArticles(since: Date): Promise<(OpinionFrontArticle & {
     .from(articles)
     .leftJoin(categories, eq(articles.categoryId, categories.id))
     .leftJoin(users, eq(articles.authorId, users.id))
-    .where(
-      and(
-        eq(articles.articleType, "opinion"),
-        eq(articles.status, "published"),
-        gte(articles.publishedAt, since),
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(desc(articles.publishedAt))
     // سقف أمان فقط: نحو 5 مقالات يوميًا = قرابة 300 في 60 يومًا، فلا تُقتطع إحصاءات الكتّاب.
     .limit(2000);
@@ -141,14 +150,14 @@ function publicArticle(a: OpinionFrontArticle & { views?: number; authorId?: str
 
 export async function getOpinionFront(now = new Date()): Promise<OpinionFrontPayload> {
   const hourKey = Math.floor(now.getTime() / (60 * 60 * 1000));
-  const cacheKey = `opinion:front:v1:${hourKey}`;
+  const cacheKey = `opinion:front:v2:${hourKey}`;
   const cached = memoryCache.get<OpinionFrontPayload>(cacheKey);
   if (cached) return cached;
 
   // 60 يومًا: قائمة الكتّاب، و30 منها لمقياس الظهور، وأسبوعان لمقالات الصفحة.
   const recent = await loadRecentArticles(new Date(now.getTime() - 60 * DAY_MS));
   const todayKey = riyadhDayKey(now);
-  const week = riyadhWeekDays(now);
+  const week = riyadhRecentDays(now);
   const pageSince = now.getTime() - 14 * DAY_MS;
 
   const byDay: Record<string, typeof recent> = {};
@@ -160,7 +169,7 @@ export async function getOpinionFront(now = new Date()): Promise<OpinionFrontPay
   const latestDay = Object.keys(byDay).sort().pop() || null;
 
   const articlesByDay: Record<string, OpinionFrontArticle[]> = {};
-  const wanted = new Set(week.filter((d) => !d.isFuture).map((d) => d.key));
+  const wanted = new Set(week.map((d) => d.key));
   if (latestDay) wanted.add(latestDay);
   for (const key of wanted) {
     // الأقدم أولًا ثم إزاحة كل ساعة لليوم الحالي؛ الأيام الماضية بترتيب النشر.
@@ -218,5 +227,67 @@ export async function getOpinionFront(now = new Date()): Promise<OpinionFrontPay
     roster: { total: writerList.length, writers: sortRosterByName(writerList).map(strip) },
   };
   memoryCache.set(cacheKey, payload, CACHE_TTL_MS);
+  return payload;
+}
+
+export type OpinionFrontDaysWindowPayload = {
+  days: { key: string; count: number; isToday: boolean; isFuture: boolean }[];
+  articlesByDay: Record<string, OpinionFrontArticle[]>;
+  hasMore: boolean;
+};
+
+/**
+ * جلب دفعة أيام أقدم لشريط تقويم صفحة الرأي (قبل `beforeKey` مباشرة، الأحدث فالأقدم)
+ * مع مقالات كل يوم ومؤشر وجود مقالات أقدم في الأرشيف.
+ */
+export async function getOpinionFrontDaysWindow(
+  beforeKey: string,
+  count = OPINION_STRIP_DAYS,
+  now = new Date(),
+): Promise<OpinionFrontDaysWindowPayload> {
+  const todayKey = riyadhDayKey(now);
+  const windowDays = riyadhDaysBefore(beforeKey, count, todayKey);
+  const bounds = riyadhDayWindowUtcBounds(windowDays.map((d) => d.key));
+  if (!bounds) {
+    return { days: [], articlesByDay: {}, hasMore: false };
+  }
+
+  const cacheKey = `opinion:front:days:v1:${beforeKey}:${windowDays.length}`;
+  const cached = memoryCache.get<OpinionFrontDaysWindowPayload>(cacheKey);
+  if (cached) return cached;
+
+  const [inRange, olderRow] = await Promise.all([
+    loadRecentArticles(bounds.start, bounds.endExclusive),
+    db
+      .select({ id: articles.id })
+      .from(articles)
+      .where(
+        and(
+          eq(articles.articleType, "opinion"),
+          eq(articles.status, "published"),
+          lt(articles.publishedAt, bounds.start),
+        ),
+      )
+      .limit(1),
+  ]);
+
+  const byDay: Record<string, typeof inRange> = {};
+  for (const a of inRange) {
+    const key = riyadhDayKey(new Date(a.publishedAt));
+    (byDay[key] ||= []).push(a);
+  }
+
+  const articlesByDay: Record<string, OpinionFrontArticle[]> = {};
+  for (const d of windowDays) {
+    const list = [...(byDay[d.key] || [])].sort((a, b) => a.publishedAt.localeCompare(b.publishedAt));
+    articlesByDay[d.key] = (d.key === todayKey ? rotateByHour(list, now) : list).map(publicArticle);
+  }
+
+  const payload: OpinionFrontDaysWindowPayload = {
+    days: windowDays.map((d) => ({ ...d, count: (byDay[d.key] || []).length })),
+    articlesByDay,
+    hasMore: olderRow.length > 0,
+  };
+  memoryCache.set(cacheKey, payload, WINDOW_CACHE_TTL_MS);
   return payload;
 }

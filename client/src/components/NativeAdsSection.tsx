@@ -1,22 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+/**
+ * المحتوى المدفوع أسفل الخبر — يُخدم من «إعلانات سبق» (placement=article_bottom)
+ * ويقيس الظهور الحقيقي لكل بطاقة (نصف البطاقة ثانية متصلة).
+ */
+import type { ReactNode } from "react";
 import { Link } from "wouter";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ArrowLeft, Sparkles } from "lucide-react";
-
-interface NativeAd {
-  id: string;
-  title: string;
-  description: string | null;
-  imageUrl: string;
-  destinationUrl: string;
-  callToAction: string | null;
-  advertiserName: string;
-  advertiserLogo: string | null;
-  priority: number;
-}
+import { openSabqAd, useServedAds, type ServedAd } from "@/components/SabqAdSlot";
+import { useSabqAdViewability } from "@/lib/sabqAdsTracking";
 
 interface NativeAdsSectionProps {
   articleId?: string;
@@ -25,86 +18,19 @@ interface NativeAdsSectionProps {
   limit?: number;
 }
 
-function generateSessionId(): string {
-  if (typeof window !== "undefined") {
-    let sessionId = sessionStorage.getItem("native_ads_session");
-    if (!sessionId) {
-      sessionId = `${Date.now()}-${Math.random().toString(36).substring(2, 15)}`;
-      sessionStorage.setItem("native_ads_session", sessionId);
-    }
-    return sessionId;
-  }
-  return `ssr-${Date.now()}`;
+function Tracked({ ad, category, children, className, testId }: { ad: ServedAd; category?: string; children: ReactNode; className?: string; testId?: string }) {
+  const ref = useSabqAdViewability(ad.id, category);
+  return (
+    <div ref={ref} className={className} data-testid={testId} onClick={() => openSabqAd(ad, category)}>
+      {children}
+    </div>
+  );
 }
 
-export function NativeAdsSection({
-  articleId,
-  categorySlug,
-  keywords,
-  limit = 4,
-}: NativeAdsSectionProps) {
-  const sessionId = useMemo(() => generateSessionId(), []);
-  const trackedImpressions = useRef<Set<string>>(new Set());
-
-  const queryParams = useMemo(() => {
-    const params = new URLSearchParams();
-    if (categorySlug) params.append("category", categorySlug);
-    if (keywords?.length) params.append("keyword", keywords[0]);
-    params.append("limit", String(limit));
-    return params.toString();
-  }, [categorySlug, keywords, limit]);
-
-  const { data: ads, isLoading } = useQuery<NativeAd[]>({
-    queryKey: ["/api/native-ads/public", queryParams],
-    queryFn: async () => {
-      const response = await fetch(`/api/native-ads/public?${queryParams}`, {
-        credentials: "include",
-      });
-      if (!response.ok) {
-        throw new Error("Failed to fetch native ads");
-      }
-      return response.json();
-    },
-    staleTime: 60000,
-    retry: false,
-  });
-
-  useEffect(() => {
-    if (!ads?.length) return;
-
-    ads.forEach((ad) => {
-      if (trackedImpressions.current.has(ad.id)) return;
-      trackedImpressions.current.add(ad.id);
-
-      fetch(`/api/native-ads/${ad.id}/impression`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          articleId,
-          sessionId,
-        }),
-      }).catch(console.error);
-    });
-  }, [ads, articleId, sessionId]);
-
-  const handleAdClick = (ad: NativeAd) => {
-    // Open URL first (synchronously) to avoid popup blockers on mobile
-    if (ad.destinationUrl) {
-      window.open(ad.destinationUrl, "_blank", "noopener,noreferrer");
-    }
-
-    // Track click asynchronously (fire and forget)
-    fetch(`/api/native-ads/${ad.id}/click`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({
-        articleId,
-        sessionId,
-      }),
-    }).catch((error) => console.error("Failed to track click:", error));
-  };
+export function NativeAdsSection({ categorySlug, limit = 4 }: NativeAdsSectionProps) {
+  const { data, isLoading } = useServedAds("article_bottom", categorySlug, Math.min(3, limit));
+  const ads = Array.isArray(data) ? data : [];
+  const handleAdClick = (ad: ServedAd) => openSabqAd(ad, categorySlug);
 
   if (isLoading) {
     return (
@@ -147,7 +73,7 @@ export function NativeAdsSection({
     );
   }
 
-  if (!ads?.length) {
+  if (!ads.length) {
     return null;
   }
 
@@ -162,7 +88,7 @@ export function NativeAdsSection({
           className="inline-block text-xs text-muted-foreground/70"
           data-testid="native-ads-header"
         >
-          شريك المحتوى
+          محتوى مدفوع
         </span>
         <div className="flex-1 h-px bg-border/50" />
         <Link href="/advertise">
@@ -179,11 +105,10 @@ export function NativeAdsSection({
       {/* Desktop: Full card grid layout */}
       <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-4 gap-4">
         {ads.map((ad) => (
+          <Tracked key={ad.id} ad={ad} category={categorySlug}>
           <Card
-            key={ad.id}
-            className="overflow-hidden hover-elevate cursor-pointer group"
+            className="overflow-hidden hover-elevate cursor-pointer group h-full"
             data-testid={`native-ad-card-${ad.id}`}
-            onClick={() => handleAdClick(ad)}
           >
             <div className="aspect-video relative overflow-hidden bg-muted">
               <img
@@ -244,18 +169,14 @@ export function NativeAdsSection({
               </div>
             </div>
           </Card>
+          </Tracked>
         ))}
       </div>
 
       {/* Mobile: 2-column grid with content */}
       <div className="md:hidden grid grid-cols-2 gap-3">
         {ads.map((ad) => (
-          <article
-            key={ad.id}
-            className="rounded-lg overflow-hidden bg-card border border-border/50 hover:border-border transition-colors cursor-pointer group"
-            data-testid={`native-ad-card-mobile-${ad.id}`}
-            onClick={() => handleAdClick(ad)}
-          >
+          <Tracked key={ad.id} ad={ad} category={categorySlug} testId={`native-ad-card-mobile-${ad.id}`} className="rounded-lg overflow-hidden bg-card border border-border/50 hover:border-border transition-colors cursor-pointer group">
             <div className="aspect-[16/10] overflow-hidden bg-muted">
               <img
                 src={ad.imageUrl}
@@ -286,7 +207,7 @@ export function NativeAdsSection({
                 </span>
               </div>
             </div>
-          </article>
+          </Tracked>
         ))}
       </div>
     </section>

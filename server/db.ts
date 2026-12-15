@@ -18,6 +18,7 @@ import ws from "ws";
 import { sql } from "drizzle-orm";
 import * as schema from "@shared/schema";
 import {
+  getLeaderLockPoolConfig,
   getSessionFallbackPoolConfig,
   shouldRunStartupMaintenance,
 } from "./dbPoolConfig";
@@ -46,6 +47,7 @@ let _dbEverConnected = false;
 let _dbLastError: string | null = null;
 let _reconnectTimer: ReturnType<typeof setInterval> | null = null;
 let _sessionFallbackPool: any;
+let _leaderLockPool: any;
 
 function getDatabaseUrl(): string | undefined {
   return process.env.NEON_DATABASE_URL || process.env.DATABASE_URL;
@@ -147,6 +149,41 @@ export function getSessionFallbackPool(): any {
     `[Session Pool] Isolated PostgreSQL pool initialized (max=${poolConfig.max}, connTimeout=${poolConfig.connectionTimeoutMillis}ms, queryTimeout=${poolConfig.query_timeout}ms)`,
   );
   return _sessionFallbackPool;
+}
+
+/**
+ * بركة صغيرة لقفل القيادة على اتصال مباشر (بلا `-pooler`). القفل الاستشاري
+ * مرتبط بجلسة Postgres؛ عبر PgBouncer (transaction mode) يعلق على اتصال خلفي
+ * مشترك فيتعطل الانتقال بعد النشر ويصير «قائدان» حين يصادف طلبان الاتصال نفسه
+ * (حادثة 2026-12-11). راجع server/leaderElection.ts.
+ */
+export function getLeaderLockPool(): any {
+  if (_leaderLockPool) return _leaderLockPool;
+
+  const databaseUrl = getDatabaseUrl();
+  if (!databaseUrl) {
+    throw new Error("Database URL is required for the leader lock");
+  }
+
+  const poolConfig = getLeaderLockPoolConfig(databaseUrl);
+  _leaderLockPool = DB_DRIVER === "pg"
+    ? new PgPool(poolConfig)
+    : new NeonPool(poolConfig);
+
+  const handleLeaderPoolError = (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("[Leader Lock Pool] Unexpected client error:", message);
+  };
+  if (DB_DRIVER === "pg") {
+    installPostgresPoolErrorHandling(_leaderLockPool, handleLeaderPoolError);
+  } else {
+    _leaderLockPool.on("error", handleLeaderPoolError);
+  }
+
+  let host = "unknown";
+  try { host = new URL(poolConfig.connectionString).hostname; } catch {}
+  console.log(`[Leader Lock Pool] Dedicated session pool initialized (host=${host})`);
+  return _leaderLockPool;
 }
 
 async function verifyConnection(): Promise<boolean> {

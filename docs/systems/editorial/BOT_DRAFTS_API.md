@@ -1,6 +1,6 @@
 # Bot Drafts API — مسودات ونشر وجدولة وإدارة بعد النشر لبوت «نشر سبق»
 
-> آخر مراجعة: 2026-11-18 | المالك: editorial | الحالة: مسودة، جاهز للمناوب، نشر موثوق قابل للاستعادة، جدولة، تعديل المحتوى بعد النشر، ثم أرشفة وتعديل الموعد والظهور.
+> آخر مراجعة: 2026-12-12 | المالك: editorial | الحالة: مسودة، جاهز للمناوب، نشر موثوق قابل للاستعادة، جدولة، تعديل المحتوى بعد النشر، تقارير تشغيلية وفحص تكرار آمن، ثم أرشفة وتعديل الموعد والظهور.
 
 > **ابدأ من «محرر الأخبار الموسّع» أسفل هذا الدليل عند استخدام اعتماد `nashr-sabq`.** الأوصاف التاريخية التالية تخص بقية الاعتمادات عند الاختلاف؛ لا تمس صلاحيات التوكن الشخصي.
 
@@ -46,6 +46,8 @@
 | `POST` | `/api/internal/bot-drafts/images` | رفع صورة غلاف واحدة إلى R2 (`sabq-news-images` / `media.sabq.org`) عبر `newsImageStorageService` |
 | `GET` | `/api/internal/bot-drafts/:id` | قراءة حالة المسودة ومعرّفها ورابط التحرير. إن لم يكن الصف للبوت يُقرأ أي خبر `published` (قراءة فقط) |
 | `GET` | `/api/internal/bot-drafts/by-public-id/:publicId` | إيجاد خبر `published` من رابطه العام `/article/<publicId>` (`englishSlug` أو `slug`) |
+| `GET` | `/api/internal/bot-drafts/admin/report` | تقرير قراءة لمسؤول النظام عبر توكن شخصي: عدادات اليوم بالوكالة، سجل المواد، تقويم الجدولة، سجل الرصيد والتنبيهات |
+| `POST` | `/api/internal/bot-drafts/duplicates` | فحص عناوين مشابهة؛ جسم JSON لتجنب تسريب العنوان في URL. التوكن الشخصي غير الإداري يرى المنشور العام والمجدول المملوك له فقط؛ مسؤول النظام يرى كل النتائج المسموح بها |
 | `GET` | `/api/internal/bot-drafts/history?ids=<id,id,…>` | إسقاط تاريخ محدود لتواريخ النشر؛ للتوكن الشخصي المالك فقط |
 | `PATCH` | `/api/internal/bot-drafts/:id` | تحديث محتوى مسودة بوت `draft` أو أي خبر `published` أياً كان مصدره. نفس شكل الجسم |
 | `PATCH` | `/api/internal/bot-drafts/:id/ready` | انتقال واحد: `draft` → `ready_to_publish`. جسم فارغ. لا نشر |
@@ -71,6 +73,12 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 ```
 
 كل الردود `Cache-Control: private, no-store`.
+
+### تقارير «نشر سبق» وفحص التكرار
+
+التقرير الإداري قراءة فقط ولا يغيّر قاعدة البيانات. يتطلب `Bearer botpub_*` مرتبطاً بحساب شخصي، وإعادة تحقق لحظية من دور `system_admin` أو `system.admin` أو `superadmin` ومن صلاحية `system.view_audit`. توكنات البوت المشتركة مرفوضة. معاملات التقرير الاختيارية: `from`, `to` (ISO-8601 مع المنطقة)، `agencyId`, `editorId`, `status`, `limit`, `offset`. يعيد `today` (منشور/مجدول اليوم بتوقيت الرياض وبحسب الوكالة)، `history` (المحرر الفعلي من آخر حدث مع fallback إلى submitter، التاريخ، الحالة والوكالة والرابط العام للمنشور فقط)، `calendar` (الجدولة القادمة حتى 30 يوماً عند غياب نطاق مستقبلي)، `credits` (السجل الفعلي مع الفاعل والمادة والتحويلات)، و`alerts` (باقات منخفضة/قريبة الانتهاء وحجم نشر غير معتاد). كل الأرقام مأخوذة من الصفوف القائمة وليست تقديراً من الرصيد.
+
+فحص التكرار `POST /api/internal/bot-drafts/duplicates` يقبل `{ title, from?, to?, agencyId?, excludeId?, limit? }`. افتراضياً يفحص آخر 30 يوماً من الأخبار المنشورة و30 يوماً قادمة للجدولة. مسؤول النظام يرى كل المواد المنشورة/المجدولة في النطاق؛ التوكن الشخصي العادي يرى الأخبار المنشورة العامة (بدون كشف الوكالة) والمجدولة التي يملكها فقط. لا يعرض رابطاً عاماً للمادة المجدولة، ولا يعيد محتوى الخبر أو بيانات الحسابات.
 
 طلبات الخوادم الصادرة إلى `api.sabq.org` يجب أن ترسل `User-Agent` متصفّح عادي؛ بدونها قد يرد Cloudflare الخطأ 1010. مثال: `User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)`. عميل `scripts/bot-drafts-client.ts` يضبط هذا الافتراضي تلقائياً.
 
@@ -342,7 +350,7 @@ curl -sS "$B/api/internal/bot-drafts/by-public-id/abc12xy" \
 | `publicId` فارغ بعد القص أو أطول من 300 حرف | `400 validation_error` |
 | توكن مفقود أو خاطئ | `401 unauthorized` |
 | توكن شخصي بلا صلاحية `read` | `403 forbidden_action` |
-| ورد في المادة عنصر من «الكلمات المحظورة من النشر» عند النشر أو الجدولة | `403 forbidden_action` مع `details.reason="banned_word"` و`details.bannedWords`؛ اعرض `message` كما هي |
+| ورد في المادة عنصر من «الكلمات المحظورة من النشر» عند النشر أو الجدولة | `403 forbidden_action` مع `details.reason="banned_word"` و`details.bannedWords` و`details.held=true` (حُفظت مسودة بانتظار رئيس التحرير)؛ اعرض `message` كما هي. إضافة كلمات للقائمة: `POST /api/internal/bot-banned-words` (انظر SYSTEM.md) |
 | خبر وكالة (`publisherId` من التوكن) وباقة الوكالة بلا رصيد صالح، عند النشر أو الجدولة | `403 forbidden_action` مع `details.reason="no_credits"` والرسالة نفسها التي في لوحة الناشر؛ اعرض `message` كما هي. الخصم يتم داخل معاملة النشر نفسها (رصيد واحد لكل خبر، مرة واحدة)، فلا يُنشر خبر وكالة بلا خصم. الجدولة تفحص وجود رصيد دون حجزه؛ إن انتهى الرصيد قبل الموعد تُعاد المادة مسودة مع `scheduleFailure` ولا تُنشر |
 
 ### نشر فوري — `POST /api/internal/bot-drafts/:id/publish`
@@ -561,7 +569,7 @@ User-Agent: Mozilla/5.0 (compatible; SabqBotDrafts/1.0)
 
 من يختار: البوتان المشتركان `grok-bot` و`nashr-sabq` من كل الناشرين افتراضيًا؛ التوكن الشخصي لمحرر سبق من قائمته في `user_publisher_access` (مسؤول النظام: الكل)؛ حساب الوكالة لا يختار (أخباره لوكالته). يضيف `BOT_DRAFTS_PUBLISHER_CHOICE_BOTS` أسماء بوتات مشتركة مفصولة بفواصل إلى الافتراضيات ولا يستبدلها؛ غير المسموح له يعود `403`.
 
-- `GET /api/internal/bot-drafts/publishers` → `{ mode, publishers: [{ id, name, canPublish, blockedReason, isUnlimited, remainingCredits, expiresAt }], defaultPublisherId, canChangeAfterPublish }`.
+- `GET /api/internal/bot-drafts/publishers` → `{ mode, publishers: [{ id, name, canPublish, blockedReason, isUnlimited, remainingCredits, expiresAt }], defaultPublisherId, canChangeAfterPublish, canViewReport }`.
 - `POST` و`PATCH /api/internal/bot-drafts[/:id]`: حقل `onBehalfPublisherId` (معرّف، أو `null` = خبر سبق، أو بلا إرسال = بلا تغيير).
 - `PATCH /api/internal/bot-drafts/:id/publisher` بجسم `{ "onBehalfPublisherId": "<id>" | null }` لأي حالة: مسودة البوت، المجدولة (يبقى الموعد ويُخصم عند النشر)، أو أي خبر منشور. الأخبار والإنفوجرافيك فقط (`422` للرأي).
 - خبر منشور: يُعاد لرصيد الناشر القديم (`credit_refunded`) ويُخصم من الجديد في معاملة واحدة. بلا رصيد للجديد: `403 forbidden_action` و`details.reason="NO_CREDITS"` ولا يتغير شيء. التوكن الشخصي لغير مسؤول النظام: `409` و`details.reason="PUBLISHER_LOCKED"`.
@@ -988,11 +996,11 @@ Content-Type: application/json
 | المسار | الوصف |
 | --- | --- |
 | `DELETE {base}/:id` | «حذف» = أرشفة ناعمة فقط (لا حذف نهائي). `updateReason` (3–500) و`expectedUpdatedAt` (ISO مع منطقة) إلزاميان لكل الحالات بما فيها المنشور، ويُكتب الحدث والمراجعة وسجل `delete_article`. يقبل الجسم أو query. |
-| `POST {base}/images/generate` | أضيف `intent` (`realistic` \| `illustration` \| `explanatory`) و`model` (قائمة بيضاء: `gemini-nano-banana-2.1`، `gemini-3-pro-image-preview`، `recraft-v3`، `flux-1.1-pro`، `ideogram-2`) و`styleSlug` (نمط من لوحة الأنماط). |
+| `POST {base}/images/generate` | أضيف `intent` (`realistic` \| `illustration` \| `explanatory`) و`model` (قائمة بيضاء: `gemini-nano-banana-3` (الافتراضي منذ 2026-12-10، يرجع تلقائيًا إلى 2.1 عند الفشل)، `gemini-nano-banana-2.1`، `gemini-3-pro-image-preview`، `recraft-v3`، `flux-1.1-pro`، `ideogram-2`) و`styleSlug` (نمط من لوحة الأنماط). |
 | `POST {base}/images/generate-gpt` + `GET .../:jobId` | صورة GPT مدفوعة. `202` ثم استعلام. سقف يومي `BOT_EDITOR_GPT_DAILY_CAP` (الافتراضي 20؛ `0` يوقفها) ويرد `429 daily_cap_reached`. بلا `OPENAI_IMAGES_API_KEY` يرد `503 not_configured`. التكلفة (tokens والثواني) في `bot_editor_operations` بلا نص البرومبت. |
 | `POST {base}/images/edit` | تعديل صورة موجودة على media.sabq.org أو Cloudflare Images فقط (حماية SSRF) وحفظ النتيجة في المكتبة. |
 | `DELETE {base}/media/:mediaId` | حذف من المكتبة لما رفعه/ولّده البوت وغير المستخدم في أي مادة. الصف يُحذف والملف الفعلي في التخزين يبقى، ولقطة الصف في سجل التدقيق. |
-| `POST {base}/ai/titles` · `/ai/proofread` · `/ai/compare-headlines` | عناوين مقترحة، تدقيق لغوي، ومقارنة ثلاثة نماذج. بلا حفظ. المدخل `articleId` أو `content`. |
+| `POST {base}/ai/titles` · `/ai/proofread` · `/ai/compare-headlines` | عناوين مقترحة، تدقيق لغوي، ومقارنة نموذجين (GPT وClaude). بلا حفظ. المدخل `articleId` أو `content`. |
 
 **بوابة رصيد الناشر:** نشر خبر له `publisherId` عبر نشر سبق يخصم رصيداً عبر `chargePublishInTx` (مرة واحدة لكل مادة) ويرد `403 forbidden_action` مع `details.reason = no_credits` عند انعدامه مع تراجع كامل. الجدولة تفحص الرصيد فقط والخصم عند النشر.
 
@@ -1006,7 +1014,7 @@ Content-Type: application/json
 
 | المسار | الوصف |
 | --- | --- |
-| `GET /opinion/drafts` · `GET /opinion/drafts/:id` | لوحة الرأي المسطّحة (بانتظار المكتب ← مجدول ← منشور) وتفاصيل مقال مع المسودة وتحذيرات تعارض الموعد وحالة التجهيز. |
+| `GET /opinion/drafts` · `GET /opinion/drafts/:id` | لوحة الرأي المسطّحة (بانتظار المكتب ← مجدول ← منشور) وتفاصيل مقال مع المسودة وتحذيرات تعارض الموعد وحالة التجهيز. فلاتر اختيارية للقائمة: `status` (`new_draft` = أُرسل للمراجعة، `in_prep`، `scheduled`، `published`) و`since` (ISO-8601، ما أُرسل أو عُدّل بعده؛ التعديل يعيد ظهور المقال فامنع التكرار بمعرّفه). يصل أيضاً بريد فوري لكل مستلمي «بريد البوتات» في صفحة تنبيهات رئيس التحرير. |
 | `PATCH /opinion/drafts/:id` | تعديل `title` و/أو `content` لمسودة بانتظار المكتب أو مجدول (الحالة والموعد كما هما). |
 | `POST /opinion/drafts/:id/prepare` (202) · `GET` | «جهّز وجدول»: تدقيق + ملحقات + صورة + جدولة. تُحتسب صورته ضمن السقف اليومي لصور GPT. |
 | `POST /opinion/drafts/:id/image` · `GET` | توليد الصورة وحدها (`force` اختياري). |
@@ -1031,3 +1039,10 @@ Content-Type: application/json
 | تنظيف | يُحذف من متن كل حفظ للبوت (العربي): الفقرات الفارغة (`<p>&nbsp;</p>`, `<p><br></p>`) و`text-align: right|start` الزائد (تبقى center/left/justify). |
 
 الاستجابة: كائن المسودة نفسه (`id`, `status`, `updatedAt`, …) مع `updatable`. مثال: `PATCH /api/internal/bot-drafts/opinion/published/<id>` بجسم `{"content": "<p>…</p>", "contentFormat": "html", "updateReason": "إصلاح تنسيق", "expectedUpdatedAt": "2026-11-20T06:00:00.126Z"}`.
+
+
+## صور JSON (للموصل وطلبات JSON المباشرة)
+
+بالإضافة إلى multipart، يقبل `POST /api/internal/bot-drafts/images/inline` جسم `{ "dataBase64": "…", "mimeType": "image/jpeg", "filename": "cover.jpg" }`، ويقبل `POST /api/internal/bot-drafts/images/from-url` جسم `{ "url": "https://…" }`. يتوفر المساران نفسيهما تحت `/api/internal/bot-drafts/en/images/`. الاسم اختياري؛ الصيغ JPEG وPNG وWEBP وGIF، وبحد 10MB بعد فك base64. يُفحص محتوى الصورة الفعلي وتُشترط قدرة الصور للهوية الشخصية. لجلب الرابط تُقبل مضيفات الصور الموثوقة المحددة في `safeImageUrl` فقط، مع رفض التحويلات ومهلة وحجم محدودين. الرد 201 له شكل multipart نفسه، ومنه `deliveryUrl`، ويُخزّن في R2 عبر `newsImageStorageService`.
+
+> **عبر موصل MCP (2026-12-06):** المسارات الموصوفة أعلاه بأنها «حصرية لنشر سبق» تقبل أيضًا حساب بوت يصل عبر جسر الموصل، إن منحه المالك العملية في صفحة «صلاحيات البوتات» وسمح دور حسابه بالقدرة (التفاصيل في `docs/systems/mcp-connector/SYSTEM.md`). التنبيه (`push`) يبقى لنشر سبق وحده، والتوكن الشخصي المباشر لا يدخلها.

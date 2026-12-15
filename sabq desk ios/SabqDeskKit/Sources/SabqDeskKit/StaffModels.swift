@@ -44,6 +44,28 @@ public struct StaffCapabilities: Codable, Sendable, Equatable {
     public var canWrite: Bool
     /// «شبكة البوتات» (agent studio, since 2026-12-01). All false when an older server omits it.
     public var canAgentStudio: AgentStudio
+    /// «ناشرو سبق» (since 2026-12-05): read the publishers section / decide in it.
+    /// All false when an older server omits it.
+    public var canPublishers: Publishers
+
+    /// `publishers.manage` or `articles.review` to read; admin roles to decide.
+    public struct Publishers: Codable, Sendable, Equatable {
+        public var view: Bool
+        public var decide: Bool
+
+        public init(view: Bool = false, decide: Bool = false) {
+            self.view = view
+            self.decide = decide
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            view = try container.decodeIfPresent(Bool.self, forKey: .view) ?? false
+            decide = try container.decodeIfPresent(Bool.self, forKey: .decide) ?? false
+        }
+
+        private enum CodingKeys: String, CodingKey { case view, decide }
+    }
 
     /// `agent_studio.view` / `.chat` (talk, run, «نفّذ») / `.manage` (pause and resume).
     public struct AgentStudio: Codable, Sendable, Equatable {
@@ -95,7 +117,7 @@ public struct StaffCapabilities: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case canTickets, canSocial, canSystemHealth, canAdminAlerts, canManageBalances, canOpinion, canPublisherNews
-        case canNews, canReport, canWrite, canAgentStudio
+        case canNews, canReport, canWrite, canAgentStudio, canPublishers
     }
 
     public init(canTickets: Bool = false, canSocial: Social = Social(),
@@ -103,7 +125,8 @@ public struct StaffCapabilities: Codable, Sendable, Equatable {
                 canManageBalances: Bool = false, canOpinion: Opinion = Opinion(),
                 canPublisherNews: Bool = false, canNews: Bool = false,
                 canReport: Bool = false, canWrite: Bool = false,
-                canAgentStudio: AgentStudio = AgentStudio()) {
+                canAgentStudio: AgentStudio = AgentStudio(),
+                canPublishers: Publishers = Publishers()) {
         self.canTickets = canTickets
         self.canSocial = canSocial
         self.canSystemHealth = canSystemHealth
@@ -115,6 +138,7 @@ public struct StaffCapabilities: Codable, Sendable, Equatable {
         self.canReport = canReport
         self.canWrite = canWrite
         self.canAgentStudio = canAgentStudio
+        self.canPublishers = canPublishers
     }
 
     public init(from decoder: Decoder) throws {
@@ -130,6 +154,7 @@ public struct StaffCapabilities: Codable, Sendable, Equatable {
         canReport = try container.decodeIfPresent(Bool.self, forKey: .canReport) ?? false
         canWrite = try container.decodeIfPresent(Bool.self, forKey: .canWrite) ?? false
         canAgentStudio = (try? container.decodeIfPresent(AgentStudio.self, forKey: .canAgentStudio)) ?? AgentStudio()
+        canPublishers = (try? container.decodeIfPresent(Publishers.self, forKey: .canPublishers)) ?? Publishers()
     }
 
     public static let none = StaffCapabilities()

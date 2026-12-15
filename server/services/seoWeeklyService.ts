@@ -39,7 +39,8 @@ export class SeoWeeklyError extends Error {
   }
 }
 
-const SITE = process.env.GSC_SITE_URL || "sc-domain:sabq.org";
+export const GSC_SITE = process.env.GSC_SITE_URL || "sc-domain:sabq.org";
+const SITE = GSC_SITE;
 const SITE_ORIGIN = "https://sabq.org";
 const DASHBOARD_URL = `${(process.env.DASHBOARD_PUBLIC_URL || SITE_ORIGIN).replace(/\/+$/, "")}/dashboard/seo-weekly`;
 const SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
@@ -57,7 +58,8 @@ export function maskedServiceAccount(): string | null {
   return email ? email.replace(/^(.{2}).*?(@.*)$/, "$1***$2") : null;
 }
 
-async function accessToken(): Promise<string> {
+/** رمز دخول Search Console بحساب الخدمة نفسه (قراءة فقط)؛ يستخدمه أيضًا فحص سرعة الأرشفة. */
+export async function accessToken(): Promise<string> {
   const { email, key } = credentials();
   if (!email || !key) throw new SeoWeeklyError("حساب خدمة Google غير مضبوط على الخادم", 503, "not_configured");
   if (!jwt) jwt = new google.auth.JWT({ email, key: normalizePrivateKey(key), scopes: [SCOPE] });

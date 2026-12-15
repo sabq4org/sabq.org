@@ -260,3 +260,20 @@ struct EditorialDesignSystemTests {
         style == .dark ? "dark" : "light"
     }
 }
+
+// MARK: - «لا تكتب تعليمات للإدارة» (12-07)
+
+@Suite struct EditRequestNoteHintTests {
+    @Test func flagsInstructionsToEditors() {
+        #expect(EditRequestNoteHint.looksLikeInstructions("عدّلوا العنوان إلى كذا"))
+        #expect(EditRequestNoteHint.looksLikeInstructions("عدلوا الرقم"))
+        #expect(EditRequestNoteHint.looksLikeInstructions("الرجاء تعديل الفقرة الثانية"))
+        #expect(EditRequestNoteHint.looksLikeInstructions("أضيفوا صورة"))
+    }
+
+    @Test func leavesReasonsAlone() {
+        #expect(!EditRequestNoteHint.looksLikeInstructions("المصدر: بيان الهيئة اليوم"))
+        #expect(!EditRequestNoteHint.looksLikeInstructions("الرقم تغيّر بعد الإعلان"))
+        #expect(!EditRequestNoteHint.looksLikeInstructions(""))
+    }
+}

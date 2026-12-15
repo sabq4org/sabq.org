@@ -58,6 +58,7 @@ import { createPublicApiBurstCache, newPublicApiCacheKey, newPublicApiPolicy } f
 import { createVideoEdgeCache } from "../cloudflare-worker/video-edge-cache.js";
 import { isSitemapPath } from "../cloudflare-worker/sitemap-edge-cache.js";
 import { mawaeedSlugFromPath, serveMawaeedPage } from "./mawaeedPage.js";
+import { legacyRssRedirect } from "../cloudflare-worker/legacy-rss-redirect.js";
 
 export { newPublicApiCacheKey, newPublicApiPolicy };
 
@@ -143,8 +144,9 @@ const STATIC_EXTENSIONS = [
 // them to discover the noindex. Now Google crawls, sees the header, and drops
 // them. KEEP IN SYNC with server/utils/noindexPaths.ts.
 const NOINDEX_PREFIXES = [
-  "/survey", "/meet", "/verify", "/en/settings", "/ur/settings",
+  "/survey", "/meet", "/ads-report", "/verify", "/en/settings", "/ur/settings",
   "/plus-preview", "/nd96-preview", "/v2", "/preferences", "/loyalty",
+  "/loyalty-preview", "/prompt-studio", "/infographic-demo",
   "/sports2", "/sports3", "/sports4", "/sports5",
   // dashboards / admin / internal tooling
   "/dashboard", "/en/dashboard", "/ur/dashboard",
@@ -165,7 +167,7 @@ const NOINDEX_PREFIXES = [
   "/onboarding", "/payment", "/payment-callback", "/advertiser-payment-callback",
   // misc legacy private prefixes
   "/settings", "/notifications",
-  "/advertiser/", "/publisher/", "/staff/",
+  "/advertiser/", "/advertise/create", "/advertise/packages", "/advertise/dashboard", "/advertise/payment/", "/advertise/login", "/advertise/register", "/advertise/done", "/publisher/", "/staff/",
   // روابط دعوات المجالس وواجهاتها شخصية: قابلة للفتح والمشاركة، لا للفهرسة.
   "/gulf-cup/majlis",
 ];
@@ -226,13 +228,13 @@ export function isServiceDatePath(p) {
   return /^\/services\/[a-z0-9-]+$/.test(p);
 }
 
-// Content surfaces rendered server-side by the Next.js app (web-next). Only the
-// routes that web-next actually implements — Arabic/en/ur articles, Arabic
-// category, service date pages, and the homepage. en/ur category +
-// secondary routes stay on the SPA until migrated (Phase 4). Trailing slashes
-// are already 301'd away above, and query strings live in url.search (not in `p`).
+// Match only the public edition routes implemented in web-next.
+function isEditionListing(path) {
+  return /^\/(?:en|ur)(?:\/category\/[^/]+)?$/.test(path);
+}
+
 function isSsrPath(p) {
-  if (p === "/") return true;
+  if (p === "/" || p === "/publishers" || isEditionListing(p)) return true;
   if (/^\/muqtarab\/[^/]+$/.test(p) && p !== "/muqtarab/writer") return true;
   return (
     /^\/article\/[^/]+$/.test(p) ||
@@ -529,7 +531,7 @@ function hasUsableSsrHtml(path, text) {
   ) {
     return /<h1(?:\s|>)/i.test(visible) && /application\/ld\+json/i.test(text);
   }
-  if (/^\/category\//.test(path)) {
+  if (/^\/category\//.test(path) || isEditionListing(path)) {
     return /<h1(?:\s|>)/i.test(visible) && /ItemList|CollectionPage/i.test(text);
   }
   return /<main(?:\s|>)/i.test(visible) || /application\/ld\+json/i.test(text);
@@ -548,6 +550,9 @@ async function validatedSsrResponse(res, path) {
   if (!hasUsableSsrHtml(path, text)) return null;
   const headers = new Headers(res.headers);
   headers.delete("content-length");
+  if (isEditionListing(path) && /<meta\b(?=[^>]*\bname=["']robots["'])(?=[^>]*\bcontent=["'][^"']*\bnoindex\b)/i.test(text)) {
+    headers.set("X-Robots-Tag", "noindex, follow");
+  }
   return new Response(body, { status: res.status, statusText: res.statusText, headers });
 }
 
@@ -1372,6 +1377,11 @@ async function handleRequest(context) {
     return assetRes;
   }
 
+  // Old-platform feed URLs (/rss/رياضة …) and feed readers asking for /rss
+  // move to the current feeds under /api/rss instead of a blank SPA page.
+  const legacyRss = legacyRssRedirect(request);
+  if (legacyRss) return legacyRss;
+
   const apiOrigin = env.API_ORIGIN || DEFAULT_API_ORIGIN;
   const edgeProxyGateRequired = String(env.EDGE_PROXY_GATE_REQUIRED || "").toLowerCase() === "on";
   if (edgeProxyGateRequired && !env.EDGE_PROXY_SHARED_SECRET && (isProxyPath(path, env) || isInjectablePath(path))) {
@@ -1516,6 +1526,16 @@ async function handleRequest(context) {
     !isStaticAsset(path)
   ) {
     return Response.redirect(`${url.origin}${path.replace(/\/+$/, "")}${url.search}`, 301);
+  }
+
+  // Reject ambiguous/noncanonical page numbers before looking up the first-page cache.
+  if ((request.method === "GET" || request.method === "HEAD") && /^\/(en|ur)\/category\/[^/]+$/.test(path)) {
+    const pages = url.searchParams.getAll("page");
+    if (pages.length > 1 || (pages.length && (!/^[1-9]\d*$/.test(pages[0]) || Number(pages[0]) > 10000))) {
+      return new Response("Invalid page", { status: 400, headers: {
+        "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, follow",
+      } });
+    }
   }
 
   // مواعيدك: الزوار يأخذون صفحة التطبيق (هيدر الموقع وفوتره، والتبويبات في مكانها)،
@@ -1826,6 +1846,11 @@ async function handleRequest(context) {
       // crawler or Markdown request.
       const validated = await validatedSsrResponse(ssrRes, path);
       if (!validated) throw new Error("invalid-or-empty-ssr-html");
+      // During a staggered rollout, the previous Next build has no edition routes.
+      // Let seo-meta distinguish a genuinely missing section from a missing renderer.
+      if (validated.status === 404 && isEditionListing(path) && seoEnabled) {
+        throw new Error("edition-route-not-found");
+      }
       if (validated.status !== 200) return deliverHtml(validated, { cacheable: false });
       // web-next renders every route with the root layout's lang="ar" dir="rtl";
       // correct the declared language for the /en|/ur surfaces.
@@ -1833,7 +1858,7 @@ async function handleRequest(context) {
       const localized = ssrLocale
         ? new HTMLRewriter().on("html", new HtmlLangSetter(ssrLocale)).transform(validated)
         : validated;
-      return deliverHtml(localized, { cacheable: true });
+      return deliverHtml(localized, { cacheable: !/noindex/i.test(validated.headers.get("X-Robots-Tag") || "") });
     } catch (err) {
       console.error("[pages-fn] ssr proxy failed, falling back to SPA shell:", err);
       // fall through to the SPA shell / SEO injection path below

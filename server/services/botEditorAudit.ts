@@ -1,6 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import { articleEvents, articleRevisions, enArticleEvents, enArticleRevisions } from "@shared/schema";
 import { db } from "../db";
+import { currentMcpEditorActor } from "./mcp/editorActor";
 
 // Track editorial fields only; counters and timestamps are not content revisions.
 const FIELDS = ["title", "subtitle", "excerpt", "content", "categoryId", "imageUrl", "imageFocalPoint", "albumImages", "thumbnailUrl", "isVideoTemplate", "videoUrl", "videoThumbnailUrl", "isAiGeneratedImage", "status", "newsType", "articleType", "seo", "seoMetadata", "source", "sourceMetadata", "keywords", "riskLabel", "scheduledAt", "publishedAt", "resurfacedAt", "hideFromHomepage", "isFeatured", "isBreaking", "isReading", "displayOrder", "publishType", "reviewStatus", "reviewNotes", "reviewerVerdict", "authorId", "reporterId", "sourceUrl", "infographicType", "infographicBannerUrl", "imageCaption", "imageCaptionHtml", "imageAltText", "tagIds"] as const;
@@ -33,7 +34,10 @@ export function botEditorChanges(before: object, after: object) {
 }
 
 /** Must be called inside the same transaction as the article mutation. */
-export async function recordBotEditorAudit(tx: Pick<typeof db, "insert">, input: BotEditorAuditInput) {
+export async function recordBotEditorAudit(tx: Pick<typeof db, "insert">, rawInput: BotEditorAuditInput) {
+  // عبر الموصل: الفاعل حساب البوت الفعلي، لا «نشر سبق».
+  const mcpActor = currentMcpEditorActor();
+  const input = mcpActor ? { ...rawInput, actorId: mcpActor.userId, actorName: mcpActor.name } : rawInput;
   const { changedFields, previousValues } = botEditorChanges(input.before, input.after);
   const reason = input.updateReason?.trim() || null;
   const actorName = input.actorName?.trim() || "نشر سبق";

@@ -1,5 +1,9 @@
 import type { Express } from "express";
 import { aiHubRouter } from "./aiHub";
+import sabqAdsRouter from "./sabqAds";
+import sabqAdsPublicRouter from "./sabqAdsPublic";
+import sabqAdsAccountingRouter from "./sabqAdsAccounting";
+import advertiserPortalRouter from "./advertiserPortal";
 import { editAndGenerateStreamRouter } from "./editAndGenerateStream";
 import { integrationsStatusRouter } from "./integrationsStatus";
 import systemSettingsRouter from "./systemSettings";
@@ -16,6 +20,7 @@ import adminActivityLogsRouter from "./adminActivityLogs";
 import keywordFollowingRouter from "./keywordFollowing";
 import interestsRouter from "./interests";
 import newsMapRouter from "./newsMap";
+import dailyBriefTodayRouter from "./dailyBriefToday";
 import trendingKeywordsRouter from "./trendingKeywords";
 import socialFollowingRouter from "./socialFollowing";
 import liveNewsRouter from "./liveNews";
@@ -36,6 +41,7 @@ import aiPublicStatsRouter from "./aiPublicStats";
 import aiStaffRouter from "./aiStaff";
 import opsRoomRouter from "./opsRoom";
 import agentStudioRouter from "./agentStudio";
+import editorUiFlagsRouter from "./editorUiFlags";
 import articleEditLocksRouter from "./articleEditLocks";
 import articleDraftLockRouter from "./articleDraftLock";
 import opinionTicketsRouter from "./opinionTickets";
@@ -47,6 +53,7 @@ import opinionWriterFeedbackRouter from "./opinionWriterFeedback";
 import opinionWriterAnnouncementsRouter from "./opinionWriterAnnouncements";
 import opinionReaderExtrasRouter from "./opinionReaderExtras";
 import opinionFrontRouter from "./opinionFront";
+import newsFeedRouter from "./newsFeed";
 import opinionSlotChangeRouter from "./opinionSlotChange";
 import authorsPublicRouter from "./authorsPublic";
 import reporterMediaLicenseRouter from "./reporterMediaLicense";
@@ -78,6 +85,8 @@ import replyPolishRouter from "./replyPolish";
 import deployWebhooksRouter from "./deployWebhooks";
 import mailersendWebhookRouter from "./mailersendWebhook";
 import cspReportRouter from "./cspReport";
+import accessibilityTelemetryRouter from "./accessibilityTelemetry";
+import readingSettingsRouter from "./readingSettings";
 import muqtarabOwnRouter from "./muqtarabOwn";
 import muqtarabAIRouter from "./muqtarabAI";
 import muqtarabWriterRouter from "./muqtarabWriter";
@@ -85,6 +94,7 @@ import { registerAnnouncementRoutes } from "./announcements";
 import { registerShortsRoutes } from "./shorts";
 import { registerCalendarRoutes } from "./calendar";
 import coverageRouter from "./coverage";
+import promiseTrackerRouter from "./promiseTracker";
 import { registerTaskRoutes } from "./tasks";
 import { registerWalletRoutes } from "./wallet";
 import { registerWorldCupRoutes } from "./worldCup";
@@ -141,6 +151,7 @@ import publisherPortalRouter from "./publisherPortal";
 import publisherCampaignsRouter from "./publisherCampaigns";
 import publisherApplicationsRouter from "./publisherApplications";
 import publisherOnBehalfRouter from "./publisherOnBehalf";
+import adminPublisherNotificationsRouter from "./adminPublisherNotifications";
 import smartBlocksRouter from "./smartBlocks";
 import sahraaTvBlockRouter from "./sahraaTvBlock";
 import wcNumbersReportRouter from "./wcNumbersReport";
@@ -156,14 +167,25 @@ import editorialImagesRouter from "./editorialImages";
 import infographicStudioRouter from "./infographicStudio";
 import videoResolverRouter from "./videoResolver";
 import mawaeedRouter from "./mawaeed";
+import entityPagesRouter from "./entityPages";
+import sportsPagesRouter from "./sportsPages";
 import publishBannedWordsRouter from "./publishBannedWords";
+import articleArchiversRouter from "./articleArchivers";
+import botBannedWordsRouter from "./botBannedWords";
+import mcpRouter from "./mcp";
+import mcpBotsAdminRouter from "./mcpBotsAdmin";
 import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
 import servicePagesRouter from "./servicePages";
+import serviceGuideDeskRouter from "./serviceGuideDesk";
+import serviceGuidesRouter from "./serviceGuides";
+import serviceGuideAdminRouter from "./serviceGuideAdmin";
 import contentDutyRouter from "./contentDuty";
 import contentDutyMonthlyReportsRouter from "./contentDutyMonthlyReports";
 import dutyChatRouter from "./dutyChat";
 import irabRouter from "./irab";
+import serviceGuideAskRouter from "./serviceGuideAsk";
+import newsAskRouter from "./newsAsk";
 import { botAiContextMiddleware } from "../ai/gateway/botAiContext";
 
 /**
@@ -194,6 +216,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(keywordFollowingRouter);
   app.use(interestsRouter);
   app.use(newsMapRouter);
+  app.use(dailyBriefTodayRouter);
   app.use(trendingKeywordsRouter);
   app.use(socialFollowingRouter);
   app.use(liveNewsRouter);
@@ -214,6 +237,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(aiStaffRouter);
   app.use(opsRoomRouter);
   app.use(agentStudioRouter);
+  app.use(editorUiFlagsRouter);
   app.use(articleEditLocksRouter);
   app.use(opinionTicketsRouter);
   app.use(opinionAuthorWorkspaceRouter);
@@ -224,6 +248,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(opinionWriterAnnouncementsRouter);
   app.use(opinionReaderExtrasRouter);
   app.use(opinionFrontRouter);
+  app.use(newsFeedRouter);
   app.use(opinionSlotChangeRouter);
   app.use(authorsPublicRouter);
   app.use(reporterMediaLicenseRouter);
@@ -271,10 +296,13 @@ export function registerSplitRoutes(app: Express) {
   app.use(publisherCampaignsRouter);
   app.use(publisherApplicationsRouter);
   app.use(publisherOnBehalfRouter);
+  app.use(adminPublisherNotificationsRouter);
   app.use(publisherPortalRouter);
   app.use(deployWebhooksRouter);
   app.use(mailersendWebhookRouter);
   app.use(cspReportRouter);
+  app.use(accessibilityTelemetryRouter);
+  app.use(readingSettingsRouter);
   app.use(muqtarabOwnRouter);
   app.use(muqtarabAIRouter);
   app.use(muqtarabWriterRouter);
@@ -283,6 +311,7 @@ export function registerSplitRoutes(app: Express) {
   registerCalendarRoutes(app);
   // خطط التغطية ورابط الاشتراك في «تقويم سبق» (المرحلة 3، docs/systems/calendar/SYSTEM.md)
   app.use(coverageRouter);
+  app.use(promiseTrackerRouter);
   registerTaskRoutes(app);
   registerWalletRoutes(app);
   registerWorldCupRoutes(app);
@@ -354,13 +383,37 @@ export function registerSplitRoutes(app: Express) {
   // معالج استخراج ومعاينة روابط الفيديو (YouTube, Dailymotion, X/Twitter)
   app.use(videoResolverRouter);
   app.use(mawaeedRouter);
+  // صفحات الشخصيات والمدن والجهات (/entity، /entities) وخريطتها.
+  app.use(entityPagesRouter);
+  // صفحات البطولات والأندية (/sports/league، /sports/club): أخبارها وخريطتها.
+  app.use(sportsPagesRouter);
   app.use(publishBannedWordsRouter);
+  // من أرشف المادة (سطر سبب الأرشفة في قائمة الأخبار) — قبل /api/admin/articles/:id.
+  app.use(articleArchiversRouter);
+  // Grok Bot يضيف الكلمات المحظورة (Bearer توكن البوت المشترك).
+  app.use(botBannedWordsRouter);
+  // موصل MCP للوحة التحكم — POST /api/mcp، Bearer botpub_ لحساب بوت مخصص (docs/systems/mcp-connector)
+  app.use(mcpRouter);
+  // صفحة «صلاحيات البوتات» — /api/admin/mcp-bots (mcp_bots.manage)
+  app.use(mcpBotsAdminRouter);
   app.use(seoWeeklyRouter);
   app.use(infathRouter);
   app.use(servicePagesRouter);
+  app.use(serviceGuidesRouter);
+  app.use(serviceGuideDeskRouter);
+  app.use(serviceGuideAdminRouter);
   app.use(contentDutyRouter);
   app.use(contentDutyMonthlyReportsRouter);
   app.use(dutyChatRouter);
   // «أعرِب»: إعراب الجمل للعموم (docs/systems/irab/SYSTEM.md)
   app.use(irabRouter);
+  // «اسأل مُعين» في دليل الخدمات (docs/systems/mawaeed/SYSTEM.md)
+  app.use(serviceGuideAskRouter);
+  app.use(newsAskRouter);
+  // «إعلانات سبق» الموحدة (docs/systems/ads/SYSTEM.md)
+  app.use(sabqAdsPublicRouter);
+  // «محاسب سبق»: عروض الأسعار والفواتير من بوت المحاسبة
+  app.use(sabqAdsAccountingRouter);
+  app.use(advertiserPortalRouter);
+  app.use(sabqAdsRouter);
 }

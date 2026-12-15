@@ -87,6 +87,35 @@ export interface HomeBundle {
   sections: { href: string; title: string; color?: string | null }[];
 }
 
+/**
+ * The localized home/category contract is intentionally separate from the
+ * Arabic legacy home bundle.  The API returns the same shape for both
+ * English and Urdu, with `pagination: null` on the home page.
+ */
+export interface EditionArticleListItem extends ArticleListItem {
+  id: string;
+  slug: string;
+  englishSlug: string | null;
+  views: number;
+}
+
+export interface EditionBundle {
+  lang: "en" | "ur";
+  name: string;
+  title: string;
+  description: string;
+  canonical: string;
+  articles: EditionArticleListItem[];
+  sections: { href: string; title: string }[];
+  pagination: {
+    page: number;
+    limit: number;
+    previousHref: string | null;
+    nextHref: string | null;
+    hasMore: boolean;
+  } | null;
+}
+
 export interface ReporterBundle {
   slug: string;
   name: string;
@@ -249,6 +278,113 @@ export async function getHomeBundle(revalidate = 60): Promise<HomeBundle> {
   if (!result) throw new Error("home bundle returned empty");
   return result;
 }
+
+function localizedEditionArticleHref(
+  item: Partial<EditionArticleListItem>,
+  lang: "en" | "ur",
+): string | null {
+  const slug = item.englishSlug || item.slug;
+  if (!slug) return null;
+  return `/${lang}/article/${encodeURIComponent(slug)}`;
+}
+
+function normalizeEditionBundle(
+  value: unknown,
+  lang: "en" | "ur",
+): EditionBundle {
+  if (!value || typeof value !== "object") {
+    throw new Error("edition bundle returned invalid JSON");
+  }
+  const raw = value as Record<string, unknown>;
+  if (raw.lang !== lang || typeof raw.name !== "string" || !raw.name.trim() ||
+      typeof raw.title !== "string" || !raw.title.trim() ||
+      typeof raw.description !== "string" || typeof raw.canonical !== "string" || !raw.canonical.trim() ||
+      !Array.isArray(raw.articles) || !Array.isArray(raw.sections) ||
+      (raw.pagination !== null && (typeof raw.pagination !== "object" || Array.isArray(raw.pagination)))) {
+    throw new Error("edition bundle returned malformed identity");
+  }
+  const rawArticles = raw.articles;
+  const articles = rawArticles.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") throw new Error("edition bundle returned malformed article");
+    const item = entry as Partial<EditionArticleListItem>;
+    const href = localizedEditionArticleHref(item, lang);
+    if (!href || typeof item.title !== "string" || !item.title.trim() || typeof item.id !== "string" || !item.id.trim() ||
+        typeof item.slug !== "string" || !item.slug.trim() ||
+        (item.englishSlug !== null && typeof item.englishSlug !== "string") ||
+        typeof item.views !== "number" || !Number.isFinite(item.views)) {
+      throw new Error("edition bundle returned malformed article");
+    }
+    return [{
+      href,
+      title: item.title,
+      excerpt: typeof item.excerpt === "string" ? item.excerpt : "",
+      imageUrl: typeof item.imageUrl === "string" ? item.imageUrl : null,
+      publishedAt: typeof item.publishedAt === "string" ? item.publishedAt : null,
+      newsType: typeof item.newsType === "string" ? item.newsType : null,
+      category: typeof item.category === "string" ? item.category : null,
+      categoryColor: typeof item.categoryColor === "string" ? item.categoryColor : null,
+      id: item.id,
+      slug: item.slug,
+      englishSlug: item.englishSlug,
+      views: item.views,
+    } satisfies EditionArticleListItem];
+  });
+  const rawSections = raw.sections;
+  const sections = rawSections.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") throw new Error("edition bundle returned malformed section");
+    const section = entry as { href?: unknown; title?: unknown };
+    if (typeof section.href !== "string" || !section.href || typeof section.title !== "string" || !section.title.trim()) {
+      throw new Error("edition bundle returned malformed section");
+    }
+    return [{ href: section.href, title: section.title }];
+  });
+  const rawPagination = raw.pagination;
+  let pagination: EditionBundle["pagination"] = null;
+  if (rawPagination && typeof rawPagination === "object") {
+    const p = rawPagination as Record<string, unknown>;
+    if (typeof p.page !== "number" || !Number.isSafeInteger(p.page) || p.page < 1 ||
+        typeof p.limit !== "number" || !Number.isSafeInteger(p.limit) || p.limit < 1 ||
+        (p.previousHref !== null && (typeof p.previousHref !== "string" || !p.previousHref)) ||
+        (p.nextHref !== null && (typeof p.nextHref !== "string" || !p.nextHref)) ||
+        typeof p.hasMore !== "boolean") {
+      throw new Error("edition bundle returned malformed pagination");
+    }
+    pagination = {
+      page: p.page,
+      limit: p.limit,
+      previousHref: p.previousHref,
+      nextHref: p.nextHref,
+      hasMore: p.hasMore,
+    };
+  }
+  return {
+    lang,
+    name: raw.name,
+    title: raw.title,
+    description: raw.description,
+    canonical: raw.canonical,
+    articles,
+    sections,
+    pagination,
+  };
+}
+
+/** Fetch the aggregated English/Urdu home or category SSR bundle. */
+export async function getEditionBundle(
+  lang: "en" | "ur",
+  options: { category?: string; page?: number } = {},
+): Promise<EditionBundle | null> {
+  const apiParams = new URLSearchParams({ lang });
+  if (options.category) apiParams.set("category", options.category);
+  if (options.category && options.page && options.page > 1) {
+    apiParams.set("page", String(options.page));
+  }
+  const apiPath = `/api/edge/edition-bundle?${apiParams.toString()}`;
+  const result = await fetchBundleWithResilience<unknown>(apiPath, "edition bundle", true);
+  return result ? normalizeEditionBundle(result, lang) : null;
+}
+
+export { localizedEditionArticleHref };
 
 export async function getReporterSeoBundle(slug: string): Promise<ReporterBundle | null> {
   const apiPath = `/api/reporters/${encodeURIComponent(slug)}/seo-bundle`;

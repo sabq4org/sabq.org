@@ -107,6 +107,15 @@ suite("writer workspace — actual local PostgreSQL, one rolled-back transaction
         now() - n*interval '1 minute'
       FROM generate_series(1,60) n`);
     await client.query(`INSERT INTO world_days VALUES ('d1','اليوم الوطني',9,23,'national',true)`);
+    // مقترحات تغريدة على مقالات منشورة: منشورة للكاتب (w-0002) ومجدولة (w-0003)،
+    // مسودة (w-0006)، ومنشورة لمستخدم آخر (w-0009): الزر يختفي للأوليين فقط.
+    await client.query(`CREATE TEMP TABLE social_posts (
+      id varchar PRIMARY KEY, article_id varchar, created_by_user_id varchar, status text NOT NULL
+    )`);
+    await client.query(`INSERT INTO social_posts VALUES
+      ('s1','w-0002','${WRITER}','published'), ('s2','w-0003','${WRITER}','scheduled'),
+      ('s3','w-0006','${WRITER}','draft'), ('s4','w-0009','editor-1','published'),
+      ('s5','w-0002','${WRITER}','canceled')`);
 
     // عدّاد الاستعلامات وحجم الصفوف العائدة (JSON) لكل استعلام.
     const query = client.query.bind(client) as any;
@@ -155,6 +164,17 @@ suite("writer workspace — actual local PostgreSQL, one rolled-back transaction
     expect(ws.readerPulse.commentsCount).toBe(commentRows.length);
     expect(ws.readerPulse.highlightedComment).toEqual(expected.highlighted);
     expect(ws.trackingPage).toEqual({ total: rows.length, offset: 0, limit: null, hasMore: false });
+  });
+
+  it("marks published articles whose own tweet proposal is published or scheduled", async () => {
+    const ws = await getOpinionAuthorWorkspace(WRITER);
+    const live = ws.tracking.filter((a) => a.socialPostLive).map((a) => a.id).sort();
+    expect(live).toEqual(["w-0002", "w-0003"]);
+    for (const id of ["w-0002", "w-0003", "w-0006", "w-0009"]) {
+      expect(ws.tracking.find((a) => a.id === id)?.status).toBe("published");
+    }
+    expect(ws.tracking.find((a) => a.id === "w-0006")?.socialPostLive).toBe(false);
+    expect(ws.tracking.find((a) => a.id === "w-0009")?.socialPostLive).toBe(false);
   });
 
   it("paginates tracking in SQL with stable, complete pages", async () => {

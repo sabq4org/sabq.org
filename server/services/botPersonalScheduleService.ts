@@ -2,7 +2,7 @@ import { articles, botPublisherTokens } from "@shared/schema";
 import { SABQ_NEWSPAPER_ACCOUNT_ID } from "@shared/sabqNewspaper";
 import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
-import { authenticatePublisherTokenId } from "./botPublisherTokenService";
+import { authenticateScheduledPublisherTokenId } from "./botPublisherTokenService";
 import { assertCanChoosePublisher } from "./publisherOnBehalfService";
 import { chargePublishInTx, deductPublisherCreditSafely, PUBLISHER_NO_CREDITS_MESSAGE, type CreditTx } from "./publisherCreditService";
 import { logArticleEvent } from "./articleEventsService";
@@ -18,7 +18,7 @@ export async function personalBotScheduledReleaseAllowed(article: ScheduledArtic
   const owner = article.sourceMetadata?.publisherUserId;
   const tokenId = article.sourceMetadata?.publisherTokenId;
   if (!owner || !tokenId) return false;
-  const principal = await authenticatePublisherTokenId(tokenId);
+  const principal = await authenticateScheduledPublisherTokenId(tokenId, "ar");
   if (!principal || principal.userId !== owner || !principal.capabilities.includes("publish")) return false;
   if ((principal.publisherId ?? null) !== article.publisherId) {
     // محرر سبق ختم الخبر لناشر اختاره: يبقى مسموحًا له وصالحًا عند الموعد.

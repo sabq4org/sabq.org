@@ -78,14 +78,14 @@ function ContinueReadingCard({ article, index }: { article: ContinueReadingArtic
             )}
             <div className="absolute top-2 right-2 flex gap-1">
               <Badge
-                className="bg-primary/90 hover:bg-primary text-primary-foreground border-0 text-[10px] gap-0.5 px-2 py-0.5"
+                className="bg-primary/90 hover:bg-primary text-primary-foreground border-0 text-caption gap-0.5 px-2 py-0.5"
                 data-testid={`badge-progress-${article.id}`}
               >
                 {article.progress}%
               </Badge>
               {article.articleType === 'weekly_photos' && (
                 <Badge
-                  className="bg-violet-500/90 hover:bg-violet-600 text-white border-0 text-[10px] gap-0.5 px-2 py-0.5"
+                  className="bg-violet-500/90 hover:bg-violet-600 text-white border-0 text-caption gap-0.5 px-2 py-0.5"
                   data-testid={`badge-continue-photos-${article.id}`}
                 >
                   <Camera className="h-2.5 w-2.5" />
@@ -94,7 +94,7 @@ function ContinueReadingCard({ article, index }: { article: ContinueReadingArtic
               )}
               {article.category && (
                 <Badge
-                  className="bg-white/95 dark:bg-gray-900/95 backdrop-blur-sm text-gray-900 dark:text-white border border-gray-200/50 dark:border-gray-700/50 text-[10px] shadow-sm px-2 py-0.5 font-semibold"
+                  className="bg-white/95 dark:bg-gray-900/95 backdrop-blur-sm text-gray-900 dark:text-white border border-gray-200/50 dark:border-gray-700/50 text-caption shadow-sm px-2 py-0.5 font-semibold"
                   data-testid={`badge-continue-category-${article.id}`}
                 >
                   {article.category.nameAr}
@@ -272,7 +272,7 @@ export function ContinueReadingWidget() {
                               {/* Progress Badge overlay */}
                               <div className="absolute top-1 right-1">
                                 <Badge 
-                                  className="bg-primary/95 text-primary-foreground border-0 text-[9px] px-1 py-0.5 h-3.5 flex items-center justify-center font-bold"
+                                  className="bg-primary/95 text-primary-foreground border-0 text-caption px-1 py-0.5 h-3.5 flex items-center justify-center font-bold"
                                 >
                                   {article.progress}%
                                 </Badge>
@@ -286,7 +286,7 @@ export function ContinueReadingWidget() {
                                 {article.category && (
                                   <Badge 
                                     variant="secondary"
-                                    className="text-[10px] h-4 text-black font-semibold"
+                                    className="text-caption h-5 text-black font-semibold"
                                     style={{ 
                                       borderRight: `3px solid ${categoryColor}`, 
                                       backgroundColor: '#e5e5e6' 
@@ -295,7 +295,7 @@ export function ContinueReadingWidget() {
                                     {article.category.nameAr}
                                   </Badge>
                                 )}
-                                <span className="text-[10px] text-primary font-bold">{article.progress}%</span>
+                                <span className="text-caption text-primary font-bold">{article.progress}%</span>
                               </div>
 
                               {/* Title */}

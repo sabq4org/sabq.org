@@ -1,4 +1,4 @@
-import { useParams } from "wouter";
+import { useParams, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { UrduLayout } from "@/components/ur/UrduLayout";
 import { useCanonical } from "@/hooks/useCanonical";
@@ -8,12 +8,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Clock, Eye, Newspaper, Zap, Flame } from "lucide-react";
 import { Link } from "wouter";
-import type { UrCategory, UrArticle } from "@shared/schema";
 import { formatUrduTimeAgo } from "@shared/urRelativeTime";
 import { UrduFooter } from "@/components/ur/UrduFooter";
 import { NewsArticleCard } from "@/components/NewsArticleCard";
 import type { ArticleWithDetails } from "@shared/schema";
-import { apiUrl } from "@/lib/queryClient";
+import { useLocalizedCategoryBundle } from "@/hooks/useLocalizedCategoryBundle";
 
 // Helper function to check if article is new (published within last 3 hours)
 const isNewArticle = (publishedAt: Date | string | null | undefined) => {
@@ -26,35 +25,23 @@ const isNewArticle = (publishedAt: Date | string | null | undefined) => {
 
 export default function UrduCategoryPage() {
   const { slug } = useParams<{ slug: string }>();
+  const search = useSearch();
+  const page = new URLSearchParams(search).get("page") || "1";
 
   const { data: user } = useQuery<{ id: string; firstName?: string; email?: string }>({
     queryKey: ["/api/auth/user"],
     retry: false,
   });
 
-  const { data: category, isLoading: categoryLoading } = useQuery<UrCategory>({
-    queryKey: ["/api/ur/categories/slug", slug],
-    queryFn: async () => {
-      const res = await fetch(apiUrl(`/api/ur/categories/slug/${slug}`), { credentials: 'include' });
-      if (!res.ok) throw new Error("Failed to fetch category");
-      return res.json();
-    },
-  });
+  const { data: bundle, isLoading, error } = useLocalizedCategoryBundle("ur", slug, page);
+  const categoryLoading = isLoading;
+  const articlesLoading = isLoading;
+  const category = bundle;
+  const articles = Array.isArray(bundle?.articles) ? bundle.articles : [];
+  const requestError = error as (Error & { status?: number }) | null;
 
-  useCanonical(category ? `https://sabq.org/ur/category/${category.slug || slug}` : null);
-  useAnalyticsPageMetadata(category ? `${category.name} | سبق` : categoryLoading ? null : "زمرہ نہیں ملا | سبق");
-
-  const { data: articlesRaw, isLoading: articlesLoading } = useQuery<UrArticle[]>({
-    queryKey: ["/api/ur/categories", slug, "articles"],
-    queryFn: async () => {
-      if (!category) return [];
-      const res = await fetch(apiUrl(`/api/ur/categories/${category.id}/articles`), { credentials: 'include' });
-      if (!res.ok) throw new Error("Failed to fetch articles");
-      return res.json();
-    },
-    enabled: !!category,
-  });
-  const articles = Array.isArray(articlesRaw) ? articlesRaw : [];
+  useCanonical(bundle?.canonical || null);
+  useAnalyticsPageMetadata(bundle ? `${bundle.name}${page !== "1" ? ` — صفحہ ${page}` : ""} | سبق` : categoryLoading ? null : "زمرہ نہیں ملا | سبق");
 
   if (categoryLoading) {
     return (
@@ -66,6 +53,17 @@ export default function UrduCategoryPage() {
               <Skeleton key={i} className="h-80 rounded-lg" />
             ))}
           </div>
+        </div>
+      </UrduLayout>
+    );
+  }
+
+  if (requestError && requestError.status !== 404) {
+    return (
+      <UrduLayout>
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-20 text-center">
+          <h1 className="text-3xl font-bold mb-4">زمرہ لوڈ نہیں ہو سکا</h1>
+          <p className="text-muted-foreground">براہ کرم کچھ دیر بعد دوبارہ کوشش کریں۔</p>
         </div>
       </UrduLayout>
     );
@@ -122,7 +120,7 @@ export default function UrduCategoryPage() {
           ) : (
             <>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                {articles.map((article, index) => <NewsArticleCard key={article.id} article={article as unknown as ArticleWithDetails} viewMode="grid" locale="ur" priority={index < 4} metadata={{ views: true }} />)}
+                {articles.map((article, index) => <NewsArticleCard key={article.id} href={article.href} article={article as unknown as ArticleWithDetails} viewMode="grid" locale="ur" priority={index < 4} metadata={{ views: true }} />)}
               </div>
               {/* Mobile View: Vertical List */}
               <Card className="hidden overflow-hidden lg:hidden shadow-sm border border-border/40 dark:border-card-border">
@@ -296,6 +294,12 @@ export default function UrduCategoryPage() {
                 ))}
               </div>
             </>
+          )}
+          {bundle?.pagination && (
+            <nav aria-label="زمرہ صفحات" className="mt-8 flex justify-between gap-4">
+              {bundle.pagination.previousHref ? <a href={bundle.pagination.previousHref} rel="prev" className="text-primary">پچھلا صفحہ</a> : <span />}
+              {bundle.pagination.nextHref && <a href={bundle.pagination.nextHref} rel="next" className="text-primary">اگلا صفحہ</a>}
+            </nav>
           )}
         </div>
       </div>

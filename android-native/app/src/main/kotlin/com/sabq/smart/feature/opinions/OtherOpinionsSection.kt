@@ -162,7 +162,12 @@ private fun OtherOpinionRow(article: Article, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
                 lineHeight = 21.sp,
             )
-            article.authorName?.takeIf { it.isNotBlank() }?.let { name ->
+            // iOS SidebarArticleRow: الكاتب · الوقت النسبي.
+            val byline = listOfNotNull(
+                article.authorName?.takeIf { it.isNotBlank() },
+                article.publishedAtIso?.let { com.sabq.smart.util.formatRelativeDateAr(it) }?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            byline.takeIf { it.isNotBlank() }?.let { name ->
                 Text(
                     text = name,
                     fontSize = 12.sp,

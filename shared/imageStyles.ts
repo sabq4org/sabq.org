@@ -26,6 +26,15 @@ export const IMAGE_STYLE_SETTINGS_KEY = "image_generation_styles";
  */
 export const KNOWN_IMAGE_MODELS = [
   {
+    id: "gemini-nano-banana-3",
+    label: "Nano Banana 3 — أحدث نماذج Gemini (ديسمبر 2026)",
+    provider: "google",
+    specialty: "general_latest",
+    recommendedFor:
+      "الافتراضي لصور الأخبار منذ 2026-12-10: بسعر 2.1 نفسه وأسرع منه في تجربتنا؛ " +
+      "إذا فشل الطلب عليه يرجع التوليد تلقائيًا إلى 2.1",
+  },
+  {
     id: "gemini-3.1-flash-image-preview",
     label: "Nano Banana 2 — Gemini 3.1 Flash Image (أوقفت قوقل دعمه، استخدم 2.1)",
     provider: "google",
@@ -34,9 +43,9 @@ export const KNOWN_IMAGE_MODELS = [
   },
   {
     id: "gemini-nano-banana-2.1",
-    label: "Nano Banana 2.1 — أحدث نماذج Gemini (تصميم أدق وتعديل وثبات الشخصيات)",
+    label: "Nano Banana 2.1 — النموذج السابق (احتياطي تلقائي لـ 3)",
     provider: "google",
-    specialty: "general_latest",
+    specialty: "general_previous",
     recommendedFor:
       "الأحدث من قوقل (أكتوبر 2026): يتفوق على الإصدارات السابقة في التصميم البصري، " +
       "والتعديل على جزء محدد من الصورة، وثبات ملامح الشخص أو العنصر بين الصور، ونتائج أكثر طبيعية",
@@ -74,11 +83,25 @@ export const KNOWN_IMAGE_MODELS = [
 /** نوع المهمة البصرية لتوجيه النموذج الأمثل */
 export type ImageTaskIntent = "infographic" | "photo" | "opinion_art" | "breaking_banner" | "custom";
 
+export const NANO_BANANA_3_MODEL = "gemini-nano-banana-3";
+export const NANO_BANANA_2_1_MODEL = "gemini-nano-banana-2.1";
+
 /**
- * النموذج الافتراضي للتوليد (قرار المالك 2026-10-13: Nano Banana 2.1، بعد أن
- * أوقفت قوقل دعم Nano Banana 2 في 2026-10-06 وطرحت 2.1 بنصف السعر).
+ * النموذج الافتراضي للتوليد. قرار المالك 2026-12-10: Nano Banana 3 (GA في
+ * 2026-12-08، بسعر 2.1 نفسه) مع رجوع تلقائي إلى 2.1 عند فشل الطلب
+ * (IMAGE_MODEL_FALLBACKS). قبله 2.1 منذ 2026-10-13.
+ * التراجع دون نشر: اختر 2.1 في «النموذج الافتراضي» بصفحة أنماط الصور؛
+ * أو أعد هذا السطر إلى NANO_BANANA_2_1_MODEL.
  */
-export const DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1";
+export const DEFAULT_IMAGE_MODEL = NANO_BANANA_3_MODEL;
+
+/**
+ * نموذج → بديله عند فشل الطلب عليه (أي فشل إلا المفتاح غير الصالح، لأن البديل
+ * على المفتاح نفسه). يحمل وسم الصورة اسم النموذج الذي ولّدها فعلًا.
+ */
+export const IMAGE_MODEL_FALLBACKS: Readonly<Record<string, string>> = {
+  [NANO_BANANA_3_MODEL]: NANO_BANANA_2_1_MODEL,
+};
 
 /**
  * نماذج أوقفت قوقل دعمها → بديلها. يُطبَّق على النموذج الافتراضي المحفوظ في

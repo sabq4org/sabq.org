@@ -1,6 +1,7 @@
 package com.sabq.smart.feature.auth
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
@@ -48,6 +50,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.sabq.smart.R
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -142,16 +147,31 @@ fun LoginScreen(
             )
         }
 
-        Text(
-            text = "أهلاً بعودتك",
-            style = SabqTheme.typography.screenTitle,
-            color = SabqTheme.colors.ink,
-        )
-        Text(
-            text = "سجّل دخولك للوصول إلى محفوظاتك وتفضيلاتك",
-            style = SabqTheme.typography.excerpt,
-            color = SabqTheme.colors.secondaryInk,
-        )
+        // رأس iOS LoginSheet: الشعار ثم «تسجيل الدخول» ثم سطر الفائدة، في الوسط.
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.sabq_logo),
+                contentDescription = "سبق",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.height(48.dp),
+            )
+            Text(
+                text = "تسجيل الدخول",
+                style = SabqTheme.typography.screenTitle,
+                color = SabqTheme.colors.ink,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "احفظ أخبارك وتابع اهتماماتك على كل أجهزتك.",
+                style = SabqTheme.typography.excerpt,
+                color = SabqTheme.colors.secondaryInk,
+                textAlign = TextAlign.Center,
+            )
+        }
 
         val twoFactor = form as? AuthFormState.Requires2FA
 
@@ -186,15 +206,29 @@ fun LoginScreen(
         }
 
         if (twoFactor == null) {
-            Text(
-                text = "ليس لديك حساب؟ إنشاء حساب جديد",
-                style = SabqTheme.typography.chipLabel,
-                color = SabqTheme.colors.primaryEnd,
+            // مثل iOS: «أو» ثم زر Google (لا Apple على أندرويد، انظر SocialAuthButtons).
+            SocialAuthButtons(viewModel = viewModel)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp)
+                    .heightIn(min = 44.dp)
                     .clickable { onSmartSignUpClick() },
-            )
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = SabqTheme.colors.primaryEnd,
+                    modifier = Modifier.size(14.dp),
+                )
+                Box(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "ليس لديك حساب؟ ابدأ التسجيل مع SABQ AI",
+                    style = SabqTheme.typography.chipLabel,
+                    color = SabqTheme.colors.primaryEnd,
+                )
+            }
         }
     }
 }

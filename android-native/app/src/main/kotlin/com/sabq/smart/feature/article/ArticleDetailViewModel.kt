@@ -66,6 +66,8 @@ class ArticleDetailViewModel @Inject constructor(
             runCatching { repo.getArticleBySlug(slug) }
                 .onSuccess { article ->
                     _state.value = ArticleDetailUiState.Loaded(article = article)
+                    // يُسجَّل بالنسخة الكاملة كي يُقارن تعديلها التحريري لاحقًا (iOS ArticleDetailView).
+                    com.sabq.smart.data.OpenedArticlesStore.record(article)
                     loadRelated()
                     loadRelatedOpinions(article)
                     loadReporterTitle(article)
@@ -77,6 +79,7 @@ class ArticleDetailViewModel @Inject constructor(
                     if (current is ArticleDetailUiState.Loaded) {
                         // البذرة معروضة — نبقيها بدل استبدالها بشاشة خطأ.
                         _state.value = current.copy(hydrating = false)
+                        com.sabq.smart.data.OpenedArticlesStore.record(current.article)
                     } else {
                         _state.value = ArticleDetailUiState.Error(
                             readerErrorMessage(e, "تعذّر تحميل المقال"),

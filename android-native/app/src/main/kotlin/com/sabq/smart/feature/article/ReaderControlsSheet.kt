@@ -173,7 +173,7 @@ private fun PreviewPanel(fontSize: Float, lineSpacing: Float, useSerif: Boolean)
             fontSize = fontSize.sp,
             lineHeight = (fontSize + lineSpacing).sp,
             color = SabqTheme.colors.ink,
-            fontFamily = if (useSerif) FontFamily.Serif else FontFamily.Default,
+            fontFamily = if (useSerif) FontFamily.Serif else com.sabq.smart.ui.theme.SabqTextFamily,
         )
     }
 }

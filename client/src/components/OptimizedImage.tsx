@@ -154,6 +154,13 @@ export function OptimizedImage({
   // Use provided blurDataUrl (base64) or generate lightweight CSS gradient
   const gradientPlaceholder = useMemo(() => generateGradientPlaceholder(src), [src]);
   const hasBlurDataUrl = !!blurDataUrl;
+  // An img styled to fill its box ("h-full ... object-cover") sits inside this
+  // wrapper div. Without a height on the wrapper, h-full resolves to auto: the
+  // img keeps its natural aspect, object-cover/objectPosition do nothing, and
+  // the card's overflow-hidden shows only the TOP of a portrait photo (a tall
+  // skyline shot showed only sky on the home hero). Let the wrapper fill too.
+  const fillsBox = /(^|\s)h-full(\s|$)/.test(className) && /(^|\s)object-cover(\s|$)/.test(className);
+  const resolvedWrapperClassName = wrapperClassName || (fillsBox ? "h-full w-full" : "");
 
   useEffect(() => {
     if (priority || eager) {
@@ -240,7 +247,7 @@ export function OptimizedImage({
   return (
     <div 
       ref={containerRef} 
-      className={`relative ${wrapperClassName}`}
+      className={`relative ${resolvedWrapperClassName}`}
       style={aspectRatio ? { aspectRatio } : undefined}
     >
       {/* Simple gradient placeholder - Safari-safe, no transforms or animations */}
@@ -268,11 +275,16 @@ export function OptimizedImage({
           autoSrcSet && !useFallback && (priority || eager) ? (
             <picture className="contents">
               <source
-                srcSet={autoSrcSet}
                 sizes={sizes}
+                srcSet={autoSrcSet}
               />
               <img
-                src={useFallback ? normalizedSrc : (optimizedSrc || normalizedSrc)}
+                data-sabq-optimized=""
+                // React creates the img before attaching it to picture. Give
+                // WebKit the same candidates before it can fetch the fallback.
+                sizes={sizes}
+                srcSet={autoSrcSet}
+                src={optimizedSrc || normalizedSrc}
                 alt={alt}
                 width={width}
                 height={height}
@@ -283,13 +295,16 @@ export function OptimizedImage({
                 onLoad={handleLoad}
                 onError={handleError}
                 decoding={priority ? "sync" : "async"}
-                sizes={sizes}
               />
             </picture>
           ) : (
             <img
-              src={useFallback ? normalizedSrc : (optimizedSrc || normalizedSrc)}
+              data-sabq-optimized=""
+              // WebKit may start fetching as each attribute is set. Resolve
+              // the slot and candidates before assigning the fallback URL.
+              sizes={sizes}
               srcSet={!useFallback && autoSrcSet ? autoSrcSet : undefined}
+              src={useFallback ? normalizedSrc : (optimizedSrc || normalizedSrc)}
               alt={alt}
               width={width}
               height={height}
@@ -300,7 +315,6 @@ export function OptimizedImage({
               onLoad={handleLoad}
               onError={handleError}
               decoding={priority ? "sync" : "async"}
-              sizes={sizes}
             />
           )
       )}

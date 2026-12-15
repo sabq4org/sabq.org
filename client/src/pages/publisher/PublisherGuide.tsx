@@ -2,16 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePublisherAccess } from "@/hooks/usePublisherAccess";
 import { PublisherLayout } from "@/components/publisher/PublisherLayout";
-import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { PublisherPageHeader } from "@/components/publisher/PublisherPageHeader";
+import { PageTop, PortalHero, PortalPage, SearchBox } from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
 import { parseGuideContent } from "@/lib/publisherGuideContent";
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
+  BarChart3,
   Check,
+  Clock,
+  Eye,
+  Send,
   CircleHelp,
   CreditCard,
   FileText,
@@ -129,115 +131,164 @@ function GuideContent({ content }: { content: string }) {
   return <div className="space-y-4">{out}</div>;
 }
 
+/** رحلة الخبر من الإرسال حتى التقرير: حقائق ثابتة في البوابة لا يحررها أحد. */
+function Journey({ autoPublish }: { autoPublish: boolean }) {
+  const steps: Array<[string, string, typeof Send]> = [
+    ["إرسال", "من «خبر جديد»", Send],
+    autoPublish ? ["النشر الفوري", "بلا انتظار مراجعة", Check] : ["عند المحرر", "مراجعة ثم قرار", Clock],
+    ["النشر", "يُخصم خبر من الباقة", Check],
+    ["القراءات", "مقارنة بالمعتاد", Eye],
+    ["التقرير", "شهري وللحملة", BarChart3],
+  ];
+  return (
+    <div className="pp-journey" aria-label="رحلة الخبر">
+      {steps.map(([title, hint, Icon]) => (
+        <div key={title}>
+          <span className="dot">
+            <Icon size={17} />
+          </span>
+          <b>{title}</b>
+          {hint}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** دليل الناشر: صفحات إرشادية تحررها إدارة سبق (سياسات، حقوق صور، آلية الرصيد). */
 export default function PublisherGuide() {
   usePublisherAccess();
 
-  const { data, isLoading } = useQuery<{ sections: GuideSection[] }>({
-    queryKey: ["/api/publisher/portal/guide"],
-  });
-  const sections = Array.isArray(data?.sections) ? data!.sections : [];
+  const { data, isLoading } = useQuery<{ sections: GuideSection[] }>({ queryKey: ["/api/publisher/portal/guide"] });
+  const { data: overview } = useQuery<{ publisher?: { autoPublish?: boolean } }>({ queryKey: ["/api/publisher/portal/overview"] });
+  const allSections = Array.isArray(data?.sections) ? data!.sections : [];
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+
+  const sections = useMemo(() => {
+    const term = q.trim();
+    if (!term) return allSections;
+    const words = term.split(/\s+/).filter((w) => w.length > 1);
+    return allSections.filter((s) => words.some((w) => s.title.includes(w) || s.content.includes(w)));
+  }, [allSections, q]);
 
   useEffect(() => {
-    if (!activeId && sections[0]?.id) setActiveId(sections[0].id);
+    if (sections.length && !sections.some((s) => s.id === activeId)) setActiveId(sections[0].id);
   }, [sections, activeId]);
 
-  const activeSection = useMemo(
-    () => sections.find((s) => s.id === activeId) ?? sections[0] ?? null,
-    [sections, activeId],
-  );
+  const activeSection = useMemo(() => sections.find((s) => s.id === activeId) ?? sections[0] ?? null, [sections, activeId]);
   const activeIndex = activeSection ? sections.findIndex((s) => s.id === activeSection.id) : -1;
   const prevSection = activeIndex > 0 ? sections[activeIndex - 1] : null;
   const nextSection = activeIndex >= 0 && activeIndex < sections.length - 1 ? sections[activeIndex + 1] : null;
+  const creditSection = allSections.find((s) => /رصيد|باق/.test(s.title));
+  const journeySection = allSections.find((s) => /دورة|رحلة|مسار/.test(s.title));
+
+  const tips: PortalTip[] = [];
+  if (creditSection) {
+    tips.push({
+      say: <>سؤال يتكرر: هل يُخصم من الباقة إذا رُفض الخبر؟ لا، الخصم عند النشر فقط. التفاصيل في «{creditSection.title}».</>,
+      target: "gbody",
+      action: {
+        label: `افتح «${creditSection.title}»`,
+        run: () => {
+          setQ("");
+          setActiveId(creditSection.id);
+        },
+      },
+    });
+  }
+  if (journeySection) {
+    tips.push({
+      say: <>أكثر ما يُعاد للتعديل: العنوان الطويل والصورة بلا مصدر. قسم «{journeySection.title}» يشرح الاثنين.</>,
+      target: "gbody",
+      action: {
+        label: "اقرأه",
+        run: () => {
+          setQ("");
+          setActiveId(journeySection.id);
+        },
+      },
+    });
+  }
+  if (!tips.length) tips.push({ say: <>اكتبوا سؤالكم في البحث وأعرض لكم القسم الذي يجيب عنه.</>, home: true });
 
   return (
     <PublisherLayout>
-      <div className="space-y-5" dir="rtl">
-        <PublisherPageHeader
-          icon={BookOpen}
-          eyebrow="دليل الناشر"
-          title="كيف تنشرون في سبق"
-          description="السياسات، وحقوق الوسائط، والرصيد، ورحلة الخبر من الإرسال حتى النشر."
+      <PortalPage bot="sanad" tips={tips} pageKey="agency-guide">
+        <PageTop crumb="كيف تنشرون في سبق" title="دليل النشر" sub="السياسات، وحقوق الوسائط، والرصيد، ورحلة الخبر من الإرسال حتى النشر." />
+
+        <PortalHero
+          compact
+          eyebrow="اسألوني عن أي سياسة"
+          big="دليل النشر"
+          say={<>{allSections.length ? `${allSections.length} أقسام تحررها إدارة سبق. ` : ""}ابحثوا بكلمة من سؤالكم، وأعرض القسم الذي يجيب عنه.</>}
+          extra={
+            <div style={{ marginTop: 10, maxWidth: 420 }}>
+              <SearchBox value={q} onChange={setQ} placeholder="مثلًا: الخصم عند الرفض" width="100%" testId="input-guide-search" />
+            </div>
+          }
         />
 
         {isLoading ? (
-          <div className="grid gap-3 lg:grid-cols-[260px_minmax(0,1fr)]">
-            <Skeleton className="h-64 rounded-2xl" />
-            <Skeleton className="h-96 rounded-2xl" />
+          <div className="pp-grp">
+            <div className="pp-empty">جارٍ التحميل…</div>
+          </div>
+        ) : allSections.length === 0 ? (
+          <div className="pp-grp" data-testid="text-no-sections">
+            <div className="pp-empty">لم تُنشر أقسام الدليل بعد. تابعوا التحديثات من إدارة سبق.</div>
           </div>
         ) : sections.length === 0 ? (
-          <div
-            className="rounded-2xl border border-dashed bg-muted/20 px-6 py-14 text-center"
-            data-testid="text-no-sections"
-          >
-            <FileText className="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
-            <p className="font-medium">لم تُنشر أقسام الدليل بعد</p>
-            <p className="mt-1 text-sm text-muted-foreground">تابع التحديثات من إدارة سبق قريباً</p>
+          <div className="pp-grp">
+            <div className="pp-empty">لا قسم يذكر «{q}». جرّبوا كلمة أخرى.</div>
           </div>
         ) : (
-          <div
-            className="grid gap-3 lg:grid-cols-[260px_minmax(0,1fr)]"
-            data-testid="card-guide"
-          >
-            <nav className="h-fit overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm lg:sticky lg:top-4">
-              <ul className="flex gap-1 overflow-x-auto p-1.5 lg:flex-col">
-                {sections.map((section) => {
-                  const selected = activeSection?.id === section.id;
-                  return (
-                    <li key={section.id}>
-                      <button
-                        type="button"
-                        onClick={() => setActiveId(section.id)}
-                        className={cn(
-                          "flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-start transition-colors lg:whitespace-normal",
-                          selected
-                            ? "bg-primary/10 font-semibold text-primary"
-                            : "text-foreground/80 hover:bg-muted/60 hover:text-foreground",
-                        )}
-                        data-testid={`guide-section-${section.id}`}
-                      >
-                        {(() => {
-                          const Icon = sectionIcon(section.title);
-                          return <Icon className={cn("h-4 w-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />;
-                        })()}
-                        <span className="line-clamp-2 text-sm leading-5">
-                          {section.title}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+          <div className="pp-guide" data-testid="card-guide">
+            <nav className="pp-toc" aria-label="أقسام الدليل">
+              {sections.map((section) => {
+                const Icon = sectionIcon(section.title);
+                return (
+                  <button
+                    key={section.id}
+                    type="button"
+                    className={activeSection?.id === section.id ? "on" : ""}
+                    onClick={() => setActiveId(section.id)}
+                    data-testid={`guide-section-${section.id}`}
+                  >
+                    <Icon size={18} />
+                    {section.title}
+                  </button>
+                );
+              })}
             </nav>
 
-            {activeSection && (
-              <article className="space-y-4 rounded-xl border border-border/60 bg-card p-5 shadow-sm sm:p-6">
-                <h2 className="text-xl font-bold leading-snug tracking-tight">{activeSection.title}</h2>
+            {activeSection ? (
+              <article className="pp-grp pp-prose" style={{ padding: 22, margin: 0 }} data-pp-target="gbody">
+                <h3 style={{ margin: "0 0 6px", fontSize: 20 }}>{activeSection.title}</h3>
+                {/دورة|رحلة|مسار/.test(activeSection.title) ? <Journey autoPublish={overview?.publisher?.autoPublish === true} /> : null}
                 <GuideContent content={activeSection.content} />
                 {sections.length > 1 ? (
-                  <div className="flex flex-wrap justify-between gap-2 border-t border-border/60 pt-4">
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", borderTop: "1px solid var(--pp-hair)", paddingTop: 14, marginTop: 18 }}>
                     {prevSection ? (
-                      <Button variant="ghost" size="sm" onClick={() => setActiveId(prevSection.id)} className="gap-1.5">
-                        <ArrowRight className="h-4 w-4" />
+                      <button type="button" className="pp-btn sm t" onClick={() => setActiveId(prevSection.id)}>
+                        <ArrowRight size={16} />
                         {prevSection.title}
-                      </Button>
+                      </button>
                     ) : (
                       <span />
                     )}
                     {nextSection ? (
-                      <Button variant="outline" size="sm" onClick={() => setActiveId(nextSection.id)} className="gap-1.5 rounded-lg">
+                      <button type="button" className="pp-btn sm s" onClick={() => setActiveId(nextSection.id)}>
                         التالي: {nextSection.title}
-                        <ArrowLeft className="h-4 w-4" />
-                      </Button>
+                        <ArrowLeft size={16} />
+                      </button>
                     ) : null}
                   </div>
                 ) : null}
               </article>
-            )}
+            ) : null}
           </div>
         )}
-      </div>
+      </PortalPage>
     </PublisherLayout>
   );
 }

@@ -1,0 +1,56 @@
+@config "../../tailwind.critical.config.ts";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Keep the public shell usable before the full dashboard/editor stylesheet is fetched. */
+:root {
+  --background: 0 0% 100%;
+  --foreground: 210 25% 7.8431%;
+  --border: 201.4286 22% 84%;
+  --card: 180 6.6667% 97.0588%;
+  --card-foreground: 210 25% 7.8431%;
+  --card-border: 220 18% 82%;
+  --primary: 200.78 91.79% 38.24%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 210deg 4.94% 68.24%;
+  --secondary-foreground: 210 25% 7.8431%;
+  --muted: 240 1.9608% 90%;
+  --muted-foreground: 209 15% 40%;
+  --accent: 211.5789 51.3514% 92.745%;
+  --accent-foreground: 200.78 91.79% 38.24%;
+  --input: 200 23.0769% 97.451%;
+  --ring: 202.8169 89.1213% 53.1373%;
+  --radius: 1.3rem;
+  --font-sans: "IBM Plex Sans Arabic", sans-serif;
+  --font-serif: Georgia, serif;
+  --font-mono: Menlo, monospace;
+}
+
+.dark {
+  --background: 210 20% 7.8431%;
+  --foreground: 214.2857 14.8936% 90.7843%;
+  --border: 210 15.6863% 20%;
+  --card: 210 17.8571% 10.9804%;
+  --card-foreground: 210 14.7059% 85.098%;
+  --card-border: 210 15.6863% 20%;
+  --primary: 201.7857 89.3617% 63.1373%;
+  --primary-foreground: 205 55% 7%;
+  --secondary: 210 18.1818% 16.4706%;
+  --secondary-foreground: 210 14.7059% 85.098%;
+  --muted: 210 18.75% 12.549%;
+  --muted-foreground: 210 10.5263% 69.0196%;
+  --accent: 204 54% 17%;
+  --accent-foreground: 201.5267 90.4762% 71.1765%;
+  --input: 208 21% 15%;
+  --ring: 201.5267 90.4762% 71.1765%;
+}
+
+body {
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-family: "IBM Plex Sans Arabic", "IBM Plex Sans Arabic Fallback", Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}

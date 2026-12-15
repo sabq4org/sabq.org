@@ -1,7 +1,47 @@
 # SEO و SSR (`seo-ssr`)
 
-> آخر مراجعة: 2026-10-23 (كاش بروكسي Pages لطلبات GET المجهولة واحترام s-maxage للأصل) | المالك: platform
+> آخر مراجعة 2026-12-13 (دليل الخدمات وصفحات المواعيد) | المالك: platform
 
+## صفحات الشخصيات والكيانات · 2026-12-14
+- صفحة عامة `/entity/:slug` (`client/src/pages/entity/EntityPage.tsx`) وفهرس `/entities` لكل صف في `smart_entities` حالته `active` وفيه `metadata.page` صالح وفق `entityPageMetaSchema` (`shared/entityPages.ts`). بلا أعمدة جديدة. الكيان بلا `metadata.page` يبقى على الصفحة القديمة `EntityDetail.tsx`.
+- الأخبار: عناوين منشورة تطابق `newsTerms` (ILIKE) وتستبعد `excludeWords` (`server/services/entityPagesService.ts`، ذاكرة لكل نسخة 10–60 دقيقة). API: `/api/entity-pages`، `/:slug`، `/:slug/articles`، `/link-rules`؛ خريطة `/sitemap-entities.xml` في فهرس الخرائط.
+- الحافة: `edgeMeta` يعطي العنوان والوصف وJSON-LD (`Person`/`Organization`/`City`/`AdministrativeArea` مع `sameAs`)، و`noindex` لكيان بلا أخبار.
+- الربط التلقائي: `linkLeaderMentions(html, entityRules)` يربط أول ذكر لكل كيان له أخبار، بحد 5 روابط للخبر، بعد صفحتي القيادة. لا ربط داخل عنوان أو رابط أو اقتباس، ولا عند «نائب» قبل «أمير…»، ولا قرب `linkSkipWords` (مثل الدوري لنادي نيوم أو «الأمريكية» للوزارات). بطاقة تعريف عند المرور على الرابط في الويب. التطبيقات لم تُشمل.
+- «صورة الكيان» (2026-12-14): `POST /api/admin/entity-pages/:slug/image` (صلاحية `articles.smart_links`) بجسم `{url | dataBase64+mimeType, sourceName, sourceUrl?}`. الرابط يُجلب بـ`server/utils/publicImageFetch.ts`: https فقط، فحص كل IP عند الاتصال (يمنع العناوين الداخلية وإعادة ربط DNS)، 3 تحويلات بحد أقصى، JPEG/PNG/WebP حتى 8 ميغابايت. `server/services/entityImageService.ts` يحوّلها WebP بضلع أقصى 800 (أقل ضلع 200) ويرفعها بمسار صور الأخبار (purpose `article-entity-image`)، ثم يحدّث `image_url` و`metadata.page.imageCredit {name,url,at}` ويمسح ذاكرة النسخة (النسخة الأخرى تتأخر حتى 10 دقائق). تظهر «الصورة: المصدر» تحت الصورة. في كتالوج موصل البوتات عملية «كتابة» عادية تُمنح لبوت بعينه (مثل صحبة Muse) من صفحة «صلاحيات البوتات».
+- «نص صفحة الكيان» (2026-12-14): `PATCH /api/admin/entity-pages/:slug` (صلاحية `articles.smart_links`) بجسم من `{lead, fullTitle, position, sourceName, sourceUrl}` فقط (`sourceUrl` يتطلب `sourceName` معه) (حقل واحد على الأقل). `position` يُحفظ في `metadata.page.role` لأن اسم `role` حقل حساس في موصل البوتات. `server/services/entityTextService.ts` يتحقق: النبذة عربية 40–350 حرفًا بلا وسوم ولا روابط، اللقب والمنصب عربيان، المصدر https. يدمج الحقول المرسلة وحدها في `metadata.page` (jsonb ذري)، ويسجل القيم السابقة في سجل النشاط (`entity_page.text_set`) للرجوع، ويرجع الحقول بعد الحفظ. لا يمس صفحتي `/leaders/*` (ثابتتان في الكود). في الكتالوج عملية «كتابة» باسم «تعديل نبذة الكيان ولقبه ومصدره».
+- «روابط الوسوم» (2026-12-15): بعد الكيانات يربط `linkLeaderMentions(html, entityRules, tagRules)` أول ذكر لكل وسم نشط في جدول `tags` له 5 أخبار منشورة على الأقل خلال سنة (`server/services/tagLinksService.ts`، ذاكرة 10 دقائق) إلى `/keyword/:slug`. يُحسب الخبر بـ`article_tags` أو بمطابقة `seo.keywords` لاسم الوسم أو رابطه. الكيان يغلب الوسم (تُستبعد أسماء الكيانات والقيادة)، والحد 5 روابط للخبر يشمل الكيانات والوسوم معًا. لا ربط بعد «وزارة/هيئة/مركز…» قبل الاسم. `/api/entity-pages/link-rules` يرجع `{rules, tagRules}`. الكلمات الحرة التي ليست وسومًا لا تُربط لأن صفحاتها noindex. `buildKeywordMeta` يعدّ أخبار الوسم العربي من `article_tags` و`seo.keywords` معًا، و`keywordService` يطابق اسم الوسم العربي في `seo.keywords` حين يُطلب برابطه.
+- «صفحات الكيانات» في اللوحة (2026-12-15): `/dashboard/entity-pages` (`client/src/pages/dashboard/EntityPagesDashboard.tsx`، البوت «دليل»، صلاحية `articles.smart_links`) من `GET /api/admin/entity-pages/dashboard?days=7|30`. المنطق في `shared/entityDashboard.ts` والبيانات في `server/services/entityPageViewsService.ts`. المشاهدات في جدول `entity_page_views` (slug, day بتوقيت الرياض, views, from_articles) أُنشئ بـ`migrations/20261215_entity_page_views.sql`. صفحة الكيان وصفحتا `/leaders/*` ترسل `POST /api/entity-pages/:slug/view` (sendBeacon، معفى من CSRF) مرة لكل جلسة عبر `useEntityPageView`؛ الخادم يتجاهل الزواحف (`isLikelyBot`) والصفحات المجهولة (404) ويمنع تكرار الزائر نفسه لكل نسخة 6 ساعات. «من الأخبار/روابطه» = نقرة على رابط داخل `.article-prose` أو referrer لخبر في سبق. العدّ يبدأ من يوم التشغيل.
+- البيانات تُدخل بملف SQL يشغّله المالك (upsert على slug)، والحالة `draft` تخفي الصفحة.
+
+## أخبار سبق للمساعدات · 2026-12-13
+
+واجهة قراءة عامة مستقلة أصلها `https://api.sabq.org/api/newsroom`. صفحة التعريف العامة لها `/ai/news`، ولا يغيّر ذلك صفحة iFox القائمة على `/ai` ومساراتها الفرعية. عقد `GET /openapi.json` يصف سبعة موارد JSON تحت `/v1` ونسختي `article.md` و`guide.md`. تعمل أدوات القراءة السبعة على `POST /mcp` عبر Streamable HTTP من دون جلسة أو حساب. الأدوات والموارد تستخدم الكتالوج نفسه. حد القراءة 60 طلبًا في الدقيقة لكل عنوان على كل نسخة خادم و20 نتيجة للقائمة، والعربية افتراضية. توجد طبقات ضبط عامة إضافية على الخادم.
+
+تعاد ملخصات الأخبار المنشورة المؤهلة ومراجع الدليل العربي مع الإسناد والرابط والتاريخ، دون نصوص الأخبار الكاملة. يقرأ كل طلب الحالة الحالية ويمنع التخزين. تعني 404 أن النسخة غير متاحة، ويجب التوقف عن استخدام أي نسخة قديمة. لا تفترض أن جهة خارجية حذفت ما لديها. لا تتصل الخدمة بموصل لوحة التحرير ولا تستدعي نموذجًا ولا تحدد أهلية الأفراد. راجع اختبارات `tests/unit/newsroom*.test.ts` وسياسة `/ai-policy` قبل أي تغيير.
+
+- `list_sections` للعربية يقتصر على الأقسام ذات الحالة `visible` أو `active`، ويستبعد أقسام iFox، ويعيد الاسم العربي والـslug المقروء (مع تفضيل `englishSlug`). لا تعرض واجهة الموصل أقسامًا مخفية أو غير نشطة.
+- صفحة `/ai/news` وروابط التذييل وملفات `llms.txt` و`.well-known/agent-index.json` هي طبقات الاكتشاف العامة؛ OpenAPI وMCP وموارد Markdown تبقى على `api.sabq.org`.
+
+## خلاصات RSS وصفحة المطورين · 2026-12-13
+
+- **روابط المنصة القديمة:** `cloudflare-worker/legacy-rss-redirect.js` (يستدعيه `functions/_middleware.js` قبل البروكسي) يحوّل `/rss/<قسم عربي قديم>` بـ301 إلى `/api/rss/articles/category/<slug>` (و«مقالات» إلى `/api/rss/opinion`، وغير المعروف إلى `/api/rss/articles`). `/rss` نفسه يبقى صفحة للمتصفح، ويُحوَّل فقط إذا لم يطلب `text/html` (كاش private + `Vary: Accept`).
+- **الخلاصات العربية:** الاستعلامات في `server/services/rssFeedService.ts`. العامة (`/articles`، `/breaking`، `/most-read` آخر 24 ساعة، والأقسام) تطبّق `arabicEligibility` من newsroom: أخبار فقط، بلا رأي ولا وكالات ولا مدفوع. `/opinion` خلاصة رأي مستقلة. لكل خلاصة نسخة `.json` (JSON Feed 1.1). كل خبر يحمل `dc:creator` و`<source>` «المصدر: سبق»، والقناة تعلن WebSub hub.
+- **الأقسام:** حالة القسم المنشور في الإنتاج `visible` (القديمة `active`)؛ الفلتر يقبل الاثنتين. كان الفلتر على `active` وحدها فخرجت `/api/rss/feeds` وOPML بلا أقسام.
+- **WebSub:** `server/services/websubPing.ts` يُستدعى من `notifySearchEngines` للعربي فقط، بعد 5.5 دقيقة (بعد انتهاء كاش الحافة) ومجمّعًا، في الإنتاج فقط. `WEBSUB_DISABLED=1` يوقفه.
+- **كاش:** وسيط Pages يكاش `/api/rss/*` المجهول من s-maxage الأصل (300ث)؛ لا حاجة لإضافة المسار لقائمة.
+- **الصفحة:** `/developers` و`/rss` صفحة واحدة `DevelopersPage.tsx` (بوت «ساعي» = Pip)، بياناتها من `/api/rss/feeds` و`/api/rss/articles.json`. لا توثّق نقاط كتابة أو مفاتيح.
+- **بطاقة MCP:** `/.well-known/mcp/server-card.json` لا تكشف مضيف onrender (`publicApiOrigin` في `agentReady.ts`).
+
+## دليل سبق ومُعين
+
+تقرأ واجهة الخدمة وميتا الحافة وحقن SEO وخريطة المواعيد أحدث نسخة منشورة من `loadGuideEntries`. يظل رابط كل دليل ثابتًا عند التحديث، وتستمر التواريخ بالاعتماد على مواعيدك. [عقد النشر](../mawaeed/MUSE.md).
+
+
+## فهرسة دليل الخدمات
+
+- الفهرس `/services/guide` وأدلة الإجراءات تحت `/services/:id` لها روابط أساسية مستقلة. يولّد `presentGuide` العنوان والوصف وبيانات `CollectionPage` أو `WebPage` ومسار التنقل. يقرأه Next وحقن ميتا الحافة ومسار Express الاحتياطي، وتضاف الروابط إلى `sitemap-mawaeed.xml` بختم آخر مراجعة تحريري.
+- تتحقق اختبارات `serviceMiddlewareRobots` من قابلية الفهرسة في الإنتاج وبقاء منع الفهرسة في بيئة الاختبار. يتحقق `edgeSeoReadiness` من قشرة التطبيق المستقلة. تصل الروابط إلى القارئ من التذييل وقائمة الجوال والمواعيد والأخبار المطابقة.
+- بعد الإطلاق تحقّق من الروابط الأساسية وعينة من الصفحات عبر فحص العنوان. قارن أداء بحث الويب في السعودية لكل صفحة خلال 14 ثم 28 يومًا كاملة مع الفترة المناظرة قبل النشر. استبعد يوم الإطلاق وراجع توقيت دورات الصرف. افصل الصفحات الجديدة عن صفحات المواعيد في تفسير النقرات والظهور ونسبة النقر ومتوسط الموضع.
 
 ## الغرض
 ميتادات للدوالش، إعادة توجيه السلاق، وSSR للمحتوى العام عبر `web-next`.
@@ -10,9 +50,13 @@
 لا يوجد — مولّد SEO بالذكاء الاصطناعي تحت `editorial` (`seo-generator`).
 
 ## عقود مهمة
+- **أرشيف الإنجليزية والأردية (2026-12-12)** يشترك عرض Next للزواحف وبيانات الحافة وقسما الويب في `GET /api/edge/edition-bundle?lang=en|ur[&category=slug&page=N]`. تعرض الرئيسية 60 خبرًا وأقسامًا نشطة لها أخبار منشورة. يعرض القسم 40 خبرًا مع رابط سابق وتالٍ عند توفرهما. يُحفظ رقم الصفحة في الرابط الأساسي ومفاتيح الكاش، وتُحذف معاملات التتبع. الصفحة الأولى الفارغة تحمل `noindex, follow`، والقسم المفقود أو تجاوز آخر صفحة يعيد 404. ترجع Pages إلى بيانات الحافة عند تعذر Next. تبقى واجهة الزائر الاعتيادي SPA.
+- **الربط الداخلي** يعرض مقال الأردية قسمه النشط وحتى ثمانية أخبار أخرى منشورة من القسم أو آخر الأخبار الأردية عند غيابها. يحوّل `/topic/:slug` إلى `/keyword/:slug` عند تطابق الرابط ووجود محتوى صالح للفهرسة فقط. لا تحويل عام للرئيسية.
 - **بقاء وسوم القياس على التحويل (2026-10-03):** `slugRedirect` يلحق استعلام الطلب على مسار 301 (`redirectTargetWithSearch`) لخبر أو قسم. حافة Pages كانت تُبقي `url.search` عند `Response.redirect`. `utm_source` و`utm_medium` و`utm_campaign` و`utm_content` تصل إلى الصفحة. canonical يبقى بلا هذه الوسوم.
 - **سبب التحديث (2026-09-27، أزيل 2026-10-31):** `seo-bundle` لم يعد يرسل `updateLines`، ولا يعرض web-next أسطر «تحديث: …» للقارئ.
 - **رابط صفحة الخدمة في متن الخبر (2026-10-22):** `contentHtml` العربي في `seo-bundle` يلحق، بعد رابط المونديال، فقرة رابط إلى `/services/*` حين يطابق العنوان خدمة من مواعيدك (`withServiceLinkHtml` في `shared/servicePages/articleLink.ts`)، ولا يكررها إن كان الرابط في المتن. `semanticHtml` العربي في `seo-meta` (قشرة SPA حين يتعذّر SSR) يحمل الرابط نفسه قائمة مخفية بجوار رابط المونديال. القاعدة في `docs/systems/mawaeed/SYSTEM.md`.
+- **روابط صفحتي القيادة في متن الخبر (2026-12-13):** `linkLeaderMentions` في `shared/leaderLinks.ts` تحوّل أول ذكر لخادم الحرمين الشريفين («الملك سلمان بن عبدالعزيز» أو «الملك سلمان» أو اللقب) ولولي العهد («الأمير محمد بن سلمان») إلى رابط `/leaders/king-salman` و`/leaders/crown-prince`، وقت العرض فقط (لا كتابة في القاعدة). تُطبَّق على `contentHtml` العربي في `seo-bundle` وعلى متن `ArticleDetail.tsx` و`OpinionDetailPage.tsx`. تتخطى العناوين والروابط والاقتباسات والتضمينات وأسماء الكيانات («مركز الملك سلمان…»)، ولا تكرر رابطًا موجودًا. الصفحتان SPA (`client/src/pages/leaders/`) ووصفهما للزواحف في `LOCALIZED_STATIC_PAGES`. التطبيقات لم تُشمل بعد.
+- **تطابق روابط المقال والدليل (2026-12-13):** حين يطابق الخبر موضوعًا من دليل الخدمات، يجب أن تحمل `contentHtml` في `seo-bundle` و`semanticHtml` في قشرة `seo-meta` رابط الـhub نفسه مرة واحدة. الأخبار ذات موعد تعرض عنوان «مواعيدك» مع رابط الـhub، أما الخبر guide-only فيستخدم عنوان «دليل سبق» ولا يوحي بوجود موعد. تبقى المطابقة والاستثناءات في `shared/servicePages/articleLink.ts` مصدر الحقيقة.
 - **التحميل المبكر لصورة الخبر (2026-09-07):** بيانات AR SEO تعلن `heroPreload` للخبر المنشور ذي التاريخ الماضي وصورة غير فيديو فقط. الدالة المشتركة `articleHeroPreload.ts` تطابق نسخة URL وsrcset وsizes والجودة 85 مع الصورة المعروضة، وPages يحقن رابط preload عبر آليته الحالية. لا استعلام صورة إضافي ولا أبعاد مفترضة، وتبقى إعدادات هيرو الرئيسية 72 كما هي.
 - **أرشيف Quintype (2026-09-07):** `archiveSeo.ts` يوحّد نسخ AR المنشورة فقط عند تطابق `legacy_slug` والعنوان والمحتوى الكامل وتاريخ النشر؛ الأصل هو الأقل `(created_at,id)`. لا حذف أو تغيير لسجلات الأخبار، ولا توحيد للترجمات أو للمحتوى المختلف. التحويلات وcanonical وخرائط الأرشيف العربية تستخدم القرار نفسه. بادئات الاستيراد (ومنها `regions`) تقرأ `legacy_redirects` أولاً، مع أولوية المسار الكامل والتحويلات الدائمة الداخلية إلى مقال فقط؛ `/Home` يتحول إلى `/`.
 - **ميزانية خرائط الأرشيف:** بحث النسخ المرشحة محصور بفهرس `legacy_slug` مع حاجز `OFFSET 0`، وتسبق مقارنة الحالة والترتيب والعنوان والتاريخ قراءة المحتوى الكامل عبر `CASE`. هذه الحواجز تحفظ قرار التطابق وتمنع عودة استعلامات الفهرسين وقراءة المحتوى المبكرة؛ لا تُزل دون قياس خطة التنفيذ.
@@ -34,7 +78,7 @@
 - **`GET /api/search`:** ميزانية إجمالية ~1.8ث + single-flight + كاش مفتاح موحّد بدون تشكيل + CDN قصير؛ لا تكديس مهلات FTS ثم العنوان حتى 2.5ث+.
 - **بروكسي كاش الـ API في Pages (`functions/_middleware.js`, 2026-07-26):** لمسارات مثل `/api/homepage-lite` يُخزَّن الرد للحركة المجهولة فقط. يجب **قراءة الجسم كاملاً (`arrayBuffer`) والتحقق من `JSON.parse` قبل** `cache.put` وقبل إرجاعه للمتصفح. استنساخ stream حي مرتين (كاش + last-good) مع إعادته للعميل كان يقطع UTF-8 وسط النص (~4–5KB) فيظهر للزائر «Unterminated string in JSON» بينما المسجّل (تجاوز الكاش بـ `connect.sid`) يرى الصفحة سليمة. last-good المعطوب يُستبعد عند التقديم.
 
-- **ملفات Pages الثابتة:** تستثني `_routes.json` المسارات الدقيقة `/build-info.json` و`/favicon.ico` و`/manifest.webmanifest` من الدالة على جميع النطاقات والطرق؛ مسار `/assets/*` يبقى داخلها لحماية الحزم المفقودة. يتحقق بناء الواجهة من وجود الملفات وتطابق build ID وترويسة no-store قبل النشر.
+- **ملفات Pages الثابتة:** تستثني `_routes.json` المسارات الدقيقة `/build-info.json` و`/favicon.ico` و`/manifest.webmanifest`، ومجلد الخطوط المستضافة ذاتيًا `/fonts/*` (منذ 2026-12-11؛ `web-next/app/layout.tsx` يربط `/fonts/v1/fonts.css` بمسار نسبي يعمل عبر sabq.org، ولا تظهر الخطوط إن فُتح أصل Render مباشرة)، من الدالة على جميع النطاقات والطرق؛ مسار `/assets/*` يبقى داخلها لحماية الحزم المفقودة. يتحقق بناء الواجهة من وجود الملفات وتطابق build ID وترويسة no-store، ومن وجود كل ملف خط يشير إليه `index.html` تحت `/fonts/`، قبل النشر.
 
 ## عند التعديل
 - [ ] قرأت هذا الملف + `docs/DEPLOYMENT_STATUS.md` عند لمس الطوبولوجيا
@@ -79,6 +123,7 @@
 - زواحف البحث OAI-SearchBot وClaude-SearchBot وPerplexityBot تستخدم SSR القائم؛ لا تغيير robots أو تصريح تدريب. فشل SSR والميتادات يعيد 503 وRetry-After وno-store؛ 404/410 الحقيقي محفوظ. يُفحص HTML كاملًا قبل التخزين.
 - HTML على الحافة 60 ثانية دون SWR، والمتصفح private/no-cache. مفاتيح الكاش تفصل النشر والجمهور، وتحتفظ بـpage للأرشيف. purge الرابط المعتاد لا يثبت إزالة كل مفاتيح الحافة المخصصة.
 - bundles المقال والقسم والرئيسية لها MemoryCache محدود (300 إدخال/60 ثانية) وsingle-flight. جيل SEO يتغير مع الكتابة محليًا وعبر Redis؛ النتيجة الجارية قبل التغيير لا تُقدّم بعده. Next Data Cache معطل لهذه bundles لمنع إعادة ISR قديم. seo-meta نفسه 60 ثانية بدل السياسة التاريخية أعلاه.
+- **seo-meta وتغيّر الجيل أثناء الحساب (2026-12-11):** إن تغيّر جيل SEO (نشر/تعديل خبر) بينما الحساب جارٍ، يعيد `resolveEdgeSeoMeta` الحساب تحت الجيل الجديد (حتى 3 محاولات) بدل رد 503 فوري؛ كان عامل Pages لا يعيد المحاولة فتخرج تلك المشاهدة بقشرة عامة بلا وسوم المقال (وللزاحف 503). 503 `content_changed_retry` يبقى فقط إن تغيّر الجيل في كل المحاولات، ومعه `Retry-After: 1` فيصل Sentry تحذيرًا. الاختبار في `edgeSeoReadiness.test.ts`.
 - `seoMetadata.editorialModifiedAt` للمواد العربية مصدر dateModified؛ غيابه يعود إلى publishedAt، لا updatedAt ولا تخمين بعمر المادة. SQL تحديثه ذري؛ لا Schema جديد.
 - صورة media.sabq.org تبقى على مصدرها الصحيح. الكاتب المؤسسي Organization؛ رابط Person إلى staff عام نشط أو صفحة الاسم الموجودة. صفحة الكاتب لا تفهرس عضوًا بلا مواد منشورة.
 - الأقسام العربية: ?page=N، 30 مادة مرتبة بـpublishedAt/id، وcanonical مستقل وروابط السابق/التالي. الكاتب 18 مادة. الحد التشغيلي 10000 صفحة. لا تغيير عقود الموبايل.
@@ -200,6 +245,31 @@
 - المهمة `server/jobs/seoWeeklyJob.ts`: كل أحد 9:00 بتوقيت الرياض على القائد، لا تكرر التقرير ولا البريد. البريد يذهب إلى `SEO_WEEKLY_REPORT_EMAILS` (قائمة مفصولة بفواصل)؛ بدونه لا بريد.
 - لا تنفيذ آلي ولا طلبات فهرسة: «اعتمد التجربة» يسجل القرار فقط، والتنفيذ بيد الفريق، والقياس في تقرير الأسبوع التالي مع اقتراح (نكمل/نمدّد/نوقف) والحكم للمسؤول.
 
+## سرعة الأرشفة في Google — 2026-12-11
+- **الهدف:** مؤشر «نسبة الأخبار المؤرشفة خلال 10 دقائق من نشرها». المهمة `server/jobs/seoIndexCheckJob.ts` كل دقيقة على القائد، والخدمة `server/services/seoIndexCheckService.ts`، والمنطق النقي في `shared/seoIndexChecks.ts`.
+- **الفحص:** URL Inspection API (`urlInspection.index.inspect`) بحساب الخدمة والخاصية نفسيهما في تقرير البحث الأسبوعي (`accessToken` و`GSC_SITE` من `seoWeeklyService.ts`، نطاق `webmasters.readonly`). لا يطلب فهرسة ولا يغيّر شيئًا في Search Console. الأخبار المرشحة هي شروط `sitemap-news.xml` نفسها (منشور، بعنوان، تاريخ نشره مضى) للعربي والإنجليزي والأردي، والرابط `englishSlug || slug` بمسار الخريطة.
+- **المواعيد:** `10m` مستحق من 10 إلى 25 دقيقة بعد النشر، و`60m` من 60 إلى 90 دقيقة. ما يفوت نافذته (إعادة تشغيل، نفاد الحصة، توقف) يُسجل `missed` دون استدعاء، فلا تدخل نتيجة متأخرة في نسبة الـ10 دقائق. التأخر يُعاد حسابه بالوقت الفعلي قبل كل طلب. «مؤرشف» = `verdict = PASS` فقط.
+- **الاستدراك:** الدورة العادية تنظر في آخر 95 دقيقة. بعد الإقلاع أو انتهاء توقف، وكل نصف ساعة، تنظر في آخر 26 ساعة (لا قبل أول نشاط للمهمة) فتُسجَّل المواعيد الفائتة `missed` بدل أن تختفي من التغطية.
+- **الحصة:** حد Google للخاصية 2000/يوم و600/دقيقة. السقف عندنا 1200 في 24 ساعة متحركة (`SEO_INDEX_CHECKS_DAILY_CAP`) و20 في الدورة. 429 يوقف الدورات 15 دقيقة. 403 أو واجهة معطلة يُسجَّل صفًا (`status=error`، `error_code=no_access|api_disabled`) ويوقف الدورات 6 ساعات على القائد ويرسل تحذيرًا واحدًا إلى Sentry (`subsystem: seo-index-checks`)؛ `accessProblem` في الملخص يُقرأ من الجدول فتراه النسختان. `SEO_INDEX_CHECKS=off` يوقف المهمة كليًا. الاستهلاك المتوقع نحو 350 فحصًا يوميًا (قرابة 175 خبرًا).
+- **الصلاحية:** صفحة مساعدة Search Console تعطي المستخدم المقيّد في URL Inspection «Fetch only» (عرض النتيجة دون طلب فهرسة). إن رد Google بـ403 يظهر السبب في `accessProblem` بالملخص، والحل ترقية حساب الخدمة إلى «Full user»؛ القرار للمسؤول.
+- **الجدول:** `seo_index_checks` (صف لكل خبر وموعد، فريد على `language, article_id, slot`، إضافة فقط)، SQL: `migrations/20261211_seo_index_checks.sql`. الكود يتحقق من وجود الجدول قبل أي كتابة (`to_regclass`) ويعيد الفحص كل ساعة، فلا أخطاء إن سبق الدمج تنفيذ الملف.
+- **القراءة:** `GET /api/admin/seo-weekly/indexing-speed?days=7` (المسؤول ومدير النظام) يعيد لكل يوم نشر بتوقيت الرياض: عدد الأخبار، ونسبة المؤرشف عند 10 دقائق وعند ساعة (المقام الفحوص المكتملة، مع عدد `missed` والأخطاء)، ووسيط الدقائق من النشر إلى أول زحف (`lastCrawlTime`). `GET /api/admin/seo-weekly/indexing-speed/access` يفحص الصلاحية برابط الرئيسية (يستهلك فحصًا واحدًا). لا واجهة في اللوحة بعد (تحتاج نموذجًا معتمدًا).
+- **استعلام قراءة مباشر** (للمتابعة اليومية عبر Neon):
+  ```sql
+  SELECT (published_at + interval '3 hours')::date AS day,
+         count(DISTINCT language || article_id) AS articles,
+         round(100.0 * count(*) FILTER (WHERE slot = '10m' AND status = 'ok' AND verdict = 'PASS')
+               / nullif(count(*) FILTER (WHERE slot = '10m' AND status = 'ok'), 0), 1) AS pct_10m,
+         round(100.0 * count(*) FILTER (WHERE slot = '60m' AND status = 'ok' AND verdict = 'PASS')
+               / nullif(count(*) FILTER (WHERE slot = '60m' AND status = 'ok'), 0), 1) AS pct_60m,
+         count(*) FILTER (WHERE status = 'missed') AS missed,
+         count(*) FILTER (WHERE status = 'error') AS errors
+  FROM seo_index_checks
+  WHERE published_at >= now() - interval '7 days'
+  GROUP BY 1 ORDER BY 1 DESC;
+  ```
+- **حدود القياس:** يقيس فهرس Google البحثي كما تعلنه الأداة، لا ظهور الخبر في Google News تحديدًا، وقد تتأخر بيانات الأداة دقائق عن الفهرس الفعلي. الحارس: `tests/unit/seoIndexChecks.test.ts`.
+
 ## صمود SSR للزواحف وتوسيع التغطية العربية — 2026-11-30
 - **تقليص أخطاء 500/503 في `web-next/lib/seoBundle.ts`:** إعادة محاولة سريعة واحدة (150ms، بمهلة 2.2s لكل محاولة ضمن مهلة 5s في Pages) على ردود 502/503/504 العابرة الناتجة عن تغيّر `seoCacheGeneration` أثناء النشر، مع كاش `last-good` محدود في الذاكرة (300 إدخال، 10 دقائق) يُستخدم فقط عند فشل الأصل بـ 5xx/مهلة، ويُحذف فوراً عند أي 404 حقيقي حتى لا يعود مقال مؤرشف/مسحوب.
 - **نقل `/opinion/:slug` و`/reporter/:slug` و`/muqtarab/:angleSlug` و`/muqtarab/:angleSlug/topic/:topicSlug` إلى `web-next` SSR:** أُضيفت نقاط `seo-bundle` لها في `server/routes/edgeMeta.ts` (مغطاة بـ `seoProjectionCacheMiddleware`)، وأُنشئت صفحاتها في `web-next/app/`، وربُطت في `isSsrPath` و`hasUsableSsrHtml` داخل `functions/_middleware.js`.
@@ -219,3 +289,20 @@
 - **تحويل 301 للـ `slug` غير العربي المكرر (`server/routes/edgeMeta.ts`):** `computeSlugRedirect` يحوّل الآن 301 إلى `englishSlug` حتى للـ slugs اللاتينية المختلفة عن `englishSlug` في `/article/:slug` (للمنشور)، `/en|ur/article/:slug` (للمنشور)، و`/category/:slug`. المسارات غير المنشورة لا تُحوَّل فتصل مباشرةً إلى `410 Gone` دون قفزة إضافية.
 - **404 حقيقي بدل `200 + noindex` في `/api/edge/seo-meta`:** عند عدم مطابقة سجل في `ROUTE_HANDLERS` يُعاد `notFoundMeta(path)` (`status: 404`, `canonical: ""`, `robots: "noindex, follow"`) بدل قشرة 200 بـ `defaultMeta`، مع إبقاء `/omq/stats` على `defaultMeta("/omq/stats")` كصفحة SPA صالحة (200).
 - **توحيد الروابط الداخلية على `englishSlug || slug`:** في `server/agentReady.ts` و`server/socialCrawler.ts` وبطاقات الأقسام في `server/routes.ts` ومكونات الرأي والرياضة والمونديال في `client/src/`، لتفادي توليد روابط 301 أثناء الزحف. الحارس: `tests/unit/edgeSeoReadiness.test.ts`.
+
+## خرائط أخبار Google لكل لغة — 2026-12-12
+- **المسارات:** `/sitemap-news.xml` للعربي فقط (الرابط المسجّل في Search Console لا يتغير)، و`/sitemap-news-en.xml` و`/sitemap-news-ur.xml`. معلنة في `robots.txt` وفي فهرس `sitemap.xml`. الكود: `server/routes/newsSitemap.ts` (المسارات)، `server/services/newsSitemapService.ts` (القراءة)، `server/utils/newsSitemap.ts` (بناء XML النقي). خرج المعالج من `routes.ts` فانخفض سقف `max-lines`.
+- **اسم المطبوعة:** `<news:name>` واحد للغات الثلاث: «صحيفة سبق الإلكترونية» (`NEWS_PUBLICATION_NAME`). Google يشترط مطابقته لاسم المطبوعة كما يظهر على أخبارها في news.google.com. في 2026-12-12 كانت أخبار `sabq.org/en` تظهر هناك بهذا الاسم لا «Sabq News»، والأردية لا تظهر. قبلها كانت الخريطة الواحدة تعلن «Sabq News» للإنجليزي و«سبق نیوز» للأردو. `og:site_name` وناشر JSON-LD للإنجليزي والأردو لم يتغيرا.
+- **ما لم يتغير:** نافذة 48 ساعة، شروط الخبر (منشور، تاريخ نشره مضى، عنوان غير فارغ)، الرابط `englishSlug || slug`، صيغة XML، `Cache-Control: public, max-age=180, s-maxage=180`، وكاش الذاكرة 3 دقائق (نسخة لكل لغة، و`clearNewsSitemapMemoryCache()` يسقطها كلها). الحد 1000 خبر لكل خريطة بدل 800/100/100 داخل ملف واحد.
+- **المسح عند النشر:** النشر العربي يمسح `/sitemap-news.xml` من الحافة كما كان. نشر الإنجليزي من البوت أو اللوحة (`enBotDraftPublishEffects.ts`) يمسح `/sitemap-news-en.xml`. الترجمة الإنجليزية والأردية تسقط كاش الذاكرة فقط، كما كانت.
+- **القياس:** أثر التغيير يُقرأ من `seo_index_checks` (نسبة الإنجليزي والأردو عند 10 دقائق وعند ساعة) قبل الدمج وبعده. الحارس: `tests/unit/newsSitemap.test.ts`.
+
+## صفحات الخدمات والاكتشاف المبكر
+
+- يضمّن مسار Express الاحتياطي للصفحات التعريفية للخدمات متن الدليل عبر `renderGuideSemanticHtml` مثل مسار الحافة. يظلّ عرض الأسئلة والخطوات متاحًا عند تعذّر تحميل الأخبار. تُطابق التغطية داخل الدليل الخبر بالقاعدة نفسها التي تُظهر رابط الدليل في الخبر.
+
+- `/publishers` صفحة عامة عربية في SPA وweb-next مع بيانات Service، واختيار رصيد أخبار أو نشر لمدة محددة. رابط العرض يملأ طلبًا قابلًا للتعديل في `/contact?service=publishers` من دون إرسال. تسجيل الناشر يبقى ضمن `/publisher/` المستبعد من الفهرسة والكاش المشترك.
+- يتضمن `/sitemap-static.xml` صفحتي `/publishers` و`/advertise`، وتصل إليهما روابط التذييل والتعريف والتواصل. تعتمد نسخة الإعلان المبكرة على القراءة العامة لنظام الإعلانات. لا تتضمن صفحة النشر أسعار الاتفاقيات الخاصة.
+- عند تمرير `homepage=1` تقرأ قائمتا الأخبار الإنجليزية والأردية شروط الظهور نفسها المستخدمة في بيانات الصفحة المبكرة.
+- تتبادل الرئيسيات بدائل اللغات الثلاث وx-default. تختار النسختان المترجمتان المقدمة من أول عشرين مادة بقواعد `shared/editionHero.ts`. تختار العربية غلاف الإنفوجرافيك عبر دالة البطاقة نفسها. يتبع الرأي دوران قائمة اليوم ثم أحدث يوم سابق.
+- تتبع الصفحة العامة اختيار الباقة والنقر على طلب العرض والتسجيل باستخدام سياسة التحليلات الحالية. [القياس التجميعي](COMMERCIAL_METRICS.md) لا ينسب الدفعات إلى نقرات فردية. بعد النشر افحص الروابط النهائية والفهرسة وقارن الأداء حسب الجهاز والاستعلام بعد دورة قياس كاملة.

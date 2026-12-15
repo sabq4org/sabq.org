@@ -12,16 +12,23 @@
 
 import { batchIndexUrls, isGoogleIndexingConfigured } from '../server/services/googleIndexingService';
 
-const SITEMAP_URL = 'https://sabq.org/sitemap-news.xml';
+// خريطة أخبار لكل لغة (العربية على الرابط القديم).
+const SITEMAP_URLS = [
+  'https://sabq.org/sitemap-news.xml',
+  'https://sabq.org/sitemap-news-en.xml',
+  'https://sabq.org/sitemap-news-ur.xml',
+];
 
 async function fetchSitemapUrls(): Promise<string[]> {
-  console.log(`📥 Fetching sitemap: ${SITEMAP_URL}`);
-  const res = await fetch(SITEMAP_URL);
-  if (!res.ok) throw new Error(`Failed to fetch sitemap: ${res.status}`);
-  
-  const xml = await res.text();
-  const matches = xml.matchAll(/<loc>([^<]+)<\/loc>/g);
-  const urls = Array.from(matches).map(m => m[1]).filter(u => u.includes('/article/'));
+  const urls: string[] = [];
+  for (const sitemapUrl of SITEMAP_URLS) {
+    console.log(`📥 Fetching sitemap: ${sitemapUrl}`);
+    const res = await fetch(sitemapUrl);
+    if (!res.ok) throw new Error(`Failed to fetch sitemap: ${res.status}`);
+    const xml = await res.text();
+    const matches = xml.matchAll(/<loc>([^<]+)<\/loc>/g);
+    urls.push(...Array.from(matches).map(m => m[1]).filter(u => u.includes('/article/')));
+  }
   
   console.log(`✅ Found ${urls.length} article URLs in sitemap`);
   return urls;

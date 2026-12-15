@@ -16,9 +16,21 @@ vi.mock("../../server/services/email", () => ({
     holder.emails.push({ to: opts.to, subject: opts.subject });
     return { success: true };
   }),
+  // عرض التجديد يُرسل عبر sendEmailWithReceipt ليُحفظ في سجل إشعارات الوكالات
+  sendEmailWithReceipt: vi.fn(async (opts: { to: string; subject: string }) => {
+    holder.emails.push({ to: opts.to, subject: opts.subject });
+    return { ok: true, provider: "mailersend", messageId: "msg-test-1" };
+  }),
 }));
 
-import { articles, publisherCreditLogs, publisherCredits, publisherRequests, publishers } from "@shared/schema";
+import {
+  articles,
+  publisherCreditLogs,
+  publisherCredits,
+  publisherNotificationLog,
+  publisherRequests,
+  publishers,
+} from "@shared/schema";
 import {
   activateRenewal,
   buildRenewalReminder,
@@ -92,13 +104,15 @@ const validOffer = (startDate?: string) => ({
     admin = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 2000 });
     await admin.query(`CREATE SCHEMA ${schema}`);
     pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 4 });
-    for (const t of [publishers, publisherCredits, publisherCreditLogs, publisherRequests, articles]) {
+    for (const t of [publishers, publisherCredits, publisherCreditLogs, publisherRequests, articles, publisherNotificationLog]) {
       await pool.query(ddl(t));
     }
     holder.db = drizzle(pool);
   });
   beforeEach(async () => {
-    await pool.query("TRUNCATE publishers, publisher_credits, publisher_credit_logs, publisher_requests, articles");
+    await pool.query(
+      "TRUNCATE publishers, publisher_credits, publisher_credit_logs, publisher_requests, articles, publisher_notification_log",
+    );
     holder.emails.length = 0;
     vi.clearAllMocks();
   });
@@ -128,6 +142,16 @@ const validOffer = (startDate?: string) => ({
 
     const activated = await activateRenewal("req", "admin-1", { notifyMembers });
     expect(activated.ok).toBe(true);
+
+    // سجل إشعارات الوكالات: العرض ببريده ومعرّف رسالته، والتفعيل جرس فقط
+    const { rows: logRows } = await pool.query(
+      "SELECT kind, email_status, email_message_id, email_subject FROM publisher_notification_log ORDER BY created_at",
+    );
+    expect(logRows.map((r) => [r.kind, r.email_status, r.email_message_id])).toEqual([
+      ["renewal_offer", "accepted", "msg-test-1"],
+      ["package_activated", "not_applicable", null],
+    ]);
+    expect(logRows[0].email_subject).toContain("وكالة الاختبار");
 
     const { rows: pkgs } = await pool.query(
       "SELECT id, package_name, is_unlimited, start_date, expiry_date, price FROM publisher_credits WHERE id <> 'current'",

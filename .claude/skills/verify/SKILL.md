@@ -103,6 +103,27 @@ npx playwright screenshot --viewport-size=390,844 --wait-for-timeout=8000 http:/
 npx playwright screenshot --viewport-size=1440,900 --wait-for-timeout=8000 http://localhost:5050/<path> <scratchpad>/<name>-desktop.png
 ```
 
+- **Long or scroll-animated pages** (special reports, landing pages, long
+  dashboards, anything that pins or animates while scrolling): one screenshot
+  only shows the top. Shoot checkpoints down the whole page on desktop
+  (1440×900) and phone (390×844) with the vendored script:
+
+```bash
+node .claude/skills/verify/scripts/scrollshot.mjs http://localhost:5050/<path> <scratchpad>/scroll-<name> --reduced
+```
+
+  It writes `desktop-000.png` … `desktop-100.png`, `mobile-000.png` …
+  `mobile-100.png` (at 0, 25, 50, 75, 100% of the page), `reduced-*.png`
+  with reduced motion, and `report.json`. It exits 1 on blocking problems:
+  script or console errors, failed requests, HTTP errors, broken images,
+  sideways scroll, a video that never plays, an h1 web font that never
+  loaded. It also flags two neighbouring checkpoints that look identical (a
+  pinned section that stopped moving) and media served from other hosts.
+  Add stops for a long section: `--stops 0,10,20,30,40,50,60,70,80,90,100`.
+  Open every shot and check RTL direction, clipping and readable text at
+  each one. Run it on localhost or a static file/folder only, never against
+  sabq.org (the bot check below). **(verified 2026-12-04 in the cloud
+  container on a local static page; not run on the owner's Mac.)**
 - **Signed-in screens**: use a Playwright script or the Browser pane with a
   local test account. The authenticated smoke spec reads `E2E_USER` and
   `E2E_PASS` from the environment; never write their values into a file.

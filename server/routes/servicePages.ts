@@ -2,6 +2,9 @@
  * صفحات الخدمة — JSON وبطاقة المشاركة وملف التقويم.
  * التواريخ من مواعيدك فقط. المسار لا يستورد db.
  */
+import { withPublishedGuideLinks } from "../services/serviceGuideLinks";
+import { withGuideCoverage } from "../services/serviceGuideCoverage";
+import { presentGuide } from "@shared/servicePages/guides";
 import { Router } from "express";
 import { serviceRegion, servicePageById } from "@shared/servicePages/catalog";
 import { buildServiceCalendar } from "@shared/servicePages/calendar";
@@ -14,6 +17,13 @@ const PUBLIC_CACHE = "public, max-age=30, s-maxage=60";
 
 function queryRegion(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+
+async function loadGuide(id: string) {
+  // Dates have their own model.
+  if (servicePageById(id)) return null;
+  const { loadGuideEntries } = await import("../services/serviceGuideStore");
+  return withGuideCoverage(presentGuide(id, await loadGuideEntries()));
 }
 
 async function loadModel(id: string, rawRegion: string | null): Promise<ServicePageModel | null> {
@@ -61,7 +71,7 @@ router.get("/api/service-pages/:id/calendar.ics", async (req, res) => {
 
 router.get("/api/service-pages/:id", async (req, res) => {
   try {
-    const model = await loadModel(req.params.id, queryRegion(req.query.region));
+    const model = await loadGuide(req.params.id) ?? await withPublishedGuideLinks(await loadModel(req.params.id, queryRegion(req.query.region)));
     if (!model) return res.status(404).json({ message: "الصفحة غير موجودة" });
     res.setHeader("Cache-Control", PUBLIC_CACHE);
     res.json(model);

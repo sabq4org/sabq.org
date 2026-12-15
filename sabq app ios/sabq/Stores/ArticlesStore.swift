@@ -101,7 +101,7 @@ final class ArticlesStore {
             nextArticlesPage = 1
             hasMoreFromAPI = true
             loadMoreFailed = false
-            displayedCount = min(pageSize, allFetchedArticles.count)
+            displayedCount = min(NewsService.initialLatestCount, allFetchedArticles.count)
             allArticles = Array(allFetchedArticles.prefix(displayedCount))
             hasMore = displayedCount < allFetchedArticles.count || hasMoreFromAPI
             pendingNewArticles.removeAll()
@@ -217,19 +217,48 @@ final class ArticlesStore {
         pendingNewArticles.removeAll()
     }
 
+    func latestArticles(excluding excludedIDs: Set<String>) -> [Article] {
+        Array(allFetchedArticles.lazy.filter { !excludedIDs.contains($0.id) }.prefix(displayedCount))
+    }
+
+    func hasMoreLatest(excluding excludedIDs: Set<String>) -> Bool {
+        hasMoreFromAPI || hasBufferedLatest(excluding: excludedIDs)
+    }
+
+    private func hasBufferedLatest(excluding excludedIDs: Set<String>) -> Bool {
+        bufferedLatestCount(excluding: excludedIDs) > 0
+    }
+
+    private func bufferedLatestCount(excluding excludedIDs: Set<String>) -> Int {
+        max(0, allFetchedArticles.lazy.filter { !excludedIDs.contains($0.id) }.count - displayedCount)
+    }
+
+    private func showBufferedPage() {
+        let end = min(displayedCount + pageSize, allFetchedArticles.count)
+        displayedCount = end
+        allArticles = Array(allFetchedArticles.prefix(displayedCount))
+        hasMore = displayedCount < allFetchedArticles.count || hasMoreFromAPI
+    }
+
     @MainActor
-    func loadMore() async {
+    func loadMore(excluding excludedIDs: Set<String> = []) async {
         guard hasMore, !isLoading else { return }
         isLoading = true
 
-        if displayedCount < allFetchedArticles.count {
-            let end = min(displayedCount + pageSize, allFetchedArticles.count)
-            displayedCount = end
-            allArticles = Array(allFetchedArticles.prefix(displayedCount))
-            hasMore = displayedCount < allFetchedArticles.count || hasMoreFromAPI
+        // كل ضغطة تضيف صفحة كاملة: إن قلّ المخزّن المحلي عن صفحة نطلب من الخادم
+        // أولًا، بدل إظهار البقية القليلة ثم التوقف (كانت أول ضغطة تضيف 6 فقط).
+        let buffered = bufferedLatestCount(excluding: excludedIDs)
+        if buffered >= pageSize || (buffered > 0 && !hasMoreFromAPI) {
+            showBufferedPage()
         } else if hasMoreFromAPI {
             let page = nextArticlesPage
             guard let result = await NewsService.fetchArticles(page: page, perPage: remotePageSize) else {
+                if buffered > 0 {
+                    // الخادم تعذّر لكن لدينا أخبار محلية: نعرضها بدل رسالة الفشل.
+                    showBufferedPage()
+                    isLoading = false
+                    return
+                }
                 // فشل شبكة/خادم — يبقى hasMore صحيحاً حتى يرى المستخدم زر
                 // "إعادة المحاولة" بدل أن يُقرأ الفشل الصامت كنهاية القائمة
                 // (تدقيق الديون err-1، 2026-09-23). لا نزيد nextArticlesPage

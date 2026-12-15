@@ -13,6 +13,12 @@ export default {
       "2xl": "1536px",
     },
     extend: {
+      // سلّم أحجام مسمّى للنصوص الصغيرة: لا شيء تحت 12px في الواجهة العامة للعربية.
+      // استخدم text-caption / text-meta بدل text-[9px] و text-[10px] و text-[11px].
+      fontSize: {
+        caption: ["0.75rem", { lineHeight: "1.4" }], /* 12px */
+        meta: ["0.8125rem", { lineHeight: "1.5" }], /* 13px */
+      },
       borderRadius: {
         lg: ".5625rem", /* 9px */
         md: ".375rem", /* 6px */

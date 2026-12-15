@@ -6,7 +6,7 @@ import { useLocation } from "wouter";
 import { messagePreview, type DutyChatEvent, type DutyChatMessage } from "@shared/dutyChat";
 import { useAuth } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/queryClient";
-import { dutyChatEvents, requestOpenDutyChat, useDutyChatInbox, useDutyChatStream } from "@/hooks/useDutyChat";
+import { dutyChatEvents, isDutyRailMounted, requestOpenDutyChat, useDutyChatInbox, useDutyChatStream } from "@/hooks/useDutyChat";
 
 const HOME = "/dashboard";
 const SEEN_PREFIX = "duty-chat-notified-";
@@ -31,7 +31,7 @@ function DutyChatNotifierInner() {
 
   useEffect(() => {
     if (!chatOn) return;
-    const stripInView = () => locationRef.current === HOME && document.visibilityState === "visible";
+    const stripInView = () => (locationRef.current === HOME || isDutyRailMounted()) && document.visibilityState === "visible";
     const show = (m: DutyChatMessage, senderName: string) => {
       if (stripInView()) return;
       if (typeof Notification === "undefined" || Notification.permission !== "granted") {
@@ -47,7 +47,7 @@ function DutyChatNotifierInner() {
         n.onclick = () => {
           window.focus();
           requestOpenDutyChat(m.senderId);
-          if (locationRef.current !== HOME) navigate(HOME);
+          if (locationRef.current !== HOME && !isDutyRailMounted()) navigate(HOME);
           n.close();
         };
       } catch {
@@ -67,7 +67,7 @@ function DutyChatNotifierInner() {
   // رسائل وصلت والصفحة مغلقة: إشعار واحد لكل رسالة عند أول تحميل للوحة.
   useEffect(() => {
     if (!inbox.data || typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    if (locationRef.current === HOME && document.visibilityState === "visible") return;
+    if ((locationRef.current === HOME || isDutyRailMounted()) && document.visibilityState === "visible") return;
     for (const c of inbox.data.conversations) {
       if ((c.unread > 0 || c.pendingAcks > 0) && !c.last.mine && !alreadyNotified(c.last.id)) {
         try {
@@ -80,7 +80,7 @@ function DutyChatNotifierInner() {
           n.onclick = () => {
             window.focus();
             requestOpenDutyChat(c.peer.id);
-            if (locationRef.current !== HOME) navigate(HOME);
+            if (locationRef.current !== HOME && !isDutyRailMounted()) navigate(HOME);
             n.close();
           };
         } catch {

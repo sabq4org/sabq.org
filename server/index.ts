@@ -5,6 +5,7 @@ dotenv.config({ path: ".env.local", override: true });
 dotenv.config();
 import * as Sentry from "@sentry/node";
 import { sanitizeServerEvent, shouldSendServerEvent } from "./utils/sentryServerNoise";
+import { createHttpFailureReporter, markErrorForwardedToSentry } from "./utils/sentryHttpFailures";
 // Sentry error monitoring — enabled only when SENTRY_DSN is set. Errors-only:
 // tracing/profiling/logs deliberately off (quota + overhead on a site this
 // size). exitEvenIfOtherHandlersAreRegistered=false preserves the
@@ -54,8 +55,10 @@ import fs from "fs";
 import path from "path";
 import { randomBytes } from "crypto";
 import { getRealIp, originGate, signProxyHeaders } from "./utils/trustedProxyIp";
+import { armSportsBootWarmup, runSportsBootWarmup, sportsBootWarmupPending } from "./services/sportsBootWarmup";
 import { isNoindexPath } from "./utils/noindexPaths";
 import { httpPressure } from "./utils/httpPressure";
+import { isMcpBridgeCandidate } from "./services/mcp/bridge";
 
 process.on('uncaughtException', (error) => {
   console.error('[CRITICAL] Uncaught Exception:', error.message);
@@ -70,8 +73,47 @@ process.on('unhandledRejection', (reason, promise) => {
 const app = express();
 app.set("trust proxy", 1);
 
+// ردود 5xx «المُعالَجة» (res.status(5xx) داخل catch) والطلبات العالقة لا تمرّ
+// بمعالج أخطاء Sentry، فكان Sentry صامتًا بينما Render يسجّل مئات 5xx يوميًا.
+// إبلاغ مجمّع بحسب نمط المسار ومحدود الحصة — التفصيل في utils/sentryHttpFailures.ts.
+if (process.env.SENTRY_DSN) {
+  app.use(createHttpFailureReporter({
+    report: (failure) => {
+      const isSlow = failure.kind === "slow";
+      const isRetryable = failure.retryable === true;
+      const message = isSlow
+        ? `HTTP request still pending after ${Math.round(failure.durationMs / 1000)}s: ${failure.method} ${failure.route}`
+        : `HTTP ${failure.status}${isRetryable ? " (Retry-After)" : ""} ${failure.method} ${failure.route}`;
+      Sentry.captureMessage(message, {
+        // 503 المقصود مع Retry-After تحذير لا خطأ: لا يطلق تنبيه الأولوية العالية.
+        level: isSlow || isRetryable ? "warning" : "error",
+        fingerprint: isSlow
+          ? ["http-slow", failure.method, failure.route]
+          : ["http-5xx", failure.method, failure.route, String(failure.status), ...(isRetryable ? ["retry-after"] : [])],
+        tags: {
+          http_failure: failure.kind,
+          http_method: failure.method,
+          http_route: failure.route,
+          ...(failure.status ? { http_status: String(failure.status) } : {}),
+          ...(isRetryable ? { http_retryable: "true" } : {}),
+        },
+        extra: {
+          duration_ms: failure.durationMs,
+          suppressed_since_last: failure.suppressedSinceLast,
+        },
+      });
+    },
+  }));
+}
+
 if ((globalThis as any).__sabqAttachExpress) {
   (globalThis as any).__sabqAttachExpress(app);
+}
+
+// يُسلَّح قبل أن يُرى /health ناجحًا أول مرة: النسخة الجديدة لا تستقبل ترافيك
+// Render حتى تُسخَّن صفحات الرياضة أو يمضي السقف (انظر sportsBootWarmup.ts).
+if (process.env.NODE_ENV === "production") {
+  armSportsBootWarmup();
 }
 
 app.get("/health", async (_req, res) => {
@@ -93,6 +135,15 @@ app.get("/health", async (_req, res) => {
       status: "starting",
       timestamp: new Date().toISOString(),
       database: "warming-up",
+    });
+    return;
+  }
+  if (sportsBootWarmupPending()) {
+    res.status(503).json({
+      status: "starting",
+      timestamp: new Date().toISOString(),
+      database: dbReady ? "connected" : "warming-up",
+      sports: "warming-up",
     });
     return;
   }
@@ -304,6 +355,13 @@ const previewPattern = process.env.FRONTEND_PREVIEW_PATTERN
   ? new RegExp(process.env.FRONTEND_PREVIEW_PATTERN)
   : null;
 
+// Public MCP clients in the Sabq browser app can send the version header.
+// Remote assistants connect server-to-server. No credentialed CORS grants.
+app.options("/api/newsroom/mcp", cors({
+  origin: ["https://sabq.org", "https://www.sabq.org"],
+  methods: ["GET", "POST"], allowedHeaders: ["Content-Type", "MCP-Protocol-Version", "Accept"],
+}));
+
 app.use(cors({
   origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
     // No Origin header at all → same-origin request or server-side call.
@@ -481,6 +539,15 @@ app.use(compression({
 }));
 
 app.use(cookieParser());
+// Parse only bounded JSON on the public news reader before the global media parser.
+app.use("/api/newsroom", (req, res, next) => {
+  if (req.method !== "POST") return next();
+  if (!req.is("application/json")) return res.status(415).json({ error: "Expected JSON." });
+  express.json({ limit: "16kb" })(req, res, (error?: { status?: number }) => {
+    if (error) return res.status(error.status === 413 ? 413 : 400).json({ error: "Invalid payload." });
+    next();
+  });
+});
 app.use(express.json({
   limit: '25mb', // base64 image uploads from mobile inflate ~33% over the
                  // raw photo, so a couple of phone images need headroom.
@@ -644,7 +711,8 @@ function isTelemetryWrite(req: Request): boolean {
   return (
     /^\/api\/articles\/[^/]+\/view$/.test(p) || // article view counter
     p === "/api/behavior/log" ||                // behavior beacon
-    p === "/api/accessibility/track"            // accessibility beacon
+    p === "/api/accessibility/track" ||         // accessibility beacon
+    (req.originalUrl || "").split("?")[0] === "/api/sabq-ads/event" // «إعلانات سبق» (له حدّه الخاص)؛ الحد مركّب على /api فـreq.path بلا البادئة
   );
 }
 
@@ -661,6 +729,7 @@ const generalApiLimiter = rateLimit({
     if (req.path.startsWith("/health") || req.path.startsWith("/ready")) return true;
     if (req.method === "GET") return true;
     if (isTelemetryWrite(req)) return true;
+    if (isMcpBridgeCandidate(req)) return true;
     return false;
   },
 });
@@ -684,6 +753,8 @@ const writeLimiter = rateLimit({
   skip: (req) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
     if (isTelemetryWrite(req)) return true;
+    // نداءات موصل MCP الداخلية (loopback برمز صالح) لها حدودها في server/routes/mcp.ts.
+    if (isMcpBridgeCandidate(req)) return true;
     // Meetings-agent (and future M2M) posts under /api/internal/* with a
     // shared secret — all Railway egress shares one IP; don't throttle it
     // with the anonymous write bucket. Mounted at /api so req.path is
@@ -1015,6 +1086,8 @@ const port = (globalThis as any).__sabqPort || parseInt(process.env.PORT || '500
 let livenessDb: { isDatabaseReadyOnce: () => boolean } | null = null;
 let livenessDbLoading = false;
 const livenessIsReady = (): boolean => {
+  // نفس بوابة تسخين الرياضة في /health (بسقفها)، حتى لو نُقل فحص Render إلى /healthz.
+  if (sportsBootWarmupPending()) return false;
   if (livenessDb) return livenessDb.isDatabaseReadyOnce();
   if (!livenessDbLoading) {
     livenessDbLoading = true;
@@ -1066,6 +1139,8 @@ if (!(globalThis as any).__sabqServer) {
     }
 
     const { registerRoutes } = await import("./routes");
+    // Anonymous, read-only public news. No Passport or dashboard MCP dispatch.
+    app.use("/api/newsroom", (await import("./routes/newsroom")).default);
     const { edgeExistsHandler } = await import("./routes/edgeExistsRoute");
     app.get("/api/edge-exists", edgeExistsHandler);
 
@@ -1312,6 +1387,8 @@ if (!(globalThis as any).__sabqServer) {
     // Sentry must see errors before the final handler consumes them — the SDK
     // middleware captures 5xx (its default filter) then forwards via next(err).
     if (process.env.SENTRY_DSN) {
+      // يعلّم الرد حتى لا يُبلَّغ الخطأ نفسه مرة ثانية من مُبلّغ 5xx أعلاه.
+      app.use(markErrorForwardedToSentry);
       Sentry.setupExpressErrorHandler(app);
     }
 
@@ -1539,7 +1616,31 @@ if (!(globalThis as any).__sabqServer) {
             console.error("[Cache Warmup] ⚠️  Dashboard stats cache warmup failed:", error);
           }
         });
-        
+
+        // صفحات الرياضة: /health يبقى 503 حتى تنتهي (بسقف) — انظر sportsBootWarmup.ts.
+        if (sportsBootWarmupPending()) {
+          setImmediate(() => {
+            const port = parseInt(process.env.PORT || '5000', 10);
+            console.log(`[Sports Warmup] 🔄 Warming sports paths before taking traffic...`);
+            void runSportsBootWarmup({
+              fetchStatus: async (path, timeoutMs) => {
+                const res = await fetch(`http://localhost:${port}${path}`, {
+                  headers: signProxyHeaders("GET", path),
+                  signal: AbortSignal.timeout(timeoutMs),
+                });
+                await res.arrayBuffer().catch(() => undefined);
+                const retryAfter = Number.parseInt(res.headers.get("retry-after") || "", 10);
+                return {
+                  status: res.status,
+                  ...(Number.isFinite(retryAfter) && retryAfter > 0
+                    ? { retryAfterMs: retryAfter * 1_000 }
+                    : {}),
+                };
+              },
+            }).catch((error) => console.error("[Sports Warmup] ⚠️ warm-up failed:", error));
+          });
+        }
+
         // Warm up critical caches in background (non-blocking)
         setImmediate(async () => {
           try {
@@ -1604,6 +1705,15 @@ if (!(globalThis as any).__sabqServer) {
 
         setImmediate(async () => {
           try {
+            const { startServiceGuideMonitorJob } = await import("./services/serviceGuideMonitor");
+            startServiceGuideMonitorJob({ isLeader });
+          } catch (error) {
+            console.error("[Server] Error starting service-guide monitor:", error);
+          }
+        });
+
+        setImmediate(async () => {
+          try {
             const { startPushWorker } = await import("./jobs/pushWorker");
             startPushWorker();
           } catch (error) {
@@ -1642,6 +1752,17 @@ if (!(globalThis as any).__sabqServer) {
             console.error("[Server] Error starting dynamic categories job:", error);
           }
         }, BACKGROUND_JOB_DELAY + 5000);
+      }
+
+      if (shouldRunBackgroundJobs) {
+        setTimeout(async () => {
+          try {
+            const { startSabqAdsWeeklyReportJob } = await import("./jobs/sabqAdsWeeklyReportJob");
+            startSabqAdsWeeklyReportJob();
+          } catch (error) {
+            console.error("[Server] Error starting Sabq ads weekly report job:", error);
+          }
+        }, BACKGROUND_JOB_DELAY + 11000);
       }
 
       if (shouldRunBackgroundJobs) {
@@ -1757,6 +1878,8 @@ if (!(globalThis as any).__sabqServer) {
             startWriterVoicePurgeJob();
             const { startSeoWeeklyJob } = await import("./jobs/seoWeeklyJob");
             startSeoWeeklyJob();
+            const { startSeoIndexCheckJob } = await import("./jobs/seoIndexCheckJob");
+            startSeoIndexCheckJob();
             const { startDatabaseCleanupJob } = await import("./jobs/databaseCleanupJob");
             startDatabaseCleanupJob();
             const { startBreakingNewsExpiryJob } = await import("./jobs/breakingNewsExpiryJob");
@@ -1828,6 +1951,12 @@ if (!(globalThis as any).__sabqServer) {
           } catch (error) {
             console.error("[Server] Error starting coverage reminders:", error);
           }
+          try {
+            const { startPromiseTrackerJob } = await import("./jobs/promiseTrackerJob");
+            startPromiseTrackerJob();
+          } catch (error) {
+            console.error("[Server] Error starting promise tracker:", error);
+          }
         }, BACKGROUND_JOB_DELAY + 70000);
         
         setTimeout(async () => {
@@ -1847,6 +1976,15 @@ if (!(globalThis as any).__sabqServer) {
             console.error("[Server] Error starting staff morning digest job:", error);
           }
         }, BACKGROUND_JOB_DELAY + 82000);
+
+        setTimeout(async () => {
+          try {
+            const { startPublishersAppPushJob } = await import("./jobs/publishersAppPushJob");
+            startPublishersAppPushJob();
+          } catch (error) {
+            console.error("[Server] Error starting publishers app push job:", error);
+          }
+        }, BACKGROUND_JOB_DELAY + 83000);
 
         setTimeout(async () => {
           try {

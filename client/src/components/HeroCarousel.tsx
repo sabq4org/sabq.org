@@ -1,5 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
-import useEmblaCarousel from "embla-carousel-react";
+import { useState, useMemo } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +13,10 @@ import type { ArticleWithDetails } from "@shared/schema";
 // downloads the hero twice. Quality 72 keeps the largest contentful paint
 // light without a visible drop on the gradient-overlaid hero.
 const HERO_QUALITY = 72;
+
+// Both layouts use w-36 (9rem), reduced to w-24 (6rem) on tablets.
+// Advertise the thumbnail slot, not the full viewport, to the srcset picker.
+const SECONDARY_SIZES = "(min-width: 768px) and (max-width: 1023px) 6rem, 9rem";
 import { formatArticleTimestamp, formatDateOnly } from "@/lib/formatTime";
 import { getObjectPosition, getArticleDisplayImageUrl } from "@/lib/imageUtils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -129,25 +132,24 @@ function MobileHeroCard({
               </Badge>
             )}
             {article.isReading && (
-              <Badge className="rounded-full text-[10px] px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 gap-1 font-medium">
+              <Badge className="rounded-full text-caption px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 gap-1 font-medium">
                 <BookOpen className="h-2.5 w-2.5" />
                 قراءة
               </Badge>
             )}
             {relativeTime && <span>{relativeTime}</span>}
           </div>
-          <h1 className="text-lg font-bold leading-relaxed text-foreground">
+          <h2 className="text-lg font-bold leading-relaxed text-foreground">
             {article.title}
-          </h1>
+          </h2>
         </div>
       </article>
     </Link>
   );
 }
 
-// Simple fade carousel for iOS Safari (no transforms)
+// Simplified iOS Safari layout (no transforms)
 function SafariHeroCarousel({ articles }: HeroCarouselProps) {
-  const [selectedIndex, setSelectedIndex] = useState(0);
   // Only the visible layout's hero image should load eagerly. On a phone the
   // desktop hero (960px) is display:none but an eager <img> would still
   // download; gating priority by viewport keeps the lazy+hidden image from
@@ -209,6 +211,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                             objectPosition={art.objectPosition}
                             priority={false}
                             preferSize="small"
+                            sizes={SECONDARY_SIZES}
                             aspectRatio="16/9"
                           />
                         ) : (
@@ -221,19 +224,19 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                         {/* Badges */}
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {art.newsType === "breaking" ? (
-                            <Badge variant="destructive" className="text-[10px] h-4 gap-0.5">
+                            <Badge variant="destructive" className="text-caption h-5 gap-0.5">
                               <Zap className="h-2 w-2" />
                               عاجل
                             </Badge>
                           ) : art.isNew ? (
-                            <Badge className="text-[10px] h-4 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
+                            <Badge className="text-caption h-5 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
                               <Flame className="h-2 w-2" />
                               جديد
                             </Badge>
                           ) : art.category ? (
                             <Badge 
                               variant="secondary"
-                              className="text-[10px] h-4 text-black"
+                              className="text-caption h-5 text-black"
                               style={{ borderRight: `3px solid ${art.category.color || 'hsl(var(--primary))'}`, backgroundColor: '#e5e5e6' }}
                             >
                               {art.category.nameAr}
@@ -242,7 +245,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
 
                           {art.isReading && (
                             <Badge 
-                              className="text-[10px] h-4 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
+                              className="text-caption h-5 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
                             >
                               <BookOpen className="h-2 w-2" />
                               قراءة
@@ -321,9 +324,9 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                   )}
                 </div>
                 
-                <h1 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg">
+                <h2 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg">
                   {heroArticle.title}
-                </h1>
+                </h2>
                 
                 <div className="flex items-center gap-2 mt-3 flex-wrap">
                   {heroArticle.category && (
@@ -378,6 +381,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                             objectPosition={article.objectPosition || "center top"}
                             priority={false}
                             preferSize="small"
+                            sizes={SECONDARY_SIZES}
                           />
                         ) : (
                           <div className="w-full h-full bg-gradient-to-br from-primary/20 via-accent/20 to-primary/10" />
@@ -389,19 +393,19 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                         {/* Badges */}
                         <div className="flex items-center gap-1 flex-wrap">
                           {article.newsType === "breaking" ? (
-                            <Badge variant="destructive" className="text-[10px] h-4 gap-0.5">
+                            <Badge variant="destructive" className="text-caption h-5 gap-0.5">
                               <Zap className="h-2.5 w-2.5" />
                               عاجل
                             </Badge>
                           ) : article.isNew ? (
-                            <Badge className="text-[10px] h-4 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
+                            <Badge className="text-caption h-5 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
                               <Flame className="h-2.5 w-2.5" />
                               جديد
                             </Badge>
                           ) : article.category ? (
                             <Badge 
                               variant="secondary"
-                              className="text-[10px] h-4 text-black"
+                              className="text-caption h-5 text-black"
                               style={{ borderRight: `2px solid ${article.category.color || 'hsl(var(--primary))'}`, backgroundColor: '#e5e5e6' }}
                             >
                               {article.category.nameAr}
@@ -410,7 +414,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
 
                           {article.isReading && (
                             <Badge 
-                              className="text-[10px] h-4 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
+                              className="text-caption h-5 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
                             >
                               <BookOpen className="h-2 w-2" />
                               قراءة
@@ -429,7 +433,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
 
                         {/* Date */}
                         {article.formattedDate && (
-                          <span className="flex items-center gap-1 text-[10px] font-medium text-foreground/65">
+                          <span className="flex items-center gap-1 text-caption font-medium text-foreground/65">
                             <Clock className="h-3 w-3" />
                             {article.formattedDate}
                           </span>
@@ -455,41 +459,12 @@ export function HeroCarousel({ articles }: HeroCarouselProps) {
     return <SafariHeroCarousel articles={articles} />;
   }
 
-  return <EmblaHeroCarousel articles={articles} />;
+  return <StandardHeroLayout articles={articles} />;
 }
 
-// Standard Embla carousel for non-Safari browsers
-function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
-  const [emblaRef, emblaApi] = useEmblaCarousel({ 
-    loop: true, 
-    direction: "rtl",
-  });
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  // See SafariHeroCarousel: gate hero image eager-loading by viewport so the
-  // hidden layout's hero never downloads.
+// Static lead and secondary cards. No slider is mounted in either layout.
+function StandardHeroLayout({ articles }: HeroCarouselProps) {
   const isMobile = useIsMobile();
-
-  const onSelect = useCallback(() => {
-    if (!emblaApi) return;
-    setSelectedIndex(emblaApi.selectedScrollSnap());
-  }, [emblaApi]);
-
-  useEffect(() => {
-    if (!emblaApi) return;
-    onSelect();
-    emblaApi.on("select", onSelect);
-    emblaApi.on("reInit", onSelect);
-
-    const interval = setInterval(() => {
-      emblaApi.scrollNext();
-    }, 5000);
-
-    return () => {
-      clearInterval(interval);
-      emblaApi.off("select", onSelect);
-      emblaApi.off("reInit", onSelect);
-    };
-  }, [emblaApi, onSelect]);
 
   const processedArticles = useMemo((): ProcessedHeroArticle[] => {
     const processed = articles.map(article => ({
@@ -546,6 +521,7 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
                             objectPosition={article.objectPosition}
                             priority={false}
                             preferSize="small"
+                            sizes={SECONDARY_SIZES}
                             aspectRatio="16/9"
                           />
                         ) : (
@@ -558,19 +534,19 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
                         {/* Badges */}
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {article.newsType === "breaking" ? (
-                            <Badge variant="destructive" className="text-[10px] h-4 gap-0.5">
+                            <Badge variant="destructive" className="text-caption h-5 gap-0.5">
                               <Zap className="h-2 w-2" />
                               عاجل
                             </Badge>
                           ) : article.isNew ? (
-                            <Badge className="text-[10px] h-4 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
+                            <Badge className="text-caption h-5 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
                               <Flame className="h-2 w-2" />
                               جديد
                             </Badge>
                           ) : article.category ? (
                             <Badge 
                               variant="secondary"
-                              className="text-[10px] h-4 text-black"
+                              className="text-caption h-5 text-black"
                               style={{ borderRight: `3px solid ${article.category.color || 'hsl(var(--primary))'}`, backgroundColor: '#e5e5e6' }}
                             >
                               {article.category.nameAr}
@@ -579,7 +555,7 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
 
                           {article.isReading && (
                             <Badge 
-                              className="text-[10px] h-4 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
+                              className="text-caption h-5 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
                             >
                               <BookOpen className="h-2 w-2" />
                               قراءة
@@ -678,9 +654,9 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
                 </div>
                 
                 {/* Title */}
-                <h1 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg mb-2">
+                <h2 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg mb-2">
                   {heroArticle.title}
-                </h1>
+                </h2>
                 
                 {/* Category and Date */}
                 <div className="flex items-center gap-2 flex-wrap">
@@ -736,6 +712,7 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
                             objectPosition={article.objectPosition || "center top"}
                             priority={false}
                             preferSize="small"
+                            sizes={SECONDARY_SIZES}
                           />
                         ) : (
                           <div className="w-full h-full bg-gradient-to-br from-primary/20 via-accent/20 to-primary/10" />
@@ -747,19 +724,19 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
                         {/* Badges */}
                         <div className="flex items-center gap-1 flex-wrap">
                           {article.newsType === "breaking" ? (
-                            <Badge variant="destructive" className="text-[10px] h-4 gap-0.5">
+                            <Badge variant="destructive" className="text-caption h-5 gap-0.5">
                               <Zap className="h-2.5 w-2.5" />
                               عاجل
                             </Badge>
                           ) : article.isNew ? (
-                            <Badge className="text-[10px] h-4 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
+                            <Badge className="text-caption h-5 gap-0.5 bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600">
                               <Flame className="h-2.5 w-2.5" />
                               جديد
                             </Badge>
                           ) : article.category ? (
                             <Badge 
                               variant="secondary"
-                              className="text-[10px] h-4 text-black"
+                              className="text-caption h-5 text-black"
                               style={{ borderRight: `2px solid ${article.category.color || 'hsl(var(--primary))'}`, backgroundColor: '#e5e5e6' }}
                             >
                               {article.category.nameAr}
@@ -768,7 +745,7 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
 
                           {article.isReading && (
                             <Badge 
-                              className="text-[10px] h-4 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
+                              className="text-caption h-5 gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-medium shrink-0"
                             >
                               <BookOpen className="h-2 w-2" />
                               قراءة
@@ -787,7 +764,7 @@ function EmblaHeroCarousel({ articles }: HeroCarouselProps) {
 
                         {/* Date */}
                         {article.formattedDate && (
-                          <span className="flex items-center gap-1 text-[10px] font-medium text-foreground/65">
+                          <span className="flex items-center gap-1 text-caption font-medium text-foreground/65">
                             <Clock className="h-3 w-3" />
                             {article.formattedDate}
                           </span>

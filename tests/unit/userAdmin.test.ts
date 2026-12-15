@@ -155,4 +155,26 @@ describe("userAdminSaveSchema", () => {
     expect(userAdminSaveSchema.safeParse({ expectedVersion: "abcdefgh12", status: { action: "suspended", days: 7, reason: "مراجعة إدارية" } }).success).toBe(true);
     expect(userAdminSaveSchema.safeParse({ expectedVersion: "abcdefgh12", role: "admin" }).success).toBe(false);
   });
+
+  it("accepts a public bio and treats an empty value as a clear", () => {
+    expect(userAdminSaveSchema.safeParse({ expectedVersion: "abcdefgh12", profile: { bio: "زميلكم حسن العيسي" } }).success).toBe(true);
+    expect(userAdminSaveSchema.safeParse({ expectedVersion: "abcdefgh12", profile: { bio: null } }).success).toBe(true);
+    expect(userAdminSaveSchema.safeParse({ expectedVersion: "abcdefgh12", profile: { bio: "x".repeat(501) } }).success).toBe(false);
+
+    const profile = {
+      version: "abcdefgh12",
+      user: { bio: "زميلكم حسن العيسي", phoneNumber: null, status: "active" },
+      roles: [],
+      overrides: [],
+    } as unknown as UserProfile;
+    const draft = baseDraft(profile);
+    expect(draft.info.bio).toBe("زميلكم حسن العيسي");
+    expect(buildPayload(profile, draft, "")).not.toHaveProperty("profile");
+
+    draft.info.bio = "";
+    expect(buildPayload(profile, draft, "")).toEqual(expect.objectContaining({ profile: { bio: null } }));
+
+    draft.info.bio = "مراسل في القنفذة";
+    expect(buildPayload(profile, draft, "")).toEqual(expect.objectContaining({ profile: { bio: "مراسل في القنفذة" } }));
+  });
 });

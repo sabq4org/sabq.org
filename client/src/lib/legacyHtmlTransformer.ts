@@ -108,6 +108,9 @@ function transformImg(img: HTMLImageElement): void {
 function transformIframe(iframe: HTMLIFrameElement, doc: Document): void {
   if (!iframe.hasAttribute("loading")) iframe.setAttribute("loading", "lazy");
 
+  // إطار «محتوى تفاعلي» يحمل ارتفاعه الخاص ويتكيف عبر postMessage؛ غلاف 16:9 يقصّه.
+  if (iframe.closest("[data-interactive-embed]")) return;
+
   const parent = iframe.parentElement;
   if (parent && parent.classList && parent.classList.contains("embed-responsive")) {
     return;

@@ -128,7 +128,7 @@ export default async function HomePage() {
         dir="rtl"
         className="container mx-auto px-4 py-6 sm:px-6 lg:px-8"
       >
-        <h1 className="sr-only">سبق — أحدث الأخبار</h1>
+        <h1 className="sr-only">سبق الذكية — أحدث الأخبار</h1>
 
         {bundle.sections.length > 0 && (
           <nav aria-label="الأقسام" className="mb-6 flex flex-wrap gap-2">

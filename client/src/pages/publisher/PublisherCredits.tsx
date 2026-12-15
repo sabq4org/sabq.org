@@ -2,38 +2,13 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePublisherAccess } from "@/hooks/usePublisherAccess";
 import { PublisherLayout } from "@/components/publisher/PublisherLayout";
-import {
-  PublisherRequestDialog,
-  REQUEST_TYPE_LABELS,
-} from "@/components/publisher/PublisherRequestDialog";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
-import {
-  CreditCard,
-  Calendar,
-  TrendingUp,
-  TrendingDown,
-  Package,
-  Ban,
-  CheckCircle2,
-  Clock3,
-  Send,
-} from "lucide-react";
-import { cn } from "@/lib/utils";
-import { PublisherPageHeader } from "@/components/publisher/PublisherPageHeader";
+import { PublisherRequestDialog, REQUEST_TYPE_LABELS } from "@/components/publisher/PublisherRequestDialog";
 import { PublisherRenewalCard } from "@/components/publisher/PublisherRenewalCard";
+import { Check, CreditCard, RefreshCw, Send } from "lucide-react";
 import { formatDateShort, formatNumber, formatTime } from "@/lib/format";
+import { AsideRow, Num, PageTop, PortalHero, PortalPage, Sec } from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
+import { days, slashDate } from "@/components/publishers-portal/agencyUi";
 
 interface CreditLog {
   id: string;
@@ -43,14 +18,8 @@ interface CreditLog {
   creditsChanged: number;
   notes: string | null;
   createdAt: string;
-  article: {
-    id: string;
-    title: string;
-  } | null;
-  creditPackage: {
-    packageName: string;
-    isUnlimited?: boolean;
-  };
+  article: { id: string; title: string } | null;
+  creditPackage: { packageName: string; isUnlimited?: boolean };
 }
 
 interface PublisherRequest {
@@ -62,29 +31,6 @@ interface PublisherRequest {
   handledAt: string | null;
   adminNote: string | null;
 }
-
-const REQUEST_STATUS_META: Record<string, { label: string; className: string }> = {
-  open: {
-    label: "قيد المعالجة",
-    className: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200",
-  },
-  offered: {
-    label: "وصل العرض",
-    className: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
-  },
-  accepted: {
-    label: "بانتظار الدفع",
-    className: "bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200",
-  },
-  closed: {
-    label: "مقبول",
-    className: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200",
-  },
-  rejected: {
-    label: "غير مقبول",
-    className: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200",
-  },
-};
 
 interface CreditPackage {
   id: string;
@@ -104,6 +50,36 @@ interface CreditPackage {
   createdAt: string;
 }
 
+interface OverviewRenewal {
+  renewal: {
+    due: boolean;
+    request: { id: string; status: string } | null;
+    upcoming: { packageName: string; startDate: string } | null;
+  } | null;
+}
+
+const REQUEST_STATUS: Record<string, [string, string]> = {
+  open: ["قيد المعالجة", "t-b"],
+  offered: ["وصل العرض", "t-a"],
+  accepted: ["بانتظار الدفع", "t-v"],
+  closed: ["مقبول", "t-g"],
+  rejected: ["غير مقبول", "t-r"],
+};
+
+const PACKAGE_STATUS: Record<CreditPackage["status"], [string, string]> = {
+  active: ["نشطة", "t-g"],
+  expired: ["منتهية", "t-n"],
+  inactive: ["معطّلة", "t-r"],
+};
+
+const ACTION_LABEL: Record<string, [string, string]> = {
+  credit_added: ["إضافة رصيد", "t-g"],
+  credit_used: ["قيد خصم", "t-b"],
+  credit_refunded: ["استرجاع", "t-v"],
+  credit_settled: ["تسوية", "t-v"],
+  package_expired: ["انتهت الباقة", "t-n"],
+};
+
 const periodLabel: Record<string, string> = {
   monthly: "شهرية",
   quarterly: "ربع سنوية",
@@ -111,27 +87,8 @@ const periodLabel: Record<string, string> = {
   "one-time": "مرة واحدة",
 };
 
-function statusMeta(status: CreditPackage["status"]) {
-  if (status === "active") {
-    return {
-      label: "نشطة",
-      className: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200",
-      icon: CheckCircle2,
-    };
-  }
-  if (status === "expired") {
-    return {
-      label: "منتهية",
-      className: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
-      icon: Clock3,
-    };
-  }
-  return {
-    label: "معطّلة",
-    className: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200",
-    icon: Ban,
-  };
-}
+const monthLong = (m: string) =>
+  new Date(`${m}-01T00:00:00Z`).toLocaleDateString("ar-SA-u-nu-latn-ca-gregory", { month: "long", year: "numeric", timeZone: "UTC" });
 
 export default function PublisherCredits() {
   usePublisherAccess();
@@ -142,17 +99,17 @@ export default function PublisherCredits() {
   const { data: packagesData, isLoading: packagesLoading } = useQuery<{ packages: CreditPackage[] }>({
     queryKey: ["/api/publisher/portal/credit-packages"],
   });
-
-  const { data: requestsData } = useQuery<{ requests: PublisherRequest[] }>({
-    queryKey: ["/api/publisher/portal/requests"],
-  });
+  const { data: requestsData } = useQuery<{ requests: PublisherRequest[] }>({ queryKey: ["/api/publisher/portal/requests"] });
   const requests = Array.isArray(requestsData?.requests) ? requestsData!.requests : [];
-  const hasOpenRequest = requests.some((request) => ["open", "offered", "accepted"].includes(request.status));
+  const hasOpenRequest = requests.some((r) => ["open", "offered", "accepted"].includes(r.status));
 
   const { data: statementData } = useQuery<{
     months: Array<{ month: string; published: number; charged: number; settled: number; missing: number }>;
   }>({ queryKey: ["/api/publisher/portal/statement"] });
   const statement = Array.isArray(statementData?.months) ? statementData!.months : [];
+
+  const { data: overview } = useQuery<OverviewRenewal>({ queryKey: ["/api/publisher/portal/overview"] });
+  const renewal = overview?.renewal ?? null;
 
   const { data: dataRaw, isLoading: logsLoading } = useQuery<{ logs: CreditLog[]; total: number }>({
     queryKey: ["/api/publisher/portal/credit-logs", { page, limit }],
@@ -161,42 +118,10 @@ export default function PublisherCredits() {
   const packages = Array.isArray(packagesData?.packages) ? packagesData!.packages : [];
   const logs = Array.isArray(dataRaw?.logs) ? dataRaw!.logs : [];
   const total = Number(dataRaw?.total) || 0;
-  const activePackage = packages.find((p) => p.status === "active") ?? null;
-
-  const getActionBadge = (actionType: string) => {
-    const configs: Record<
-      string,
-      { variant: "default" | "secondary" | "destructive" | "outline"; label: string; icon: any }
-    > = {
-      credit_added: { variant: "default", label: "إضافة رصيد", icon: TrendingUp },
-      credit_used: { variant: "secondary", label: "استخدام رصيد", icon: TrendingDown },
-      credit_refunded: { variant: "outline", label: "استرجاع رصيد", icon: TrendingUp },
-      credit_settled: { variant: "outline", label: "تسوية دفترية", icon: CreditCard },
-      package_expired: { variant: "destructive", label: "انتهت صلاحية الباقة", icon: Package },
-    };
-
-    const config = configs[actionType] || {
-      variant: "secondary" as const,
-      label: actionType,
-      icon: CreditCard,
-    };
-    const Icon = config.icon;
-
-    return (
-      <Badge variant={config.variant} className="gap-1" data-testid={`badge-action-${actionType}`}>
-        <Icon className="h-3 w-3" />
-        {config.label}
-      </Badge>
-    );
-  };
-
   const totalPages = Math.ceil(total / limit) || 1;
-  const creditPercent =
-    activePackage && !activePackage.isUnlimited && activePackage.totalCredits > 0
-      ? Math.round((activePackage.remainingCredits / activePackage.totalCredits) * 100)
-      : 0;
-
+  const activePackage = packages.find((p) => p.status === "active") ?? null;
   const activeUsed = activePackage?.usedCredits ?? 0;
+
   // الانتهاء مخزّن كبداية اليوم التالي بتوقيت الرياض، فآخر يوم = الانتهاء ناقص لحظة
   const timeline = (() => {
     if (!activePackage?.expiryDate) return null;
@@ -214,431 +139,319 @@ export default function PublisherCredits() {
     };
   })();
   const activeCountingFrom = activePackage?.countingFrom || activePackage?.startDate;
+  const allMatched = statement.length > 0 && statement.every((m) => m.missing === 0);
+
+  // رحلة التجديد: أين تقف الوكالة الآن
+  const reqStatus = renewal?.request?.status ?? null;
+  const stage = renewal?.upcoming ? 5 : reqStatus === "accepted" ? 4 : reqStatus === "offered" || reqStatus === "open" ? 3 : 2;
+  const steps: Array<[string, string]> = [
+    ["التنبيه", activePackage?.expiryDate ? `تنتهي ${slashDate(timeline?.lastDay ?? activePackage.expiryDate)}` : "عند اقتراب الانتهاء"],
+    ["طلبكم", stage > 2 ? "أُرسل" : "بضغطة واحدة"],
+    ["عرض سبق", reqStatus === "offered" ? "بانتظار ردكم" : stage > 3 ? "قبلتموه" : "يصلكم بالبريد"],
+    ["الدفع", stage > 4 ? "تم" : "مع فريق سبق"],
+    ["التفعيل", renewal?.upcoming ? `تبدأ ${slashDate(renewal.upcoming.startDate)}` : "فور انتهاء الحالية"],
+  ];
+
+  const tips: PortalTip[] = [];
+  if (!hasOpenRequest && stage === 2) {
+    tips.push({
+      say: <>الخطوة التالية عليكم: طلب التجديد بضغطة، ثم يصلكم عرض سبق بالبريد.</>,
+      target: "steps",
+      action: { label: "اطلب التجديد", run: () => setRequestOpen(true) },
+    });
+  } else if (reqStatus === "offered") {
+    tips.push({ say: <>وصلكم عرض سبق للتجديد. راجعوه واقبلوه من البطاقة تحت الرحلة.</>, target: "steps" });
+  }
+  if (statement.length) {
+    const settled = statement.find((m) => m.settled > 0);
+    tips.push({
+      say: allMatched ? (
+        <>كل شهر في الكشف مطابق: لكل خبر منشور قيد واحد{settled ? <>، وتسويات {monthLong(settled.month)} قديمة بلا خصم</> : null}.</>
+      ) : (
+        <>في الكشف أخبار بلا قيد. تواصلوا مع إدارة سبق لمراجعتها.</>
+      ),
+      target: "stmt",
+    });
+  }
+  if (!tips.length) tips.push({ say: <>هنا باقتكم وما خُصم منها كما تراه إدارة سبق، شهرًا بشهر.</>, home: true });
+
+  const requestButton = (
+    <button
+      type="button"
+      className="pp-btn p"
+      onClick={() => setRequestOpen(true)}
+      disabled={hasOpenRequest}
+      style={hasOpenRequest ? { opacity: 0.6 } : undefined}
+      data-testid="button-request-renewal"
+    >
+      <Send size={18} />
+      {hasOpenRequest ? "طلبكم قيد المعالجة" : "اطلبوا التجديد"}
+    </button>
+  );
 
   return (
     <PublisherLayout>
-      <div className="w-full space-y-6" dir="rtl">
-        <PublisherPageHeader
-          icon={CreditCard}
-          eyebrow="الباقة وكشف الحساب"
-          title="باقتكم الحالية وما خُصم منها"
-          description="كما تظهر لدى إدارة سبق، شهرًا بشهر."
-          actions={
-            <Button
-              className="gap-2 rounded-xl shadow-sm"
-              onClick={() => setRequestOpen(true)}
-              disabled={hasOpenRequest}
-              data-testid="button-request-renewal"
-            >
-              <Send className="h-4 w-4" />
-              {hasOpenRequest ? "طلبكم قيد المعالجة" : "طلب تجديد الباقة"}
-            </Button>
-          }
-        />
+      <PortalPage bot="bea" tips={tips} pageKey="agency-credits">
+        <PageTop crumb="الباقة" title="الباقة وكشف الحساب" sub="باقتكم وما خُصم منها، كما تظهر لدى إدارة سبق شهرًا بشهر." actions={requestButton} />
+
+        {packagesLoading ? (
+          <div className="pp-hero" style={{ minHeight: 200 }} />
+        ) : activePackage ? (
+          <PortalHero
+            testId="card-active-package"
+            eyebrow={
+              <>
+                <span className="pp-tag t-g">نشطة</span> {activePackage.packageName} ·{" "}
+                {activePackage.isUnlimited ? "نشر بلا حد" : `${periodLabel[activePackage.period] || activePackage.period} · ${formatNumber(activePackage.totalCredits)} خبر`}
+              </>
+            }
+            big={timeline ? <><Num>{formatNumber(timeline.remainingDays)}</Num> {timeline.remainingDays >= 3 && timeline.remainingDays <= 10 ? "أيام" : "يومًا"}</> : activePackage.isUnlimited ? "بلا حد" : <><Num>{formatNumber(activePackage.remainingCredits)}</Num> متبقٍ</>}
+            unit={timeline ? <>باقية حتى {formatDateShort(timeline.lastDay)}</> : !activePackage.isUnlimited ? <>من {formatNumber(activePackage.totalCredits)}</> : null}
+            say={
+              <>
+                {statement.length ? (
+                  allMatched ? (
+                    <>لكل خبر منشور قيد خصم واحد، فالكشف <b>مطابق</b>. </>
+                  ) : (
+                    <>في الكشف أخبار بلا قيد خصم، راجعوها مع الإدارة. </>
+                  )
+                ) : null}
+                {stage === 2 && timeline && timeline.remainingDays <= 45 ? <>اطلبوا التجديد الآن ليصلكم عرض سبق قبل الانتهاء.</> : null}
+                {renewal?.upcoming ? <>جُددت الباقة، والجديدة تبدأ {formatDateShort(renewal.upcoming.startDate)}.</> : null}
+              </>
+            }
+            extra={
+              timeline ? (
+                <div data-testid="package-timeline">
+                  <div className="pp-bar" style={{ marginTop: 12, height: 8, background: "rgba(30,155,230,.15)" }}>
+                    <i style={{ width: `${timeline.percent}%` }} />
+                  </div>
+                  <div className="pp-meta" style={{ justifyContent: "space-between" }}>
+                    <span className="pp-num">{slashDate(activePackage.startDate)}</span>
+                    <span>مضى {days(timeline.elapsedDays)}</span>
+                    <span className="pp-num">{slashDate(timeline.lastDay)}</span>
+                  </div>
+                </div>
+              ) : null
+            }
+            aside={
+              activePackage.isUnlimited ? (
+                <>
+                  <AsideRow label="نُشر خلال الباقة" value={<span data-testid="text-open-published-count"><Num>{formatNumber(activeUsed)}</Num> خبرًا</span>} />
+                  {activeCountingFrom ? <AsideRow label="يُحتسب منذ" value={<Num>{slashDate(activeCountingFrom)}</Num>} /> : null}
+                  {activeCountingFrom && activeCountingFrom !== activePackage.startDate ? <AsideRow label="قبلها" value="باقة محدودة" /> : null}
+                </>
+              ) : (
+                <>
+                  <AsideRow label="الرصيد المتبقي" value={<Num>{formatNumber(activePackage.remainingCredits)} / {formatNumber(activePackage.totalCredits)}</Num>} />
+                  <div className="pp-bar">
+                    <i style={{ width: `${activePackage.totalCredits ? Math.round((activePackage.remainingCredits / activePackage.totalCredits) * 100) : 0}%` }} />
+                  </div>
+                  <AsideRow label="مستخدم" value={<Num>{formatNumber(activeUsed)}</Num>} />
+                </>
+              )
+            }
+          />
+        ) : (
+          <PortalHero
+            testId="card-no-active-package"
+            eyebrow="الباقة"
+            big="لا باقة نشطة"
+            say={<>ستظهر هنا فور تفعيلها من إدارة سبق. اطلبوا باقة جديدة من الزر أعلاه.</>}
+          />
+        )}
+
+        <div className="pp-grp" style={{ padding: "18px 20px" }}>
+          <div className="pp-sec" style={{ margin: 0 }}>
+            <h3 style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <RefreshCw size={18} />
+              رحلة التجديد
+            </h3>
+            {timeline ? <span className={`pp-tag ${timeline.remainingDays <= 30 ? "t-a" : "t-n"}`}>تنتهي بعد {days(timeline.remainingDays)}</span> : null}
+          </div>
+          <div className="pp-steps" data-pp-target="steps">
+            {steps.map(([title, hint], i) => {
+              const n = i + 1;
+              const cls = n < stage ? "done" : n === stage ? "now" : "";
+              return (
+                <div key={title} className={`pp-st ${cls}`}>
+                  <b>
+                    {n}. {title}
+                  </b>
+                  {hint}
+                  {n === 2 && stage === 2 && !hasOpenRequest ? (
+                    <button type="button" className="pp-btn sm s" style={{ marginTop: 8, alignSelf: "flex-start" }} onClick={() => setRequestOpen(true)}>
+                      اطلب الآن
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
         <PublisherRenewalCard />
 
-        {packagesLoading ? (
-          <Skeleton className="h-36 w-full rounded-xl" />
-        ) : activePackage ? (
-          <Card className="overflow-hidden border-border/60 shadow-sm" data-testid="card-active-package">
-            <div className="grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-              <div className="space-y-2 p-5">
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
-                  <CheckCircle2 className="h-3 w-3" />
-                  نشطة
-                </span>
-                <h2 className="text-xl font-bold tracking-tight sm:text-2xl">{activePackage.packageName}</h2>
-                <p className="text-sm text-muted-foreground">
-                  {activePackage.isUnlimited
-                    ? "نشر بلا حد طوال مدة الباقة"
-                    : `${periodLabel[activePackage.period] || activePackage.period} · ${formatNumber(activePackage.totalCredits)} خبر`}
-                </p>
-                {timeline ? (
-                  <div className="space-y-1.5 pt-2" data-testid="package-timeline">
-                    <div className="h-2.5 overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-primary" style={{ width: `${timeline.percent}%` }} />
-                    </div>
-                    <div className="flex flex-wrap justify-between gap-x-3 text-xs tabular-nums text-muted-foreground">
-                      <span>{formatDateShort(activePackage.startDate)}</span>
-                      <span className="font-medium text-foreground">
-                        مضى {formatNumber(timeline.elapsedDays)} يومًا · باقي {formatNumber(timeline.remainingDays)}
-                      </span>
-                      <span>{formatDateShort(timeline.lastDay)}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">من {formatDateShort(activePackage.startDate)} · بلا تاريخ انتهاء</p>
-                )}
-              </div>
-              <div className="space-y-1 border-t border-border/60 p-5 lg:border-s lg:border-t-0">
-                {activePackage.isUnlimited ? (
-                  <>
-                    <span className="text-xs text-muted-foreground">نُشر خلال الباقة المفتوحة</span>
-                    <div className="text-3xl font-bold tracking-tight tabular-nums" data-testid="text-open-published-count">
-                      {formatNumber(activeUsed)} خبرًا
-                    </div>
-                    {activeCountingFrom ? (
-                      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pt-2 text-sm">
-                        <dt className="text-muted-foreground">يُحتسب منذ</dt>
-                        <dd className="font-medium">{formatDateShort(activeCountingFrom)}</dd>
-                        {activeCountingFrom !== activePackage.startDate ? (
-                          <>
-                            <dt className="text-muted-foreground">قبلها</dt>
-                            <dd className="font-medium">باقة سابقة محدودة</dd>
-                          </>
-                        ) : null}
-                      </dl>
-                    ) : null}
-                  </>
-                ) : (
-                  <>
-                    <span className="text-xs text-muted-foreground">الرصيد المتبقي</span>
-                    <div className="text-3xl font-bold tracking-tight tabular-nums">
-                      {formatNumber(activePackage.remainingCredits)}
-                      <span className="text-base font-normal text-muted-foreground"> / {formatNumber(activePackage.totalCredits)}</span>
-                    </div>
-                    <Progress value={creditPercent} className="mt-2 h-1.5" />
-                    <p className="text-xs text-muted-foreground">مستخدم {formatNumber(activeUsed)}</p>
-                  </>
-                )}
-              </div>
-            </div>
-          </Card>
-        ) : (
-          <Card className="border-dashed" data-testid="card-no-active-package">
-            <CardContent className="flex items-center gap-3 py-6 text-sm text-muted-foreground">
-              <Ban className="h-5 w-5" />
-              لا توجد باقة نشطة حالياً — ستظهر هنا فور تفعيلها من الإدارة.
-            </CardContent>
-          </Card>
-        )}
-
-        {statement.length > 0 && (
-          <Card className="overflow-hidden border-border/60 shadow-sm" data-testid="card-statement">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-5 py-3.5">
-              <h3 className="flex items-center gap-2 font-semibold">
-                <CreditCard className="h-4 w-4" />
-                كشف الحساب الشهري
-              </h3>
-              <div className="flex gap-3 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-primary" />
+        {statement.length > 0 ? (
+          <>
+            <div className="pp-sec">
+              <h3>كشف الحساب الشهري</h3>
+              <div className="pp-legend">
+                <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <i style={{ background: "#1E9BE6" }} />
                   قيد خصم
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-violet-500" />
+                <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <i style={{ background: "#8B7FE0" }} />
                   تسوية
                 </span>
               </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm tabular-nums">
-                <thead>
-                  <tr className="bg-muted/50 text-xs text-muted-foreground">
-                    <th className="px-5 py-2.5 text-start font-medium">الشهر</th>
-                    <th className="px-3 py-2.5 text-start font-medium">منشور</th>
-                    <th className="px-3 py-2.5 text-start font-medium">قيد خصم</th>
-                    <th className="px-3 py-2.5 text-start font-medium">تسوية</th>
-                    <th className="px-3 py-2.5 text-start font-medium">التوزيع</th>
-                    <th className="px-5 py-2.5 text-start font-medium">الحالة</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {statement.map((row) => {
-                    const base = Math.max(1, row.published);
-                    return (
-                      <tr key={row.month} data-testid={`statement-${row.month}`}>
-                        <td className="whitespace-nowrap px-5 py-2.5 font-medium">
-                          {new Date(`${row.month}-01T00:00:00Z`).toLocaleDateString("ar-SA-u-ca-gregory", {
-                            month: "long",
-                            year: "numeric",
-                            timeZone: "UTC",
-                          })}
-                        </td>
-                        <td className="px-3 py-2.5">{formatNumber(row.published)}</td>
-                        <td className="px-3 py-2.5">{formatNumber(row.charged)}</td>
-                        <td className="px-3 py-2.5">{formatNumber(row.settled)}</td>
-                        <td className="px-3 py-2.5">
-                          <div className="flex h-2 min-w-[90px] overflow-hidden rounded-full bg-muted" aria-hidden>
-                            <span className="h-full bg-primary" style={{ width: `${(row.charged / base) * 100}%` }} />
-                            <span className="h-full bg-violet-500" style={{ width: `${(row.settled / base) * 100}%` }} />
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap px-5 py-2.5">
-                          {row.missing === 0 ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
-                              <CheckCircle2 className="h-3 w-3" />
-                              مطابق
-                            </span>
-                          ) : (
-                            <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-                              {formatNumber(row.missing)} بلا قيد
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <p className="border-t border-border/60 px-5 py-3 text-xs text-muted-foreground">
-              «تسوية» قيد دفتري بلا خصم سُجّل في 6 أكتوبر 2026 لأخبار نُشرت قبل توحيد الخصم. «مطابق» يعني أن لكل خبر منشور قيدًا
-              واحدًا.
-            </p>
-          </Card>
-        )}
-
-        <Card data-testid="card-all-packages">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Package className="h-5 w-5" />
-              باقات الوكالة
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {packagesLoading ? (
-              <div className="space-y-3">
-                {[...Array(3)].map((_, i) => (
-                  <Skeleton key={i} className="h-16" />
-                ))}
-              </div>
-            ) : packages.length === 0 ? (
-              <p className="py-8 text-center text-muted-foreground">لا توجد باقات مسجّلة</p>
-            ) : (
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {packages.map((pkg) => {
-                  const meta = statusMeta(pkg.status);
-                  const StatusIcon = meta.icon;
-                  const isFakeOpenName = !pkg.isUnlimited && /مفتوح/.test(pkg.packageName);
-                  return (
-                    <div
-                      key={pkg.id}
-                      className={cn(
-                        "rounded-xl border p-4",
-                        pkg.status === "active"
-                          ? "border-teal-200 bg-teal-50/40 dark:border-teal-900 dark:bg-teal-950/20"
-                          : "bg-muted/20",
-                      )}
-                      data-testid={`package-card-${pkg.id}`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="font-semibold leading-snug">{pkg.packageName}</p>
-                        <Badge variant="outline" className={cn("shrink-0 gap-1 border-0", meta.className)}>
-                          <StatusIcon className="h-3 w-3" />
-                          {meta.label}
-                        </Badge>
-                      </div>
-                      <p className="mt-2 text-sm text-muted-foreground">
-                        {pkg.isUnlimited ? (
-                          <span className="font-medium text-foreground">
-                            مفتوحة ∞ · نُشر {formatNumber(pkg.usedCredits)}
-                          </span>
-                        ) : (
-                          <span className="tabular-nums">
-                            متبقي {formatNumber(pkg.remainingCredits)} / {formatNumber(pkg.totalCredits)}
-                            <span className="mx-1">·</span>
-                            مستخدم {formatNumber(pkg.usedCredits)}
-                          </span>
-                        )}
-                      </p>
-                      {isFakeOpenName ? (
-                        <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-                          ليست باقة مفتوحة فعلياً — باقة محدودة برصيد عددي
-                        </p>
-                      ) : null}
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {periodLabel[pkg.period] || pkg.period}
-                        {" · من "}
-                        {formatDateShort(pkg.countingFrom || pkg.startDate)}
-                        {pkg.expiryDate ? ` حتى ${formatDateShort(pkg.expiryDate)}` : ""}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {requests.length > 0 && (
-          <Card data-testid="card-publisher-requests">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Send className="h-5 w-5" />
-                طلباتكم لدى الإدارة
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-2">
-                {requests.map((request) => {
-                  const meta = REQUEST_STATUS_META[request.status] ?? REQUEST_STATUS_META.open;
-                  return (
-                    <div
-                      key={request.id}
-                      className="flex flex-col gap-2 rounded-xl border bg-muted/20 p-3 sm:flex-row sm:items-center"
-                      data-testid={`own-request-${request.id}`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold">
-                          {REQUEST_TYPE_LABELS[request.type] ?? request.type}
-                        </p>
-                        {request.message ? (
-                          <p className="mt-0.5 text-sm text-muted-foreground">{request.message}</p>
-                        ) : null}
-                        {request.adminNote ? (
-                          <p
-                            className={cn(
-                              "mt-1.5 rounded-lg border px-2.5 py-1.5 text-sm",
-                              request.status === "rejected"
-                                ? "border-red-200 bg-red-50/60 text-red-900 dark:border-red-900 dark:bg-red-950/30 dark:text-red-100"
-                                : "border-border bg-muted/40",
-                            )}
-                            data-testid={`request-admin-note-${request.id}`}
-                          >
-                            <span className="font-medium">ردّ الإدارة:</span> {request.adminNote}
-                          </p>
-                        ) : null}
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          أُرسل {formatDateShort(request.createdAt)}
-                          {request.handledAt ? ` · عولج ${formatDateShort(request.handledAt)}` : ""}
-                        </p>
-                      </div>
-                      <Badge variant="outline" className={cn("shrink-0 border-0", meta.className)}>
-                        {meta.label}
-                      </Badge>
-                    </div>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        <Card data-testid="card-credit-logs">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <CreditCard className="h-5 w-5" />
-              سجل العمليات
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {logsLoading ? (
-              <div className="space-y-3">
-                {[...Array(5)].map((_, i) => (
-                  <Skeleton key={i} className="h-16" />
-                ))}
-              </div>
-            ) : logs.length === 0 ? (
-              <div className="py-12 text-center" data-testid="text-no-logs">
-                <CreditCard className="mx-auto mb-4 h-12 w-12 text-muted-foreground" />
-                <p className="text-lg font-medium">لا يوجد سجل</p>
-                <p className="mt-1 text-muted-foreground">لم تُسجَّل عمليات على الرصيد بعد</p>
-              </div>
-            ) : (
-              <>
-                <div className="overflow-x-auto rounded-md border">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="w-[100px] text-right">التاريخ</TableHead>
-                        <TableHead className="w-[110px] text-right">العملية</TableHead>
-                        <TableHead className="w-[70px] text-right">التغيير</TableHead>
-                        <TableHead className="w-[70px] text-right">بعد</TableHead>
-                        <TableHead className="w-[120px] text-right">الباقة</TableHead>
-                        <TableHead className="min-w-[280px] text-right">المقال</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {logs.map((log) => {
-                        const isOpenUse =
-                          log.actionType === "credit_used" &&
-                          (log.creditPackage?.isUnlimited || log.creditsChanged === 0);
-                        return (
-                          <TableRow key={log.id} data-testid={`row-log-${log.id}`}>
-                            <TableCell className="align-top text-xs whitespace-nowrap">
-                              <div>{formatDateShort(log.createdAt)}</div>
-                              <div className="text-muted-foreground">
-                                {formatTime(log.createdAt, { format24: true })}
-                              </div>
-                            </TableCell>
-                            <TableCell className="align-top">{getActionBadge(log.actionType)}</TableCell>
-                            <TableCell className="align-top">
-                              <span
-                                className={cn(
-                                  "text-sm font-bold",
-                                  log.creditsChanged > 0
-                                    ? "text-green-600"
-                                    : log.creditsChanged < 0
-                                      ? "text-red-600"
-                                      : "text-muted-foreground",
-                                )}
-                                data-testid={`text-change-${log.id}`}
-                              >
-                                {isOpenUse
-                                  ? "∞"
-                                  : log.creditsChanged > 0
-                                    ? `+${log.creditsChanged}`
-                                    : String(log.creditsChanged)}
-                              </span>
-                            </TableCell>
-                            <TableCell className="align-top">
-                              <span className="text-sm font-medium tabular-nums" data-testid={`text-after-${log.id}`}>
-                                {isOpenUse ? "∞" : log.creditsAfter}
-                              </span>
-                            </TableCell>
-                            <TableCell className="align-top text-xs leading-snug">
-                              {log.creditPackage.packageName}
-                            </TableCell>
-                            <TableCell className="align-top">
-                              {log.article ? (
-                                <p className="text-sm leading-relaxed whitespace-normal break-words">
-                                  {log.article.title}
-                                </p>
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-
-                {totalPages > 1 && (
-                  <div className="mt-4 flex items-center justify-between">
-                    <p className="text-sm text-muted-foreground" data-testid="text-pagination-info">
-                      صفحة {page} من {totalPages}
-                    </p>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setPage((p) => Math.max(1, p - 1))}
-                        disabled={page === 1}
-                        data-testid="button-prev-page"
-                      >
-                        السابق
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                        disabled={page === totalPages}
-                        data-testid="button-next-page"
-                      >
-                        التالي
-                      </Button>
-                    </div>
+            <div className="pp-grp" data-pp-target="stmt" data-testid="card-statement">
+              {statement.map((row) => (
+                <div key={row.month} className="pp-row" data-testid={`statement-${row.month}`}>
+                  <div className="pp-tx">
+                    <b>{monthLong(row.month)}</b>
+                    <small className="pp-num">
+                      {formatNumber(row.published)} منشور · {formatNumber(row.charged)} قيد خصم · {formatNumber(row.settled)} تسوية
+                    </small>
                   </div>
-                )}
-              </>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+                  <div style={{ flex: 1, maxWidth: 280, display: "flex", height: 8, borderRadius: 999, overflow: "hidden", gap: 2, background: "var(--pp-hair)" }} aria-hidden="true">
+                    {row.charged ? <i style={{ flex: row.charged, background: "#1E9BE6" }} /> : null}
+                    {row.settled ? <i style={{ flex: row.settled, background: "#8B7FE0" }} /> : null}
+                    {row.missing ? <i style={{ flex: row.missing, background: "#F0A92E" }} /> : null}
+                  </div>
+                  {row.missing === 0 ? (
+                    <span className="pp-tag t-g">
+                      <Check size={14} />
+                      مطابق
+                    </span>
+                  ) : (
+                    <span className="pp-tag t-a">{formatNumber(row.missing)} بلا قيد</span>
+                  )}
+                </div>
+              ))}
+              <div className="pp-foot">«تسوية» قيد دفتري بلا خصم سُجّل في 6 أكتوبر 2026 لأخبار نُشرت قبل توحيد الخصم. «مطابق» يعني أن لكل خبر منشور قيدًا واحدًا.</div>
+            </div>
+          </>
+        ) : null}
+
+        <Sec title="باقات الوكالة" />
+        <div className="pp-grp" data-testid="card-all-packages">
+          {packagesLoading ? (
+            <div className="pp-empty">جارٍ التحميل…</div>
+          ) : packages.length === 0 ? (
+            <div className="pp-empty">لا توجد باقات مسجّلة.</div>
+          ) : (
+            packages.map((pkg) => {
+              const [label, tone] = PACKAGE_STATUS[pkg.status];
+              const isFakeOpenName = !pkg.isUnlimited && /مفتوح/.test(pkg.packageName);
+              return (
+                <div key={pkg.id} className="pp-row" data-testid={`package-card-${pkg.id}`}>
+                  <div className="pp-ico c-b">
+                    <CreditCard size={20} />
+                  </div>
+                  <div className="pp-tx">
+                    <b>{pkg.packageName}</b>
+                    <small className="pp-num">
+                      {slashDate(pkg.countingFrom || pkg.startDate)}
+                      {pkg.expiryDate ? ` إلى ${slashDate(new Date(new Date(pkg.expiryDate).getTime() - 1).toISOString())}` : ""} ·{" "}
+                      {pkg.isUnlimited
+                        ? `مفتوحة · نُشر ${formatNumber(pkg.usedCredits)}`
+                        : `${periodLabel[pkg.period] || pkg.period} · متبقٍ ${formatNumber(pkg.remainingCredits)} من ${formatNumber(pkg.totalCredits)}`}
+                    </small>
+                    {isFakeOpenName ? <small style={{ color: "var(--pp-a)" }}>ليست باقة مفتوحة فعليًا، بل محدودة برصيد عددي.</small> : null}
+                  </div>
+                  <span className={`pp-tag ${tone}`}>{label}</span>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {requests.length > 0 ? (
+          <>
+            <Sec title="طلباتكم لدى الإدارة" />
+            <div className="pp-grp" data-testid="card-publisher-requests">
+              {requests.map((r) => {
+                const [label, tone] = REQUEST_STATUS[r.status] ?? REQUEST_STATUS.open;
+                return (
+                  <div key={r.id} className="pp-row" data-testid={`own-request-${r.id}`}>
+                    <div className="pp-tx">
+                      <b>{REQUEST_TYPE_LABELS[r.type] ?? r.type}</b>
+                      {r.message ? <small>{r.message}</small> : null}
+                      {r.adminNote ? (
+                        <small style={{ color: r.status === "rejected" ? "var(--pp-r)" : "var(--pp-ink2)" }} data-testid={`request-admin-note-${r.id}`}>
+                          ردّ الإدارة: {r.adminNote}
+                        </small>
+                      ) : null}
+                      <div className="pp-meta">
+                        <span className="pp-num">أُرسل {slashDate(r.createdAt)}</span>
+                        {r.handledAt ? <span className="pp-num">عولج {slashDate(r.handledAt)}</span> : null}
+                      </div>
+                    </div>
+                    <span className={`pp-tag ${tone}`}>{label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        ) : null}
+
+        <Sec title="سجل العمليات" aside={total ? `${formatNumber(total)} عملية` : undefined} />
+        <div className="pp-grp" data-testid="card-credit-logs">
+          {logsLoading ? (
+            <div className="pp-empty">جارٍ التحميل…</div>
+          ) : logs.length === 0 ? (
+            <div className="pp-empty" data-testid="text-no-logs">لم تُسجَّل عمليات على الرصيد بعد.</div>
+          ) : (
+            logs.map((log) => {
+              const isOpenUse = log.actionType === "credit_used" && (log.creditPackage?.isUnlimited || log.creditsChanged === 0);
+              const [label, tone] = ACTION_LABEL[log.actionType] ?? [log.actionType, "t-n"];
+              return (
+                <div key={log.id} className="pp-row" data-testid={`row-log-${log.id}`}>
+                  <div className="pp-num" style={{ width: 86, fontSize: 12.5, color: "var(--pp-ink2)", flex: "none" }}>
+                    {slashDate(log.createdAt)}
+                    <div style={{ color: "var(--pp-ink3)" }}>{formatTime(log.createdAt, { format24: true })}</div>
+                  </div>
+                  <div className="pp-tx">
+                    <b style={{ fontWeight: 500 }}>{log.article?.title ?? log.notes ?? "—"}</b>
+                    <small>{log.creditPackage.packageName}</small>
+                  </div>
+                  <div className="pp-end">
+                    <span className={`pp-tag ${tone}`} data-testid={`badge-action-${log.actionType}`}>{label}</span>
+                    <b
+                      className="pp-num"
+                      style={{ width: 44, textAlign: "left", color: log.creditsChanged > 0 ? "var(--pp-g)" : log.creditsChanged < 0 ? "var(--pp-r)" : "var(--pp-ink3)" }}
+                      data-testid={`text-change-${log.id}`}
+                    >
+                      {isOpenUse ? "∞" : log.creditsChanged > 0 ? `+${log.creditsChanged}` : String(log.creditsChanged)}
+                    </b>
+                    <span className="pp-num" style={{ width: 40, textAlign: "left", color: "var(--pp-ink3)", fontSize: 13 }} data-testid={`text-after-${log.id}`}>
+                      {isOpenUse ? "∞" : log.creditsAfter}
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+          {totalPages > 1 ? (
+            <div className="pp-row" style={{ justifyContent: "space-between" }}>
+              <small style={{ color: "var(--pp-ink3)" }} data-testid="text-pagination-info">
+                صفحة <Num>{page}</Num> من <Num>{totalPages}</Num>
+              </small>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="pp-btn sm s" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1} data-testid="button-prev-page">
+                  السابق
+                </button>
+                <button type="button" className="pp-btn sm s" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page === totalPages} data-testid="button-next-page">
+                  التالي
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </PortalPage>
 
       <PublisherRequestDialog open={requestOpen} onOpenChange={setRequestOpen} defaultType="renewal" />
     </PublisherLayout>

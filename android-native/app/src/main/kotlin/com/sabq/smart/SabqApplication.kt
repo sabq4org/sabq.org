@@ -46,6 +46,8 @@ class SabqApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         installCrashGuard()
+        // الأخبار المفتوحة (عناوين رمادية في القوائم) — قراءة صغيرة متزامنة.
+        com.sabq.smart.data.OpenedArticlesStore.init(this)
 
         // Loyalty event queue — restore pending events from disk + start
         // the 30s flush loop. Fire-and-forget caller sites

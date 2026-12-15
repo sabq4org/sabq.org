@@ -34,7 +34,7 @@ const results = await pipeline(
   SLICES,
   s => agent(`${COMMON}\n\nYour slice: ${s.focus}\nFollow calls into other files to confirm a path is reachable.`, { label: `find:${s.key}`, phase: 'Find', schema: FINDINGS }),
   (found, s) => !found || !found.findings.length ? { slice: s.key, findings: [], verdicts: [] } :
-    agent(`${COMMON}\n\nYou are the SKEPTIC for slice "${s.key}". For EACH finding below, open the cited code and its call path (middleware order, callers, guards, env defaults) and try hard to REFUTE it. real=true only with a reachable trigger in production config (Railway API, SERVE_SPA=false behind Cloudflare Pages proxy, DB_DRIVER=pg, REDIS_URL set). If uncertain, real=false. Re-rate severity honestly.\n\nFindings:\n${JSON.stringify(found.findings, null, 2)}`, { label: `verify:${s.key}`, phase: 'Verify', schema: VERDICTS })
+    agent(`${COMMON}\n\nYou are the SKEPTIC for slice "${s.key}". For EACH finding below, open the cited code and its call path (middleware order, callers, guards, env defaults) and try hard to REFUTE it. real=true only with a reachable trigger in production config (Render API, SERVE_SPA=false behind Cloudflare Pages proxy, DB_DRIVER=pg, REDIS_URL set). If uncertain, real=false. Re-rate severity honestly.\n\nFindings:\n${JSON.stringify(found.findings, null, 2)}`, { label: `verify:${s.key}`, phase: 'Verify', schema: VERDICTS })
       .then(v => ({ slice: s.key, findings: found.findings, verdicts: v ? v.verdicts : [] })),
 )
 return results.filter(Boolean)

@@ -13,6 +13,12 @@
 export const SABQ_PRIMARY_EDITOR_MODEL =
   process.env.SABQ_EDITOR_MODEL || "claude-sonnet-4-6";
 export const SABQ_FALLBACK_EDITOR_MODEL = "gpt-5.1";
+/**
+ * نموذج «التحرير الشامل» (editorial-edit في contentAnalyzer) وحده: Sonnet 5.5 منذ 2026-12-09
+ * (أرخص بالثلث من 4.6). بقية المسارات تبقى على SABQ_PRIMARY_EDITOR_MODEL لأن بعضها
+ * (ai-manager) يرسل temperature الذي يرفضه جيل 5.
+ */
+export const SABQ_EDIT_MODEL = process.env.SABQ_EDIT_MODEL || "claude-sonnet-5-5";
 
 export const SABQ_PRIME_RULE_AR = `## القاعدة الأم
 المعيار واحد. لا فرق في الجودة بين قناة وأخرى. سواء كان المصدر بريداً إلكترونياً أو رسالة واتساب أو إدخالاً مباشراً في المحرر — المخرَج النهائي يجب أن يكون بنفس القوة اللغوية والاحترافية التحريرية. ممنوع منعاً باتاً إنتاج لغة ركيكة أو عناوين مبتورة لمجرد أن المصدر مختصر أو غير منظم. ارفع النص الضعيف إلى مستوى سبق، ولا تنزل أبداً إلى مستوى المصدر.`;

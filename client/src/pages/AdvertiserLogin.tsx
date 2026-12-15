@@ -1,192 +1,201 @@
-import { useState, useEffect } from "react";
+/**
+ * دخول المعلنين (/advertise/login): البريد ثم رمز من 6 أرقام يصل بالبريد، بلا كلمة مرور.
+ * الدخول بكلمة المرور يبقى رابطًا صغيرًا للحسابات القديمة.
+ * النموذج المعتمد: https://claude.ai/artifact/5UC7wY18GGGWfXK5qzSxAU
+ */
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { useToast } from "@/hooks/use-toast";
-import { useAdvertiserLogin, useAdvertiserProfile } from "@/hooks/useAdvertiser";
-import { Eye, EyeOff, Loader2, Megaphone, ArrowLeft } from "lucide-react";
-import sabqLogo from "@assets/sabq-logo.png";
+import { maskEmail } from "@shared/sabqAds";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useAdvertiserProfile } from "@/hooks/useAdvertiser";
+import { AdvertiseShell, LafetBubble } from "@/components/sabq-ads/AdvertiseUi";
+import { CodeBoxes, EMPTY_CODE, safeAdvertiseNext, type CodeBoxesHandle } from "@/components/sabq-ads/CodeBoxes";
 
-const loginSchema = z.object({
-  email: z.string().email("البريد الإلكتروني غير صحيح"),
-  password: z.string().min(1, "كلمة المرور مطلوبة"),
-});
+type Mode = "email" | "code" | "password";
 
-type LoginFormData = z.infer<typeof loginSchema>;
+async function post<T>(path: string, body: unknown): Promise<T> {
+  return apiRequest<T>(path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" }, silent: true });
+}
 
 export default function AdvertiserLogin() {
   const [, navigate] = useLocation();
-  const { toast } = useToast();
-  const [showPassword, setShowPassword] = useState(false);
-  const loginMutation = useAdvertiserLogin();
-  const { data: profile, isLoading: profileLoading } = useAdvertiserProfile();
+  const { data: profile } = useAdvertiserProfile();
+  const [mode, setMode] = useState<Mode>("email");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [digits, setDigits] = useState<string[]>(EMPTY_CODE);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [wait, setWait] = useState(0);
+  const boxes = useRef<CodeBoxesHandle>(null);
+  // ?next=/advertise/packages: بعد الدخول يرجع المعلن إلى حيث كان (الباقات أو تجهيز الإعلان).
+  const next = safeAdvertiseNext(typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("next"), "/advertise/dashboard");
 
   useEffect(() => {
-    document.title = "تسجيل دخول المعلنين - سبق";
+    document.title = "دخول المعلنين - سبق";
   }, []);
-
   useEffect(() => {
-    if (profile && !profileLoading) {
-      navigate("/advertise/dashboard");
+    if (profile?.id) navigate(next);
+  }, [profile, navigate, next]);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
+
+  async function sendCode(e?: { preventDefault(): void }) {
+    e?.preventDefault();
+    const v = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) {
+      setError("اكتب بريدًا صحيحًا");
+      return;
     }
-  }, [profile, profileLoading, navigate]);
-
-  const form = useForm<LoginFormData>({
-    resolver: zodResolver(loginSchema),
-    defaultValues: {
-      email: "",
-      password: "",
-    },
-  });
-
-  const onSubmit = async (data: LoginFormData) => {
+    setBusy(true);
+    setError(null);
     try {
-      await loginMutation.mutateAsync(data);
-      toast({
-        title: "مرحباً بك!",
-        description: "تم تسجيل الدخول بنجاح",
-      });
-      navigate("/advertise/dashboard");
-    } catch (error: any) {
-      toast({
-        title: "فشل تسجيل الدخول",
-        description: error.message || "البريد الإلكتروني أو كلمة المرور غير صحيحة",
-        variant: "destructive",
-      });
+      const r = await post<{ ok: boolean; message: string; retryAfterSeconds: number | null }>("/api/advertiser/login-code/send", { email: v });
+      setWait(r.retryAfterSeconds ?? 60);
+      if (!r.ok) {
+        setError(r.message);
+        if (mode !== "code") return;
+      }
+      setDigits(EMPTY_CODE);
+      setMode("code");
+      requestAnimationFrame(() => boxes.current?.focusFirst());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر إرسال الرمز");
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
-  if (profileLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background" dir="rtl">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+  async function finish() {
+    await queryClient.invalidateQueries({ queryKey: ["/api/advertiser/me"] });
+    queryClient.removeQueries({ queryKey: ["/api/sabq-ads/public/packages"] });
+    navigate(next);
+  }
+
+  async function verify(code: string) {
+    if (code.length !== 6 || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await post("/api/advertiser/login-code/verify", { email: email.trim().toLowerCase(), code });
+      await finish();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "الرمز غير صحيح");
+      setDigits(EMPTY_CODE);
+      requestAnimationFrame(() => boxes.current?.focusFirst());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function passwordLogin(e: { preventDefault(): void }) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await post("/api/advertiser/login", { email: email.trim().toLowerCase(), password });
+      await finish();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر الدخول");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary/5 via-background to-accent/5" dir="rtl">
-      <div className="container mx-auto px-4 py-8">
-        <div className="flex items-center justify-between mb-8">
-          <Link href="/advertise">
-            <Button variant="ghost" className="gap-2" data-testid="link-back-advertise">
-              <ArrowLeft className="h-4 w-4" />
-              العودة
-            </Button>
-          </Link>
-          <Link href="/">
-            <img 
-              src={sabqLogo} 
-              alt="سبق" 
-              className="h-10"
-              data-testid="img-logo"
-            />
-          </Link>
-        </div>
-
-        <div className="max-w-md mx-auto">
-          <Card className="shadow-lg">
-            <CardHeader className="text-center pb-2">
-              <div className="mx-auto bg-primary/10 p-4 rounded-full w-fit mb-4">
-                <Megaphone className="h-8 w-8 text-primary" />
+    <AdvertiseShell right={<Link href="/advertise">أعلن معنا</Link>}>
+      <div className="auth" data-testid="advertiser-login">
+        {mode === "code" ? (
+          <>
+            <LafetBubble>
+              أرسلت الرمز إلى <b className="num">{maskEmail(email.trim().toLowerCase())}</b> إن كان مسجلًا لدينا. صالح 10 دقائق.
+            </LafetBubble>
+            <div className="card center">
+              <h1 style={{ fontSize: 24 }}>اكتب الرمز</h1>
+              <CodeBoxes ref={boxes} digits={digits} onChange={setDigits} onComplete={(c) => void verify(c)} disabled={busy} />
+              <p className="small">يدخل تلقائيًا عند آخر رقم. تبقى مسجّلًا أسبوعًا على هذا الجهاز.</p>
+              {error && <p className="err" role="alert">{error}</p>}
+              <button className="btn" style={{ width: "100%", marginTop: 6 }} disabled={busy || digits.some((x) => !x)} onClick={() => void verify(digits.join(""))}>
+                {busy ? "لحظة…" : "دخول"}
+              </button>
+              <div style={{ marginTop: 8 }}>
+                <button className="link" disabled={wait > 0 || busy} onClick={() => void sendCode()}>
+                  {wait > 0 ? (
+                    <>
+                      لم يصلك؟ أعد الإرسال بعد <span className="num">{`${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, "0")}`}</span>
+                    </>
+                  ) : (
+                    "لم يصلك؟ أعد الإرسال"
+                  )}
+                </button>
               </div>
-              <CardTitle className="text-2xl" data-testid="text-title">
-                تسجيل دخول المعلنين
-              </CardTitle>
-              <CardDescription>
-                قم بتسجيل الدخول لإدارة إعلاناتك ومتابعة أدائها
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Form {...form}>
-                <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                  <FormField
-                    control={form.control}
-                    name="email"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>البريد الإلكتروني</FormLabel>
-                        <FormControl>
-                          <Input
-                            {...field}
-                            type="email"
-                            placeholder="email@example.com"
-                            disabled={loginMutation.isPending}
-                            data-testid="input-email"
-                            dir="ltr"
-                            className="text-right"
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name="password"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>كلمة المرور</FormLabel>
-                        <FormControl>
-                          <div className="relative">
-                            <Input
-                              {...field}
-                              type={showPassword ? "text" : "password"}
-                              placeholder="••••••"
-                              disabled={loginMutation.isPending}
-                              data-testid="input-password"
-                              dir="ltr"
-                              className="pl-11"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowPassword(!showPassword)}
-                              className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                              data-testid="button-toggle-password"
-                            >
-                              {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                            </button>
-                          </div>
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <Button
-                    type="submit"
-                    className="w-full"
-                    disabled={loginMutation.isPending}
-                    data-testid="button-login"
-                  >
-                    {loginMutation.isPending && <Loader2 className="ml-2 h-4 w-4 animate-spin" />}
-                    {loginMutation.isPending ? "جاري تسجيل الدخول..." : "تسجيل الدخول"}
-                  </Button>
-                </form>
-              </Form>
-
-              <div className="mt-6 text-center">
-                <p className="text-sm text-muted-foreground">
-                  ليس لديك حساب؟{" "}
-                  <Link 
-                    href="/advertise/register"
-                    className="text-primary hover:underline font-medium"
-                    data-testid="link-register"
-                  >
-                    إنشاء حساب جديد
-                  </Link>
-                </p>
+              <button className="link" onClick={() => { setMode("email"); setError(null); }}>
+                غيّر البريد
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <LafetBubble>
+              {mode === "password" ? (
+                <>للحسابات القديمة فقط. الأسهل: <b>رمز الدخول</b> بالبريد.</>
+              ) : (
+                <>أهلًا! اكتب بريدك وأرسل لك <b>رمز دخول</b>. لا تحتاج كلمة مرور.</>
+              )}
+            </LafetBubble>
+            <form className="card" onSubmit={mode === "password" ? passwordLogin : sendCode} noValidate>
+              <h1 style={{ fontSize: 24 }}>دخول المعلنين</h1>
+              <p className="d" style={{ margin: "4px 0 0" }}>بالبريد الذي طلبت به إعلانك.</p>
+              <input
+                className="in ltr"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                placeholder="name@company.sa"
+                aria-label="البريد الإلكتروني"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                data-testid="input-email"
+              />
+              {mode === "password" && (
+                <input
+                  className="in ltr"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="كلمة المرور"
+                  aria-label="كلمة المرور"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  data-testid="input-password"
+                />
+              )}
+              {error && <p className="err" role="alert">{error}</p>}
+              <button className="btn" type="submit" style={{ width: "100%", marginTop: 12 }} disabled={busy} data-testid="button-submit">
+                {busy ? "لحظة…" : mode === "password" ? "دخول" : "أرسل الرمز"}
+              </button>
+              <div className="center" style={{ marginTop: 8 }}>
+                <button type="button" className="link" onClick={() => { setMode(mode === "password" ? "email" : "password"); setError(null); }}>
+                  {mode === "password" ? "ادخل برمز يصل بريدك" : "الدخول بكلمة المرور (للحسابات القديمة)"}
+                </button>
               </div>
-            </CardContent>
-          </Card>
-        </div>
+            </form>
+            <div className="group" style={{ marginTop: 12 }}>
+              <div className="item">
+                <div className="grow">
+                  <div className="t">ليس عندك حساب؟</div>
+                  <div className="d">سجّل في دقيقة، وتظهر لك الباقات وأسعارها.</div>
+                </div>
+                <Link href={`/advertise/register?next=${encodeURIComponent(next === "/advertise/dashboard" ? "/advertise/packages" : next)}`} className="btn sec">
+                  سجّل كمعلن
+                </Link>
+              </div>
+            </div>
+          </>
+        )}
       </div>
-    </div>
+    </AdvertiseShell>
   );
 }

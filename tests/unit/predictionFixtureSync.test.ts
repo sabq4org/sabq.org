@@ -135,14 +135,14 @@ describe("الإلغاء والتأجيل", () => {
     const jitter = new Date(KICKOFF.getTime() + 30_000);
     expect(decideSyncAction(fixture({ kickoff: jitter }), contest({ status: "open" }), NOW).kind).toBe("none");
 
-    // بعد البداية لا إعادة جدولة
+    // بعد البداية لا إعادة جدولة — بل قفل فوري (كانت تبقى مفتوحة حتى الموعد المسجّل)
     expect(
       decideSyncAction(
         fixture({ kickoff: newKickoff, live: true, statusCode: "1H" }),
         contest({ status: "open" }),
         NOW,
       ).kind,
-    ).toBe("none");
+    ).toBe("lock");
   });
 });
 
@@ -211,5 +211,48 @@ describe("إعادة فتح المؤجلة بعد قفلها على الموعد
     ]) {
       expect(decideSyncAction(fixture({ kickoff: NEW_KICKOFF }), c, NOW_LATE).kind).toBe("none");
     }
+  });
+});
+
+describe("القفل المبكر حين يبدأ اللعب قبل الموعد المسجّل", () => {
+  // النصر × الشباب 2026-12-12: الصافرة 16:00Z والمزوّد ما زال على 17:30Z.
+  const STALE_KICKOFF = new Date("2026-12-12T17:30:00Z");
+  const NOW_1H = new Date("2026-12-12T16:03:00Z");
+
+  it("يقفل مسابقة مفتوحة فور إعلان المزوّد بدء المباراة", () => {
+    expect(
+      decideSyncAction(
+        fixture({ kickoff: STALE_KICKOFF, statusCode: "1H", live: true }),
+        contest({ status: "open", locksAt: STALE_KICKOFF }),
+        NOW_1H,
+      ),
+    ).toEqual({ kind: "lock", locksAt: NOW_1H });
+  });
+
+  it("يقفل مفتوحة انتهت مباراتها قبل موعدها المسجّل (ثم تُثبّت النتيجة في الدورة التالية)", () => {
+    expect(
+      decideSyncAction(
+        fixture({ kickoff: STALE_KICKOFF, statusCode: "FT", finished: true, goalsHome: 2, goalsAway: 1 }),
+        contest({ status: "open", locksAt: STALE_KICKOFF }),
+        NOW_1H,
+      ).kind,
+    ).toBe("lock");
+  });
+
+  it("لا يلمس مسابقة مقفلة أصلًا ولا مباراة لم تبدأ", () => {
+    expect(
+      decideSyncAction(
+        fixture({ kickoff: STALE_KICKOFF, statusCode: "1H", live: true }),
+        contest({ status: "locked", locksAt: STALE_KICKOFF }),
+        NOW_1H,
+      ).kind,
+    ).toBe("none");
+    expect(
+      decideSyncAction(
+        fixture({ kickoff: STALE_KICKOFF, statusCode: "NS" }),
+        contest({ status: "open", locksAt: STALE_KICKOFF }),
+        NOW_1H,
+      ).kind,
+    ).toBe("none");
   });
 });

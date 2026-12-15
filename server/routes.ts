@@ -1,3 +1,4 @@
+import { editionHomeFilter } from "./services/editionSeo";
 import { enHomepageOrder } from "./services/enHomepageOrder";
 import { createSitemapIndexHandler } from "./routes/sitemapIndex";
 import { registerShutdownHook } from "./shutdown";
@@ -29,7 +30,7 @@ import { isAllowedMediaUrl } from "./utils/mediaUrl";
 import { isSafeRedirectUrl } from "./utils/safeRedirect";
 import { getRealIp as getTrustedRealIp } from "./utils/trustedProxyIp";
 import { toPublicUser } from "./utils/publicUser";
-import { denyPublish, denyPublishOnSave, denyBannedWords } from "./services/publishGate";
+import { denyPublish, denyPublishOnSave, denyBannedWords, holdBannedOnSave } from "./services/publishGate";
 import {
   editorDisplayName,
   prepareDashboardArticleSave,
@@ -113,11 +114,12 @@ import { awardPoints } from "./services/loyalty";
 import { safeErrorPayload } from "./utils/safeError";
 import { chargePublishInTx, deductPublisherCreditSafely } from "./services/publisherCreditService";
 import { applyPublisherMoveInTx, resolvePublisherStamp } from "./services/publisherOnBehalfService";
-import { getPublishingGate, submitPortalArticle, notifyPublisherUser, getPortalArticles, trustedPublisherCanPublish, resolvePublisherForUser } from "./services/publisherPortalService";
+import { getPublishingGate, submitPortalArticle, notifyPublisherUser, getPortalArticles, trustedPublisherCanPublish, resolvePublisherForUser, invalidatePublisherAccountCaches } from "./services/publisherPortalService";
 import { LOYALTY_ACTIONS } from "@shared/loyalty";
 import { partialWithoutDefaults } from "@shared/zodPartial";
 import { notifyArticleStakeholders } from "./services/editorialNotifications";
 import { assertOpinionAuthorPipelineOpen, notifyOpinionArticleSubmittedForReview, opinionResubmitReviewPatch } from "./services/opinionWritersService";
+import { notifyNewsSubmittedForReview, shouldNotifyNewsSubmitted } from "./services/newsSubmitNotify";
 import {
   assertMediaLicenseAllowsSubmission,
   isInstitutionalMediaByline,
@@ -157,6 +159,7 @@ import { cloudflareImagesService } from './services/cloudflareImagesService';
 import { isNewsImagePurpose, newsImageStorageService } from './services/newsImageStorageService';
 import { getArticleEventsWithActor, logArticleEvent } from './services/articleEventsService';
 import { recordArticleSave } from './services/articleHistoryService';
+import { logArchiveEvents } from './services/articleArchiverService';
 import { extractGeoLocations } from "./services/geoExtractionService";
 import { analyzeSentiment, detectLanguage } from './sentiment-analyzer';
 import { classifyArticle } from './ai-classifier';
@@ -169,10 +172,7 @@ import { invalidatePublishedContent, invalidateArticleWrite } from "./services/c
 import { getNewsPulseExtras } from "./services/newsPulseInsights";
 import { bestEffortWithin } from "./utils/bestEffortDeadline";
 import { getOrBuildSitemapXml, invalidateSitemapXmlCache } from "./services/sitemapCacheService";
-import {
-  readNewsSitemapMemoryCache,
-  writeNewsSitemapMemoryCache,
-} from "./services/newsSitemapMemoryCache";
+import { registerNewsSitemapRoutes } from "./routes/newsSitemap";
 import {
   EnTranslationError,
   syncBreakingToArabicSource,
@@ -185,7 +185,7 @@ import { articleCardSelect, articleAdminSelect, userBylineSelect } from "./selec
 import { eq, and, or, desc, asc, ilike, sql, inArray, gte, lt, lte, aliasedTable, isNull, ne, not, isNotNull, gt, type SQL } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { generateEnglishSlug, transliterateToEnglish, normalizeTopicSlug } from './utils/slugTransliterator';
-import { resolveUniqueArticleSlug } from "./services/articleSlugService";
+import { resolveUniqueArticleSlug, slugForNewArticle } from "./services/articleSlugService";
 import path from "path";
 import { fileURLToPath } from "url";
 import passport from "passport";
@@ -510,7 +510,6 @@ import {
   insertShortLinkSchema,
   insertShortLinkClickSchema,
   insertSocialFollowSchema,
-  insertAccessibilityEventSchema,
   insertRoleSchema,
   insertContactMessageReplySchema,
   insertDashboardAnnouncementSchema,
@@ -7048,7 +7047,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (featured !== undefined) {
         whereConditions.push(eq(articles.isFeatured, featured === "true"));
       }
-      if (req.query.draftLocked === "true") whereConditions.push(isNotNull(articles.draftLockedBy), eq(articles.status, "draft")); // «قفل المسودات»
+      if (req.query.draftLocked === "true") whereConditions.push(isNotNull(articles.draftLockedBy), eq(articles.status, "draft")); /* «قفل المسودات» */ else if (req.query.held === "true") whereConditions.push(eq(articles.status, "draft"), sql`exists (select 1 from publish_banned_word_holds h where h.article_id = ${articles.id} and h.status = 'pending')`); // «موقوفة عندي»
 
       // IMPORTANT: Include AI articles by default in admin panel
       const shouldIncludeAI = includeAI !== 'false'; // Only exclude if explicitly set to 'false'
@@ -7488,7 +7487,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       {
         const denial = await denyPublishOnSave(req.user.id, parsed.data);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
+          if (!holdBannedOnSave(req, res, denial, parsed.data)) return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
@@ -7514,7 +7513,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         articleData.status = "published";
         articleData.reviewStatus = null;
         if (!articleData.publishedAt) articleData.publishedAt = new Date();
-        { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: articleData, surface: "dashboard" }); if (banned) return res.status(banned.httpStatus).json(banned); }
+        { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: articleData, surface: "dashboard" }); if (banned && !holdBannedOnSave(req, res, banned, articleData)) return res.status(banned.httpStatus).json(banned); }
       } else if (!isTrustedPub) {
         const isContributor = await userHasAnyRole(req.user.id, ["opinion_author", "reporter"]);
         const hasEditAny = await userHasPermission(req.user.id, PERMISSION_CODES.ARTICLES_EDIT_ANY);
@@ -7981,7 +7980,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       {
         const denial = await denyPublishOnSave(req.user.id, parsed.data, existingArticle);
         if (denial) {
-          return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
+          if (!holdBannedOnSave(req, res, denial, parsed.data, existingArticle)) return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code, bannedWords: denial.bannedWords });
         }
       }
 
@@ -8058,7 +8057,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           if (!updateData.publishedAt && !existingArticle.publishedAt) {
             updateData.publishedAt = new Date();
           }
-          { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: { ...existingArticle, ...updateData }, previous: existingArticle, articleId, surface: "dashboard" }); if (banned) return res.status(banned.httpStatus).json(banned); }
+          { const banned = await denyBannedWords({ userId: req.user.id, nextStatus: "published", content: { ...existingArticle, ...updateData }, previous: existingArticle, articleId, surface: "dashboard" }); if (banned && !holdBannedOnSave(req, res, banned, updateData, existingArticle)) return res.status(banned.httpStatus).json(banned); }
         } else if (existingArticle.reviewStatus !== "pending_review") {
           const pipeGate = await assertOpinionAuthorPipelineOpen(existingArticle.authorId, existingArticle.articleType, articleId);
           if (!pipeGate.ok) return res.status(pipeGate.status).json({ message: pipeGate.message, code: pipeGate.code });
@@ -8254,6 +8253,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
             }
             if (updatedArticle.articleType === "opinion" && updatedArticle.reviewStatus === "pending_review" && existingArticle.reviewStatus !== "pending_review") {
               await notifyOpinionArticleSubmittedForReview(updatedArticle);
+            }
+            if (shouldNotifyNewsSubmitted(existingArticle, updatedArticle)) {
+              setImmediate(() => { void notifyNewsSubmittedForReview(updatedArticle, existingArticle.reviewStatus); });
             }
 
             // status: anything → published (only first transition)
@@ -8555,7 +8557,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (article.status !== "draft" && article.status !== "scheduled") {
         return res.status(409).json({ message: "المقال ليس مسودة ولا مجدولًا، فلا يُنشر من هنا", code: "ARTICLE_NOT_PUBLISHABLE" });
       }
-      { const banned = await denyBannedWords({ userId, nextStatus: "published", content: article, articleId, surface: "dashboard" }); if (banned) return res.status(banned.httpStatus).json(banned); }
+      // الترخيص المهني لصاحب الإسناد، كما في حفظ المحرر (النشر من القائمة لا يتجاوزه).
+      { const licenseGate = await assertMediaLicenseAllowsSubmission(resolveContentBylineUserId({ articleType: article.articleType, authorId: article.authorId, reporterId: article.reporterId })); if (!licenseGate.ok) return res.status(403).json({ message: licenseGate.message, code: licenseGate.code }); }
+      { const banned = await denyBannedWords({ userId, nextStatus: "published", content: article, articleId, surface: "dashboard", hold: { language: "ar" } }); if (banned) return res.status(banned.httpStatus).json(banned); }
       // الشرط نفسه داخل UPDATE يحسم السباق (ضغطتان معًا)، ومعه قفل التحرير.
       const publishableNow = and(
         eq(articles.id, articleId),
@@ -8586,11 +8590,9 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (agencyPublisher?.isActive) {
         publisherId = agencyPublisher.id;
 
-        // Enforce the agency publishing window before spending a credit
-        const gate = await getPublishingGate(userId);
-        if (!gate.allowed) {
-          return res.status(403).json({ message: gate.message, code: gate.code });
-        }
+        // نافذة النشر + وضع «بموافقة» للوكالة قبل صرف الرصيد
+        const denial = await denyPublish(userId, "published");
+        if (denial) return res.status(denial.httpStatus).json({ message: denial.message, code: denial.code });
 
         try {
           let clearedBreaking: Awaited<ReturnType<typeof clearOtherBreakingArticles>> = [];
@@ -9468,6 +9470,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           updatedAt: new Date(),
         })
         .where(inArray(articles.id, articleIds));
+      await logArchiveEvents(articleIds, userId, reviewNotes); // من أرشف: يظهر في قائمة الأخبار
 
       // Invalidate caches when articles are bulk archived
       memoryCache.invalidatePattern('^homepage');
@@ -11585,7 +11588,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       if (cached) return res.json(cached);
 
       const myArticles = await db
-        .select()
+        .select({ id: articles.id, title: articles.title, status: articles.status, reviewStatus: articles.reviewStatus, reviewNotes: articles.reviewNotes, reviewedAt: articles.reviewedAt, scheduledAt: articles.scheduledAt, views: articles.views, publishedAt: articles.publishedAt, createdAt: articles.createdAt, updatedAt: articles.updatedAt })
         .from(articles)
         .where(
           and(
@@ -11960,6 +11963,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
 
       if (updatedArticle.articleType === "opinion" && existingArticle.reviewStatus !== "pending_review") {
         setImmediate(() => { void notifyOpinionArticleSubmittedForReview(updatedArticle); });
+      } else if (shouldNotifyNewsSubmitted(existingArticle, updatedArticle)) {
+        setImmediate(() => { void notifyNewsSubmittedForReview(updatedArticle, existingArticle.reviewStatus); });
       }
       res.json(updatedArticle);
     } catch (error) {
@@ -26187,7 +26192,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
     for (const page of ['/gulf-live', '/world-days', '/predictions']) {
       xml += `  <url><loc>${baseUrl}${page}</loc><changefreq>daily</changefreq><priority>0.5</priority></url>\n`;
     }
-    for (const page of ['/about', '/privacy', '/terms', '/contact', '/rss', '/categories', '/opinion', '/shorts', '/daily-brief']) {
+    for (const page of ['/about', '/privacy', '/terms', '/contact', '/advertise', '/publishers', '/rss', '/categories', '/opinion', '/shorts', '/daily-brief']) {
       xml += `  <url><loc>${baseUrl}${page}</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>\n`;
     }
     xml += '</urlset>';
@@ -26414,125 +26419,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
   registerBucketedSitemap("/sitemap-en-articles-:page.xml", "__sitemapEnArticles", enSitemapSpec, "/en/article", SITEMAP_EN_BUCKETS);
   registerBucketedSitemap("/sitemap-ur-articles-:page.xml", "__sitemapUrArticles", urSitemapSpec, "/ur/article", SITEMAP_UR_BUCKETS);
 
-  // Google News sitemap: last 48h only. Spec: https://support.google.com/news/publisher-center/answer/9606710
-  app.get("/sitemap-news.xml", async (req, res) => {
-    try {
-      const baseUrl = "https://sabq.org";
-      const cutoff = new Date(Date.now() - 48 * 60 * 60 * 1000);
-
-      const now = Date.now();
-      const cache = readNewsSitemapMemoryCache();
-      if (cache && now - cache.ts < 3 * 60 * 1000) {
-        res.header('Content-Type', 'application/xml; charset=utf-8');
-        res.setHeader('Cache-Control', 'public, max-age=180, s-maxage=180');
-        return res.send(cache.xml);
-      }
-
-      const now2 = new Date();
-      type NewsTable = typeof articles | typeof enArticles | typeof urArticles;
-      const baseFilter = (table: NewsTable) =>
-        and(
-          eq(table.status, "published"),
-          isNotNull(table.publishedAt),
-          isNotNull(table.title),
-          ne(table.title, ""),
-          gte(table.publishedAt, cutoff),
-          lte(table.publishedAt, now2),
-        );
-
-      // Google News sitemap caps at 1,000 URLs total.
-      const NEWS_SITEMAP_TOTAL_LIMIT = 1000;
-      const NEWS_AR_LIMIT = 800;
-      const NEWS_EN_LIMIT = 100;
-      const NEWS_UR_LIMIT = 100;
-
-      const [arRecent, enRecent, urRecent] = await Promise.all([
-        db.select({
-          slug: articles.slug,
-          englishSlug: articles.englishSlug,
-          title: articles.title,
-          publishedAt: articles.publishedAt,
-        }).from(articles).where(baseFilter(articles)).orderBy(desc(articles.publishedAt)).limit(NEWS_AR_LIMIT),
-        db.select({
-          slug: enArticles.slug,
-          englishSlug: enArticles.englishSlug,
-          title: enArticles.title,
-          publishedAt: enArticles.publishedAt,
-        }).from(enArticles).where(baseFilter(enArticles)).orderBy(desc(enArticles.publishedAt)).limit(NEWS_EN_LIMIT),
-        db.select({
-          slug: urArticles.slug,
-          englishSlug: urArticles.englishSlug,
-          title: urArticles.title,
-          publishedAt: urArticles.publishedAt,
-        }).from(urArticles).where(baseFilter(urArticles)).orderBy(desc(urArticles.publishedAt)).limit(NEWS_UR_LIMIT),
-      ]);
-
-      const totalCount = arRecent.length + enRecent.length + urRecent.length;
-      if (totalCount > NEWS_SITEMAP_TOTAL_LIMIT) {
-        console.warn(`[Sitemap-News] Total ${totalCount} exceeded 1000-URL cap; truncating`);
-      }
-
-      let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
-      xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n';
-      xml += '        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n';
-
-      const escapeXml = (s: string) => s
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-
-      const writeNewsEntry = (
-        canonicalSlug: string,
-        pathPrefix: string,
-        title: string,
-        publishedAt: Date | null,
-        publicationName: string,
-        language: string,
-      ) => {
-        if (!canonicalSlug || !title) return;
-        const pubDate = (publishedAt ? new Date(publishedAt) : new Date()).toISOString();
-        xml += `  <url>\n`;
-        xml += `    <loc>${baseUrl}${pathPrefix}/${encodeURIComponent(canonicalSlug)}</loc>\n`;
-        xml += `    <news:news>\n`;
-        xml += `      <news:publication>\n`;
-        xml += `        <news:name>${escapeXml(publicationName)}</news:name>\n`;
-        xml += `        <news:language>${language}</news:language>\n`;
-        xml += `      </news:publication>\n`;
-        xml += `      <news:publication_date>${pubDate}</news:publication_date>\n`;
-        xml += `      <news:title>${escapeXml(title)}</news:title>\n`;
-        xml += `    </news:news>\n`;
-        xml += `  </url>\n`;
-      };
-
-      let written = 0;
-      const writeIfRoom = (fn: () => void) => {
-        if (written >= NEWS_SITEMAP_TOTAL_LIMIT) return;
-        fn();
-        written++;
-      };
-      for (const a of arRecent) {
-        writeIfRoom(() => writeNewsEntry(a.englishSlug || a.slug, '/article', a.title || '', a.publishedAt, 'صحيفة سبق الإلكترونية', 'ar'));
-      }
-      for (const a of enRecent) {
-        writeIfRoom(() => writeNewsEntry(a.englishSlug || a.slug, '/en/article', a.title || '', a.publishedAt, 'Sabq News', 'en'));
-      }
-      for (const a of urRecent) {
-        writeIfRoom(() => writeNewsEntry(a.englishSlug || a.slug, '/ur/article', a.title || '', a.publishedAt, 'سبق نیوز', 'ur'));
-      }
-
-      xml += '</urlset>';
-
-      writeNewsSitemapMemoryCache({ xml, ts: now });
-
-      res.header('Content-Type', 'application/xml; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=180, s-maxage=180');
-      res.send(xml);
-    } catch (error) {
-      console.error("Error generating news sitemap:", error);
-      res.status(500).send("Error generating news sitemap");
-    }
-  });
+  // خرائط أخبار Google، واحدة لكل لغة (آخر 48 ساعة): server/routes/newsSitemap.ts
+  registerNewsSitemapRoutes(app);
 
   // ============================================================
   // IndexNow Key Verification File
@@ -26930,7 +26818,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       }
 
       const homepage = req.query.homepage === "1";
-      if (homepage) conditions.push(eq(enArticles.hideFromHomepage, false));
+      if (homepage) conditions.push(editionHomeFilter("en"));
       const reporterAlias = aliasedTable(users, 'reporter');
 
       // Get articles with category, author and reporter information using leftJoin
@@ -28216,9 +28104,8 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       // this public listing. Staff filtering lives on
       // GET /api/ur/dashboard/articles (requireAuth + articles.view).
       const conditions: any[] = [eq(urArticles.status, "published")];
-      if (categoryId) {
-        conditions.push(eq(urArticles.categoryId, categoryId as string));
-      }
+      if (categoryId) conditions.push(eq(urArticles.categoryId, categoryId as string));
+      if (req.query.homepage === "1") conditions.push(editionHomeFilter("ur"));
 
       const reporterAlias = aliasedTable(users, 'reporter');
 
@@ -28229,7 +28116,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         .leftJoin(users, eq(urArticles.authorId, users.id))
         .leftJoin(reporterAlias, eq(urArticles.reporterId, reporterAlias.id))
         .where(conditions.length > 0 ? and(...conditions) : undefined)
-        .orderBy(desc(urArticles.publishedAt))
+        .orderBy(desc(urArticles.publishedAt), desc(urArticles.id))
         .limit(pg.limit)
         .offset(pg.offset);
 
@@ -30789,49 +30676,6 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
   // ACCESSIBILITY TELEMETRY ROUTES
   // ============================================================
 
-  // POST /api/accessibility/track - Track accessibility event
-  app.post("/api/accessibility/track", async (req, res) => {
-    try {
-      const { nanoid } = await import('nanoid');
-      
-      // Get userId from authenticated user (if logged in)
-      const userId = req.user ? (req.user as any).id : null;
-      
-      // Get sessionId from cookies or create new one
-      let sessionId = req.cookies?.['accessibility_session'];
-      if (!sessionId) {
-        sessionId = nanoid();
-        res.cookie('accessibility_session', sessionId, {
-          maxAge: 365 * 24 * 60 * 60 * 1000, // 1 year
-          httpOnly: true,
-          sameSite: 'lax',
-        });
-      }
-      
-      // Validate and insert event
-      const validated = insertAccessibilityEventSchema.parse({
-        ...req.body,
-        userId,
-        sessionId,
-      });
-      
-      const [event] = await db.insert(accessibilityEvents).values(validated).returning();
-      
-      res.json({ success: true, eventId: event.id });
-    } catch (error: any) {
-      console.error('Error tracking accessibility event:', error);
-      
-      if (error.name === 'ZodError') {
-        return res.status(400).json({ 
-          error: 'بيانات غير صالحة',
-          details: error.errors 
-        });
-      }
-      
-      res.status(500).json({ error: 'فشل في تسجيل الحدث' });
-    }
-  });
-
   // News Analytics Endpoint - Smart statistics and insights
 
   // GET /api/accessibility/stats - Get accessibility usage statistics
@@ -31177,6 +31021,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         }
         
         const publisher = await storage.updatePublisher(req.params.id, updateData);
+        await invalidatePublisherAccountCaches(publisher.id); // وضع النشر يظهر فورًا لحسابات الوكالة
         
         // Log activity
         await logActivity({
@@ -31455,6 +31300,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         }
 
         const publisher = await storage.updatePublisher(req.params.id, updateData);
+        await invalidatePublisherAccountCaches(publisher.id);
 
         // Log activity
         await logActivity({
@@ -31533,20 +31379,12 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         // server-owned — strip them so a publisher can't forge approval state.
         // publisherId يُختم من الناشر المحلول في الخادم منذ الإنشاء حتى تظهر
         // المادة في طابور المراجعة وقوائم الوكالة مهما كان كاتبها.
-        const articleData = insertArticleSchema.parse({
-          ...req.body,
-          authorId: req.user.id,
-          status: 'draft',
-          publisherId: publisher.id,
-          isPublisherNews: true,
-          publisherStatus: null,
-          publisherReviewedBy: null,
-          publisherReviewedAt: null,
-          publisherReviewNotes: null,
-          publisherApprovedAt: null,
-          publisherApprovedBy: null,
-          publisherCreditDeducted: false,
-        });
+        // insertArticleSchema يحذف حقول الختم (authorId/publisherId…) عمدًا، فتُضاف بعد التحقق.
+        const articleData = {
+          ...insertArticleSchema.parse({ ...req.body, slug: await slugForNewArticle(req.body?.title, "publisher") }),
+          authorId: req.user.id, status: 'draft' as const, publisherId: publisher.id, isPublisherNews: true,
+          publisherStatus: null, publisherCreditDeducted: false,
+        };
 
         const article = await storage.createArticle(articleData);
 

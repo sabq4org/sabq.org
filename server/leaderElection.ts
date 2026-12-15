@@ -1,8 +1,11 @@
 import { isShuttingDown, registerShutdownHook } from "./shutdown";
-import { pool } from "./db";
+import { getLeaderLockPool } from "./db";
 import { getRedisClient, isRedisConfigured } from "./redis";
 
-const LEADER_LOCK_ID = 12345;
+// مفتاح جديد (كان 12345): القفل القديم أُخذ عبر نقطة `-pooler` فبقي عالقًا على
+// اتصال خلفي مشترك في PgBouncer (شوهد 2026-12-11 على جلسة pgbouncer عمرها
+// أكثر من نصف ساعة بلا قائد حي). مفتاح جديد يجنّب الاتصال المباشر ذلك القفل.
+const LEADER_LOCK_ID = 720_261_211;
 const LEASE_KEY = "sabq:leader:lease";
 // صلاحية الـlease — أكبر من دورة الانتخاب (60ث في index.ts) بهامش مريح؛ موت
 // القائد فجأة = استلام تلقائي خلال ≤ TTL + دورة (~3-4 دقائق كأسوأ حالة).
@@ -14,8 +17,14 @@ const LEASE_TTL_MS = 150_000;
 // الخلفية تبقى حيّة وتخلّده → الـpod الجديد «تابع» للأبد فتموت أعمال الدفع
 // (Live Activity/التنبيهات/cron) بينما الـAPI يعمل — فخ إنتاجي موثّق تكرر
 // بعد النشرات. الـlease بصلاحية زمنية يتعافى ذاتيًّا مهما حدث: انتهاء TTL
-// يعني انتقال القيادة تلقائيًّا. القفل الاستشاري يبقى احتياطًا للتطوير بلا Redis
-// — عبر جلسة محجوزة حصريًّا (لا pool.query الذي يضيّع القفل عند تدوير الاتصال).
+// يعني انتقال القيادة تلقائيًّا.
+//
+// بلا REDIS_URL (وهو حال الإنتاج على Render حتى 2026-12-11) نستعمل القفل
+// الاستشاري على جلسة محجوزة حصريًّا من بركة مستقلة **مباشرة** (getLeaderLockPool،
+// بلا `-pooler`). عبر الـpooler كان القفل يعلق على اتصال PgBouncer مشترك:
+// التحرير يذهب لاتصال آخر فيفشل بصمت، والقيادة بعد كل نشر تنتظر حتى يصادف
+// طلب `pg_try_advisory_lock` ذلك الاتصال (~10 دقائق)، وقد يصادفه pod-ان
+// فيصير كلاهما قائدًا (قفل الجلسة قابل لإعادة الدخول) وتعمل المهام مرتين.
 
 type LeaderClient = {
   query: (text: string, values?: unknown[]) => Promise<{ rows: any[] }>;
@@ -102,7 +111,7 @@ export async function tryBecomeLeader(): Promise<boolean> {
   // احتياط التطوير (بلا REDIS_URL أصلًا): قفل استشاري على جلسة محجوزة حصريًّا.
   _mode = "advisory";
   try {
-    const client = (await (pool as any).connect()) as LeaderClient;
+    const client = (await getLeaderLockPool().connect()) as LeaderClient;
     const result = await client.query("SELECT pg_try_advisory_lock($1) as locked", [LEADER_LOCK_ID]);
     const gotLock = result.rows[0]?.locked === true;
 
@@ -162,7 +171,15 @@ async function verifyLeadership(): Promise<void> {
     return;
   }
   try {
-    await _client.query("SELECT 1");
+    // ليس SELECT 1 فقط: نتأكد أن جلستنا نفسها ما زالت تمسك القفل.
+    const result = await _client.query(
+      "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid() AND classid = 0 AND objid = $1 AND objsubid = 1) AS held",
+      [LEADER_LOCK_ID],
+    );
+    if (result.rows[0]?.held !== true) {
+      console.warn(`[Leader Election] ⚠️ Leader lock no longer held by this session — demoting pod (${_podId})`);
+      demote();
+    }
   } catch {
     console.warn(`[Leader Election] ⚠️ Leader heartbeat failed — demoting pod (${_podId})`);
     demote();
@@ -222,8 +239,13 @@ export async function releaseLeadership(): Promise<void> {
   }
   try {
     if (_client) {
-      await _client.query("SELECT pg_advisory_unlock($1)", [LEADER_LOCK_ID]);
-      console.log(`[Leader Election] 🔓 Released leader lock`);
+      const result = await _client.query("SELECT pg_advisory_unlock($1) AS unlocked", [LEADER_LOCK_ID]);
+      if (result.rows[0]?.unlocked === true) {
+        console.log(`[Leader Election] 🔓 Released leader lock`);
+      } else {
+        // إتلاف الجلسة في demote() يحرر القفل على أي حال على الاتصال المباشر.
+        console.warn(`[Leader Election] ⚠️ Unlock returned false — session will be destroyed to free the lock`);
+      }
     }
   } catch (error) {
     console.error(`[Leader Election] ❌ Failed to release leader lock:`, error);

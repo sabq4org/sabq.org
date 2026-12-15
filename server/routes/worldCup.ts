@@ -71,6 +71,7 @@ import {
 } from "../services/theSportsService";
 import { resolveTsEventPlayerName } from "../services/sportsPlayerNameFixes";
 import { paginationOrReject } from "../utils/pagination";
+import { replyProviderBackpressure } from "../utils/providerBackpressureReply";
 
 const NOT_CONFIGURED = {
   configured: false,
@@ -347,6 +348,7 @@ export function registerWorldCupRoutes(app: Express) {
       const storiesTeaser = await getWcStoriesTeaser().catch(() => null);
       res.json({ ...overlaid, storiesTeaser });
     } catch (error) {
+      if (replyProviderBackpressure(res, error, "WorldCup overview", "نظرة المونديال تُحمَّل حاليًا")) return;
       console.error("[WorldCup] overview failed:", error);
       res.status(502).json({ message: "تعذر جلب نظرة المونديال حاليًا" });
     }

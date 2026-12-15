@@ -4,7 +4,18 @@ import SwiftUI
 /// يعرض أهم مباراة سعودية أو كبرى جارية أو قادمة اليوم، وإلا عدّاد أقرب بطولة.
 struct SportsPortalStrip: View {
     @Environment(\.homeSideColumn) private var compactType
-    @State private var headline: SportsHeadline.Headline?
+    @State private var fixtures: [SpTodayFixture]?
+    @State private var competitions: [SpCompetitionInfo] = []
+
+    /// بطاقة روشن تحت هذا الشريط تعرض مباراة الدوري، فلا نكررها هنا.
+    /// محسوب لا مخزّن: يتبدّل فور وصول بيانات روشن بعد هذا الشريط.
+    private var headline: SportsHeadline.Headline? {
+        guard let fixtures else { return nil }
+        let candidates = RoshnHomeStore.shared.showsHomeCard
+            ? fixtures.filter { $0.competitionSlug != "pro-league" }
+            : fixtures
+        return SportsHeadline.pick(candidates, competitions: competitions)
+    }
     /// عمود Duo: بطاقة بهوامش الصفحة وإطار بطاقات العمود (كشريط النشرة) بدل
     /// الشريط الممتد من حافة إلى حافة الذي يناسب الهاتف — بطلب المالك
     /// 2026-10-18 («يحتاج توازن مع بقية العناصر»).
@@ -73,9 +84,10 @@ struct SportsPortalStrip: View {
             while !Task.isCancelled {
                 async let today = try? APIClient.shared.fetchSportsToday()
                 async let comps = try? APIClient.shared.fetchSportsCompetitions()
-                let fixtures = await today?.today ?? []
-                headline = SportsHeadline.pick(fixtures, competitions: await comps ?? [])
-                try? await Task.sleep(for: .seconds(fixtures.isEmpty ? 300 : 60))
+                let loaded = await today?.today ?? []
+                competitions = await comps ?? []
+                fixtures = loaded
+                try? await Task.sleep(for: .seconds(loaded.isEmpty ? 300 : 60))
             }
         }
     }

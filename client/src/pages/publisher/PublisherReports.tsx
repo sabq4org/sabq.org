@@ -1,18 +1,15 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { CalendarDays, Clock, Eye, FileBarChart, FileText, Printer, TrendingUp } from "lucide-react";
+import { Printer } from "lucide-react";
 import { usePublisherAccess } from "@/hooks/usePublisherAccess";
 import { PublisherLayout } from "@/components/publisher/PublisherLayout";
-import { UsualComparison, type VsUsual } from "@/components/publisher/ArticleInsights";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, CardContent } from "@/components/ui/card";
-import { PublisherPageHeader } from "@/components/publisher/PublisherPageHeader";
+import type { VsUsual } from "@/components/publisher/ArticleInsights";
 import { PublisherPrintReport, type PrintReportArticle } from "@/components/publisher/PublisherPrintReport";
-import { cn } from "@/lib/utils";
-import { formatDateShort, formatNumber } from "@/lib/format";
+import { formatCompactNumber, formatDateShort, formatNumber } from "@/lib/format";
+import { Bars, PageTop, PortalHero, PortalPage } from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
+import { monthName, ratioText } from "@/components/publishers-portal/agencyUi";
 
 interface MonthlyReport {
   month: string;
@@ -35,64 +32,21 @@ interface MonthlyReport {
 }
 
 const monthLabel = (month: string) =>
-  new Date(`${month}-01T00:00:00Z`).toLocaleDateString("ar-SA-u-ca-gregory", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  new Date(`${month}-01T00:00:00Z`).toLocaleDateString("ar-SA-u-nu-latn-ca-gregory", { month: "long", year: "numeric", timeZone: "UTC" });
 
-function currentMonth() {
-  return new Date().toISOString().slice(0, 7);
-}
+const currentMonth = () => new Date().toISOString().slice(0, 7);
 
 const shortMonth = (month: string) =>
   new Date(`${month}-01T00:00:00Z`).toLocaleDateString("ar-SA-u-ca-gregory", { month: "short", timeZone: "UTC" });
 
-function ReportTile({
-  title,
-  icon: Icon,
-  iconClass,
-  value,
-  hint,
-}: {
-  title: string;
-  icon: ComponentType<{ className?: string }>;
-  iconClass: string;
-  value: ReactNode;
-  hint?: ReactNode;
-}) {
-  return (
-    <Card className="group relative overflow-hidden border-border/60 shadow-sm">
-      <div aria-hidden className="pointer-events-none absolute -start-6 -top-6 h-24 w-24 rounded-full bg-primary/[0.06]" />
-      <CardContent className="relative space-y-1 p-4">
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
-          {title}
-          <span className={cn("rounded-xl p-2", iconClass)}>
-            <Icon className="h-4 w-4" />
-          </span>
-        </div>
-        <div className="text-3xl font-bold tracking-tight tabular-nums">{value}</div>
-        {hint ? <div className="text-xs text-muted-foreground">{hint}</div> : null}
-      </CardContent>
-    </Card>
-  );
-}
-
-function Delta({ now, before }: { now: number; before: number }) {
+function pct(now: number, before: number): number | null {
   if (before <= 0) return null;
-  const change = Math.round(((now - before) / before) * 100);
-  if (change === 0) return <span className="text-xs text-muted-foreground">مثل الشهر السابق</span>;
-  return (
-    <span className={change > 0 ? "text-xs font-medium text-emerald-700 dark:text-emerald-300" : "text-xs text-red-700 dark:text-red-300"}>
-      {change > 0 ? "▲" : "▼"} <bdi className="tabular-nums">{formatNumber(Math.abs(change))}%</bdi>
-      <span className="text-muted-foreground"> عن الشهر السابق</span>
-    </span>
-  );
+  return Math.round(((now - before) / before) * 100);
 }
 
 /**
- * التقرير الشهري للوكالة بصفحة طباعة نظيفة. الحفظ PDF يتم من نافذة
- * الطباعة في المتصفح، فلا حاجة لخدمة توليد ملفات.
+ * التقرير الشهري للوكالة: شريط الأشهر ثم ورقة التقرير كما تُطبع.
+ * الطباعة نفسها من PublisherPrintReport (ورقة مستقلة على body).
  */
 export default function PublisherReports() {
   usePublisherAccess();
@@ -106,34 +60,28 @@ export default function PublisherReports() {
     return currentMonth();
   });
 
-  const { data, isLoading } = useQuery<MonthlyReport>({
-    queryKey: ["/api/publisher/portal/reports/monthly", { month }],
-  });
+  const { data, isLoading } = useQuery<MonthlyReport>({ queryKey: ["/api/publisher/portal/reports/monthly", { month }] });
 
   const months = Array.from(new Set([currentMonth(), month, ...(Array.isArray(data?.availableMonths) ? data!.availableMonths : [])]))
     .sort()
-    .reverse();
+    .slice(-12);
   const categories = Array.isArray(data?.categories) ? data!.categories : [];
   const topArticles = Array.isArray(data?.topArticles) ? data!.topArticles : [];
   const authors = Array.isArray(data?.authors) ? data!.authors : [];
-  const maxCategory = Math.max(1, ...categories.map((c) => c.published));
-  const inProgress = (data?.month ?? month) === currentMonth();
   const reportMonth = data?.month ?? month;
+  const inProgress = reportMonth === currentMonth();
   const [ry, rm] = reportMonth.split("-").map(Number);
   const daysInMonth = new Date(Date.UTC(ry, rm, 0)).getUTCDate();
   const countedDays = inProgress ? new Date().getUTCDate() : daysInMonth;
 
-  // آخر 6 أشهر حتى الشهر المختار، من سلسلة لوحة التحكم نفسها
   const { data: overview } = useQuery<{
     monthlyPublishing?: Array<{ month: string; published: number; views: number }>;
     publisher?: { contactPerson?: string | null; logoUrl?: string | null };
     activeCredit?: { packageName?: string | null; isUnlimited?: boolean; remainingCredits?: number; expiryDate?: string | null } | null;
-  }>({
-    queryKey: ["/api/publisher/portal/overview"],
-  });
+  }>({ queryKey: ["/api/publisher/portal/overview"] });
   const series = Array.isArray(overview?.monthlyPublishing) ? overview!.monthlyPublishing : [];
+  const byMonth = new Map(series.map((m) => [m.month, m]));
   const trend = series.filter((m) => m.month <= reportMonth).slice(-6);
-  const trendMax = Math.max(1, ...trend.map((m) => m.published));
   const credit = overview?.activeCredit;
   const packageLine = credit
     ? [
@@ -144,6 +92,20 @@ export default function PublisherReports() {
         .filter(Boolean)
         .join(" · ")
     : null;
+
+  const totalCat = categories.reduce((s, c) => s + c.published, 0) || 1;
+  const viewsDelta = data ? pct(data.totals.views, data.previous.views) : null;
+  const lead = topArticles[0];
+  const leadShare = data && lead && data.totals.views > 0 ? Math.round(((lead.views ?? 0) / data.totals.views) * 100) : null;
+  const print = () => void document.fonts.ready.then(() => window.print());
+
+  const tips: PortalTip[] = [
+    {
+      say: <>هذا تقرير الشهر كما سيُطبع. اختاروا أي شهر من الشريط، ثم احفظوه PDF من نافذة الطباعة.</>,
+      target: "paper",
+      action: { label: "اطبعه", run: print },
+    },
+  ];
 
   return (
     <PublisherLayout>
@@ -170,194 +132,180 @@ export default function PublisherReports() {
           }}
         />
       ) : null}
-      <div className="w-full space-y-6" dir="rtl">
-        <div className="no-print">
-          <PublisherPageHeader
-            icon={FileBarChart}
-            eyebrow="التقارير الشهرية"
-            title={`تقرير ${monthLabel(data?.month ?? month)}`}
-            description="جاهز للطباعة والحفظ PDF وإرساله لإدارتكم."
-            actions={
-              <>
-                <Select value={month} onValueChange={setMonth}>
-                  <SelectTrigger className="w-[170px] rounded-xl shadow-sm" data-testid="select-report-month">
-                    <CalendarDays className="ml-1 h-4 w-4 text-muted-foreground" />
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {months.map((m) => (
-                      <SelectItem key={m} value={m}>
-                        {monthLabel(m)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button variant="outline" className="gap-2 rounded-xl shadow-sm" onClick={() => void document.fonts.ready.then(() => window.print())} data-testid="button-print-report">
-                  <Printer className="h-4 w-4" />
-                  طباعة / PDF
-                </Button>
-              </>
-            }
-          />
+      <PortalPage bot="sanad" tips={tips} pageKey="agency-reports">
+        <PageTop
+          crumb="التقارير"
+          title="التقارير الشهرية"
+          sub="تقرير الوكالة بصفحة نظيفة، جاهز للطباعة والحفظ وإرساله لإدارتكم."
+          actions={
+            <button type="button" className="pp-btn p" onClick={print} data-testid="button-print-report">
+              <Printer size={18} />
+              طباعة / حفظ PDF
+            </button>
+          }
+        />
+
+        <PortalHero
+          compact
+          eyebrow={inProgress ? "الشهر الجاري" : "تقرير مكتمل"}
+          big={monthName(reportMonth)}
+          unit={inProgress ? "جارٍ" : "جاهز"}
+          say={
+            data ? (
+              data.totals.published === 0 ? (
+                <>لا أخبار منشورة في هذا الشهر.</>
+              ) : (
+                <>
+                  <b className="pp-num">{formatCompactNumber(data.totals.views)}</b> قراءة لـ <b className="pp-num">{formatNumber(data.totals.published)}</b> خبرًا
+                  {viewsDelta !== null ? (
+                    <>
+                      ، {viewsDelta >= 0 ? "أعلى" : "أقل"} من الشهر السابق بـ <b className="pp-num">{formatNumber(Math.abs(viewsDelta))}%</b>
+                    </>
+                  ) : null}
+                  .{leadShare !== null && leadShare >= 30 ? <> ونحو {formatNumber(leadShare)}% منها من الخبر الأول.</> : null}
+                </>
+              )
+            ) : (
+              "جارٍ التحميل…"
+            )
+          }
+        />
+
+        <div className="pp-months" style={{ marginBottom: 18 }} data-testid="select-report-month">
+          {months.map((m) => {
+            const s = byMonth.get(m);
+            return (
+              <button key={m} type="button" className={`pp-mo${m === month ? " on" : ""}`} onClick={() => setMonth(m)} aria-pressed={m === month}>
+                <b>{monthName(m)}</b>
+                <small>{m === currentMonth() ? "جارٍ" : s ? `${formatNumber(s.published)} ${s.published >= 3 && s.published <= 10 ? "أخبار" : "خبرًا"}` : m.slice(0, 4)}</small>
+              </button>
+            );
+          })}
         </div>
 
         {isLoading || !data ? (
-          <Skeleton className="h-96 w-full rounded-xl" />
+          <div className="pp-paper">
+            <div className="pp-empty">جارٍ التحميل…</div>
+          </div>
         ) : (
-          <>
-            <div className="no-print grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <ReportTile
-                title="أخبار منشورة"
-                icon={FileText}
-                iconClass="bg-sky-500/10 text-sky-600 dark:text-sky-300"
-                value={formatNumber(data.totals.published)}
-                hint={<Delta now={data.totals.published} before={data.previous.published} />}
-              />
-              <ReportTile
-                title="قراءات أخبار الشهر"
-                icon={Eye}
-                iconClass="bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
-                value={formatNumber(data.totals.views)}
-                hint={<Delta now={data.totals.views} before={data.previous.views} />}
-              />
-              <ReportTile
-                title="متوسط قراءات الخبر"
-                icon={TrendingUp}
-                iconClass="bg-violet-500/10 text-violet-600 dark:text-violet-300"
-                value={data.totals.published ? formatNumber(Math.round(data.totals.views / data.totals.published)) : "—"}
-                hint={<span>لكل خبر منشور في الشهر</span>}
-              />
-              <ReportTile
-                title="أيام الشهر المحسوبة"
-                icon={Clock}
-                iconClass="bg-amber-500/10 text-amber-600 dark:text-amber-300"
-                value={`${countedDays} / ${daysInMonth}`}
-                hint={<span>{inProgress ? "الشهر لم يكتمل بعد" : "شهر كامل"}</span>}
-              />
+          <div className="pp-paper" data-pp-target="paper" id="publisher-report" data-testid="publisher-report">
+            <header>
+              <div>
+                <small style={{ color: "var(--pp-ink3)" }}>صحيفة سبق · تقرير الوكالة</small>
+                <h3 style={{ margin: "2px 0 0", fontSize: 20 }}>
+                  {data.agencyName} · {monthLabel(data.month)}
+                </h3>
+              </div>
+              <small style={{ color: "var(--pp-ink3)" }} className="pp-num">
+                أُعدّ في {formatDateShort(data.generatedAt)}
+                {inProgress ? " · الشهر جارٍ" : ""}
+              </small>
+            </header>
+
+            <div className="pp-kpis">
+              <div>
+                <b className="pp-num">{formatNumber(data.totals.published)}</b>
+                <small>أخبار منشورة</small>
+              </div>
+              <div>
+                <b className="pp-num">{formatCompactNumber(data.totals.views)}</b>
+                <small>قراءة</small>
+              </div>
+              <div>
+                <b className="pp-num">{data.totals.published ? formatCompactNumber(Math.round(data.totals.views / data.totals.published)) : "—"}</b>
+                <small>متوسط الخبر</small>
+              </div>
+              <div>
+                <b className="pp-num">
+                  {countedDays} / {daysInMonth}
+                </b>
+                <small>{inProgress ? "الشهر جارٍ" : "شهر كامل"}</small>
+              </div>
             </div>
 
-            <section
-              id="publisher-report"
-              className="space-y-6 rounded-xl border border-border/60 bg-card p-5 shadow-sm sm:p-6"
-              data-testid="publisher-report"
-            >
-              <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border/60 pb-4">
-                <div>
-                  <p className="flex items-center gap-1.5 text-xs font-medium text-primary">
-                    <FileBarChart className="h-3.5 w-3.5" />
-                    صحيفة سبق · تقرير الوكالة
-                  </p>
-                  <h2 className="mt-1 text-xl font-bold tracking-tight sm:text-2xl">
-                    {data.agencyName} · {monthLabel(data.month)}
-                  </h2>
+            {trend.length > 1 ? (
+              <>
+                <div className="pp-sec">
+                  <h3 style={{ fontSize: 15 }}>الأخبار المنشورة في آخر {formatNumber(trend.length)} أشهر</h3>
                 </div>
-                <span
-                  className={cn(
-                    "rounded-full px-2.5 py-0.5 text-xs font-semibold",
-                    inProgress
-                      ? "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
-                      : "bg-muted text-muted-foreground",
-                  )}
-                >
-                  أُعدّ في {formatDateShort(data.generatedAt)}
-                  {inProgress ? " · الشهر جارٍ" : ""}
-                </span>
-              </header>
+                <Bars height={130} data={trend.map((m) => ({ label: monthName(m.month), value: m.published, on: m.month === data.month }))} />
+              </>
+            ) : null}
 
-              {trend.length > 1 ? (
-                <div className="space-y-2" data-testid="report-trend">
-                  <h3 className="text-sm font-semibold">آخر {formatNumber(trend.length)} أشهر</h3>
-                  <div className="flex h-32 items-end gap-2" aria-label="عدد الأخبار المنشورة شهريًا">
-                    {trend.map((m) => (
-                      <div key={m.month} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
-                        <span className="text-[11px] font-semibold tabular-nums">{formatNumber(m.published)}</span>
-                        <span
-                          className={cn("w-full max-w-[40px] rounded-t-md", m.month === data.month ? "bg-primary" : "bg-primary/30")}
-                          style={{ height: `${Math.max(3, (m.published / trendMax) * 100)}%` }}
-                        />
-                        <span className="truncate text-[11px] text-muted-foreground">{shortMonth(m.month)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              {data.totals.published === 0 ? (
-                <p className="rounded-xl border border-dashed py-10 text-center text-muted-foreground">
-                  لا توجد أخبار منشورة في هذا الشهر.
-                </p>
-              ) : (
-                <>
-                  <div className={cn("grid gap-6", authors.length > 1 && "lg:grid-cols-2")}>
-                    <div className="space-y-3">
-                      <h3 className="text-sm font-semibold">حسب القسم</h3>
-                      <div className="space-y-2.5">
-                        {categories.map((c) => (
-                          <div key={c.name} className="grid grid-cols-[80px_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 text-sm sm:grid-cols-[90px_minmax(0,1fr)_150px]">
-                            <span className="truncate font-medium">{c.name}</span>
-                            <span className="h-2.5 overflow-hidden rounded-full bg-muted">
-                              <span className="block h-full rounded-full bg-primary" style={{ width: `${(c.published / maxCategory) * 100}%` }} />
-                            </span>
-                            <span className="col-start-2 text-xs tabular-nums text-muted-foreground sm:col-start-auto">
-                              {formatNumber(c.published)} خبر · {formatNumber(c.views)} قراءة
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+            {data.totals.published === 0 ? (
+              <div className="pp-empty">لا توجد أخبار منشورة في هذا الشهر.</div>
+            ) : (
+              <>
+                <div className="pp-grid2" style={{ margin: "10px 0 0" }}>
+                  <div>
+                    <div className="pp-sec">
+                      <h3 style={{ fontSize: 15 }}>حسب القسم</h3>
                     </div>
-                    {authors.length > 1 ? (
-                      <div className="space-y-3">
-                        <h3 className="text-sm font-semibold">حسب عضو الفريق</h3>
-                        <ul className="divide-y divide-border/60 rounded-xl border border-border/60 text-sm">
-                          {authors.map((a) => (
-                            <li key={a.name} className="flex items-center justify-between gap-3 px-3 py-2">
-                              <span className="truncate">{a.name}</span>
-                              <span className="shrink-0 tabular-nums text-muted-foreground">
-                                {formatNumber(a.published)} خبر · {formatNumber(a.views)} قراءة
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <div className="space-y-1">
-                    <h3 className="text-sm font-semibold">الأعلى قراءة</h3>
-                    <ol className="divide-y divide-border/60">
-                      {topArticles.map((a, i) => (
-                        <li
-                          key={a.id}
-                          className="grid grid-cols-[24px_minmax(0,1fr)] items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[28px_minmax(0,1fr)_90px_130px]"
-                        >
-                          <span className="font-bold tabular-nums text-muted-foreground">{i + 1}</span>
-                          <div className="min-w-0">
-                            <Link href={`/dashboard/publisher/articles/${a.id}/report`} className="font-medium leading-relaxed hover:underline">
-                              {a.title}
-                            </Link>
-                            <p className="text-xs text-muted-foreground">
-                              {[a.categoryName, a.publishedAt ? formatDateShort(a.publishedAt) : null].filter(Boolean).join(" · ")}
-                            </p>
+                    {categories.map((c) => {
+                      const share = Math.round((c.published / totalCat) * 100);
+                      return (
+                        <div key={c.name} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 13.5, margin: "6px 0" }}>
+                          <span style={{ width: 70, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                          <div className="pp-bar" style={{ flex: 1 }}>
+                            <i style={{ width: `${share}%` }} />
                           </div>
-                          <span className="col-start-2 font-semibold tabular-nums sm:col-start-auto">{formatNumber(a.views ?? 0)}</span>
-                          <span className="col-start-2 sm:col-start-auto">
-                            <UsualComparison value={a.vsUsual} />
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
+                          <span className="pp-num" style={{ width: 40, color: "var(--pp-ink3)" }}>{share}%</span>
+                        </div>
+                      );
+                    })}
                   </div>
-                </>
-              )}
+                  <div>
+                    <div className="pp-sec">
+                      <h3 style={{ fontSize: 15 }}>حسب عضو الفريق</h3>
+                    </div>
+                    {authors.length === 0 ? (
+                      <small style={{ color: "var(--pp-ink3)" }}>—</small>
+                    ) : (
+                      authors.map((a) => (
+                        <div key={a.name} style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5, padding: "7px 0", borderBottom: "1px solid var(--pp-hair)" }}>
+                          <span>{a.name}</span>
+                          <b className="pp-num">
+                            {formatNumber(a.published)} {a.published >= 3 && a.published <= 10 ? "أخبار" : "خبرًا"}
+                          </b>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
 
-              <p className="border-t border-border/60 pt-3 text-xs text-muted-foreground">
-                القراءات هي مجموع قراءات الأخبار المنشورة في الشهر حتى تاريخ إعداد التقرير. «المعتاد» هو وسيط قراءات أخبار سبق في
-                القسم نفسه خلال آخر 90 يومًا.
-              </p>
-            </section>
-          </>
+                <div className="pp-sec" style={{ marginTop: 16 }}>
+                  <h3 style={{ fontSize: 15 }}>الأعلى قراءة</h3>
+                </div>
+                {topArticles.map((a, i) => (
+                  <div key={a.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: "8px 0", borderBottom: "1px solid var(--pp-hair)", fontSize: 14 }}>
+                    <b className="pp-num" style={{ width: 18, color: "var(--pp-ink3)" }}>{i + 1}</b>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <Link href={`/dashboard/publisher/articles/${a.id}/report`} style={{ color: "inherit", fontWeight: 600 }}>
+                        {a.title}
+                      </Link>
+                      <small style={{ display: "block", color: "var(--pp-ink3)", fontSize: 12 }}>
+                        {[a.categoryName, a.publishedAt ? formatDateShort(a.publishedAt) : null].filter(Boolean).join(" · ")}
+                      </small>
+                    </div>
+                    <div style={{ textAlign: "left" }}>
+                      <b className="pp-num">{formatNumber(a.views ?? 0)}</b>
+                      {a.vsUsual ? (
+                        <small className="pp-num" style={{ display: "block", fontSize: 12, color: a.vsUsual.ratio >= 2 ? "var(--pp-g)" : "var(--pp-ink3)" }}>
+                          {ratioText(a.vsUsual.ratio)} المعتاد
+                        </small>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+
+            <p style={{ fontSize: 12, color: "var(--pp-ink3)", margin: "16px 0 0" }}>
+              القراءات مجموع قراءات الأخبار المنشورة في الشهر حتى تاريخ إعداد التقرير. «المعتاد» وسيط قراءات أخبار سبق في القسم نفسه خلال آخر 90 يومًا.
+            </p>
+          </div>
         )}
-      </div>
+      </PortalPage>
     </PublisherLayout>
   );
 }

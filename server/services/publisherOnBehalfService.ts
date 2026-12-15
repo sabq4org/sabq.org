@@ -34,6 +34,8 @@ import { getUserRoleNames } from "../rbac";
 import { getPublisherGate, resolvePublisherForUser } from "./publisherPortalService";
 import { movePublishedChargeInTx, publisherHasUsableCredit, PUBLISHER_NO_CREDITS_MESSAGE, type CreditTx } from "./publisherCreditService";
 import { isPublishingStatus } from "./publishGateRules";
+import { mcpBotChoosesAnyPublisher } from "@shared/mcpDashboard";
+import { loadMcpPolicy } from "./mcp/store";
 
 /** الجدول لم يُنشأ بعد على هذه القاعدة (قبل تنفيذ migrations/20261201_user_publisher_access.sql). */
 export class PublisherAccessNotReadyError extends Error {
@@ -58,6 +60,12 @@ async function isSuperuser(userId: string): Promise<boolean> {
  */
 export async function allowedPublisherIds(userId: string): Promise<"all" | Set<string>> {
   if (await isSuperuser(userId)) return "all";
+  // بوت موصل MCP بصلاحية كاملة (مثل Grok Bot) يختار أي وكالة ويُخصم رصيدها كما في اللوحة.
+  try {
+    if (mcpBotChoosesAnyPublisher(await loadMcpPolicy(), userId)) return "all";
+  } catch (error) {
+    if (!isMissingTable(error)) throw error;
+  }
   try {
     const rows = await db
       .select({ publisherId: userPublisherAccess.publisherId })

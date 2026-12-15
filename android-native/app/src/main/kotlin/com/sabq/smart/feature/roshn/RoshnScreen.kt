@@ -1,5 +1,6 @@
 package com.sabq.smart.feature.roshn
 
+import com.sabq.smart.ui.components.sabqNewsSurfaceOrFlat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -227,8 +228,7 @@ fun RoshnHomeStrip(onClick: () -> Unit, viewModel: RoshnStripViewModel = hiltVie
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxWidth()
             .heightIn(min = 64.dp)
-            .sabqNewsSurface(shape)
-            .background(SabqTheme.colors.surface, shape)
+            .sabqNewsSurfaceOrFlat(shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {

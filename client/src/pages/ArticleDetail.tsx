@@ -10,9 +10,9 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import SmartNewsletterForm from "@/components/SmartNewsletterForm";
 import { INLINE_NEWSLETTER_SIGNUP_ENABLED } from "@/config/newsletter";
-import { AdSlot } from "@/components/AdSlot";
 import { DmsLeaderboardAd, DmsMpuAd, useAdTracking } from "@/components/DmsAdSlot";
 import { SocialShareBar } from "@/components/SocialShareBar";
+import { AskSabq, AskSabqShortcut } from "@/components/newsroom/AskSabq";
 import { DigitalPassportButton } from "@/components/passport/DigitalPassportButton";
 // PassportTrustBadge removed from this page on 2026-05-16 (user request).
 // Kept import out so esbuild doesn't pull the component into the bundle.
@@ -55,7 +55,8 @@ import { Link, useLocation } from "wouter";
 import { formatArticleTimestamp } from "@/lib/formatTime";
 import type { ArticleWithDetails, CommentWithUser } from "@shared/schema";
 import { useEffect, useState, useRef, useCallback, useMemo, lazy, Suspense } from "react";
-import DOMPurify from "isomorphic-dompurify";
+import { INTERACTIVE_EMBED_ATTRS, sanitizeArticleBodyHtml, useInteractiveEmbedHeights } from "@/lib/articleEmbeds";
+import { fillMissingImageAlts } from "@/lib/articleImageAlt";
 import { transformArticleHtml } from "@/lib/legacyHtmlTransformer";
 import { useHeroPreload } from "@/hooks/useHeroPreload";
 import { ARTICLE_HERO_QUALITY, ARTICLE_HERO_FALLBACK_WIDTH } from "@shared/articleHeroPreload";
@@ -66,6 +67,11 @@ import { serviceLinkForArticle } from "@shared/servicePages/articleLink";
 import { ArticleMobileDock } from "@/components/public/ArticleMobileDock";
 import { readArticleTextScale, writeArticleTextScale } from "@/lib/articleTextScale";
 import { displayTimeZone } from "@/lib/displayTimeZone";
+import { isInstitutionalByline, isValidPublicAuthorName, normalizeBylineName } from "@shared/publicByline";
+import { linkLeaderMentions } from "@shared/leaderLinks";
+import { clubLinkRules } from "@shared/sportsPages";
+import { useEntityLinkRules } from "@/hooks/useEntityLinkRules";
+import { EntityLinkHoverCard } from "@/components/EntityLinkHoverCard";
 
 // الإعلان البارز أعلى صفحة المقال (تحت الهيدر). أُعيد إظهاره 2026-07-09 (بعد إخفاء المونديال). للإخفاء: بدّل إلى false.
 const SHOW_TOP_AD = true;
@@ -174,13 +180,14 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
   );
   useHeroPreload(!isVideoTemplate && heroImageUrl ? heroImageUrl : null, ARTICLE_HERO_QUALITY, ARTICLE_HERO_FALLBACK_WIDTH);
 
+  const { rules: entityLinkRules, tagRules: tagLinkRules } = useEntityLinkRules();
   const sanitizedArticleHtml = useMemo(() => {
     if (!article?.content) return "";
-    const sanitized = DOMPurify.sanitize(article.content, {
+    const sanitized = sanitizeArticleBodyHtml(article.content, {
       ADD_TAGS: ['iframe', 'blockquote', 'img', 'figure', 'figcaption'],
       ADD_ATTR: [
         'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'src',
-        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url',
+        'data-lang', 'data-theme', 'data-video-embed', 'data-url', 'data-embed-url', ...INTERACTIVE_EMBED_ATTRS,
         'data-whatsapp-cta', 'data-phone', 'data-phrase', 'data-message',
         'data-align', 'data-width', 'data-caption',
         'class', 'alt', 'loading', 'width', 'height', 'srcset', 'sizes',
@@ -189,10 +196,16 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
       ],
       ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     });
-    return transformArticleHtml(sanitized);
-  }, [article?.content]);
+    // أول ذكر لخادم الحرمين الشريفين أو ولي العهد، ثم للشخصيات والمدن والجهات، يصبح رابطًا لصفحته (عند العرض، لا يغير المحفوظ).
+    const html = transformArticleHtml(sanitized);
+    // أسماء أندية روشن في الأخبار الرياضية تُربط بصفحاتها قبل بقية الكيانات («الرياض» النادي لا المدينة).
+    const linked = linkLeaderMentions(html, [...clubLinkRules(html, article.category?.slug), ...entityLinkRules], tagLinkRules);
+    // صور النص بلا وصف: يقرأ قارئ الشاشة رابطها، فنعطيها تعليقها أو سطرًا يسمي الخبر.
+    return fillMissingImageAlts(linked, article.title || "");
+  }, [article?.content, article?.title, article?.category?.slug, entityLinkRules, tagLinkRules]);
 
   const articleBodyRef = useRef<HTMLDivElement>(null);
+  useInteractiveEmbedHeights();
   useNaturalAspectRatio(articleBodyRef, sanitizedArticleHtml);
 
   // Track local reading history (for personal "match score" computation)
@@ -304,10 +317,17 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
-  const bylineName = [resolvedAuthor?.firstName, resolvedAuthor?.lastName].filter(Boolean).join(" ").trim()
-    || article?.staff?.nameAr || "";
+  const bylineName = normalizeBylineName(
+    resolvedAuthor?.firstName,
+    resolvedAuthor?.lastName,
+  ) || normalizeBylineName(article?.staff?.nameAr) || "";
   const bylineTitle = bylineProfile?.title?.trim()
-    || (bylineName === "صحيفة سبق" ? "صحيفة إلكترونية سعودية" : article?.reporterId === resolvedAuthor?.id ? "مراسل صحفي" : "كاتب الخبر");
+    || (isInstitutionalByline(bylineName) ? "صحيفة إلكترونية سعودية" : article?.reporterId === resolvedAuthor?.id ? "مراسل صحفي" : "كاتب الخبر");
+  const bylineHref = isInstitutionalByline(bylineName) ? null : article?.staff?.slug
+    ? `/reporter/${encodeURIComponent(article.staff.slug)}`
+    : isValidPublicAuthorName(bylineName)
+      ? `/author/${encodeURIComponent(bylineName)}`
+      : null;
 
   // Fetch existing short link for article (idempotent GET first)
   const { data: existingShortLink, isLoading: isLoadingShortLink, error: shortLinkError } = useQuery<{ shortCode: string; originalUrl: string } | null>({
@@ -1069,9 +1089,15 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
 
   // إنفوجرافيك صوري: نفس قالب صفحة الخبر، مع الموجز قبل الإنفوجرافيك الكامل (بلا قص)
   const isImageInfographic = article.articleType === "infographic";
+  const canDiscuss = article.status === "published" && article.articleType === "news" && article.excerpt?.trim() &&
+    !article.isPaid && !article.isPublisherContent && !article.isPublisherNews && !article.publisherId &&
+    !["syndicated", "agency", "advertising", "sponsored"].includes(article.source) &&
+    !/(^|[^\p{L}])(واس|رويترز|reuters|agency|وكالة|أ ف ب|AFP)($|[^\p{L}])/iu.test(
+      [article.author?.firstName, article.author?.lastName, article.staff?.nameAr].join(" ")
+    );
   const summaryBlock = (summaryText || (shouldFetchBullets && isLoadingBullets)) ? (
     <ArticleSummary
-      key={article.id}
+      key={`summary-${article.id}`}
       text={summaryText}
       loading={!summaryText && shouldFetchBullets && isLoadingBullets}
       audioProvider={audioProvider}
@@ -1203,16 +1229,16 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                   
                   {/* Author Name & Title */}
                   <div className="min-w-0">
-                    {article.staff ? (
+                    {bylineHref ? (
                       <Link 
-                        href={`/reporter/${article.staff.slug}`} 
+                        href={bylineHref}
                         className="text-sm font-bold hover:text-primary transition-colors flex items-center gap-1" 
                         data-testid="link-reporter-profile"
                       >
                         <span data-testid="text-author-name">
                           {bylineName}
                         </span>
-                        {article.staff.isVerified && (
+                        {article.staff?.isVerified && (
                           <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0" />
                         )}
                       </Link>
@@ -1278,7 +1304,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
               const heroFigure = (
                 <ImageWithCaption
                   imageUrl={heroImageUrl ?? article.imageUrl}
-                  altText={heroImageAsset?.altText || (isImageInfographic ? `إنفوجرافيك: ${article.title}` : article.title)}
+                  altText={heroImageAsset?.altText || article.seo?.imageAltText || (isImageInfographic ? `إنفوجرافيك: ${article.title}` : article.title)}
                   captionHtml={heroImageAsset?.captionHtml}
                   captionPlain={heroImageAsset?.captionPlain || heroImageAsset?.altText || article.title}
                   sourceName={heroImageAsset?.sourceName}
@@ -1317,6 +1343,7 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                   <span className="article-share-label">شارك:</span>
                   <SocialShareBar title={article.title} url={`https://sabq.org/article/${slug}`} copyUrl={`https://sabq.org/article/${slug}`} description={article.excerpt || ""} articleId={article.id} className="article-social-links" />
                 </div>
+                {canDiscuss && <AskSabqShortcut />}
               </div>
             </div>
 
@@ -1348,14 +1375,19 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                   />
                 </Suspense>
               ) : (
-                <div 
-                  ref={articleBodyRef}
-                  className="article-prose prose prose-lg dark:prose-invert max-w-none"
-                  dangerouslySetInnerHTML={{ __html: sanitizedArticleHtml }}
-                  data-testid="content-article-body"
-                />
+                <>
+                  <div
+                    ref={articleBodyRef}
+                    className="article-prose prose prose-lg dark:prose-invert max-w-none"
+                    dangerouslySetInnerHTML={{ __html: sanitizedArticleHtml }}
+                    data-testid="content-article-body"
+                  />
+                  <EntityLinkHoverCard containerRef={articleBodyRef} />
+                </>
               )}
             </div>
+
+            {canDiscuss && <AskSabq key={`ask-${article.id}`} section={article.category?.slug} slug={article.englishSlug || article.slug || slug || ""} />}
 
             {/* Weekly Photos Section */}
             {article.articleType === 'weekly_photos' && (article as any).weeklyPhotosData?.photos && (
@@ -1623,9 +1655,6 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                 <AiArticleStats query={insightsQuery} />
               </DeferredArticleSection>
             </div>
-
-            {/* Advertisement Slot - Article Sidebar */}
-            <AdSlot slotId="sidebar" className="my-6" />
 
             {/* Related Opinion Articles */}
             {article?.category && (

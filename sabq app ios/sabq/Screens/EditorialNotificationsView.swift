@@ -506,7 +506,7 @@ struct EditorialNotificationDetailView: View {
         case "scheduled":      return ("calendar.badge.clock", SabqTheme.primary, "جدولة")
         case "published":      return ("checkmark.seal", SabqTheme.success, "نشر")
         case "rejected":       return ("xmark.octagon", SabqTheme.danger, "اعتذار")
-        case "needs_revision": return ("pencil.and.scribble", SabqTheme.warning, "طلب تعديل")
+        case "needs_revision": return ("pencil.and.scribble", SabqTheme.warning, "يحتاج تعديلك")
         case "archived":       return ("archivebox", SabqTheme.textTertiary, "أرشفة")
         case "survey_invite":  return ("checklist", SabqTheme.primary, "دعوة استطلاع")
         case "edit_request_approved": return ("checkmark.circle", SabqTheme.success, "اعتُمد طلب التعديل")

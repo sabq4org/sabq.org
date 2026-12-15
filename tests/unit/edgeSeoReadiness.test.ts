@@ -1,15 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const f = vi.hoisted(() => ({ rows: [] as unknown[][], limits: [] as number[], offsets: [] as number[], author: vi.fn(), knownPath: vi.fn(), known: vi.fn() }));
-vi.mock('../../server/db', () => ({ db: { select: () => {
-  const result = f.rows.shift() || [];
-  const query: any = { then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) };
-  for (const method of ['from', 'leftJoin', 'innerJoin', 'where', 'orderBy']) query[method] = () => query;
-  query.limit = (n: number) => { f.limits.push(n); return query; };
-  query.offset = (n: number) => { f.offsets.push(n); return query; };
-  return query;
-} } }));
+const f = vi.hoisted(() => ({ exec: [] as unknown[][], byKeyword: vi.fn(), rows: [] as unknown[][], limits: [] as number[], offsets: [] as number[], author: vi.fn(), knownPath: vi.fn(), known: vi.fn() }));
+vi.mock('../../server/db', () => {
+  const select = () => {
+    const result = f.rows.shift() || [];
+    const query: any = { then: (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve) };
+    for (const method of ['from', 'leftJoin', 'innerJoin', 'where', 'orderBy', 'groupBy']) query[method] = () => query;
+    query.limit = (n: number) => { f.limits.push(n); return query; };
+    query.offset = (n: number) => { f.offsets.push(n); return query; };
+    return query;
+  };
+  return { db: { select, selectDistinctOn: select, execute: async () => ({ rows: f.exec.shift() || [
+    { title: "مستجدات حساب المواطن", publishedAt: new Date(), englishSlug: "citizen-latest" },
+  ] }) } };
+});
 vi.mock('../../server/services/saudiLeagueService', () => ({ getTeamSeoMeta: vi.fn(), getMatchSeoMeta: vi.fn() }));
 vi.mock('../../server/services/asianCupService', () => ({ getAcMatchDetail: vi.fn(), getAcPlayerCard: vi.fn(), getAcTeamProfile: vi.fn() }));
+vi.mock('../../server/services/keywordService', () => ({ getArticlesByKeyword: f.byKeyword }));
 vi.mock('../../server/services/meetingsService', () => ({ getMeetingByInviteToken: vi.fn() }));
 vi.mock('../../server/services/archiveSeo', () => ({
   LEGACY_ARTICLE_PREFIXES: new Set(),
@@ -20,6 +26,7 @@ vi.mock('../../server/services/archiveSeo', () => ({
 }));
 vi.mock('../../server/services/authorProfileService', () => ({ getAuthorPageByName: f.author }));
 import router from '../../server/routes/edgeMeta';
+import { seoInjectorMiddleware } from '../../server/seoInjector';
 import { bumpSeoCacheGeneration } from '../../server/services/seoCacheInvalidation';
 
 async function request(route: string, params: Record<string,string>, query: Record<string,string> = {}) {
@@ -29,7 +36,7 @@ async function request(route: string, params: Record<string,string>, query: Reco
   await layer.route.stack.at(-1).handle({ params, query, path: route }, res);
   return { body, status, headers };
 }
-beforeEach(() => { f.rows = []; f.limits = []; f.offsets = []; f.author.mockReset(); f.knownPath.mockReset(); f.knownPath.mockReturnValue(false); f.known.mockReset(); f.known.mockResolvedValue(null); bumpSeoCacheGeneration('test'); });
+beforeEach(() => { f.exec = []; f.byKeyword.mockReset(); f.byKeyword.mockResolvedValue({ articles: [], muqtarabTopics: [] }); f.rows = []; f.limits = []; f.offsets = []; f.author.mockReset(); f.knownPath.mockReset(); f.knownPath.mockReturnValue(false); f.known.mockReset(); f.known.mockResolvedValue(null); bumpSeoCacheGeneration('test'); });
 
 describe('public SEO projections', () => {
   it('paginates category rows deterministically and gives page two its own canonical', async () => {
@@ -94,10 +101,18 @@ describe('public SEO projections', () => {
     f.rows = [[row]];
     const bundle = await request('/api/articles/:slug/seo-bundle', {slug:'x1'});
     expect(bundle.status).toBe(200);
-    expect(bundle.body.contentHtml).toBe('<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a></p>');
+    expect(bundle.body.contentHtml).toBe('<p>نص الخبر</p>\n<p><a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a> · <a href="/services/guide-citizen">دليل حساب المواطن وأسئلته</a> · <a href="/services/citizen-account-eligibility">أهلية حساب المواطن</a> · <a href="/services/citizen-account-objection">تقديم اعتراض</a> · <a href="/services/citizen-account-calculator">حاسبة الدعم</a></p>');
     f.rows = [[row]];
     const shell = await request('/api/edge/seo-meta', {}, {path:'/article/x1'});
     expect(shell.body.semanticHtml).toContain('<a href="/services/citizen-account-date">موعد صرف حساب المواطن القادم</a>');
+    expect(shell.body.semanticHtml).toContain('<a href="/services/guide-citizen">دليل حساب المواطن وأسئلته</a>');
+    expect((shell.body.semanticHtml.match(/href="\/services\/guide-citizen"/g) || []).length).toBe(1);
+    f.rows = [[{...row, title:'الإسكان تكشف شروط ومعايير آلية استحقاق الدعم'}]];
+    bumpSeoCacheGeneration('test-guide-only');
+    const guideShell = await request('/api/edge/seo-meta', {}, {path:'/article/x1'});
+    expect(guideShell.body.semanticHtml).toContain('<h2>دليل سبق</h2>');
+    expect(guideShell.body.semanticHtml).toContain('<a href="/services/guide-housing">دليل الإسكان وأسئلته</a>');
+    expect(guideShell.body.semanticHtml).not.toContain('<h2>مواعيدك</h2>');
     f.rows = [[{...row, articleType:'column'}]];
     const column = await request('/api/articles/:slug/seo-bundle', {slug:'x1'});
     expect(column.body.contentHtml).not.toContain('/services/');
@@ -119,6 +134,28 @@ describe('public SEO projections', () => {
     expect(opinion.body.title).toBe('الرأي — سبق'); expect(opinion.body.semanticHtml).toContain('/article/op1');
     const contact = await request('/api/edge/seo-meta', {}, {path:'/contact'});
     expect(contact.body.title).toBe('اتصل بنا — سبق');
+  });
+  it('gives each join page its own share image, title and description', async () => {
+    const pages: Array<[string, string, string]> = [
+      ['/correspondent/register', '/og/correspondent-register.jpg', 'كن عين سبق في مدينتك'],
+      ['/opinion-author/register', '/og/opinion-author-register.jpg', 'اكتب رأيك على منبر سبق'],
+    ];
+    for (const [path, image, title] of pages) {
+      const r = await request('/api/edge/seo-meta', {}, {path});
+      expect(r.body.status).toBeUndefined();
+      expect(r.body.image).toBe(`https://sabq.org${image}`);
+      expect(r.body.imageWidth).toBe(1200); expect(r.body.imageHeight).toBe(630);
+      expect(r.body.title).toContain(title); expect(r.body.description).toBeTruthy();
+      expect(r.body.canonical).toBe(`https://sabq.org${path}`); expect(r.body.robots).toBe('index,follow');
+    }
+  });
+  it('gives each leader page its official-photo share card', async () => {
+    for (const slug of ['king-salman', 'crown-prince']) {
+      const r = await request('/api/edge/seo-meta', {}, {path:`/leaders/${slug}`});
+      expect(r.body.image).toBe(`https://sabq.org/og/leader-${slug}.jpg`);
+      expect(r.body.imageWidth).toBe(1200); expect(r.body.imageHeight).toBe(630);
+      expect(r.body.title).toContain('آل سعود'); expect(r.body.description).toContain('سعوديبيديا');
+    }
   });
   it('renders reporter bio and recent articles for crawlers', async () => {
     f.rows = [[{slug:'yasr',userId:'u1',nameAr:'ياسر',titleAr:'مراسل',bioAr:'نبذة المراسل'}], [{slug:'a1',englishSlug:'x1',title:'خبر المراسل'}]];
@@ -196,6 +233,7 @@ describe('public SEO projections', () => {
     f.rows = [[], [], []];
     const home = await request('/api/edge/seo-meta', {}, {path:'/'});
     expect(home.body.semanticHtml).toContain('href="/mawaeed"');
+    expect(home.body.semanticHtml).toContain('href="/services/guide"');
     expect(home.body.semanticHtml).toContain('href="/services/school-calendar-date"');
     expect(home.body.semanticHtml).toContain('href="/services/citizen-account-date"');
     expect(home.body.semanticHtml).toContain('href="/services/government-salaries-date"');
@@ -217,4 +255,162 @@ describe('public SEO projections', () => {
     expect(roshn.body.semanticHtml).toContain('href="/sports"');
     expect(roshn.body.semanticHtml).toContain('href="/sports/matches"');
   });
+  it('recomputes seo-meta under the new generation when content is published mid-request', async () => {
+    const before = {name:'قبل التعديل',bio:'نبذة قديمة'};
+    const after = {name:'بعد التعديل',bio:'نبذة جديدة'};
+    let calls = 0;
+    f.author.mockImplementation(async () => {
+      calls += 1;
+      // An editor publishes while the first computation is still in flight.
+      if (calls === 1) bumpSeoCacheGeneration('test-mid-request');
+      const author = calls === 1 ? before : after;
+      return { author, stats:{articleCount:5}, recentArticles:[{title:'خبر',slug:'a'}], pagination:{hasMore:false} };
+    });
+    const r = await request('/api/edge/seo-meta', {}, {path:'/author/race-one'});
+    expect(r.status).toBe(200);
+    expect(calls).toBe(2);
+    expect(r.body.semanticHtml).toContain('نبذة جديدة');
+    expect(JSON.stringify(r.body)).not.toContain('نبذة قديمة');
+  });
+  it('answers 503 with Retry-After only when every recompute is invalidated', async () => {
+    let calls = 0;
+    f.author.mockImplementation(async () => {
+      calls += 1;
+      bumpSeoCacheGeneration('test-publish-storm');
+      return { author:{name:'كاتب',bio:'نبذة'}, stats:{articleCount:5}, recentArticles:[{title:'خبر',slug:'a'}], pagination:{hasMore:false} };
+    });
+    const r = await request('/api/edge/seo-meta', {}, {path:'/author/race-storm'});
+    expect(r.status).toBe(503);
+    expect(r.body).toEqual({ error: 'content_changed_retry' });
+    expect(r.headers['Retry-After']).toBe('1');
+    expect(r.headers['Cache-Control']).toBe('no-store');
+    expect(calls).toBe(3);
+  });
+});
+
+describe('English and Urdu discovery', () => {
+  const section = {id:'c', name:'World', slug:'world'};
+  const stories = Array.from({length:41},(_,i)=>({
+    id:String(i), slug:'legacy-'+i, englishSlug:'story-'+i, title:'News <'+i+'>', publishedAt:'2026-09-01',
+  }));
+  it.each(['en','ur'])('shares the %s page boundary across metadata and rendered lists', async lang => {
+    const path = '/' + lang + '/category/world';
+    f.rows = [[section], stories, [section], stories];
+    const r = await request('/api/edge/edition-bundle', {}, {lang, category:'world', page:'2'});
+    expect(r.status).toBe(200);
+    expect(f.offsets).toEqual([40]);
+    expect(f.limits).toEqual([1,41]);
+    expect(r.body.articles).toHaveLength(40);
+    expect(r.body.pagination).toMatchObject({previousHref:path, nextHref:path+'?page=3'});
+    expect(r.body.canonical).toBe('https://sabq.org'+path+'?page=2');
+    const meta = (await request('/api/edge/seo-meta', {}, {path:path+'?page=2&utm_medium=qa'})).body;
+    expect(meta.canonical).toBe(r.body.canonical);
+    expect(meta.semanticHtml).toContain(path+'?page=3');
+    expect(meta.semanticHtml).toContain('/'+lang+'/article/story-39');
+    expect(meta.semanticHtml).not.toContain('story-40');
+    expect(meta.semanticHtml).toContain('News &lt;0&gt;');
+  });
+  it('distinguishes empty sections from out-of-range pages', async () => {
+    f.rows = [[section], [], [section], []];
+    const r = await request('/api/edge/seo-meta', {}, {path:'/ur/category/world'});
+    expect(r.body.robots).toContain('noindex');
+    const missing = await request('/api/edge/edition-bundle', {}, {lang:'ur',category:'world',page:'2'});
+    expect(missing.status).toBe(404);
+    expect(missing.headers['Cache-Control']).toBe('no-store');
+  });
+  it('rejects invalid edition requests before a database lookup', async () => {
+    for (const query of [{lang:'ar'}, {lang:'en',page:'2'}, {lang:'ur',category:'../x'}, {lang:'ur',category:'x',page:''}]) {
+      expect((await request('/api/edge/edition-bundle',{},query)).status).toBe(400);
+    }
+    expect(f.limits).toEqual([]);
+  });
+  it('links the active Urdu section and falls back to other Urdu news if it has no siblings', async () => {
+    f.rows = [[{id:'a',slug:'current',status:'published',title:'خبر',content:'<p>خبر</p>',publishedAt:'2026-09-01',
+      categoryName:'دنیا',categorySlug:'world',categoryId:'w'}], [], [stories[0]]];
+    const r = await request('/api/articles/:slug/seo-bundle',{slug:'current'},{lang:'ur'});
+    expect(r.body.categoryHref).toBe('/ur/category/world');
+    expect(r.body.categoryLatest).toMatchObject([{href:'/ur/article/story-0'}]);
+    expect(f.limits.slice(-2)).toEqual([8,8]);
+  });
+  it('only redirects legacy topics to the exact populated keyword', async () => {
+    f.rows = [[{id:'t',nameAr:'خبر'}], [{id:'thin',nameAr:'رقيق'}]];
+    f.exec = [[{n:3}], [{n:1}]];
+    f.byKeyword.mockResolvedValue({ articles: [stories[0]], muqtarabTopics: [] });
+    const r = await request('/api/edge/slug-redirect',{}, {path:'/topic/populated'});
+    expect(r.body).toMatchObject({redirect:'/keyword/populated', noStore:true});
+    for (const path of ['/topic/thin','/topic/missing','/topic/a%2Fb']) {
+      expect((await request('/api/edge/slug-redirect',{}, {path})).body.redirect).toBeNull();
+    }
+  });
+  it('counts a tag stories from article keywords too, so a curated tag without article_tags rows is indexable', async () => {
+    f.rows = [[{id:'t',nameAr:'إيران',nameEn:'Iran'}]];
+    f.exec = [[{n:12}]];
+    f.byKeyword.mockResolvedValue({ articles: [stories[0]], muqtarabTopics: [] });
+    const r = await request('/api/edge/seo-meta',{}, {path:'/keyword/%D8%A5%D9%8A%D8%B1%D8%A7%D9%86'});
+    expect(r.body.robots).toBe('index,follow');
+    expect(f.byKeyword).toHaveBeenCalledWith('إيران');
+    f.rows = [[]];
+    const missing = await request('/api/edge/seo-meta',{}, {path:'/keyword/free-word'});
+    expect(missing.body.robots).toBe('noindex, follow');
+  });
+});
+
+describe('commercial landing pages and home discovery', () => {
+  it('distinguishes the public landing from the application form and preserves all actions', async () => {
+    const { body } = await request('/api/edge/seo-meta', {}, { path: '/publishers' });
+    expect(body.canonical).toBe('https://sabq.org/publishers');
+    expect(body.robots).not.toContain('noindex');
+    expect(body.jsonLd).toMatchObject({ '@type': 'Service', name: 'ناشرو سبق' });
+    for (const text of ['باقة برصيد أخبار', 'باقة مفتوحة لمدة محددة', '/publisher/register', '/contact?service=publishers', '/advertise']) {
+      expect(body.semanticHtml).toContain(text);
+    }
+    for (const path of ['/about', '/contact']) {
+      const result = await request('/api/edge/seo-meta', {}, { path });
+      expect(result.body.semanticHtml).toContain('href="/publishers"');
+      expect(result.body.semanticHtml).toContain('href="/advertise"');
+    }
+  });
+
+  it('never projects package names or prices to crawlers (prices are for signed-in advertisers only)', async () => {
+    f.rows = [[{ nameAr: 'باقة سرية', priceHalalas: 12345, impressions: 2500, bonusImpressions: 100 }]];
+    const { body } = await request('/api/edge/seo-meta', {}, { path: '/advertise' });
+    expect(body.semanticHtml).not.toContain('باقة سرية');
+    expect(body.semanticHtml).not.toContain('123.45');
+    expect(body.semanticHtml).not.toMatch(/ريال|ر\.س/);
+    expect(body.semanticHtml).toContain('/advertise/register');
+  });
+
+  it('returns the reciprocal language set and preloads the displayed infographic cover', async () => {
+    f.rows = [[], [], [{ articleType: 'infographic', imageUrl: '/tall.png', infographicBannerUrl: '/wide.png' }]];
+    const { body } = await request('/api/edge/seo-meta', {}, { path: '/' });
+    expect(body.hreflang.map((link: {lang: string}) => link.lang)).toEqual(['ar', 'en', 'ur', 'x-default']);
+    expect(body.heroPreload.href).toContain('wide.png');
+    expect(body.semanticHtml).toContain('href="/ur"');
+    expect(body.semanticHtml).toContain('href="/en"');
+  });
+});
+
+it("keeps only real guides indexable in the standalone SPA fallback", async () => {
+  const { GUIDE_ENTRIES } = await import("@shared/servicePages/guideEntries");
+  const published = { ...GUIDE_ENTRIES[0], slug: "published-guide", title: "دليل منشور من سجل الإصدارات" };
+  for (const id of ["guide", "guide-citizen", "etimad-salary-inquiry", published.slug, "unknown-page"]) {
+    f.rows = [[{ entry: published }]];
+    let html = "";
+    const res = { setHeader: vi.fn(), end: (body: string) => { html = body; } };
+    await seoInjectorMiddleware({ method: "GET", headers: {}, query: {}, path: "/services/" + id } as never,
+      res as never, () => res.end('<html><head><title>سبق</title></head><body><div id="root"></div></body></html>'));
+    if (id === "unknown-page") {
+      expect(html).toContain('content="noindex, follow"');
+    } else {
+      expect(html).toContain('content="index, follow, max-image-preview:large"');
+      expect(html).toContain(`href="https://sabq.org/services/${id}"`);
+      if (id === published.slug) expect(html).toContain(published.title);
+      if (id === "guide-citizen") {
+        expect(html).toContain("الدفعة ناقصة أو صفر");
+        expect(html).toContain("ما الفرق بين اعتراض الأهلية والشكوى المالية؟");
+        expect(html).toContain('/article/citizen-latest');
+      }
+      expect(html).toContain("BreadcrumbList");
+    }
+  }
 });

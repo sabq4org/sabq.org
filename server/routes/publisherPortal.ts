@@ -19,6 +19,7 @@ import {
   notifyAdmins,
   notifyPublisherMembers,
   listAgencyReviewQueue,
+  getPublisherHealthCounts,
   listGuideSectionsAdmin,
   listOwnPublisherRequests,
   listPublisherRequests,
@@ -35,6 +36,9 @@ import {
   submitPortalArticle,
   updateGuideSection,
 } from "../services/publisherPortalService";
+import { loadAgencyPulses } from "../services/staffPublisherPulse";
+import { getAgencyFile } from "../services/publisherAgencyFileService";
+import { getPublisherAnalytics, type AnalyticsRange } from "../services/publisherAnalyticsService";
 import {
   getPortalArticleReport,
   getPortalMonthlyReport,
@@ -50,6 +54,11 @@ import {
   withdrawAgencySocialPost,
 } from "../services/publisherSocialService";
 import { SocialPublishValidationError } from "../services/socialPublishing/socialPublishingService";
+import {
+  agencyFreeTweetMode,
+  getAgencyFreeTweetStatus,
+  saveAgencyFreeTweet,
+} from "../services/publisherFreeTweetService";
 import {
   activateRenewal,
   defaultRenewalStart,
@@ -250,6 +259,16 @@ router.get(
     }
   },
 );
+
+// «ملف الوكالة» للإدارة (تصور 2026-12-15): أرقام الأداء وعدّاد الحالات. قراءة فقط.
+router.get("/api/admin/publishers/:id/file", requireAuth, requirePublisherManagement, async (req, res) => {
+  try {
+    res.json(await getAgencyFile(req.params.id));
+  } catch (error) {
+    console.error("[Publisher Portal] agency file failed:", error);
+    res.status(500).json({ message: "تعذر جلب أداء الوكالة" });
+  }
+});
 
 const addMemberSchema = z.discriminatedUnion("mode", [
   z.object({
@@ -530,7 +549,8 @@ function socialError(res: Response, error: unknown, fallback: string) {
 }
 
 router.get("/api/publisher/portal/social/settings", async (req, res) => {
-  res.json({ mode: agencySocialMode((req as any).publisher) });
+  const publisher = (req as any).publisher;
+  res.json({ mode: agencySocialMode(publisher), freeTweetMode: agencyFreeTweetMode(publisher) });
 });
 
 router.get("/api/publisher/portal/social/posts", async (req, res) => {
@@ -595,10 +615,54 @@ router.post("/api/publisher/portal/social/posts/:id/withdraw", async (req, res) 
   }
 });
 
+// التغريدة المفردة (بلا خبر): يفعّلها فريق سبق لكل وكالة
+router.get("/api/publisher/portal/social/free", async (req, res) => {
+  try {
+    const postId = typeof req.query.post === "string" && req.query.post ? req.query.post : null;
+    res.json(await getAgencyFreeTweetStatus((req as any).publisher, postId));
+  } catch (error) {
+    socialError(res, error, "تعذر جلب إعداد التغريدات المفردة");
+  }
+});
+
+const agencyFreeTweetSchema = z.object({
+  postId: z.string().min(1).max(100).nullish(),
+  text: z.string().trim().min(1, "نص التغريدة مطلوب").max(2000, "النص طويل جدًا"),
+  linkUrl: z.string().trim().max(2000).nullish(),
+  media: z.enum(["none", "images", "video"]),
+  mediaUrls: z.array(z.string().min(1).max(2000)).max(4).default([]),
+  requestedAt: z.string().datetime({ offset: true }).nullish(),
+  action: z.enum(["submit", "publish_now", "schedule"]),
+}).strict();
+
+router.post("/api/publisher/portal/social/free", async (req, res) => {
+  try {
+    const parsed = agencyFreeTweetSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const message = issue?.code === "unrecognized_keys"
+        ? `حقول غير معروفة: ${issue.keys.join("، ")}`
+        : issue?.message ?? "بيانات غير صحيحة";
+      return res.status(400).json({ message });
+    }
+    const { requestedAt, postId, linkUrl, ...input } = parsed.data;
+    const result = await saveAgencyFreeTweet(
+      (req as any).publisher,
+      requestUserId(req),
+      { ...input, linkUrl: linkUrl ?? null, requestedAt: requestedAt ? new Date(requestedAt) : null },
+      postId ?? null,
+    );
+    res.status(result.outcome === "submitted" ? 201 : 200).json(result);
+  } catch (error) {
+    socialError(res, error, "تعذر حفظ التغريدة");
+  }
+});
+
 // رابط رفع موقّع لفيديو التغريدة، نفس مسار صفحة النشر الاجتماعي
 router.post("/api/publisher/portal/social/media/upload-url", async (req, res) => {
   try {
-    if (agencySocialMode((req as any).publisher) === "off") {
+    const publisher = (req as any).publisher;
+    if (agencySocialMode(publisher) === "off" && agencyFreeTweetMode(publisher) === "off") {
       return res.status(403).json({ message: "النشر الاجتماعي غير مفعّل لوكالتكم" });
     }
     const { ObjectStorageService } = await import("../objectStorage");
@@ -731,10 +795,25 @@ router.get("/api/admin/publishers/articles", requireAuth, requirePublisherManage
   try {
     const page = Math.max(1, parseInt(req.query.page as string) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
-    res.json(await listAgencyReviewQueue({ page, limit, status: req.query.status as string | undefined }));
+    const rawState = String(req.query.reviewState ?? "");
+    const reviewState = rawState === "pending" || rawState === "needs_changes" ? rawState : undefined;
+    const rawArticle = typeof req.query.articleId === "string" ? req.query.articleId.trim() : "";
+    const articleId = rawArticle && rawArticle.length <= 64 ? rawArticle : undefined;
+    res.json(await listAgencyReviewQueue({ page, limit, status: req.query.status as string | undefined, reviewState, articleId }));
   } catch (error) {
     console.error("[Publisher Portal] review queue failed:", error);
     res.status(500).json({ message: "تعذر جلب طابور المراجعة" });
+  }
+});
+
+router.get("/api/admin/publishers/analytics", requireAuth, requirePublisherManagement, async (req, res) => {
+  try {
+    const raw = String(req.query.range ?? "month");
+    const range: AnalyticsRange = raw === "30d" || raw === "all" ? raw : "month";
+    res.json(await getPublisherAnalytics(range));
+  } catch (error) {
+    console.error("[Publisher Portal] analytics failed:", error);
+    res.status(500).json({ message: "تعذر جلب تحليلات الناشرين" });
   }
 });
 
@@ -743,7 +822,19 @@ router.get("/api/admin/publishers/rich-list", requireAuth, requirePublisherManag
     const page = Math.max(1, parseInt(req.query.page as string) || 1);
     const limit = Math.min(60, Math.max(1, parseInt(req.query.limit as string) || 24));
     const isActive = req.query.isActive === "true" ? true : req.query.isActive === "false" ? false : undefined;
-    res.json(await listPublishersRich({ page, limit, isActive }));
+    const list = await listPublishersRich({ page, limit, isActive });
+    // «نبض» كل وكالة (نشر الشهر + آخر 14 يومًا) لخط النشاط في القائمة. قراءة فقط،
+    // وفشله لا يُسقط القائمة: تعود الوكالة بلا نبض.
+    const [pulses, healthCounts] = await Promise.all([
+      loadAgencyPulses(list.publishers.map((p) => p.id)).catch(() => new Map()),
+      // شريط الصحة على كل الوكالات لا الصفحة الحالية
+      getPublisherHealthCounts().catch(() => null),
+    ]);
+    res.json({
+      ...list,
+      healthCounts,
+      publishers: list.publishers.map((p) => (pulses.has(p.id) ? { ...p, pulse: pulses.get(p.id) } : p)),
+    });
   } catch (error) {
     console.error("[Publisher Portal] rich list failed:", error);
     res.status(500).json({ message: "تعذر جلب قائمة الناشرين" });

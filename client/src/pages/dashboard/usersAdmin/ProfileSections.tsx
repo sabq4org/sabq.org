@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { ROLE_STATUS_LABELS_AR } from "@shared/userAdmin";
 import type { ProfileRole, UserProfile } from "./types";
@@ -214,6 +215,22 @@ export function InfoSection({
         {text("jobTitle", "المسمى الوظيفي")}
         {text("department", "القسم")}
       </div>
+      <Field
+        label="السيرة الذاتية"
+        htmlFor="info-bio"
+        hint="تظهر تحت الاسم والصورة في صفحة الكاتب العامة. اتركها فارغة لإخفائها."
+      >
+        <Textarea
+          id="info-bio"
+          value={info.bio}
+          disabled={disabled}
+          maxLength={500}
+          rows={4}
+          onChange={(e) => onChange("bio", e.target.value)}
+          className="min-h-[96px]"
+          data-testid="input-user-admin-bio"
+        />
+      </Field>
     </div>
   );
 }

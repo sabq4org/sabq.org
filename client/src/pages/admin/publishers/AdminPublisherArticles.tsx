@@ -1,556 +1,437 @@
-import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+/**
+ * مراجعة مواد الوكالات (تصور 2026-12-15، الشاشة 2).
+ * القائمة يمينًا (الأقدم أولًا) والمعاينة يسارًا، و«حِبر» قرأ كل مادة قبلك ووضع ملاحظاته تحت النص.
+ * الموافقة والإعادة بملاحظات والرفض من المكان نفسه دون نوافذ منبثقة.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { useRoleProtection } from "@/hooks/useRoleProtection";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { DashboardPageHeader } from "@/components/dashboard/DashboardPageHeader";
 import { AdminPublisherNav } from "@/components/admin/publishers/AdminPublisherNav";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { 
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Textarea } from "@/components/ui/textarea";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { formatDateShort, formatNumber } from "@/lib/format";
 import {
-  Search,
-  Eye,
-  CheckCircle,
-  XCircle,
-  FileText,
-  Clock,
-  Building2,
-  Calendar,
-  Loader2,
-  MessageSquareWarning
-} from "lucide-react";
-import { format } from "date-fns";
-import { ar } from "date-fns/locale";
-import type { Article, Publisher } from "@shared/schema";
+  Chip,
+  Num,
+  PageTop,
+  PortalHero,
+  PortalPage,
+  PortalRoot,
+  SearchBox,
+  waitAge,
+} from "@/components/publishers-portal/PortalUi";
+import type { PortalTip } from "@/components/publishers-portal/GuideBot";
+import { Check, CreditCard, ExternalLink, Loader2, Undo2 } from "lucide-react";
 
-interface PublisherArticle extends Article {
-  publisher?: Publisher;
-  publisherName?: string;
+interface QueueArticle {
+  id: string;
+  title: string;
+  slug: string;
+  englishSlug: string | null;
+  status: string;
+  publisherStatus: string | null;
+  publisherSubmittedAt: string | null;
+  createdAt: string;
+  publishedAt: string | null;
+  publisherName: string | null;
+  publisherId: string | null;
+  publisherReviewNotes: string | null;
+  excerpt: string | null;
+  contentLead: string | null;
+  imageUrl: string | null;
+  categoryName: string | null;
+  creditRemaining: number | "unlimited" | null;
 }
 
-/** مؤقت SLA للمواد المعلقة: أخضر <4 ساعات، كهرماني <24، أحمر بعدها */
-function SlaChip({ submittedAt }: { submittedAt: string | Date | null }) {
-  if (!submittedAt) return null;
-  const hours = (Date.now() - new Date(submittedAt).getTime()) / 3_600_000;
-  const className = hours < 4
-    ? "bg-green-100 text-green-800 border-green-300 dark:bg-green-900/40 dark:text-green-200"
-    : hours < 24
-      ? "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-900/40 dark:text-amber-200"
-      : "bg-red-100 text-red-800 border-red-300 dark:bg-red-900/40 dark:text-red-200";
-  const label = hours < 1
-    ? `${Math.max(1, Math.round(hours * 60))} دقيقة`
-    : hours < 48
-      ? `${Math.round(hours)} ساعة`
-      : `${Math.round(hours / 24)} يوم`;
-  return (
-    <Badge variant="outline" className={`gap-1 ${className}`} data-testid="badge-sla">
-      <Clock className="h-3 w-3" />
-      بانتظار المراجعة منذ {label}
-    </Badge>
+type Filter = "pending" | "returned" | "published" | "archived" | "all";
+
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: "pending", label: "بانتظار المراجعة" },
+  { key: "returned", label: "أُعيدت للوكالة" },
+  { key: "published", label: "منشور" },
+  { key: "archived", label: "مرفوض" },
+  { key: "all", label: "الكل" },
+];
+
+const QUICK_NOTES = ["اختصروا العنوان إلى أقل من 80 حرفًا.", "استبدلوا الصورة بصورة أوضح واذكروا مصدرها.", "أضيفوا مصدر المعلومة في أول فقرة."];
+
+/** ملاحظات «حِبر»: فحوص صريحة من بيانات المادة نفسها، لا تخمين. */
+function hibrChecks(a: QueueArticle): Array<{ tone: "g" | "a" | "r"; text: string }> {
+  const out: Array<{ tone: "g" | "a" | "r"; text: string }> = [];
+  const len = a.title.trim().length;
+  out.push(
+    len > 90
+      ? { tone: "a", text: `العنوان ${len} حرفًا، والمعتاد في سبق أقل من 80` }
+      : { tone: "g", text: `العنوان مناسب الطول (${len} حرفًا)` },
   );
+  out.push(a.imageUrl ? { tone: "g", text: "في المادة صورة رئيسية" } : { tone: "r", text: "المادة بلا صورة رئيسية" });
+  const lead = (a.excerpt || a.contentLead || "").trim();
+  out.push(lead.length >= 60 ? { tone: "g", text: "المقدمة موجودة وواضحة" } : { tone: "a", text: "المقدمة قصيرة جدًا أو غائبة" });
+  if (a.creditRemaining !== null && a.creditRemaining !== "unlimited" && a.creditRemaining <= 2) {
+    out.push(
+      a.creditRemaining <= 0
+        ? { tone: "r", text: "لا رصيد متبقٍ في باقة الوكالة" }
+        : { tone: "a", text: `متبقٍ ${a.creditRemaining} فقط في باقة الوكالة` },
+    );
+  }
+  return out;
 }
+
+const DOT = { g: "#22B07D", a: "#F0A92E", r: "#D6454E" };
+
+const stateTag = (a: QueueArticle) => {
+  if (a.status === "published") return { text: "منشور", tone: "t-g" };
+  if (a.status === "archived") return { text: "مرفوض", tone: "t-r" };
+  if (a.publisherStatus === "needs_changes") return { text: "أُعيدت للوكالة", tone: "t-a" };
+  if (a.publisherStatus === "pending") return { text: "بانتظار المراجعة", tone: "t-b" };
+  return { text: "مسودة", tone: "t-n" };
+};
 
 export default function AdminPublisherArticles() {
-  useRoleProtection('admin');
+  useRoleProtection("admin");
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const [search, setSearch] = useState("");
-  // ?status=draft من قائمة «بانتظار إجراء» تفتح الصفحة على المسودات مباشرة
-  const [statusFilter, setStatusFilter] = useState<"all" | "draft" | "published" | "archived">(() => {
+  const [filter, setFilter] = useState<Filter>(() => {
     const fromUrl = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("status");
-    return fromUrl === "draft" || fromUrl === "published" || fromUrl === "archived" ? fromUrl : "all";
+    if (fromUrl === "published" || fromUrl === "archived") return fromUrl;
+    return "pending";
   });
-  const [publisherFilter, setPublisherFilter] = useState<string>("all");
+  const [search, setSearch] = useState("");
+  // ?article=<id> من «راجعه» في ملف الوكالة: يفتح ذلك الخبر بعينه
+  const [focusId] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("article"),
+  );
+  const [selectedId, setSelectedId] = useState<string | null>(focusId);
+  const [note, setNote] = useState<{ mode: "return" | "reject"; text: string } | null>(null);
+  const [confirmApprove, setConfirmApprove] = useState(false);
+
   const [page, setPage] = useState(1);
-  
-  const [actionDialog, setActionDialog] = useState<{
-    open: boolean;
-    action: "approve" | "reject" | "request_changes" | null;
-    article: PublisherArticle | null;
-    reason: string;
-  }>({
-    open: false,
-    action: null,
-    article: null,
-    reason: "",
+  const PAGE_SIZE = 50;
+  const serverStatus = filter === "pending" || filter === "returned" ? "draft" : filter === "all" ? undefined : filter;
+  const reviewState = filter === "pending" ? "pending" : filter === "returned" ? "needs_changes" : undefined;
+  const { data, isLoading } = useQuery<{ articles: QueueArticle[]; total: number; limit: number }>({
+    queryKey: ["/api/admin/publishers/articles", { page, limit: PAGE_SIZE, status: serverStatus, reviewState }],
+    refetchInterval: 60_000,
   });
-
-  // Fetch publisher articles
-  const { data: articlesData, isLoading } = useQuery<{
-    articles: PublisherArticle[];
-    total: number;
-    page: number;
-    limit: number;
-  }>({
-    queryKey: ["/api/admin/publishers/articles", { page, status: statusFilter === "all" ? undefined : statusFilter }],
+  // العدّادان من إجمالي الخادم (limit=1) لا من صفحة محمّلة
+  const { data: pendingData } = useQuery<{ total: number }>({
+    queryKey: ["/api/admin/publishers/articles", { page: 1, limit: 1, status: "draft", reviewState: "pending" }],
+    refetchInterval: 60_000,
   });
-
-  // Fetch publishers for filter
-  const { data: publishersData } = useQuery<{
-    publishers: Publisher[];
-  }>({
-    queryKey: ["/api/admin/publishers", { limit: 1000 }],
+  const { data: returnedData } = useQuery<{ total: number }>({
+    queryKey: ["/api/admin/publishers/articles", { page: 1, limit: 1, status: "draft", reviewState: "needs_changes" }],
+    refetchInterval: 60_000,
   });
+  const pendingCount = Number(pendingData?.total ?? 0);
+  const returnedCount = Number(returnedData?.total ?? 0);
+  const totalPages = Math.max(1, Math.ceil(Number(data?.total ?? 0) / PAGE_SIZE));
 
-  // Approve mutation
-  const approveMutation = useMutation({
-    mutationFn: async ({ articleId }: { articleId: string }) => {
-      return apiRequest(`/api/admin/publishers/articles/${articleId}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/publishers/articles"] });
-      toast({
-        title: "تمت الموافقة",
-        description: "تم الموافقة على المقال ونشره بنجاح",
-      });
-      setActionDialog({ open: false, action: null, article: null, reason: "" });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "خطأ",
-        description: error.message || "فشل في الموافقة على المقال",
-        variant: "destructive",
-      });
-    },
-  });
-
-  // Reject mutation
-  const rejectMutation = useMutation({
-    mutationFn: async ({ articleId, reason }: { articleId: string; reason: string }) => {
-      return apiRequest(`/api/admin/publishers/articles/${articleId}/reject`, {
-        method: "POST",
-        body: JSON.stringify({ reason }),
-        headers: { "Content-Type": "application/json" },
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/publishers/articles"] });
-      toast({
-        title: "تم الرفض",
-        description: "تم رفض المقال",
-      });
-      setActionDialog({ open: false, action: null, article: null, reason: "" });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "خطأ",
-        description: error.message || "فشل في رفض المقال",
-        variant: "destructive",
-      });
-    },
-  });
-
-  // إعادة المادة للناشر بملاحظات («تحتاج تعديلات») بدل الرفض النهائي
-  const requestChangesMutation = useMutation({
-    mutationFn: async ({ articleId, notes }: { articleId: string; notes: string }) => {
-      return apiRequest(`/api/admin/publishers/articles/${articleId}/request-changes`, {
-        method: "POST",
-        body: JSON.stringify({ notes }),
-        headers: { "Content-Type": "application/json" },
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/publishers/articles"] });
-      toast({
-        title: "أُعيدت للناشر",
-        description: "أُرسلت الملاحظات للناشر وسيعدّل المادة ويعيد إرسالها",
-      });
-      setActionDialog({ open: false, action: null, article: null, reason: "" });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "خطأ",
-        description: error.message || "فشل في إعادة المادة للناشر",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleApprove = (article: PublisherArticle) => {
-    setActionDialog({
-      open: true,
-      action: "approve",
-      article,
-      reason: "",
+  const list = useMemo(() => {
+    const rows = Array.isArray(data?.articles) ? data!.articles : [];
+    return rows.filter((a) => {
+      if (filter === "pending" && a.publisherStatus !== "pending") return false;
+      if (filter === "returned" && a.publisherStatus !== "needs_changes") return false;
+      if (!search) return true;
+      const q = search.toLowerCase();
+      return a.title.toLowerCase().includes(q) || (a.publisherName ?? "").toLowerCase().includes(q);
     });
+  }, [data, filter, search]);
+
+  const { data: focusData } = useQuery<{ articles: QueueArticle[] }>({
+    queryKey: ["/api/admin/publishers/articles", { page: 1, limit: 1, articleId: focusId }],
+    enabled: Boolean(focusId),
+  });
+  const focusArticle = focusId && Array.isArray(focusData?.articles) ? focusData!.articles[0] ?? null : null;
+
+  const selected =
+    list.find((a) => a.id === selectedId) ??
+    (focusArticle && focusArticle.id === selectedId ? focusArticle : null) ??
+    list[0] ??
+    null;
+  useEffect(() => {
+    setNote(null);
+    setConfirmApprove(false);
+  }, [selected?.id]);
+  useEffect(() => {
+    if (!confirmApprove) return;
+    const t = window.setTimeout(() => setConfirmApprove(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [confirmApprove]);
+
+  const afterDecision = (message: string) => {
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/publishers/articles"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/publishers/action-queue"] });
+    toast({ title: message });
+    setNote(null);
+    setConfirmApprove(false);
+    const idx = list.findIndex((a) => a.id === selected?.id);
+    setSelectedId(list[idx + 1]?.id ?? list[idx - 1]?.id ?? null);
   };
+  const onError = (error: unknown) =>
+    toast({ title: "تعذر الإجراء", description: error instanceof Error ? error.message : undefined, variant: "destructive" });
 
-  const handleReject = (article: PublisherArticle) => {
-    setActionDialog({
-      open: true,
-      action: "reject",
-      article,
-      reason: "",
-    });
-  };
+  const approve = useMutation({
+    mutationFn: (id: string) => apiRequest(`/api/admin/publishers/articles/${id}/approve`, { method: "POST", headers: { "Content-Type": "application/json" } }),
+    onSuccess: () => afterDecision("نُشرت المادة وخُصم خبر من باقة الوكالة"),
+    onError,
+  });
+  const reject = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      apiRequest(`/api/admin/publishers/articles/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }), headers: { "Content-Type": "application/json" } }),
+    onSuccess: () => afterDecision("رُفضت المادة نهائيًا"),
+    onError,
+  });
+  const requestChanges = useMutation({
+    mutationFn: ({ id, notes }: { id: string; notes: string }) =>
+      apiRequest(`/api/admin/publishers/articles/${id}/request-changes`, { method: "POST", body: JSON.stringify({ notes }), headers: { "Content-Type": "application/json" } }),
+    onSuccess: () => afterDecision("أُعيدت المادة للوكالة مع ملاحظاتك"),
+    onError,
+  });
+  const busy = approve.isPending || reject.isPending || requestChanges.isPending;
 
-  const handleRequestChanges = (article: PublisherArticle) => {
-    setActionDialog({ open: true, action: "request_changes", article, reason: "" });
-  };
-
-  const confirmAction = () => {
-    if (!actionDialog.article) return;
-
-    if (actionDialog.action === "approve") {
-      approveMutation.mutate({ articleId: actionDialog.article.id });
-    } else if (actionDialog.action === "reject") {
-      if (!actionDialog.reason.trim()) {
-        toast({
-          title: "خطأ",
-          description: "يرجى إدخال سبب الرفض",
-          variant: "destructive",
-        });
-        return;
-      }
-      rejectMutation.mutate({
-        articleId: actionDialog.article.id,
-        reason: actionDialog.reason
-      });
-    } else if (actionDialog.action === "request_changes") {
-      if (actionDialog.reason.trim().length < 5) {
-        toast({
-          title: "خطأ",
-          description: "اكتب ملاحظات واضحة للناشر (٥ أحرف على الأقل)",
-          variant: "destructive",
-        });
-        return;
-      }
-      requestChangesMutation.mutate({
-        articleId: actionDialog.article.id,
-        notes: actionDialog.reason,
-      });
+  const sendNote = () => {
+    if (!selected || !note) return;
+    const text = note.text.trim();
+    if (note.mode === "return") {
+      if (text.length < 5) return toast({ title: "اكتب ملاحظة واضحة للوكالة (5 أحرف على الأقل)", variant: "destructive" });
+      requestChanges.mutate({ id: selected.id, notes: text });
+    } else {
+      if (!text) return toast({ title: "اكتب سبب الرفض", variant: "destructive" });
+      reject.mutate({ id: selected.id, reason: text });
     }
   };
 
-  const filteredArticles = articlesData?.articles.filter((article) => {
-    const matchesSearch = search
-      ? article.title.toLowerCase().includes(search.toLowerCase())
-      : true;
-    
-    const matchesPublisher = publisherFilter === "all" 
-      ? true 
-      : article.authorId === publisherFilter;
-    
-    return matchesSearch && matchesPublisher;
-  });
+  const checks = selected ? hibrChecks(selected) : [];
+  const firstIssue = checks.find((c) => c.tone !== "g");
+  const canDecide = selected?.status === "draft" && selected.publisherStatus === "pending";
 
-  const isProcessing = approveMutation.isPending || rejectMutation.isPending || requestChangesMutation.isPending;
+  const tips: PortalTip[] = [];
+  if (selected && canDecide) {
+    tips.push(
+      firstIssue
+        ? {
+            say: (
+              <>
+                قرأت خبر «{selected.publisherName ?? "الوكالة"}»: {firstIssue.text}. أعِده بملاحظة جاهزة، أو وافق كما هو.
+              </>
+            ),
+            target: "checks",
+            home: true,
+            action: { label: "إعادة بملاحظة", run: () => setNote({ mode: "return", text: firstIssue.text.includes("العنوان") ? QUICK_NOTES[0] : firstIssue.text.includes("صورة") ? QUICK_NOTES[1] : "" }) },
+          }
+        : {
+            say: <>قرأت خبر «{selected.publisherName ?? "الوكالة"}» ولم أجد ما يمنع نشره. القرار لك.</>,
+            target: "checks",
+            home: true,
+          },
+    );
+  } else if (!isLoading && filter === "pending" && list.length === 0) {
+    tips.push({ say: <>انتهيت من كل ما ينتظر سبق. أخبرك حين تصل مادة جديدة.</>, home: true });
+  }
+
+  const preview = (a: QueueArticle) => {
+    const tag = stateTag(a);
+    const lead = (a.excerpt || a.contentLead || "").trim();
+    const left = a.creditRemaining === "unlimited" ? "∞" : a.creditRemaining === null ? "—" : formatNumber(a.creditRemaining);
+    return (
+      <div className="pp-pv" data-testid={`preview-${a.id}`}>
+        {a.imageUrl ? <div className="img" style={{ backgroundImage: `url(${a.imageUrl})` }} /> : null}
+        <div className="body">
+          <div className="pp-meta">
+            {a.categoryName ? <span className="pp-tag t-b">{a.categoryName}</span> : null}
+            <span>{a.publisherName ?? "وكالة"}</span>
+            <span className={`pp-tag ${tag.tone}`}>{tag.text}</span>
+            <span>
+              {a.publisherSubmittedAt ? `أُرسل ${waitAge(a.publisherSubmittedAt).text}` : `أُنشئ ${formatDateShort(a.createdAt)}`}
+            </span>
+          </div>
+          <h4>{a.title}</h4>
+          {lead ? <p className="ex">{lead.length > 420 ? `${lead.slice(0, 420)}…` : lead}</p> : null}
+          {a.publisherReviewNotes && a.publisherStatus === "needs_changes" ? (
+            <p className="ex" style={{ color: "var(--pp-a)" }}>ملاحظتك السابقة: {a.publisherReviewNotes}</p>
+          ) : null}
+          <div className="pp-checks" data-pp-target="checks">
+            {checks.map((c) => (
+              <div key={c.text}>
+                <i style={{ background: DOT[c.tone] }} />
+                {c.text}
+              </div>
+            ))}
+          </div>
+          <div className="pp-meta">
+            <CreditCard className="h-[15px] w-[15px]" />
+            الموافقة تنشر الخبر وتخصم خبرًا من باقة الوكالة (المتبقي <Num>{left}</Num>)
+            <Link href={`/article/${a.englishSlug || a.slug}`} target="_blank" style={{ color: "var(--pp-link)", display: "inline-flex", gap: 4, alignItems: "center" }}>
+              <ExternalLink className="h-[14px] w-[14px]" />
+              المعاينة الكاملة
+            </Link>
+          </div>
+        </div>
+        {note ? (
+          <div className="pp-note">
+            {note.mode === "return" ? (
+              <div className="pp-chips" style={{ marginBottom: 8 }}>
+                {QUICK_NOTES.map((q) => (
+                  <Chip key={q} onClick={() => setNote({ ...note, text: note.text ? `${note.text}\n${q}` : q })}>
+                    {q.replace(/\.$/, "")}
+                  </Chip>
+                ))}
+              </div>
+            ) : null}
+            <textarea
+              autoFocus
+              value={note.text}
+              onChange={(e) => setNote({ ...note, text: e.target.value })}
+              placeholder={note.mode === "return" ? "ملاحظاتك للوكالة، تصلها مع المادة" : "سبب الرفض النهائي، يصل للوكالة"}
+              data-testid="textarea-reject-reason"
+            />
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <button type="button" className={`pp-btn sm ${note.mode === "return" ? "p" : "t"}`} disabled={busy} onClick={sendNote} data-testid="button-confirm">
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : note.mode === "return" ? <Undo2 className="h-4 w-4" /> : null}
+                {note.mode === "return" ? "أعِدها للوكالة" : "تأكيد الرفض"}
+              </button>
+              <button type="button" className="pp-btn sm s" onClick={() => setNote(null)} data-testid="button-cancel">
+                إلغاء
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {canDecide ? (
+          <div className="pp-actbar">
+            <button
+              type="button"
+              className="pp-btn p"
+              disabled={busy}
+              onClick={() => (confirmApprove ? approve.mutate(a.id) : setConfirmApprove(true))}
+              data-testid={`button-approve-${a.id}`}
+            >
+              {approve.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-[18px] w-[18px]" />}
+              {confirmApprove ? "اضغط مرة أخرى للنشر" : "موافقة ونشر"}
+            </button>
+            <button type="button" className="pp-btn sb" disabled={busy} onClick={() => setNote({ mode: "return", text: "" })} data-testid={`button-request-changes-${a.id}`}>
+              <Undo2 className="h-[18px] w-[18px]" />
+              إعادة بملاحظات
+            </button>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="pp-btn t" disabled={busy} onClick={() => setNote({ mode: "reject", text: "" })} data-testid={`button-reject-${a.id}`}>
+              رفض نهائي
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
 
   return (
     <DashboardLayout>
-      <div className="mx-auto max-w-[1600px] space-y-6 pb-10" dir="rtl">
-      <DashboardPageHeader
-        icon={FileText}
-        title="مراجعة مقالات الناشرين"
-        description="راجع المقالات المقدمة من الناشرين واتخذ الإجراء المناسب."
-        titleTestId="text-page-title"
-      />
-
-      <AdminPublisherNav />
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5" />
-            المقالات المقدمة
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex flex-col md:flex-row gap-4">
-            <div className="flex-1">
-              <div className="relative">
-                <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <Input
-                  placeholder="ابحث عن مقال..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="pr-10"
-                  dir="rtl"
-                  data-testid="input-search"
-                />
+      <div className="mx-auto max-w-[1400px] pb-10" dir="rtl">
+        <PortalRoot>
+          <PortalPage bot="hibr" tips={tips} pageKey={`admin-publishers-review-${selected?.id ?? "none"}`}>
+            <PageTop
+              title="إدارة الناشرين"
+              sub="الوكالات التي تنشر في سبق: باقاتها، وموادها، وما ينتظر قرارك."
+            />
+            <div style={{ marginBottom: 18 }}>
+              <AdminPublisherNav />
+            </div>
+            <PortalHero
+              compact
+              eyebrow="مراجعة مواد الوكالات"
+              big={
+                <>
+                  <Num>{formatNumber(pendingCount)}</Num> بانتظار المراجعة
+                </>
+              }
+              say={pendingCount ? "الأقدم أولًا. حِبر قرأ كل مادة قبلك ووضع ملاحظاته تحت النص." : "انتهيت من كل ما ينتظر سبق."}
+            />
+            <div className="pp-tools">
+              <div className="pp-chips">
+                {FILTERS.map((f) => (
+                  <Chip
+                    key={f.key}
+                    on={filter === f.key}
+                    onClick={() => {
+                      setFilter(f.key);
+                      setSelectedId(null);
+                      setPage(1);
+                    }}
+                    count={f.key === "pending" ? pendingCount : f.key === "returned" ? returnedCount : undefined}
+                    testId={`filter-${f.key}`}
+                  >
+                    {f.label}
+                  </Chip>
+                ))}
               </div>
+              <SearchBox value={search} onChange={setSearch} placeholder="ابحث بعنوان أو وكالة" testId="input-search" />
             </div>
-            <div className="w-full md:w-48">
-              <Select value={statusFilter} onValueChange={(v: any) => setStatusFilter(v)}>
-                <SelectTrigger data-testid="select-status-filter">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">جميع الحالات</SelectItem>
-                  <SelectItem value="draft">مسودة</SelectItem>
-                  <SelectItem value="published">منشور</SelectItem>
-                  <SelectItem value="archived">مؤرشف</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="w-full md:w-48">
-              <Select value={publisherFilter} onValueChange={setPublisherFilter}>
-                <SelectTrigger data-testid="select-publisher-filter">
-                  <SelectValue placeholder="جميع الناشرين" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">جميع الناشرين</SelectItem>
-                  {publishersData?.publishers.map((publisher) => (
-                    <SelectItem key={publisher.id} value={publisher.userId}>
-                      {publisher.agencyName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="text-right">عنوان المقال</TableHead>
-                  <TableHead className="text-right">الناشر</TableHead>
-                  <TableHead className="text-right">الحالة</TableHead>
-                  <TableHead className="text-right">تاريخ التقديم</TableHead>
-                  <TableHead className="text-right">الإجراءات</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+            <div className="pp-split">
+              <div className="pp-cards" data-testid="review-queue">
                 {isLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8">
-                      جاري التحميل...
-                    </TableCell>
-                  </TableRow>
-                ) : filteredArticles && filteredArticles.length > 0 ? (
-                  filteredArticles.map((article) => (
-                    <TableRow key={article.id} data-testid={`row-article-${article.id}`}>
-                      <TableCell className="font-medium">
-                        <div className="flex items-start gap-2">
-                          <FileText className="h-4 w-4 text-muted-foreground mt-1 flex-shrink-0" />
-                          <div>
-                            <p className="line-clamp-2">{article.title}</p>
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Building2 className="h-4 w-4 text-muted-foreground" />
-                          <span className="text-sm">
-                            {article.publisherName || article.publisher?.agencyName || "غير محدد"}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {article.status === "published" && (
-                          <Badge variant="default" className="gap-1">
-                            <CheckCircle className="h-3 w-3" />
-                            منشور
-                          </Badge>
-                        )}
-                        {article.status === "draft" && (
-                          <div className="flex flex-col items-start gap-1">
-                            {article.publisherStatus === "pending" ? (
-                              <SlaChip submittedAt={article.publisherSubmittedAt as any} />
-                            ) : (
-                              <Badge variant="secondary" className="gap-1">
-                                <Clock className="h-3 w-3" />
-                                مسودة
-                              </Badge>
-                            )}
-                            {article.publisherStatus === "needs_changes" && (
-                              <Badge variant="outline" className="gap-1 bg-orange-100 text-orange-800 border-orange-300 dark:bg-orange-900/40 dark:text-orange-200">
-                                <MessageSquareWarning className="h-3 w-3" />
-                                أُعيدت للناشر
-                              </Badge>
-                            )}
-                          </div>
-                        )}
-                        {article.status === "archived" && (
-                          <Badge variant="destructive" className="gap-1">
-                            <XCircle className="h-3 w-3" />
-                            مرفوض
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1 text-sm text-muted-foreground">
-                          <Calendar className="h-3 w-3" />
-                          {format(new Date(article.createdAt), "dd/MM/yyyy", { locale: ar })}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Link href={`/article/${article.englishSlug || article.slug}`}>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              data-testid={`button-view-${article.id}`}
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          </Link>
-                          
-                          {article.status === "draft" && (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleApprove(article)}
-                                disabled={isProcessing}
-                                title="موافقة ونشر"
-                                data-testid={`button-approve-${article.id}`}
-                              >
-                                <CheckCircle className="h-4 w-4 text-green-600" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleRequestChanges(article)}
-                                disabled={isProcessing}
-                                title="طلب تعديلات من الناشر"
-                                data-testid={`button-request-changes-${article.id}`}
-                              >
-                                <MessageSquareWarning className="h-4 w-4 text-orange-600" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleReject(article)}
-                                disabled={isProcessing}
-                                title="رفض نهائي"
-                                data-testid={`button-reject-${article.id}`}
-                              >
-                                <XCircle className="h-4 w-4 text-red-600" />
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                      لا توجد مقالات
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-
-          {articlesData && articlesData.total > articlesData.limit && (
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">
-                عرض {Math.min(page * articlesData.limit, articlesData.total)} من {articlesData.total}
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPage(p => Math.max(1, p - 1))}
-                  disabled={page === 1}
-                  data-testid="button-prev-page"
-                >
-                  السابق
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPage(p => p + 1)}
-                  disabled={page * articlesData.limit >= articlesData.total}
-                  data-testid="button-next-page"
-                >
-                  التالي
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Approve/Reject Dialog */}
-      <AlertDialog open={actionDialog.open} onOpenChange={(open) => {
-        if (!open) {
-          setActionDialog({ open: false, action: null, article: null, reason: "" });
-        }
-      }}>
-        <AlertDialogContent data-testid="dialog-confirm-action">
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {actionDialog.action === "approve"
-                ? "تأكيد الموافقة"
-                : actionDialog.action === "request_changes"
-                  ? "طلب تعديلات من الناشر"
-                  : "تأكيد الرفض"}
-            </AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-4">
-                <p>
-                  {actionDialog.action === "approve"
-                    ? `هل أنت متأكد من الموافقة على المقال "${actionDialog.article?.title}"؟ سيتم نشر المقال وخصم رصيد من حساب الناشر.`
-                    : actionDialog.action === "request_changes"
-                      ? `ستُعاد "${actionDialog.article?.title}" إلى الناشر مع ملاحظاتك ليعدّلها ويعيد إرسالها — دون رفضها نهائياً.`
-                      : `هل أنت متأكد من رفض المقال "${actionDialog.article?.title}"؟`}
-                </p>
-
-                {(actionDialog.action === "reject" || actionDialog.action === "request_changes") && (
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium">
-                      {actionDialog.action === "reject" ? "سبب الرفض *" : "الملاحظات للناشر *"}
-                    </label>
-                    <Textarea
-                      value={actionDialog.reason}
-                      onChange={(e) => setActionDialog({ ...actionDialog, reason: e.target.value })}
-                      placeholder={actionDialog.action === "reject"
-                        ? "أدخل سبب رفض المقال..."
-                        : "مثال: العنوان طويل، والصورة منخفضة الجودة — يرجى استبدالها..."}
-                      dir="rtl"
-                      rows={4}
-                      data-testid="textarea-reject-reason"
-                    />
+                  <Skeleton className="h-40 rounded-2xl" />
+                ) : list.length === 0 ? (
+                  <div className="pp-card">
+                    <div className="pp-empty" style={{ width: "100%" }}>القائمة فارغة</div>
                   </div>
+                ) : (
+                  list.map((a) => {
+                    const age = waitAge(a.publisherSubmittedAt ?? a.createdAt);
+                    const on = selected?.id === a.id;
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className={`pp-q${on ? " on" : ""}`}
+                        onClick={() => setSelectedId(a.id)}
+                        data-testid={`row-article-${a.id}`}
+                      >
+                        {a.imageUrl ? <img className="pp-thumb" src={a.imageUrl} alt="" style={{ width: 64, height: 48 }} /> : null}
+                        <div className="pp-tx">
+                          <b style={{ fontSize: 14, lineHeight: 1.5 }}>{a.title}</b>
+                          <div className="pp-meta">
+                            <span>{a.publisherName ?? "وكالة"}</span>
+                            {a.publisherStatus === "pending" && a.status === "draft" ? (
+                              <span className={`pp-age ${age.tone}`}>{age.text}</span>
+                            ) : (
+                              <span className={`pp-tag ${stateTag(a).tone}`}>{stateTag(a).text}</span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
                 )}
+                {totalPages > 1 ? (
+                  <div className="pp-row" style={{ justifyContent: "space-between" }}>
+                    <small style={{ color: "var(--pp-ink3)" }} data-testid="text-pagination-info">
+                      صفحة <Num>{page}</Num> من <Num>{totalPages}</Num>
+                    </small>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button type="button" className="pp-btn sm s" onClick={() => { setPage((p) => Math.max(1, p - 1)); setSelectedId(null); }} disabled={page === 1} data-testid="button-prev-page">
+                        السابق
+                      </button>
+                      <button type="button" className="pp-btn sm s" onClick={() => { setPage((p) => Math.min(totalPages, p + 1)); setSelectedId(null); }} disabled={page >= totalPages} data-testid="button-next-page">
+                        التالي
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isProcessing} data-testid="button-cancel">
-              إلغاء
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmAction}
-              disabled={isProcessing}
-              data-testid="button-confirm"
-            >
-              {isProcessing && <Loader2 className="ml-2 h-4 w-4 animate-spin" />}
-              {actionDialog.action === "approve"
-                ? "موافقة ونشر"
-                : actionDialog.action === "request_changes"
-                  ? "إعادة للناشر"
-                  : "تأكيد الرفض"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+              {selected ? (
+                preview(selected)
+              ) : (
+                <div className="pp-pv">
+                  <div className="pp-empty" style={{ padding: "70px 20px" }}>
+                    {filter === "pending" ? "لا شيء ينتظر سبق الآن." : "اختر مادة لعرضها."}
+                  </div>
+                </div>
+              )}
+            </div>
+          </PortalPage>
+        </PortalRoot>
       </div>
     </DashboardLayout>
   );

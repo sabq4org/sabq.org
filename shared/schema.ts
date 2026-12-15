@@ -1887,6 +1887,9 @@ export const userPreferences = pgTable("user_preferences", {
   /** Personal dashboard shell theme; null/undefined = follow org default from system_settings */
   dashboardThemeId: text("dashboard_theme_id"),
 
+  /** «إعدادات القراءة» (shared/readingSettings.ts); null = never saved from an account */
+  readingSettings: jsonb("reading_settings").$type<Record<string, unknown>>(),
+
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
@@ -6725,6 +6728,66 @@ export type CoverageTask = typeof coverageTasks.$inferSelect;
 export type CalendarFeedToken = typeof calendarFeedTokens.$inferSelect;
 
 // ============================================
+// «سجل الوعود» وبوته «وفيّ» (2026-12-06). المنطق النقي: shared/promiseTracker.ts
+// ============================================
+
+// وعد ملتقط من خبر منشور. «متأخر» محسوبة من due_date ولا تُخزَّن.
+export const newsPromises = pgTable("news_promises", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  articleId: varchar("article_id").references(() => articles.id, { onDelete: "set null" }),
+  what: text("what").notNull(),
+  entity: text("entity").notNull(),
+  entityKind: varchar("entity_kind", { length: 10 }), // gov | private
+  sector: text("sector"),
+  quote: text("quote"),
+  dateType: varchar("date_type", { length: 12 }).default("open").notNull(), // explicit | estimated | open
+  dueDate: date("due_date"),
+  dateBasis: text("date_basis"),
+  previousDueDate: date("previous_due_date"),
+  status: varchar("status", { length: 12 }).default("open").notNull(), // open | postponed | fulfilled | cancelled
+  reviewState: varchar("review_state", { length: 10 }).default("active").notNull(), // active | pending | rejected
+  confidence: integer("confidence").default(0).notNull(),
+  ownerId: varchar("owner_id").references(() => users.id, { onDelete: "set null" }),
+  source: varchar("source", { length: 12 }).default("auto").notNull(), // auto | archive | manual
+  remindersSent: jsonb("reminders_sent").$type<Record<string, string>>().default({}).notNull(),
+  resolvedAt: timestamp("resolved_at"),
+  resolvedBy: varchar("resolved_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_news_promises_review_due").on(table.reviewState, table.dueDate),
+  index("idx_news_promises_owner").on(table.ownerId),
+  index("idx_news_promises_article").on(table.articleId),
+]);
+
+// خبر لاحق مرتبط بوعد: اقتراح من «وفيّ» (suggested) يؤكده المحرر (confirmed) أو يرفضه (dismissed).
+export const newsPromiseLinks = pgTable("news_promise_links", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  promiseId: varchar("promise_id").references(() => newsPromises.id, { onDelete: "cascade" }).notNull(),
+  articleId: varchar("article_id").references(() => articles.id, { onDelete: "cascade" }).notNull(),
+  outcome: varchar("outcome", { length: 12 }).default("related").notNull(), // fulfilled | postponed | cancelled | related
+  newDueDate: date("new_due_date"),
+  note: text("note"),
+  state: varchar("state", { length: 12 }).default("suggested").notNull(), // suggested | confirmed | dismissed
+  decidedBy: varchar("decided_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("news_promise_links_uniq").on(table.promiseId, table.articleId),
+  index("idx_news_promise_links_state").on(table.state),
+]);
+
+// كل خبر قرأه «وفيّ» مرة واحدة، حتى لا يُقرأ مرتين ولا يتكرر الوعد.
+export const newsPromiseScans = pgTable("news_promise_scans", {
+  articleId: varchar("article_id").primaryKey().references(() => articles.id, { onDelete: "cascade" }),
+  found: integer("found").default(0).notNull(),
+  outcome: varchar("outcome", { length: 12 }).default("done").notNull(), // done | failed | skipped
+  scannedAt: timestamp("scanned_at").defaultNow().notNull(),
+});
+
+export type NewsPromise = typeof newsPromises.$inferSelect;
+export type NewsPromiseLink = typeof newsPromiseLinks.$inferSelect;
+
+// ============================================
 // Calendar System Relations
 // ============================================
 
@@ -6932,6 +6995,18 @@ export const articleSmartLinks = pgTable("article_smart_links", {
   index("idx_article_smart_links_article").on(table.articleId),
   index("idx_article_smart_links_entity").on(table.entityId),
   index("idx_article_smart_links_term").on(table.termId),
+]);
+
+// مشاهدات صفحات الكيانات والقيادة: صف لكل صفحة في كل يوم (بتوقيت الرياض).
+// from_articles = زيارات جاءت من رابط داخل خبر. migrations/20261215_entity_page_views.sql
+export const entityPageViews = pgTable("entity_page_views", {
+  slug: varchar("slug", { length: 160 }).notNull(),
+  day: date("day").notNull(),
+  views: integer("views").default(0).notNull(),
+  fromArticles: integer("from_articles").default(0).notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.slug, table.day] }),
+  index("idx_entity_page_views_day").on(table.day),
 ]);
 
 // ============================================
@@ -8524,6 +8599,15 @@ export const advertiserProfiles = pgTable("advertiser_profiles", {
   // الإحصائيات الإجمالية
   totalAds: integer("total_ads").default(0).notNull(),
   totalSpent: integer("total_spent").default(0).notNull(), // بالهللات
+
+  // بيانات الفاتورة الضريبية (2026-12-13، migrations/20261213_advertiser_invoice_info.sql)
+  invoiceType: text("invoice_type"), // tax | simplified
+  invoiceLegalName: text("invoice_legal_name"),
+  vatNumber: text("vat_number"),
+  nationalAddress: jsonb("national_address"),
+  vatCertificateKey: text("vat_certificate_key"), // مفتاح التخزين الخاص
+  nationalAddressDocKey: text("national_address_doc_key"),
+  invoiceInfoUpdatedAt: timestamp("invoice_info_updated_at"),
   
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -8538,6 +8622,13 @@ export const insertAdvertiserProfileSchema = createInsertSchema(advertiserProfil
   isActive: true,
   totalAds: true,
   totalSpent: true,
+  invoiceType: true,
+  invoiceLegalName: true,
+  vatNumber: true,
+  nationalAddress: true,
+  vatCertificateKey: true,
+  nationalAddressDocKey: true,
+  invoiceInfoUpdatedAt: true,
   createdAt: true,
   updatedAt: true,
 }).extend({
@@ -8603,6 +8694,16 @@ export const nativeAds = pgTable("native_ads", {
   // الحالة
   status: text("status").default("draft").notNull(), // draft, pending_approval, active, paused, expired, rejected
   rejectionReason: text("rejection_reason"),
+
+  // «إعلانات سبق» (2026-12-13، migrations/20261213_sabq_ads_unified.sql): النوع والمكان والهدف
+  // والظهور المرئي الفريد. impressions أعلاه = «حُمّل»، وviewableImpressions = «ظهر للقارئ».
+  adKind: text("ad_kind").default("native").notNull(), // native | banner
+  placement: text("placement").default("article_bottom").notNull(), // shared/sabqAds.ts SABQ_AD_PLACEMENTS
+  goalImpressions: integer("goal_impressions"),
+  viewableImpressions: integer("viewable_impressions").default(0).notNull(),
+  reportToken: text("report_token"),
+  reviewedBy: varchar("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at"),
   
   // الإنشاء والتعديل
   createdBy: varchar("created_by").references(() => users.id),
@@ -8649,6 +8750,51 @@ export const nativeAdClicks = pgTable("native_ad_clicks", {
   index("idx_native_clicks_impression").on(table.impressionId),
   index("idx_native_clicks_date").on(table.createdAt),
 ]);
+
+// أحداث «إعلانات سبق»: حدث واحد لكل (إعلان، نوع، زائر، يوم) — الفهرس الفريد يمنع التكرار.
+// visitorKey بصمة مجزأة من عنوان الشبكة والمتصفح واليوم (لا تخزّن العنوان نفسه).
+export const sabqAdEvents = pgTable("sabq_ad_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  adId: varchar("ad_id").references(() => nativeAds.id, { onDelete: "cascade" }).notNull(),
+  eventType: text("event_type").notNull(), // loaded | viewable | click | bot
+  visitorKey: text("visitor_key").notNull(),
+  day: date("day").notNull(),
+  placement: text("placement"),
+  device: text("device"),
+  categorySlug: text("category_slug"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("uq_sabq_ad_events_dedup").on(table.adId, table.eventType, table.visitorKey, table.day),
+  index("idx_sabq_ad_events_day").on(table.day),
+  index("idx_sabq_ad_events_ad_day").on(table.adId, table.day),
+]);
+
+export type SabqAdEvent = typeof sabqAdEvents.$inferSelect;
+
+// مستندات «محاسب سبق» لطلبات الإعلانات: عرض سعر قبل السداد وفاتورة ضريبية بعده.
+// يرفعها بوت المحاسبة PDF (تخزين خاص)، وتُرسل للمعلن بضغطة من اللوحة أو تلقائيًا (migrations/20261214_sabq_ad_accounting_docs.sql).
+export const sabqAdAccountingDocs = pgTable("sabq_ad_accounting_docs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  adId: varchar("ad_id").references(() => nativeAds.id, { onDelete: "cascade" }).notNull(),
+  transactionId: varchar("transaction_id"),
+  kind: text("kind").notNull(), // quote | invoice
+  docNumber: text("doc_number").notNull(),
+  totalHalalas: integer("total_halalas").notNull(),
+  vatHalalas: integer("vat_halalas"),
+  storageKey: text("storage_key").notNull(),
+  status: text("status").default("ready").notNull(), // ready | sent | void
+  externalRef: text("external_ref"),
+  uploadedBy: varchar("uploaded_by"),
+  sentAt: timestamp("sent_at"),
+  sentBy: varchar("sent_by"),
+  sentAuto: boolean("sent_auto").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("uq_sabq_ad_accounting_docs_number").on(table.adId, table.kind, table.docNumber),
+  index("idx_sabq_ad_accounting_docs_ad").on(table.adId),
+]);
+
+export type SabqAdAccountingDoc = typeof sabqAdAccountingDocs.$inferSelect;
 
 // Daily spend tracking for budget enforcement
 export const nativeAdDailySpend = pgTable("native_ad_daily_spend", {
@@ -10107,6 +10253,9 @@ export const publishers = pgTable("publishers", {
   // النشر الاجتماعي من لوحة الوكالة: off = مخفي، approval = كل تغريدة
   // تنتظر موافقة فريق سبق (الافتراضي)، direct = تنشر الوكالة أو تجدول بنفسها.
   socialPublishMode: text("social_publish_mode").default("approval").notNull(),
+  // التغريدة المفردة (لا ترتبط بخبر) على حساب سبق: off = مخفية (الافتراضي)،
+  // approval = تنتظر موافقة فريق سبق، direct = تنشر الوكالة أو تجدول بنفسها.
+  freeTweetMode: text("free_tweet_mode").default("off").notNull(),
 
   // Metadata
   notes: text("notes"), // Internal admin notes
@@ -10249,6 +10398,36 @@ export type PublisherRenewalOffer = {
 };
 
 export type PublisherRequest = typeof publisherRequests.$inferSelect;
+
+// سجل الإشعارات المرسلة للوكالات (2026-12-14): صف لكل إشعار، فيه نصه وحالة
+// البريد كما ردّ المزوّد ثم كما أكده Webhook ‏MailerSend، ومعرفات صفوف الجرس
+// التي أُنشئت لأعضاء الوكالة (حالة القراءة تُقرأ منها حية).
+// migrations/20261214_publisher_notification_log.sql
+export const publisherNotificationLog = pgTable("publisher_notification_log", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  publisherId: varchar("publisher_id").references(() => publishers.id, { onDelete: "cascade" }).notNull(),
+  /** نوع الإشعار: renewal_due | credits_low | credits_exhausted | no_active_package | window_ending | window_closed | monthly_report | renewal_offer | package_activated */
+  kind: text("kind").notNull(),
+  /** مفتاح منع التكرار نفسه في notifications_inbox.metadata.alertKey إن وُجد */
+  alertKey: text("alert_key"),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  emailSubject: text("email_subject"),
+  /** not_applicable | no_email | suppressed | failed | accepted | delivered | soft_bounced | bounced | spam_complaint */
+  emailStatus: text("email_status").notNull(),
+  emailProvider: text("email_provider"),
+  emailMessageId: text("email_message_id"),
+  emailError: text("email_error"),
+  emailStatusAt: timestamp("email_status_at"),
+  inboxIds: text("inbox_ids").array(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("publisher_notification_log_publisher_idx").on(table.publisherId, table.createdAt.desc()),
+  index("publisher_notification_log_created_idx").on(table.createdAt.desc()),
+  index("publisher_notification_log_message_idx").on(table.emailMessageId),
+]);
+
+export type PublisherNotificationLogRow = typeof publisherNotificationLog.$inferSelect;
 
 // ملف الحملة: تجمع الوكالة فيه أخبار عميل أو مناسبة، وتستخرج منه تقرير العميل.
 // الأرشفة بدل الحذف. migrations/20261118_publisher_campaigns.sql
@@ -10397,6 +10576,7 @@ export const updatePublisherSchema = z.object({
   address: z.string().optional(),
   isActive: z.boolean().optional(),
   socialPublishMode: z.enum(["off", "approval", "direct"]).optional(),
+  freeTweetMode: z.enum(["off", "approval", "direct"]).optional(),
   suspendedUntil: z.string().nullable().optional(),
   suspensionReason: z.string().optional(),
   publishingEndsAt: z.string().nullable().optional(),
@@ -16239,6 +16419,9 @@ export const publishBannedWords = pgTable("publish_banned_words", {
   isActive: boolean("is_active").default(true).notNull(),
   blockedCount: integer("blocked_count").default(0).notNull(),
   addedBy: varchar("added_by"),
+  // من أضافها: dashboard (اللوحة) | bot (Grok Bot وأمثاله)، واسم البوت للعرض.
+  source: text("source").default("dashboard").notNull(),
+  sourceLabel: text("source_label"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -16259,7 +16442,36 @@ export const publishBannedWordBlocks = pgTable("publish_banned_word_blocks", {
   index("publish_banned_word_blocks_created_idx").on(table.createdAt),
 ]);
 
+// خبر محجوز لرئيس التحرير: طُلب نشره وفيه كلمة محظورة فحُفظ مسودة. صف واحد
+// «pending» لكل خبر (فهرس فريد جزئي)، ثم published | returned | cleared.
+export const publishBannedWordHolds = pgTable("publish_banned_word_holds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  articleId: varchar("article_id").notNull(),
+  language: text("language").default("ar").notNull(),
+  articleTitle: text("article_title"),
+  words: jsonb("words").$type<string[]>().default([]).notNull(),
+  requestedStatus: text("requested_status").notNull(), // published | scheduled
+  requestedScheduledAt: timestamp("requested_scheduled_at"),
+  actorId: varchar("actor_id"),
+  actorLabel: text("actor_label"),
+  surface: text("surface").notNull(), // dashboard | desk | bot
+  // banned_word = حجز آلي لكلمة محظورة | referral = أحاله محرر لرئيس التحرير يدويًا (12-10)
+  kind: text("kind").default("banned_word").notNull(),
+  requestNote: text("request_note"),
+  status: text("status").default("pending").notNull(), // pending | returned | published | cleared | deleted | withdrawn
+  decidedBy: varchar("decided_by"),
+  decidedAt: timestamp("decided_at"),
+  returnNote: text("return_note"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("publish_banned_word_holds_article_idx").on(table.articleId),
+  index("publish_banned_word_holds_status_idx").on(table.status, table.createdAt),
+  uniqueIndex("publish_banned_word_holds_pending_uq").on(table.articleId).where(sql`status = 'pending'`),
+]);
+
 export type PublishBannedWordRow = typeof publishBannedWords.$inferSelect;
+export type PublishBannedWordHoldRow = typeof publishBannedWordHolds.$inferSelect;
 export type PublishBannedWordBlockRow = typeof publishBannedWordBlocks.$inferSelect;
 
 // English articles have a separate primary key space; keep their audit foreign keys independent.
@@ -16582,6 +16794,34 @@ export const seoWeeklyReports = pgTable("seo_weekly_reports", {
 
 export type SeoWeeklyReportRow = typeof seoWeeklyReports.$inferSelect;
 
+// سرعة الأرشفة (shared/seoIndexChecks.ts): صف لكل خبر وموعد فحص (10m / 60m) من URL Inspection API.
+// إضافي فقط؛ لا يُحدَّث الصف بعد كتابته. migrations/20261211_seo_index_checks.sql
+export const seoIndexChecks = pgTable("seo_index_checks", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  language: text("language").notNull(), // ar | en | ur
+  articleId: varchar("article_id").notNull(),
+  url: text("url").notNull(),
+  publishedAt: timestamp("published_at").notNull(),
+  slot: text("slot").notNull(), // 10m | 60m
+  status: text("status").notNull(), // ok | error | missed
+  verdict: text("verdict"), // PASS | PARTIAL | FAIL | NEUTRAL
+  coverageState: text("coverage_state"),
+  indexingState: text("indexing_state"),
+  pageFetchState: text("page_fetch_state"),
+  robotsTxtState: text("robots_txt_state"),
+  lastCrawlTime: timestamp("last_crawl_time"),
+  googleCanonical: text("google_canonical"),
+  errorCode: text("error_code"),
+  errorMessage: text("error_message"),
+  checkedAt: timestamp("checked_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("uq_seo_index_checks_article_slot").on(table.language, table.articleId, table.slot),
+  index("idx_seo_index_checks_published").on(table.publishedAt),
+  index("idx_seo_index_checks_checked").on(table.checkedAt),
+]);
+
+export type SeoIndexCheckRow = typeof seoIndexChecks.$inferSelect;
+
 // ── استوديو بوتات سبق (agent-studio) — shared/agentStudio.ts ──
 // إضافي ومعزول: بوتات بشخصيات، ومهامها المجدولة، وتشغيلاتها، ومحادثتها.
 // لا حذف فعلي للبوتات: deleted_at يخفيه ويوقف مهامه ويبقي سجله.
@@ -16764,3 +17004,7 @@ export const newsRadarDaily = pgTable("news_radar_daily", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 export type NewsRadarDailyRow = typeof newsRadarDaily.$inferSelect;
+
+export { deskItems, deskSignals, deskEvents, deskRuns } from "./servicePages/guideDeskSchema";
+export { guideSources, guideDrafts, guidePublications, guideActions } from "./servicePages/guideSchema";
+export { guideVisitorQuestions } from "./servicePages/guideAskSchema";

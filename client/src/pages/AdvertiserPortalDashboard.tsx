@@ -1,801 +1,640 @@
-import { useEffect, useState } from "react";
-import { Link, useLocation } from "wouter";
+/**
+ * لوحة المعلن (/advertise/dashboard و /advertise/dashboard/receipts):
+ * ترحيب «لافت» بملخص الأسبوع، 4 أرقام، بطاقة لكل إعلان (التقدم، آخر 7 أيام، التقرير، الإيقاف،
+ * التجديد، التعديل وإعادة الإرسال)، والإيصالات وبيانات الحساب.
+ * النموذج المعتمد: https://claude.ai/artifact/5UC7wY18GGGWfXK5qzSxAU
+ */
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { 
-  useAdvertiserProfile, 
-  useAdvertiserAds, 
-  useAdvertiserStats,
-  useAdvertiserLogout 
-} from "@/hooks/useAdvertiser";
-import { 
-  Plus, 
-  FileText, 
-  Eye, 
-  MousePointerClick, 
-  DollarSign,
-  Clock,
-  CheckCircle,
-  XCircle,
-  Pause,
-  LogOut,
-  BarChart3,
-  Loader2,
-  ArrowLeft,
-  AlertCircle,
-  Wallet,
-  Edit2,
-  TrendingUp,
-  ShoppingCart,
-  CreditCard,
-  Star
-} from "lucide-react";
-import { format } from "date-fns";
-import { ar } from "date-fns/locale";
-import sabqLogo from "@assets/sabq-logo.png";
+import { Link, useLocation } from "wouter";
+import { SABQ_AD_PLACEMENT_LABELS, fmtNum, normalizeSaudiMobile } from "@shared/sabqAds";
+import type { PortalAd, PortalData, PortalReceipt } from "@shared/advertiserPortal";
+import { apiRequest, apiUrl, queryClient } from "@/lib/queryClient";
+import { saveAdvertiseDraft } from "@/lib/advertiseDraft";
+import { AdvertiseShell, LafetBubble, fmtSar } from "@/components/sabq-ads/AdvertiseUi";
+import { EMPTY_INVOICE, InvoiceFields, invoiceMissing, invoicePayload, type InvoiceDraft } from "@/components/sabq-ads/InvoiceFields";
+import { formatAddress, type NationalAddress } from "@shared/sabqAdsInvoice";
 
-const statusConfig: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline"; icon: any }> = {
-  pending_approval: { label: "قيد المراجعة", variant: "secondary", icon: Clock },
-  active: { label: "نشط", variant: "default", icon: CheckCircle },
-  paused: { label: "متوقف", variant: "outline", icon: Pause },
-  rejected: { label: "مرفوض", variant: "destructive", icon: XCircle },
-  completed: { label: "مكتمل", variant: "secondary", icon: CheckCircle },
-  expired: { label: "منتهي", variant: "outline", icon: Clock },
+const NOT_SIGNED_IN = "NOT_SIGNED_IN";
+
+/** عرض سعر أو فاتورة ضريبية أرسلها فريق سبق من «محاسب سبق». */
+type PortalDoc = { id: string; kind: "quote" | "invoice"; number: string; totalHalalas: number; adTitle: string; sentAt: string | null; paid: boolean };
+
+async function getJson<T>(path: string): Promise<T> {
+  const r = await fetch(apiUrl(path), { credentials: "include", headers: { Accept: "application/json" } });
+  if (r.status === 401) throw new Error(NOT_SIGNED_IN);
+  if (!r.ok) throw new Error("تعذر التحميل، حدّث الصفحة");
+  return r.json() as Promise<T>;
+}
+
+async function send<T = unknown>(path: string, method: string, body?: unknown): Promise<T> {
+  return apiRequest<T>(path, {
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    silent: true,
+  });
+}
+
+const dayFmt = new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", { day: "numeric", month: "long", timeZone: "Asia/Riyadh" });
+const fmtDay = (v: string | null) => (v ? dayFmt.format(new Date(v.length === 10 ? `${v}T12:00:00+03:00` : v)) : "");
+
+function useSignedInGuard(error: unknown) {
+  const [, navigate] = useLocation();
+  useEffect(() => {
+    if (error instanceof Error && error.message === NOT_SIGNED_IN) navigate("/advertise/login");
+  }, [error, navigate]);
+}
+
+const STATUS: Record<PortalAd["status"], { label: string; cls: string }> = {
+  live: { label: "يعمل", cls: "grn" },
+  reviewing: { label: "تحت المراجعة", cls: "blu" },
+  paused: { label: "موقوف", cls: "amb" },
+  rejected: { label: "مرفوض", cls: "amb" },
+  done: { label: "انتهى", cls: "muted" },
+  pending_payment: { label: "بانتظار الدفع", cls: "muted" },
+  cancelled: { label: "ملغى", cls: "muted" },
 };
 
-function isBudgetExhaustedToday(exhaustedAt: string | Date | null | undefined): boolean {
-  if (!exhaustedAt) return false;
-  const exhaustedDate = new Date(exhaustedAt);
-  const saudiOffset = 3 * 60 * 60 * 1000;
-  const exhaustedSaudiTime = new Date(exhaustedDate.getTime() + saudiOffset);
-  const nowSaudiTime = new Date(Date.now() + saudiOffset);
-  return exhaustedSaudiTime.toISOString().split('T')[0] === nowSaudiTime.toISOString().split('T')[0];
+type Filter = "all" | "live" | "reviewing" | "done";
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: "all", label: "الكل" },
+  { id: "live", label: "تعمل" },
+  { id: "reviewing", label: "تحت المراجعة" },
+  { id: "done", label: "انتهت" },
+];
+
+function matches(ad: PortalAd, f: Filter): boolean {
+  if (f === "all") return true;
+  if (f === "live") return ad.status === "live" || ad.status === "paused";
+  if (f === "reviewing") return ad.status === "reviewing";
+  return ad.status === "done" || ad.status === "rejected";
 }
 
-function formatBudgetSAR(halalas: number | null | undefined): string {
-  if (!halalas) return "-";
-  return (halalas / 100).toFixed(2) + " ر.س";
-}
-
-function StatCard({ title, value, icon: Icon, loading }: { title: string; value: string | number; icon: any; loading?: boolean }) {
+function Tabs({ at }: { at: "ads" | "receipts" }) {
   return (
-    <Card>
-      <CardContent className="pt-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm text-muted-foreground">{title}</p>
-            {loading ? (
-              <Skeleton className="h-8 w-20 mt-1" />
-            ) : (
-              <p className="text-2xl font-bold" data-testid={`stat-${title.replace(/\s/g, '-')}`}>{value}</p>
+    <nav className="seg" aria-label="أقسام حساب المعلن" style={{ marginTop: 0 }}>
+      <Link href="/advertise/dashboard" className={at === "ads" ? "on" : ""} aria-current={at === "ads" ? "page" : undefined}>
+        إعلاناتي
+      </Link>
+      <Link href="/advertise/dashboard/receipts" className={at === "receipts" ? "on" : ""} aria-current={at === "receipts" ? "page" : undefined}>
+        الإيصالات والحساب
+      </Link>
+    </nav>
+  );
+}
+
+function shownOf(ad: PortalAd): number {
+  return ad.viewable || ad.legacyImpressions;
+}
+
+function AdCard({ ad, onRenew, onToggle, busy }: { ad: PortalAd; onRenew: (ad: PortalAd) => void; onToggle: (ad: PortalAd, pause: boolean) => void; busy: boolean }) {
+  const st = STATUS[ad.status];
+  const max = Math.max(1, ...ad.last7);
+  const report = ad.reportToken ? `/ads-report/${encodeURIComponent(ad.reportToken)}` : null;
+  const place = SABQ_AD_PLACEMENT_LABELS[ad.placement];
+  return (
+    <article className="ad" data-testid={`portal-ad-${ad.id}`}>
+      {ad.imageUrl ? <img className="ph" src={ad.imageUrl} alt="" loading="lazy" /> : <div className="ph" />}
+      <div>
+        <div className="row">
+          <div className="t grow">{ad.title}</div>
+          <span className={`pill ${st.cls}`}>{ad.status === "paused" && ad.pausedByAdvertiser ? "أوقفته" : st.label}</span>
+        </div>
+
+        {ad.status === "live" && (
+          <>
+            <div className="d">
+              {place}
+              {ad.goal ? (
+                <>
+                  {" "}· باقة <span className="num">{fmtNum(ad.goal)}</span> ظهور
+                </>
+              ) : null}
+            </div>
+            {ad.goal ? (
+              <div className="bar" aria-hidden="true">
+                <i style={{ width: `${Math.min(100, ad.percent)}%` }} />
+              </div>
+            ) : null}
+            <div className="d">
+              <span className="num">{fmtNum(shownOf(ad))}</span>
+              {ad.goal ? (
+                <>
+                  {" "}من <span className="num">{fmtNum(ad.goal)}</span>
+                </>
+              ) : (
+                " ظهور"
+              )}
+              {" · "}
+              <span className="num">{fmtNum(ad.clicks)}</span> نقرة
+              {ad.expectedDoneDay ? ` · ينتهي تقريبًا ${fmtDay(ad.expectedDoneDay)}` : ""}
+            </div>
+            <div className="adstats">
+              {ad.startDate && (
+                <span>
+                  {Date.parse(ad.startDate) > Date.now() ? "يبدأ" : "بدأ"} <b>{fmtDay(ad.startDate)}</b>
+                </span>
+              )}
+              <span>
+                نسبة النقر <b className="num">{ad.ctr}%</b>
+              </span>
+              {ad.cpcHalalas != null && (
+                <span>
+                  تكلفة النقرة <b className="num">{fmtSar(ad.cpcHalalas)}</b> ر.س
+                </span>
+              )}
+              {ad.spentHalalas != null && (
+                <span>
+                  صُرف <b className="num">{fmtSar(ad.spentHalalas)}</b> ر.س
+                </span>
+              )}
+            </div>
+            <div className="spark7" role="img" aria-label={`الظهور في آخر 7 أيام: ${ad.last7.join("، ")}`}>
+              {ad.last7.map((n, i) => (
+                <i key={i} className={i === 6 ? "t" : ""} style={{ height: `${Math.max(6, Math.round((n / max) * 100))}%` }} />
+              ))}
+            </div>
+            <div className="acts">
+              {report && (
+                <Link href={report} className="btn sec">
+                  التقرير
+                </Link>
+              )}
+              <button className="btn ghost" disabled={busy} onClick={() => onToggle(ad, true)} data-testid={`pause-${ad.id}`}>
+                أوقف مؤقتًا
+              </button>
+            </div>
+          </>
+        )}
+
+        {ad.status === "paused" && (
+          <>
+            <div className="d">
+              {place} · <span className="num">{fmtNum(shownOf(ad))}</span> ظهور · <span className="num">{fmtNum(ad.clicks)}</span> نقرة
+            </div>
+            <div className="d" style={{ marginTop: 6 }}>
+              {ad.pausedByAdvertiser ? "أوقفته أنت. لا يظهر للقراء حتى تستأنفه، وما بقي من الباقة محفوظ." : "أوقفه فريق سبق مؤقتًا. تواصل معنا إن احتجت."}
+            </div>
+            <div className="acts">
+              {ad.pausedByAdvertiser && (
+                <button className="btn" disabled={busy} onClick={() => onToggle(ad, false)} data-testid={`resume-${ad.id}`}>
+                  استأنف
+                </button>
+              )}
+              {report && (
+                <Link href={report} className="btn ghost">
+                  التقرير
+                </Link>
+              )}
+            </div>
+          </>
+        )}
+
+        {ad.status === "reviewing" && (
+          <>
+            <div className="d">
+              {place}
+              {ad.paidHalalas > 0 ? (
+                <>
+                  {" "}· دُفع <span className="num">{fmtSar(ad.paidHalalas)}</span> ر.س
+                </>
+              ) : null}{" "}
+              · أرسلته {fmtDay(ad.createdAt)}
+            </div>
+            <div className="d" style={{ marginTop: 6 }}>
+              نراجعه عادة خلال ساعات العمل، ويصلك بريد عند القرار.
+            </div>
+          </>
+        )}
+
+        {ad.status === "rejected" && (
+          <>
+            <div className="d">{place}</div>
+            <div className="rej">
+              {ad.rejectionReason ? `السبب: ${ad.rejectionReason}.` : "لم نتمكن من نشره."}
+              {ad.paidHalalas > 0 ? (
+                <>
+                  {" "}نعيد لك <span className="num">{fmtSar(ad.paidHalalas)}</span> ر.س إلى وسيلة الدفع نفسها.
+                </>
+              ) : null}
+            </div>
+            <div className="acts">
+              <button className="btn" onClick={() => onRenew(ad)} data-testid={`edit-${ad.id}`}>
+                عدّله وأرسله مرة ثانية
+              </button>
+            </div>
+          </>
+        )}
+
+        {ad.status === "done" && (
+          <>
+            <div className="d">
+              <span className="num">{fmtNum(shownOf(ad))}</span> ظهور · <span className="num">{fmtNum(ad.clicks)}</span> نقرة
+              {ad.endedAt ? ` · انتهى ${fmtDay(ad.endedAt)}` : ""}
+            </div>
+            <div className="acts">
+              <button className="btn sec" onClick={() => onRenew(ad)} data-testid={`renew-${ad.id}`}>
+                جدّده بنقرة
+              </button>
+              {report && (
+                <Link href={report} className="btn ghost">
+                  التقرير
+                </Link>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function AdsView({ data }: { data: PortalData }) {
+  const [, navigate] = useLocation();
+  const [filter, setFilter] = useState<Filter>("all");
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = useMutation({
+    mutationFn: ({ ad, pause }: { ad: PortalAd; pause: boolean }) => send(`/api/advertiser/portal/ads/${encodeURIComponent(ad.id)}/${pause ? "pause" : "resume"}`, "POST"),
+    onSuccess: () => {
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["advertiser-portal"] });
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "تعذر التنفيذ"),
+  });
+
+  const ads = data.ads;
+  const list = useMemo(() => ads.filter((a) => matches(a, filter)), [ads, filter]);
+  const live = ads.filter((a) => a.status === "live");
+  const reviewing = ads.filter((a) => a.status === "reviewing");
+  const firstReport = (live[0] ?? ads.find((a) => a.reportToken))?.reportToken ?? null;
+  const name = data.profile.company || data.profile.name;
+
+  let headline: JSX.Element;
+  if (live.length) {
+    headline = (
+      <>
+        {live.length > 1 ? "إعلاناتك تعمل" : "إعلانك يعمل"}، وظهر <span className="num">{fmtNum(data.week.viewable)}</span> مرة هذا الأسبوع
+      </>
+    );
+  } else if (reviewing.length) headline = <>{reviewing.length > 1 ? "إعلاناتك تحت المراجعة" : "إعلانك تحت المراجعة"}، ويصلك بريد عند القرار</>;
+  else if (ads.length) headline = <>لا إعلان يعمل الآن. جدّد إعلانًا سابقًا أو ابدأ جديدًا</>;
+  else headline = <>ابدأ إعلانك الأول في سبق</>;
+
+  const ch = data.week.changePercent;
+  const bubble =
+    live.length && ch != null ? (
+      ch >= 0 ? (
+        <>
+          نقرات هذا الأسبوع أعلى من الماضي بـ<b className="num">{ch}%</b>.
+        </>
+      ) : (
+        <>
+          نقرات هذا الأسبوع أقل من الماضي بـ<b className="num">{Math.abs(ch)}%</b>. جرّب صورة أوضح.
+        </>
+      )
+    ) : (
+      <>
+        أهلًا <b>{data.profile.name}</b>! أنا لافت، أتابع إعلاناتك هنا.
+      </>
+    );
+
+  function renew(ad: PortalAd) {
+    saveAdvertiseDraft({
+      url: ad.destinationUrl,
+      title: ad.title,
+      imageUrl: ad.imageUrl,
+      cta: ad.callToAction || "اعرف أكثر",
+      name: data.profile.name,
+      email: data.profile.email,
+      mobile: normalizeSaudiMobile(data.profile.phone) ?? "",
+      company: data.profile.company ?? "",
+    });
+    navigate("/advertise/create");
+  }
+
+  async function copyReport() {
+    if (!firstReport) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/ads-report/${encodeURIComponent(firstReport)}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("تعذر النسخ، افتح التقرير وانسخ الرابط من المتصفح");
+    }
+  }
+
+  return (
+    <>
+      <section className="hello">
+        <div>
+          <div className="d">{name}</div>
+          <h1 style={{ fontSize: 24 }}>{headline}</h1>
+          <div className="acts">
+            <Link href="/advertise" className="btn" data-testid="button-new-ad">
+              إعلان جديد
+            </Link>
+            {firstReport && (
+              <button className="btn ghost" onClick={() => void copyReport()}>
+                {copied ? "نُسخ الرابط" : "انسخ رابط التقرير"}
+              </button>
             )}
           </div>
-          <div className="p-3 bg-primary/10 rounded-full">
-            <Icon className="h-6 w-6 text-primary" />
-          </div>
         </div>
-      </CardContent>
-    </Card>
+        <LafetBubble size={84}>{bubble}</LafetBubble>
+      </section>
+
+      <div className="kpis">
+        <div className="kpi">
+          <b className="num">{fmtNum(data.kpis.live)}</b>
+          <span className="d">إعلانات تعمل</span>
+        </div>
+        <div className="kpi">
+          <b className="num">{fmtNum(data.kpis.viewable)}</b>
+          <span className="d">ظهور فعلي على الشاشة</span>
+        </div>
+        <div className="kpi">
+          <b className="num">{fmtNum(data.kpis.clicks)}</b>
+          <span className="d">نقرة</span>
+        </div>
+        <div className="kpi">
+          <b className="num">{data.kpis.ctr}%</b>
+          <span className="d">نسبة النقر</span>
+        </div>
+      </div>
+
+      {ads.length > 0 && (
+        <div className="seg" role="tablist" aria-label="تصفية الإعلانات">
+          {FILTERS.map((f) => (
+            <button key={f.id} role="tab" aria-selected={filter === f.id} className={filter === f.id ? "on" : ""} onClick={() => setFilter(f.id)}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p className="err" role="alert">
+          {error}
+        </p>
+      )}
+      {list.map((ad) => (
+        <AdCard key={ad.id} ad={ad} busy={toggle.isPending} onRenew={renew} onToggle={(a, pause) => toggle.mutate({ ad: a, pause })} />
+      ))}
+      {ads.length > 0 && list.length === 0 && <p className="note center">لا إعلانات في هذا القسم.</p>}
+      {ads.length === 0 && (
+        <div className="group empty">
+          <p className="t">لا إعلانات بعد</p>
+          <p className="d">الصق رابط موقعك، ولافت يجهز لك الإعلان في دقيقة.</p>
+          <Link href="/advertise" className="btn" style={{ marginTop: 8 }}>
+            ابدأ إعلانك الأول
+          </Link>
+        </div>
+      )}
+    </>
+  );
+}
+
+interface PortalInvoice {
+  type: "tax" | "simplified" | null;
+  legalName: string | null;
+  vatNumber: string | null;
+  address: NationalAddress | null;
+  hasVatCertificate: boolean;
+  hasNationalAddress: boolean;
+  updatedAt: string | null;
+}
+
+/** «بيانات الفاتورة»: تُحفظ في الحساب وتُستخدم في كل طلب قادم، فلا يرفع المعلن الشهادة كل مرة. */
+function InvoiceCard() {
+  const q = useQuery<PortalInvoice>({ queryKey: ["advertiser-portal", "invoice"], queryFn: () => getJson("/api/advertiser/portal/invoice") });
+  const [draft, setDraft] = useState<InvoiceDraft | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const saved = q.data;
+  const savedDocs = { vat: !!saved?.hasVatCertificate, address: !!saved?.hasNationalAddress };
+  const startEdit = () => {
+    setError(null);
+    setDraft({
+      ...EMPTY_INVOICE,
+      type: saved?.type === "tax" ? "tax" : "simplified",
+      legalName: saved?.legalName ?? "",
+      vatNumber: saved?.vatNumber ?? "",
+      address: { ...EMPTY_INVOICE.address, ...(saved?.address ?? {}) },
+    });
+  };
+  const save = useMutation({
+    mutationFn: (d: InvoiceDraft) => send("/api/advertiser/portal/invoice", "PUT", invoicePayload(d)),
+    onSuccess: () => {
+      setDraft(null);
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["advertiser-portal", "invoice"] });
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "تعذر الحفظ"),
+  });
+  const gap = draft ? invoiceMissing(draft, savedDocs) : null;
+
+  return (
+    <>
+      <h3>بيانات الفاتورة</h3>
+      <div className="group" data-testid="portal-invoice">
+        {q.isLoading && <div className="item d">لحظة…</div>}
+        {!q.isLoading && !draft && (
+          <div className="item">
+            <div className="grow">
+              {saved?.type === "tax" ? (
+                <>
+                  <div className="t" style={{ fontSize: 14 }}>{saved.legalName}</div>
+                  <div className="d">
+                    الرقم الضريبي <span className="num" dir="ltr">{saved.vatNumber}</span>
+                  </div>
+                  {saved.address && <div className="d">{formatAddress(saved.address)}</div>}
+                  <div className="d">
+                    {saved.hasVatCertificate ? "✓ الشهادة الضريبية" : "✗ الشهادة الضريبية"} ·{" "}
+                    {saved.hasNationalAddress ? "✓ العنوان الوطني" : "✗ العنوان الوطني"}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="t" style={{ fontSize: 14 }}>فاتورة مبسطة</div>
+                  <div className="d">إن كانت منشأتك مسجلة في الضريبة، أضف بياناتها لنصدر لك فاتورة ضريبية باسمها.</div>
+                </>
+              )}
+            </div>
+            <button className="btn ghost" style={{ minHeight: 40 }} onClick={startEdit}>
+              {saved?.type === "tax" ? "عدّل" : "أضف بيانات المنشأة"}
+            </button>
+          </div>
+        )}
+        {draft && (
+          <div className="item" style={{ display: "block" }}>
+            <InvoiceFields value={draft} onChange={(patch) => setDraft((p) => (p ? { ...p, ...patch } : p))} saved={savedDocs} compactLabels />
+            {gap && <p className="err">ينقص: {gap}</p>}
+            {error && <p className="err">{error}</p>}
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              <button className="btn" disabled={!!gap || save.isPending} onClick={() => save.mutate(draft)}>
+                {save.isPending ? "يحفظ…" : "احفظ"}
+              </button>
+              <button className="btn ghost" onClick={() => setDraft(null)}>
+                تراجع
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function ReceiptsView({ data }: { data: PortalData }) {
+  const [, navigate] = useLocation();
+  const receipts = useQuery<{ data: PortalReceipt[] }>({ queryKey: ["advertiser-portal", "receipts"], queryFn: () => getJson("/api/advertiser/portal/receipts") });
+  useSignedInGuard(receipts.error);
+  const rows = Array.isArray(receipts.data?.data) ? receipts.data!.data : [];
+  const docsQ = useQuery<{ data: PortalDoc[] }>({ queryKey: ["advertiser-portal", "documents"], queryFn: () => getJson("/api/advertiser/portal/documents") });
+  const docs = Array.isArray(docsQ.data?.data) ? docsQ.data!.data : [];
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(data.profile.name);
+  const [company, setCompany] = useState(data.profile.company ?? "");
+  const [error, setError] = useState<string | null>(null);
+
+  const save = useMutation({
+    mutationFn: () => send("/api/advertiser/portal/profile", "PATCH", { name: name.trim(), company: company.trim() }),
+    onSuccess: () => {
+      setEditing(false);
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["advertiser-portal"] });
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "تعذر الحفظ"),
+  });
+  const logout = useMutation({
+    mutationFn: () => send("/api/advertiser/logout", "POST"),
+    onSettled: () => {
+      queryClient.removeQueries({ queryKey: ["advertiser-portal"] });
+      queryClient.removeQueries({ queryKey: ["/api/sabq-ads/public/packages"] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/advertiser/me"] });
+      navigate("/advertise/login");
+    },
+  });
+
+  return (
+    <>
+      <h1 style={{ fontSize: 24 }}>الإيصالات</h1>
+      <p className="d" style={{ margin: "4px 0 0" }}>
+        إيصال لكل دفعة، يوضح المبلغ قبل الضريبة وضريبة القيمة المضافة 15%.
+      </p>
+      <div className="group" style={{ marginTop: 14 }}>
+        {receipts.isLoading && <div className="item d">لحظة…</div>}
+        {!receipts.isLoading && rows.length === 0 && docs.length === 0 && <div className="item d">لا دفعات بعد.</div>}
+        {docs.map((d) => (
+          <div className="item" key={d.id} data-testid={`doc-${d.id}`}>
+            <span className="pdf-ico" aria-hidden="true">
+              PDF
+            </span>
+            <div className="grow">
+              <div className="t" style={{ fontSize: 14 }}>
+                {d.kind === "invoice" ? "فاتورة ضريبية" : "عرض سعر"} · {d.adTitle}
+              </div>
+              <div className="d">
+                <span className="num">{d.number}</span> · <span className="num">{fmtSar(d.totalHalalas)}</span> ر.س · {fmtDay(d.sentAt)}
+              </div>
+            </div>
+            <span className={`pill ${d.paid ? "grn" : "blu"}`}>{d.paid ? (d.kind === "invoice" ? "مسددة" : "مسدد") : "بانتظار السداد"}</span>
+            <a href={apiUrl(`/api/advertiser/portal/documents/${encodeURIComponent(d.id)}/file`)} target="_blank" rel="noopener noreferrer" className="btn ghost" style={{ minHeight: 40 }}>
+              حمّل
+            </a>
+          </div>
+        ))}
+        {rows.map((r) => (
+          <div className="item" key={r.id} data-testid={`receipt-${r.id}`}>
+            <div className="grow">
+              <div className="t" style={{ fontSize: 14 }}>
+                {r.adTitle || "إعلان"}
+                {r.impressions ? (
+                  <>
+                    {" "}· باقة <span className="num">{fmtNum(r.impressions)}</span>
+                  </>
+                ) : null}
+              </div>
+              <div className="d">
+                {fmtDay(r.createdAt)} · <span className="num">{fmtSar(r.totalHalalas)}</span> ر.س شامل الضريبة
+              </div>
+            </div>
+            <span className={`pill ${r.state === "paid" ? "grn" : "amb"}`}>{r.state === "paid" ? "مدفوعة" : "تُعاد"}</span>
+            <Link href={`/advertise/dashboard/receipts/${encodeURIComponent(r.id)}`} className="btn ghost" style={{ minHeight: 40 }}>
+              الإيصال
+            </Link>
+          </div>
+        ))}
+      </div>
+
+      <InvoiceCard />
+
+      <h3>الحساب</h3>
+      <div className="group">
+        {editing ? (
+          <div className="item" style={{ display: "block" }}>
+            <input className="in" value={name} onChange={(e) => setName(e.target.value)} aria-label="الاسم" placeholder="الاسم" />
+            <input className="in" value={company} onChange={(e) => setCompany(e.target.value)} aria-label="الجهة" placeholder="اسم الجهة (اختياري)" />
+            {error && <p className="err">{error}</p>}
+            <div className="acts">
+              <button className="btn" disabled={save.isPending || name.trim().length < 2} onClick={() => save.mutate()}>
+                احفظ
+              </button>
+              <button className="btn ghost" onClick={() => setEditing(false)}>
+                إلغاء
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="item">
+            <div className="grow">
+              <div className="t">{data.profile.company || data.profile.name}</div>
+              <div className="d">
+                {data.profile.company ? `${data.profile.name} · ` : ""}
+                <span className="num">{data.profile.email}</span>
+              </div>
+            </div>
+            <button className="btn sec" onClick={() => setEditing(true)}>
+              عدّل
+            </button>
+          </div>
+        )}
+        <div className="item">
+          <div className="grow">
+            <div className="t">خروج</div>
+            <div className="d">من هذا الجهاز فقط.</div>
+          </div>
+          <button className="btn ghost" disabled={logout.isPending} onClick={() => logout.mutate()} data-testid="button-logout">
+            خروج
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 
 export default function AdvertiserPortalDashboard() {
-  const [, navigate] = useLocation();
-  const { toast } = useToast();
-  const { data: profile, isLoading: profileLoading, error: profileError } = useAdvertiserProfile();
-  const { data: ads, isLoading: adsLoading } = useAdvertiserAds();
-  const { data: stats, isLoading: statsLoading } = useAdvertiserStats();
-  const logoutMutation = useAdvertiserLogout();
-  
-  // Budget editing state
-  const [budgetDialogOpen, setBudgetDialogOpen] = useState(false);
-  const [editingAd, setEditingAd] = useState<any>(null);
-  const [budgetEnabled, setBudgetEnabled] = useState(false);
-  const [budgetAmount, setBudgetAmount] = useState("");
-  const [remainingBudget, setRemainingBudget] = useState<number | null>(null);
-  
-  // Purchase dialog state
-  const [purchaseDialogOpen, setPurchaseDialogOpen] = useState(false);
-  const [purchaseAd, setPurchaseAd] = useState<any>(null);
-  const [selectedPackageId, setSelectedPackageId] = useState<string | null>(null);
-  
-  // Fetch packages and wallet
-  const { data: packagesData, isLoading: packagesLoading } = useQuery<{ data?: any[] }>({
-    queryKey: ["/api/advertiser-payments/packages"],
-    enabled: purchaseDialogOpen,
-  });
-  
-  const { data: walletData, refetch: refetchWallet } = useQuery<{ data?: { balanceSAR?: number } }>({
-    queryKey: ["/api/advertiser-payments/wallet"],
-  });
-  
-  const purchasePackageMutation = useMutation({
-    mutationFn: async ({ packageId, adId }: { packageId: string; adId?: string }) => {
-      return await apiRequest("/api/advertiser-payments/purchase-package", {
-        method: "POST",
-        body: JSON.stringify({ packageId, adId }),
-      });
-    },
-    onSuccess: (data) => {
-      if (data.data?.paymentUrl) {
-        window.location.href = data.data.paymentUrl;
-      } else {
-        toast({
-          title: "خطأ",
-          description: "لم يتم الحصول على رابط الدفع",
-          variant: "destructive",
-        });
-      }
-    },
-    onError: (error: any) => {
-      toast({
-        title: "خطأ",
-        description: error.message || "فشل في بدء عملية الشراء",
-        variant: "destructive",
-      });
-    },
-  });
-  
-  const openPurchaseDialog = (ad: any) => {
-    setPurchaseAd(ad);
-    setSelectedPackageId(null);
-    setPurchaseDialogOpen(true);
-  };
-  
-  const handlePurchasePackage = () => {
-    if (!selectedPackageId) return;
-    purchasePackageMutation.mutate({
-      packageId: selectedPackageId,
-      adId: purchaseAd?.id,
-    });
-  };
-  
-  // Calculate remaining budget (totalBudget - totalCost)
-  const calculateRemainingBudget = (ad: any): number | null => {
-    if (!ad.totalBudget) return null; // No total budget set
-    const totalBudgetHalalas = ad.totalBudget;
-    const totalCostHalalas = Math.round((ad.totalCost || 0) * 100); // totalCost is in SAR
-    return Math.max(0, totalBudgetHalalas - totalCostHalalas);
-  };
-  
-  const updateBudgetMutation = useMutation({
-    mutationFn: async ({ adId, dailyBudgetEnabled, dailyBudget }: { adId: string; dailyBudgetEnabled: boolean; dailyBudget: number | null }) => {
-      return await apiRequest(`/api/native-ads/my-ads/${adId}/budget`, {
-        method: 'PATCH',
-        body: JSON.stringify({ dailyBudgetEnabled, dailyBudget }),
-      });
-    },
-    onSuccess: (data) => {
-      toast({
-        title: "تم التحديث",
-        description: data.message || "تم تحديث الميزانية اليومية بنجاح",
-      });
-      queryClient.invalidateQueries({ queryKey: ["/api/advertiser/ads"] });
-      setBudgetDialogOpen(false);
-      setEditingAd(null);
-    },
-    onError: (error: any) => {
-      toast({
-        title: "خطأ",
-        description: error.message || "فشل في تحديث الميزانية",
-        variant: "destructive",
-      });
-    },
-  });
-  
-  const openBudgetDialog = (ad: any) => {
-    setEditingAd(ad);
-    setBudgetEnabled(ad.dailyBudgetEnabled || false);
-    setBudgetAmount(ad.dailyBudget ? (ad.dailyBudget / 100).toString() : "");
-    setRemainingBudget(calculateRemainingBudget(ad));
-    setBudgetDialogOpen(true);
-  };
-  
-  const handleSaveBudget = () => {
-    if (!editingAd) return;
-    
-    const budgetInHalalas = budgetEnabled && budgetAmount ? Math.round(parseFloat(budgetAmount) * 100) : null;
-    
-    if (budgetEnabled && (!budgetInHalalas || budgetInHalalas < 1000)) {
-      toast({
-        title: "خطأ",
-        description: "الحد الأدنى للميزانية اليومية هو 10 ريال",
-        variant: "destructive",
-      });
-      return;
-    }
-    
-    // Validate daily budget doesn't exceed remaining budget
-    if (budgetEnabled && budgetInHalalas && remainingBudget !== null && budgetInHalalas > remainingBudget) {
-      toast({
-        title: "خطأ",
-        description: `الميزانية اليومية تتجاوز الميزانية المتبقية (${(remainingBudget / 100).toFixed(2)} ر.س)`,
-        variant: "destructive",
-      });
-      return;
-    }
-    
-    updateBudgetMutation.mutate({
-      adId: editingAd.id,
-      dailyBudgetEnabled: budgetEnabled,
-      dailyBudget: budgetInHalalas,
-    });
-  };
+  const [location] = useLocation();
+  const at: "ads" | "receipts" = location.startsWith("/advertise/dashboard/receipts") ? "receipts" : "ads";
+  const portal = useQuery<PortalData>({ queryKey: ["advertiser-portal"], queryFn: () => getJson("/api/advertiser/portal"), retry: false, refetchInterval: 60_000 });
+  useSignedInGuard(portal.error);
 
   useEffect(() => {
-    document.title = "لوحة تحكم المعلن - سبق";
-  }, []);
-
-  useEffect(() => {
-    if (profileError && !profileLoading) {
-      navigate("/advertise/login");
-    }
-  }, [profileError, profileLoading, navigate]);
-
-  const handleLogout = async () => {
-    try {
-      await logoutMutation.mutateAsync();
-      toast({
-        title: "تم تسجيل الخروج",
-        description: "نراك قريباً!",
-      });
-      navigate("/advertise/login");
-    } catch (error) {
-      toast({
-        title: "خطأ",
-        description: "فشل تسجيل الخروج",
-        variant: "destructive",
-      });
-    }
-  };
-
-  if (profileLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background" dir="rtl">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (!profile) {
-    return null;
-  }
-
-  const formatNumber = (num: number) => {
-    return num.toLocaleString('en-US');
-  };
-
-  const formatCurrency = (amount: number) => {
-    return amount.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }) + ' ر.س';
-  };
-
-  const calculateCTR = (clicks: number, impressions: number) => {
-    if (impressions === 0) return "0%";
-    return ((clicks / impressions) * 100).toFixed(2) + "%";
-  };
+    document.title = at === "ads" ? "لوحة المعلن - سبق" : "الإيصالات - سبق";
+  }, [at]);
 
   return (
-    <div className="min-h-screen bg-muted/30" dir="rtl">
-      <header className="bg-background border-b sticky top-0 z-10">
-        <div className="container mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <Link href="/">
-                <img 
-                  src={sabqLogo} 
-                  alt="سبق" 
-                  className="h-8"
-                  data-testid="img-logo"
-                />
-              </Link>
-              <div className="h-6 w-px bg-border" />
-              <span className="text-sm font-medium text-muted-foreground">منصة المعلنين</span>
-            </div>
-            <div className="flex items-center gap-4">
-              <span className="text-sm text-muted-foreground" data-testid="text-user-name">
-                مرحباً، {profile.name}
-              </span>
-              <Button 
-                variant="ghost" 
-                size="sm" 
-                onClick={handleLogout}
-                disabled={logoutMutation.isPending}
-                data-testid="button-logout"
-                className="gap-2"
-              >
-                {logoutMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <LogOut className="h-4 w-4" />
-                )}
-                خروج
-              </Button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main className="container mx-auto px-4 py-8">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-          <div>
-            <h1 className="text-2xl font-bold" data-testid="text-page-title">لوحة التحكم</h1>
-            <p className="text-muted-foreground">مراقبة وإدارة إعلاناتك</p>
-          </div>
-          <div className="flex gap-2">
-            <Link href="/advertise">
-              <Button variant="outline" className="gap-2" data-testid="link-advertise-home">
-                <ArrowLeft className="h-4 w-4" />
-                الرئيسية
-              </Button>
-            </Link>
-            <Link href="/advertise/create">
-              <Button className="gap-2" data-testid="button-create-ad">
-                <Plus className="h-4 w-4" />
-                إنشاء إعلان جديد
-              </Button>
-            </Link>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          <StatCard 
-            title="إجمالي الإعلانات" 
-            value={formatNumber(stats?.totalAds ?? 0)} 
-            icon={FileText}
-            loading={statsLoading}
-          />
-          <StatCard 
-            title="الإعلانات النشطة" 
-            value={formatNumber(stats?.activeAds ?? 0)} 
-            icon={CheckCircle}
-            loading={statsLoading}
-          />
-          <StatCard 
-            title="إجمالي المشاهدات" 
-            value={formatNumber(stats?.totalImpressions ?? 0)} 
-            icon={Eye}
-            loading={statsLoading}
-          />
-          <StatCard 
-            title="إجمالي النقرات" 
-            value={formatNumber(stats?.totalClicks ?? 0)} 
-            icon={MousePointerClick}
-            loading={statsLoading}
-          />
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-8">
-          <Card className="col-span-1">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <BarChart3 className="h-5 w-5" />
-                ملخص الأداء
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground">إعلانات قيد المراجعة</span>
-                {statsLoading ? (
-                  <Skeleton className="h-6 w-8" />
-                ) : (
-                  <Badge variant="secondary" data-testid="stat-pending">{formatNumber(stats?.pendingAds ?? 0)}</Badge>
-                )}
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground">إجمالي التكلفة</span>
-                {statsLoading ? (
-                  <Skeleton className="h-6 w-20" />
-                ) : (
-                  <span className="font-semibold" data-testid="stat-cost">
-                    {formatCurrency(stats?.totalCost ?? 0)}
-                  </span>
-                )}
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground">معدل النقر (CTR)</span>
-                {statsLoading ? (
-                  <Skeleton className="h-6 w-12" />
-                ) : (
-                  <span className="font-semibold" data-testid="stat-ctr">
-                    {calculateCTR(stats?.totalClicks ?? 0, stats?.totalImpressions ?? 0)}
-                  </span>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>إعلاناتي</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {adsLoading ? (
-              <div className="space-y-4">
-                {[1, 2, 3].map((i) => (
-                  <Skeleton key={i} className="h-16 w-full" />
-                ))}
-              </div>
-            ) : ads && ads.length > 0 ? (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>العنوان</TableHead>
-                      <TableHead>الحالة</TableHead>
-                      <TableHead className="text-center">المشاهدات</TableHead>
-                      <TableHead className="text-center">النقرات</TableHead>
-                      <TableHead className="text-center">CTR</TableHead>
-                      <TableHead className="text-center">التكلفة الإجمالية</TableHead>
-                      <TableHead>تاريخ الإنشاء</TableHead>
-                      <TableHead className="text-center">الإجراءات</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {ads.map((ad) => {
-                      const status = statusConfig[ad.status] || statusConfig.pending_approval;
-                      const StatusIcon = status.icon;
-                      return (
-                        <TableRow key={ad.id} data-testid={`row-ad-${ad.id}`}>
-                          <TableCell>
-                            <div className="flex items-center gap-3">
-                              {ad.imageUrl && (
-                                <img 
-                                  src={ad.imageUrl} 
-                                  alt={ad.title}
-                                  className="w-12 h-8 object-cover rounded"
-                                />
-                              )}
-                              <div>
-                                <p className="font-medium line-clamp-1">{ad.title}</p>
-                                {ad.description && (
-                                  <p className="text-xs text-muted-foreground line-clamp-1">{ad.description}</p>
-                                )}
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex flex-col gap-1">
-                              <Badge variant={status.variant} className="gap-1" data-testid={`badge-status-${ad.id}`}>
-                                <StatusIcon className="h-3 w-3" />
-                                {status.label}
-                              </Badge>
-                              {(() => {
-                                const usagePercent = (ad as any).dailyBudgetUsagePercent || 0;
-                                const todaySpend = (ad as any).todaySpendHalalas || 0;
-                                const dailyBudget = (ad as any).dailyBudget || 0;
-                                const remainingToday = Math.max(0, dailyBudget - todaySpend);
-                                const isExhausted = isBudgetExhaustedToday((ad as any).dailyBudgetExhaustedAt) || usagePercent >= 100;
-                                const isWarning = usagePercent >= 80 && usagePercent < 100;
-                                
-                                if (!(ad as any).dailyBudgetEnabled) return null;
-                                
-                                return (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Badge 
-                                        variant={isExhausted ? "destructive" : "secondary"}
-                                        className={`text-xs gap-1 cursor-help ${isWarning ? "border-orange-500 text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/30" : ""}`}
-                                        data-testid={isExhausted ? `badge-budget-exhausted-${ad.id}` : isWarning ? `badge-budget-warning-${ad.id}` : `badge-budget-${ad.id}`}
-                                      >
-                                        {isExhausted ? (
-                                          <>
-                                            <AlertCircle className="h-3 w-3" />
-                                            انتهى الحد اليومي
-                                          </>
-                                        ) : isWarning ? (
-                                          <>
-                                            <AlertCircle className="h-3 w-3" />
-                                            متبقي: {formatBudgetSAR(remainingToday)}
-                                          </>
-                                        ) : (
-                                          <>
-                                            <Wallet className="h-3 w-3" />
-                                            {formatBudgetSAR(dailyBudget)}/يوم ({100 - usagePercent}% متبقي)
-                                          </>
-                                        )}
-                                      </Badge>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="bottom" dir="rtl">
-                                      <div className="text-sm space-y-1">
-                                        <p className="font-semibold border-b pb-1 mb-1">الميزانية اليومية</p>
-                                        <p>الحد اليومي: {formatBudgetSAR(dailyBudget)}</p>
-                                        <p>الإنفاق اليوم: {formatBudgetSAR(todaySpend)}</p>
-                                        <p className={isExhausted ? "text-destructive font-semibold" : isWarning ? "text-orange-500 font-semibold" : "text-green-600 dark:text-green-400"}>
-                                          المتبقي اليوم: {formatBudgetSAR(remainingToday)}
-                                        </p>
-                                        <p className="text-muted-foreground text-xs">نسبة الاستخدام: {usagePercent}%</p>
-                                        {isExhausted && (
-                                          <p className="text-muted-foreground text-xs mt-2 border-t pt-1">سيتم إعادة التفعيل عند منتصف الليل</p>
-                                        )}
-                                      </div>
-                                    </TooltipContent>
-                                  </Tooltip>
-                                );
-                              })()}
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-center">{formatNumber(ad.impressions)}</TableCell>
-                          <TableCell className="text-center">{formatNumber(ad.clicks)}</TableCell>
-                          <TableCell className="text-center">{calculateCTR(ad.clicks, ad.impressions)}</TableCell>
-                          <TableCell className="text-center">{formatCurrency(ad.totalCost || 0)}</TableCell>
-                          <TableCell className="text-muted-foreground">
-                            {format(new Date(ad.createdAt), 'dd/MM/yyyy', { locale: ar })}
-                          </TableCell>
-                          <TableCell className="text-center">
-                            <div className="flex items-center justify-center gap-2">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => openBudgetDialog(ad)}
-                                className="gap-1"
-                                data-testid={`button-edit-budget-${ad.id}`}
-                              >
-                                <TrendingUp className="h-3 w-3" />
-                                تعديل الميزانية
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="default"
-                                onClick={() => openPurchaseDialog(ad)}
-                                className="gap-1"
-                                data-testid={`button-purchase-${ad.id}`}
-                              >
-                                <ShoppingCart className="h-3 w-3" />
-                                شراء المزيد
-                              </Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            ) : (
-              <div className="text-center py-12">
-                <FileText className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-                <h3 className="text-lg font-medium mb-2">لا توجد إعلانات بعد</h3>
-                <p className="text-muted-foreground mb-4">
-                  ابدأ بإنشاء إعلانك الأول للوصول إلى جمهورك المستهدف
-                </p>
-                <Link href="/advertise/create">
-                  <Button data-testid="button-create-first-ad">
-                    <Plus className="h-4 w-4 ml-2" />
-                    إنشاء إعلان جديد
-                  </Button>
-                </Link>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </main>
-      
-      <Dialog open={budgetDialogOpen} onOpenChange={setBudgetDialogOpen}>
-        <DialogContent dir="rtl" className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>تعديل الميزانية اليومية</DialogTitle>
-            <DialogDescription>
-              {editingAd?.title}
-              {(editingAd as any)?.dailyBudgetExhaustedAt && isBudgetExhaustedToday((editingAd as any)?.dailyBudgetExhaustedAt) && (
-                <div className="mt-2 p-2 bg-destructive/10 rounded-md text-destructive text-sm flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4" />
-                  <span>استنفذت الميزانية اليومية. ارفع الحد لإعادة تفعيل الإعلان.</span>
-                </div>
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          
-          <div className="space-y-4 py-4">
-            {remainingBudget !== null && (
-              <div className="bg-muted/50 rounded-lg p-3 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">الميزانية المتبقية:</span>
-                  <span className="font-semibold text-primary" data-testid="text-remaining-budget">
-                    {(remainingBudget / 100).toFixed(2)} ر.س
-                  </span>
-                </div>
-              </div>
-            )}
-            
-            <div className="flex items-center justify-between">
-              <Label htmlFor="budget-enabled">تفعيل الحد اليومي</Label>
-              <Switch
-                id="budget-enabled"
-                checked={budgetEnabled}
-                onCheckedChange={setBudgetEnabled}
-                data-testid="switch-budget-enabled"
-              />
-            </div>
-            
-            {budgetEnabled && (
-              <div className="space-y-2">
-                <Label htmlFor="budget-amount">الميزانية اليومية (ريال سعودي)</Label>
-                <Input
-                  id="budget-amount"
-                  type="number"
-                  min="10"
-                  max={remainingBudget !== null ? remainingBudget / 100 : undefined}
-                  step="1"
-                  value={budgetAmount}
-                  onChange={(e) => setBudgetAmount(e.target.value)}
-                  placeholder="مثال: 100"
-                  data-testid="input-budget-amount"
-                />
-                <p className="text-xs text-muted-foreground">
-                  الحد الأدنى 10 ريال. سيتوقف الإعلان عند الوصول لهذا الحد يومياً.
-                  {remainingBudget !== null && (
-                    <span className="block mt-1 text-amber-600 dark:text-amber-400">
-                      الحد الأقصى: {(remainingBudget / 100).toFixed(2)} ر.س (الميزانية المتبقية)
-                    </span>
-                  )}
-                </p>
-              </div>
-            )}
-          </div>
-          
-          <DialogFooter className="gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setBudgetDialogOpen(false)}
-              data-testid="button-cancel-budget"
-            >
-              إلغاء
-            </Button>
-            <Button
-              onClick={handleSaveBudget}
-              disabled={updateBudgetMutation.isPending}
-              data-testid="button-save-budget"
-            >
-              {updateBudgetMutation.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin ml-2" />
-              ) : null}
-              حفظ التغييرات
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      
-      <Dialog open={purchaseDialogOpen} onOpenChange={setPurchaseDialogOpen}>
-        <DialogContent dir="rtl" className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <CreditCard className="h-5 w-5 text-primary" />
-              شراء المزيد من الظهور
-            </DialogTitle>
-            <DialogDescription>
-              {purchaseAd?.title}
-            </DialogDescription>
-          </DialogHeader>
-          
-          <div className="space-y-6 py-4">
-            {walletData?.data && (
-              <div className="bg-primary/5 border border-primary/20 rounded-lg p-4 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 bg-primary/10 rounded-full">
-                    <Wallet className="h-5 w-5 text-primary" />
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">رصيدك الحالي</p>
-                    <p className="text-xl font-bold">{walletData.data.balanceSAR} ر.س</p>
-                  </div>
-                </div>
-              </div>
-            )}
-            
-            <div className="space-y-3">
-              <h4 className="font-medium">اختر الباقة المناسبة:</h4>
-              {packagesLoading ? (
-                <div className="space-y-3">
-                  <Skeleton className="h-20 w-full" />
-                  <Skeleton className="h-20 w-full" />
-                  <Skeleton className="h-20 w-full" />
-                </div>
-              ) : (
-                <div className="grid gap-3">
-                  {packagesData?.data?.map((pkg: any) => (
-                    <div
-                      key={pkg.id}
-                      onClick={() => setSelectedPackageId(pkg.id)}
-                      className={`border rounded-lg p-4 cursor-pointer transition-all ${
-                        selectedPackageId === pkg.id
-                          ? "border-primary bg-primary/5 ring-2 ring-primary/20"
-                          : pkg.isFeatured
-                          ? "border-primary/30 bg-primary/5 hover-elevate"
-                          : "hover-elevate"
-                      }`}
-                      data-testid={`package-${pkg.id}`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <p className="font-medium">{pkg.nameAr}</p>
-                            {pkg.isFeatured && (
-                              <Badge variant="default" className="text-xs">
-                                <Star className="h-3 w-3 ml-1" />
-                                الأفضل
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="text-sm text-muted-foreground">
-                            {(pkg.impressions + pkg.bonusImpressions).toLocaleString("en-US")} ظهور
-                            {pkg.bonusImpressions > 0 && (
-                              <span className="text-primary mr-1">
-                                (+{pkg.bonusImpressions.toLocaleString("en-US")} مجاني)
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                        <Badge variant={pkg.isFeatured ? "default" : "secondary"} className="text-base">
-                          {(pkg.priceHalalas / 100).toFixed(0)} ر.س
-                        </Badge>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            
-            <div className="text-center text-sm text-muted-foreground">
-              للتواصل حول خيارات الإعلان المخصصة، تواصل معنا على:
-              <br />
-              <a href="mailto:ads@sabq.org" className="text-primary hover:underline">ads@sabq.org</a>
-            </div>
-          </div>
-          
-          <DialogFooter className="gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setPurchaseDialogOpen(false)}
-              data-testid="button-close-purchase"
-            >
-              إلغاء
-            </Button>
-            <Button
-              onClick={handlePurchasePackage}
-              disabled={!selectedPackageId || purchasePackageMutation.isPending}
-              data-testid="button-confirm-purchase"
-            >
-              {purchasePackageMutation.isPending && (
-                <Loader2 className="h-4 w-4 animate-spin ml-2" />
-              )}
-              المتابعة للدفع
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+    <AdvertiseShell right={<Link href="/advertise">أعلن معنا</Link>}>
+      <div data-testid="advertiser-dashboard">
+        <Tabs at={at} />
+        {portal.isLoading && <p className="note">لحظة…</p>}
+        {portal.error instanceof Error && portal.error.message !== NOT_SIGNED_IN && (
+          <p className="err" role="alert">
+            {portal.error.message}
+          </p>
+        )}
+        {portal.data && (at === "ads" ? <AdsView data={portal.data} /> : <ReceiptsView data={portal.data} />)}
+      </div>
+    </AdvertiseShell>
   );
 }

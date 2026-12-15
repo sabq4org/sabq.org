@@ -60,6 +60,7 @@ export interface ProfileUser {
   profileImageUrl: string | null;
   jobTitle: string | null;
   department: string | null;
+  bio: string | null;
   createdAt: string | null;
   lastActivityAt: string | null;
   emailVerified: boolean;

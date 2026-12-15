@@ -2,7 +2,7 @@ import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzl
 import { db } from "../db";
 import { aiGateway } from "../ai/gateway";
 import { memoryCache } from "../memoryCache";
-import { articles, comments, editorialNotifications, worldDays } from "@shared/schema";
+import { articles, comments, editorialNotifications, socialPosts, worldDays } from "@shared/schema";
 
 export type WriterIdea = {
   id: string;
@@ -21,6 +21,31 @@ function plainText(value: string): string {
 function parseJson<T>(content: string): T {
   const cleaned = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   return JSON.parse(cleaned) as T;
+}
+
+const IDEA_COACH_TOTAL_TIMEOUT_MS = 30_000;
+
+function deadlineError() {
+  return new Error("OPINION_IDEA_COACH_TIMEOUT");
+}
+
+async function completeIdeaCoachWithinDeadline(
+  request: Parameters<typeof aiGateway.complete>[0],
+  deadline: number,
+) {
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) throw deadlineError();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      aiGateway.complete({ ...request, timeoutMs: remainingMs }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(deadlineError()), remainingMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 // مقالات الرأي التي يملكها الكاتب (كاتبًا أو مُرسِلًا).
@@ -74,6 +99,22 @@ function deskNextAction(status: string, reviewStatus: string | null): string {
 
 // كل قسم من المساحة باستعلام محدود مستقل بدل جلب كل مقالات الكاتب بنصها الكامل
 // ثم الترتيب في الذاكرة. لا عمود content في أي منها: الاستجابة لا تعيد النص.
+/** حالات مقترح التغريدة التي تمنع مقترحًا جديدًا لنفس المقال. */
+const WRITER_LIVE_SOCIAL_STATUSES = ["scheduled", "processing", "published"];
+
+async function getWriterLiveSocialArticleIds(userId: string, articleIds: string[]): Promise<Set<string>> {
+  if (articleIds.length === 0) return new Set();
+  const rows = await db
+    .select({ articleId: socialPosts.articleId })
+    .from(socialPosts)
+    .where(and(
+      inArray(socialPosts.articleId, articleIds),
+      eq(socialPosts.createdByUserId, userId),
+      inArray(socialPosts.status, WRITER_LIVE_SOCIAL_STATUSES),
+    ));
+  return new Set(rows.map((row) => row.articleId).filter((id): id is string => Boolean(id)));
+}
+
 export async function getOpinionAuthorWorkspace(userId: string, options: WriterWorkspaceOptions = {}) {
   const scope = writerOpinionScope(userId);
   const trackingLimit = options.trackingLimit === undefined
@@ -189,6 +230,13 @@ export async function getOpinionAuthorWorkspace(userId: string, options: WriterW
     trackingTotal = row?.count ?? 0;
   }
 
+  // مقالات نُشر مقترح تغريدتها (أو جُدول): زر «اقتراح منشور X» يختفي عنها،
+  // فالخادم يرفض مقترحًا ثانيًا لها بـ409 (submitOpinionAuthorSocialProposal).
+  const socialLiveIds = await getWriterLiveSocialArticleIds(
+    userId,
+    trackingRows.filter((article) => article.status === "published").map((article) => article.id),
+  );
+
   const desk = deskRows.map((article) => ({
     id: article.id,
     title: article.title,
@@ -218,6 +266,7 @@ export async function getOpinionAuthorWorkspace(userId: string, options: WriterW
       reviewedAt: article.reviewedAt,
       updatedAt: article.updatedAt || article.createdAt,
       createdAt: article.createdAt,
+      socialPostLive: socialLiveIds.has(article.id),
     })),
     // حقل إضافي اختياري: العملاء الحاليون يتجاهلونه ويستلمون القائمة كاملة.
     trackingPage: {
@@ -386,7 +435,7 @@ export async function generateWriterIdeas(userId: string): Promise<{ ideas: Writ
 }
 
 export async function coachWriterIdea(userId: string, idea: string) {
-  const response = await aiGateway.complete({
+  const request = {
     feature: "opinion-writer-coach",
     userId,
     messages: [
@@ -397,8 +446,28 @@ export async function coachWriterIdea(userId: string, idea: string) {
       { role: "user", content: idea },
     ],
     options: { jsonMode: true, temperature: 0.55, maxTokens: 1400 },
-  });
-  return parseJson<Record<string, unknown>>(response.content);
+  } satisfies Parameters<typeof aiGateway.complete>[0];
+  const deadline = Date.now() + IDEA_COACH_TOTAL_TIMEOUT_MS;
+  const response = await completeIdeaCoachWithinDeadline(request, deadline);
+  try {
+    return parseJson<Record<string, unknown>>(response.content);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    // JSON المبتور (خصوصًا النص العربي) يستحق محاولة تصحيح واحدة فقط؛ لا نعيد
+    // بناء JSON جزئيًا لأن ذلك قد يغيّر معنى إجابة المدرب أو يخترع حقولًا.
+    const repairedResponse = await completeIdeaCoachWithinDeadline({
+      ...request,
+      messages: [
+        ...request.messages,
+        {
+          role: "system",
+          content: "أعد المحاولة. كانت الإجابة السابقة JSON مبتورًا. أعد كائن JSON مكتملًا فقط، دون Markdown أو شرح، وبنفس الحقول المطلوبة. اختصر النصوص إذا لزم كي تنهي جميع السلاسل والأقواس.",
+        },
+      ],
+      options: { ...request.options, maxTokens: 1800 },
+    }, deadline);
+    return parseJson<Record<string, unknown>>(repairedResponse.content);
+  }
 }
 
 async function getOwnedArticle(userId: string, articleId: string) {

@@ -43,4 +43,17 @@ describe("ArticleView SEO rendering", () => {
     expect(html).toContain("آخر تحديث");
     expect(html).toContain('dateTime="2026-09-08T02:00:00.000Z"');
   });
+
+  it("keeps an institutional byline as text and trims a named byline", () => {
+    const institutional = renderToStaticMarkup(createElement(ArticleView, {
+      bundle: { ...bundle, author: " صحيفة   سبق الإلكترونية ", reporterHref: null }, lang: "ar",
+    }));
+    expect(institutional).toContain("صحيفة سبق الإلكترونية");
+    expect(institutional).not.toContain('href="/reporter/');
+
+    const named = renderToStaticMarkup(createElement(ArticleView, {
+      bundle: { ...bundle, author: "  سارة   الحربي  ", reporterHref: "/reporter/sarah" }, lang: "ar",
+    }));
+    expect(named).toContain(">سارة الحربي</a>");
+  });
 });

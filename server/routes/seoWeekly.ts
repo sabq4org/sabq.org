@@ -14,6 +14,7 @@ import {
   setSeoExperimentVerdict,
   updateSeoOpportunity,
 } from "../services/seoWeeklyService";
+import { getIndexSpeedSummary, probeUrlInspectionAccess } from "../services/seoIndexCheckService";
 
 const router = Router();
 const BASE = "/api/admin/seo-weekly";
@@ -55,6 +56,23 @@ router.get(BASE, requireAuth, requireSuperuser, async (_req, res) => {
 router.get(`${BASE}/status`, requireAuth, requireSuperuser, async (_req, res) => {
   try {
     res.json(await checkSeoWeeklyAccess());
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// سرعة الأرشفة في Google (seo_index_checks): ملخص يومي، وفحص صلاحية URL Inspection لحساب الخدمة.
+router.get(`${BASE}/indexing-speed`, requireAuth, requireSuperuser, async (req, res) => {
+  try {
+    res.json(await getIndexSpeedSummary(req.query.days));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.get(`${BASE}/indexing-speed/access`, requireAuth, requireSuperuser, async (_req, res) => {
+  try {
+    res.json(await probeUrlInspectionAccess());
   } catch (error) {
     sendError(res, error);
   }

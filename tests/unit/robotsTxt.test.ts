@@ -19,6 +19,8 @@ describe("robots.txt", () => {
     expect(lines).toContain("Allow: /api/rss/");
     expect(lines).toContain("Sitemap: https://sabq.org/sitemap.xml");
     expect(lines).toContain("Sitemap: https://sabq.org/sitemap-news.xml");
+    expect(lines).toContain("Sitemap: https://sabq.org/sitemap-news-en.xml");
+    expect(lines).toContain("Sitemap: https://sabq.org/sitemap-news-ur.xml");
     expect(lines).toContain("Sitemap: https://sabq.org/sitemap-mawaeed.xml");
   });
 
