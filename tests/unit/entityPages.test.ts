@@ -101,3 +101,26 @@ describe("linkLeaderMentions with entity rules", () => {
     expect(linkLeaderMentions(html)).toContain('href="/leaders/crown-prince"');
   });
 });
+
+describe("foreign-country guard on entity links", () => {
+  const mofa = buildEntityLinkRules([{ slug: "وزارة-الخارجية", phrases: ["وزارة الخارجية"] }]);
+  const link = href("وزارة-الخارجية");
+
+  it("does not link a foreign ministry whose name extends the Saudi one", () => {
+    expect(linkLeaderMentions("<p>أعلنت وزارة الخارجية والهجرة المصرية اليوم.</p>", mofa)).not.toContain(link);
+    expect(linkLeaderMentions("<p>قالت وزارة الخارجية والهجرة وشؤون المصريين بالخارج إن…</p>", mofa)).not.toContain(link);
+    expect(linkLeaderMentions("<p>ذكرت وزارة الخارجية الأمريكية في بيان.</p>", mofa)).not.toContain(link);
+    expect(linkLeaderMentions("<p>نفت وزارة الخارجية الإيرانية ذلك.</p>", mofa)).not.toContain(link);
+  });
+
+  it("links a later Saudi mention in the same story", () => {
+    const out = linkLeaderMentions("<p>ردت وزارة الخارجية الأمريكية، ثم رحبت وزارة الخارجية بالبيان.</p>", mofa);
+    expect(out).toContain(`${link} class="entity-link">وزارة الخارجية</a> بالبيان`);
+  });
+
+  it("keeps linking when a foreign adjective belongs to another word", () => {
+    expect(linkLeaderMentions("<p>أدانت وزارة الخارجية الهجوم الإيراني.</p>", mofa)).toContain(link);
+    expect(linkLeaderMentions("<p>أكدت وزارة الخارجية والجهات المعنية.</p>", mofa)).toContain(link);
+    expect(linkLeaderMentions("<p>بيان وزارة الخارجية السعودية.</p>", mofa)).toContain(link);
+  });
+});
