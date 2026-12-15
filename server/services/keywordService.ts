@@ -66,17 +66,33 @@ export async function getArticlesByKeyword(keyword: string): Promise<KeywordPayl
     db.execute(sql`
       ${ARTICLE_COLUMNS}
       WHERE a.status = 'published'
-        AND ((a.seo -> 'keywords') @> to_jsonb(${keyword}::text)
-          -- وسم بمعرّف لاتيني (iran) واسم عربي (إيران): كلمات الأخبار تحمل الاسم العربي.
-          OR (a.seo -> 'keywords') @> to_jsonb((
-            SELECT t.name_ar FROM tags t WHERE t.slug = ${keyword} AND t.status = 'active' LIMIT 1
-          )))
+        AND (a.seo -> 'keywords') @> to_jsonb(${keyword}::text)
       ORDER BY a.published_at DESC
       LIMIT 20
     `),
   ]);
 
   let filteredArticles = mergeArticles(rowsOf(tagResult), rowsOf(seoExact));
+
+  // وسم بمعرّف لاتيني (iran) واسم عربي (إيران): كلمات الأخبار تحمل الاسم العربي.
+  // استعلام منفصل بقيمة ثابتة حتى يبقى فهرس GIN مستخدمًا (الاستعلام الفرعي داخل OR
+  // جعل المخطط يمسح الأخبار بالتاريخ فتجاوز المهلة، 2026-12-15).
+  if (/^[a-z0-9-]+$/i.test(keyword)) {
+    const nameRows = rowsOf(await db.execute(sql`
+      SELECT name_ar FROM tags WHERE slug = ${keyword} AND status = 'active' LIMIT 1
+    `)) as { name_ar?: string | null }[];
+    const nameAr = nameRows[0]?.name_ar;
+    if (nameAr && nameAr !== keyword) {
+      const byName = await db.execute(sql`
+        ${ARTICLE_COLUMNS}
+        WHERE a.status = 'published'
+          AND (a.seo -> 'keywords') @> to_jsonb(${nameAr}::text)
+        ORDER BY a.published_at DESC
+        LIMIT 20
+      `);
+      filteredArticles = mergeArticles(filteredArticles, rowsOf(byName));
+    }
+  }
 
   // Last resort: case-insensitive scan, only when both indexed lookups found
   // nothing (rare — covers keywords stored in a different case).
