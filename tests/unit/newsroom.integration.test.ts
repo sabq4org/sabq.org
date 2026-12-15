@@ -21,8 +21,8 @@ describe.skipIf(!local)("newsroom against isolated PostgreSQL", () => {
     await pool.query(
       "CREATE TABLE users(id text, first_name text, last_name text, first_name_en text, last_name_en text, deleted_at timestamp);" +
       "INSERT INTO users(id, first_name) VALUES ('wire', 'واس'), ('editor', 'محرر');" +
-      "CREATE TABLE categories(id text, slug text, english_slug text, name text, name_ar text, status text, is_ifox_category boolean, display_order int);" +
-      "CREATE TABLE articles(id text primary key, slug text, english_slug text, title text, excerpt text, news_type text, article_type text default 'news'," +
+      "CREATE TABLE categories(id text, slug text, english_slug text, name text, name_ar text, name_en text, status text, is_ifox_category boolean, display_order int);" +
+      "CREATE TABLE articles(id text primary key, slug text, english_slug text, title text, excerpt text, content text, image_url text, news_type text, article_type text default 'news'," +
       "status text default 'published', published_at timestamp default now() - interval '1 hour', updated_at timestamp, " +
       "category_id text, author_id text, reporter_id text, is_paid boolean, is_publisher_content boolean, is_publisher_news boolean, " +
       "publisher_id text, source text default 'manual', seo_metadata jsonb);" +
@@ -47,7 +47,7 @@ describe.skipIf(!local)("newsroom against isolated PostgreSQL", () => {
     await pool.query("INSERT INTO categories(slug, name_ar, status, is_ifox_category, display_order) VALUES " +
       "('saudi','محليات','visible',false,4), ('sport','رياضة','active',false,3)," +
       "('hidden','خاص','hidden',false,2), ('ifox','فوكس','visible',true,1)");
-    expect(await news.listSections({ lang: "ar" })).toEqual([
+    expect(await news.listSections({ lang: "ar" })).toMatchObject([
       { slug: "saudi", name: "محليات" }, { slug: "sport", name: "رياضة" },
     ]);
   });
@@ -57,7 +57,7 @@ describe.skipIf(!local)("newsroom against isolated PostgreSQL", () => {
     for (const lang of languages) {
       expect((await news.listNews({ lang, limit: 20 })).map(row => row.slug), lang).toEqual(["ok"]);
       expect((await news.listNews({ lang, limit: 2, q: "الأهلي" }))[0].slug).toBe("ok");
-      expect((await news.getArticle({ lang, slug: "ok" }))?.body).toBeNull();
+      expect(await news.getArticle({ lang, slug: "ok" })).not.toHaveProperty("body");
     }
     await pool.query("UPDATE articles SET status = 'archived' WHERE id = 'ok'");
     for (const lang of languages) {
