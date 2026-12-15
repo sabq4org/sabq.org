@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { useEntityPageView } from "@/hooks/useEntityPageView";
 import { Link, useParams } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Header } from "@/components/Header";
@@ -172,6 +173,7 @@ export default function EntityPage() {
   const { user } = useAuth();
   useCanonical(`https://sabq.org${entityPath(slug)}`);
   const { data, isLoading, isError } = useQuery<View | null>({ queryKey: [`/api/entity-pages/${encodeURIComponent(slug)}`], enabled: !!slug });
+  useEntityPageView(data?.entity?.slug ?? null);
 
   useEffect(() => {
     if (data?.entity) document.title = `${data.entity.name}${data.entity.page.role ? " — " + data.entity.page.role : ""} | سبق`;

@@ -1,6 +1,10 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { buildEntityLinkRules, buildTagLinkRules, type EntityLinkRuleInput, type TagLinkRuleInput } from "@shared/entityPages";
+import { listenForArticleClicks } from "./useEntityPageView";
+
+// تمييز زيارات صفحات الكيانات القادمة من روابط المتن (لوحة «صفحات الكيانات»).
+listenForArticleClicks();
 
 /**
  * قواعد ربط أسماء الشخصيات والمدن والجهات في متن الخبر (صفحات /entity)، والوسوم المرتبة (صفحات /keyword).

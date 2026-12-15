@@ -6997,6 +6997,18 @@ export const articleSmartLinks = pgTable("article_smart_links", {
   index("idx_article_smart_links_term").on(table.termId),
 ]);
 
+// مشاهدات صفحات الكيانات والقيادة: صف لكل صفحة في كل يوم (بتوقيت الرياض).
+// from_articles = زيارات جاءت من رابط داخل خبر. migrations/20261215_entity_page_views.sql
+export const entityPageViews = pgTable("entity_page_views", {
+  slug: varchar("slug", { length: 160 }).notNull(),
+  day: date("day").notNull(),
+  views: integer("views").default(0).notNull(),
+  fromArticles: integer("from_articles").default(0).notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.slug, table.day] }),
+  index("idx_entity_page_views_day").on(table.day),
+]);
+
 // ============================================
 // Smart Links System - Relations
 // ============================================

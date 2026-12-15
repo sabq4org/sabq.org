@@ -393,6 +393,15 @@ export const navConfig: NavItem[] = [
         permissions: ["smart_links.view", "smart_links.manage"],
       },
       {
+        id: "entity_pages",
+        labelKey: "nav.entity_pages",
+        labelAr: "صفحات الكيانات",
+        path: "/dashboard/entity-pages",
+        icon: Users,
+        roles: ["admin", "editor"],
+        permissions: ["articles.smart_links"],
+      },
+      {
         id: "gulf_events",
         labelKey: "nav.gulf_events",
         labelAr: "البث الحي — الاعتداءات",

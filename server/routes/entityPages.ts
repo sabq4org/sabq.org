@@ -17,6 +17,7 @@ import {
 import { EntityImageError, parseEntityImageInput, setEntityImage } from "../services/entityImageService";
 import { getTagLinkRuleInputs } from "../services/tagLinksService";
 import { EntityTextError, parseEntityTextInput, setEntityText } from "../services/entityTextService";
+import { getEntityDashboard, recordEntityPageView } from "../services/entityPageViewsService";
 import { logActivity, requireAuth, requirePermission } from "../rbac";
 import { PERMISSION_CODES } from "@shared/rbac-constants";
 
@@ -156,6 +157,50 @@ router.patch(
     } catch (error) {
       if (error instanceof EntityTextError) return res.status(error.status).json({ code: error.code, message: error.message });
       fail(res, error, "text");
+    }
+  },
+);
+
+/**
+ * عدّاد مشاهدة صفحة كيان أو صفحة قيادة (sendBeacon، معفى من CSRF، بلا جلسة).
+ * يتجاهل الزواحف والصفحات غير المعروفة ويمنع التكرار للزائر نفسه.
+ */
+router.post("/api/entity-pages/:slug/view", async (req, res) => {
+  try {
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as { fromArticle?: unknown; vid?: unknown };
+    // معرّف الجلسة العشوائي أولًا (زوار الشبكة الواحدة مختلفون)، ثم IP + المتصفح احتياطًا.
+    const vid = typeof body.vid === "string" && /^[A-Za-z0-9]{12,64}$/.test(body.vid) ? body.vid : null;
+    const visitorKey = vid
+      ? `v:${vid}`
+      : `${req.get("x-sabq-client-ip") || req.get("cf-connecting-ip") || req.ip || ""}|${(req.get("user-agent") || "").slice(0, 120)}`;
+    const result = await recordEntityPageView({
+      slug: String(req.params.slug || ""),
+      fromArticle: body.fromArticle === true,
+      userAgent: req.get("user-agent"),
+      visitorKey,
+    });
+    res.setHeader("Cache-Control", "no-store");
+    res.status(result === "unknown" ? 404 : 204).end();
+  } catch (error) {
+    // العدّ لا يجب أن يزعج القارئ: يُسجَّل الخطأ ويُرد بلا محتوى.
+    console.error("[entity-pages] view", error);
+    Sentry.captureException(error, { tags: { subsystem: "entity-pages", op: "view" } });
+    res.status(204).end();
+  }
+});
+
+/** لوحة «صفحات الكيانات»: كل الصفحات مع مشاهداتها ونواقصها. */
+router.get(
+  "/api/admin/entity-pages/dashboard",
+  requireAuth,
+  requirePermission(PERMISSION_CODES.ARTICLES_SMART_LINKS),
+  async (req, res) => {
+    try {
+      const days = Number(req.query.days) === 30 ? 30 : 7;
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(await getEntityDashboard(days));
+    } catch (error) {
+      fail(res, error, "dashboard");
     }
   },
 );
