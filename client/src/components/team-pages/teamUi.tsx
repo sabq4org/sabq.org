@@ -59,6 +59,76 @@ export const TEAM_CSS = `
 .pp-decide{grid-template-columns:1fr}
 .pp-cbar{grid-template-columns:92px minmax(0,1fr) 30px}
 }
+/* إخراج 2026-12-15 (ب): شريط أدوات واحد + جدول بأعمدة موزعة */
+.tp-tools{display:flex;align-items:center;gap:10px;background:#fff;border-radius:20px;padding:6px;box-shadow:var(--pp-sh);margin:22px 0 12px}
+.tp-tabs{display:flex;flex-wrap:wrap;gap:2px;flex:1;min-width:0}
+.tp-tabs::-webkit-scrollbar{display:none}
+.pp .tp-tab{flex:none;border:0;background:none;border-radius:14px;height:40px;padding:0 13px;font-size:14px;font-weight:600;color:var(--pp-ink2);display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.pp .tp-tab:hover{background:var(--pp-bg)}
+.pp .tp-tab.on{background:var(--pp-soft);color:var(--pp-link)}
+.tp-tab .c{font-size:12px;font-weight:700;background:#EEF2F6;color:var(--pp-ink2);border-radius:999px;padding:0 8px;line-height:20px}
+.tp-tab.on .c{background:var(--pp-blue);color:#fff}
+.tp-sep{width:1px;background:var(--pp-hair);margin:8px 4px;flex:none}
+.tp-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.tp-search{display:flex;align-items:center;gap:8px;background:var(--pp-bg);border-radius:14px;height:40px;padding:0 12px;width:280px;flex:none;color:var(--pp-ink3)}
+.pp .tp-search input{border:0;outline:0;background:transparent;box-shadow:none;padding:0;height:auto;flex:1;min-width:0;font-size:14px;color:var(--pp-ink)}
+.tp-tbl{background:#fff;border-radius:22px;box-shadow:var(--pp-sh);overflow:hidden;margin-bottom:18px;container:tptbl/inline-size}
+.tp-head,.pp .tp-tr{display:grid;grid-template-columns:var(--tp-cols);align-items:center;gap:16px;padding:0 20px}
+.tp-head{background:#F7FAFD;height:42px;font-size:12.5px;color:var(--pp-ink3);font-weight:600;border-bottom:1px solid var(--pp-hair)}
+.pp .tp-tr{min-height:64px;width:100%;border:0;border-bottom:1px solid var(--pp-hair);background:none;text-align:right;color:inherit;font:inherit;cursor:pointer;transition:background .15s}
+.pp .tp-tr:hover{background:#F8FBFE}
+.tp-tr.pin{background:linear-gradient(90deg,#F8FBFE,#F3F8FD)}
+.tp-grp{padding:10px 20px 6px;font-size:12.5px;font-weight:700;color:var(--pp-ink2);background:#FBFCFE;border-bottom:1px solid var(--pp-hair);display:flex;gap:6px;align-items:center;scroll-margin-top:90px}
+.tp-grp span{font-weight:500;color:var(--pp-ink3)}
+.tp-who{display:flex;align-items:center;gap:12px;min-width:0}
+.tp-who b{font-size:14.5px;font-weight:600;display:block;line-height:1.35;overflow-wrap:anywhere}
+.tp-who small{font-size:12.5px;color:var(--pp-ink3);display:block}
+.tp-cell{font-size:13.5px;color:var(--pp-ink2);display:flex;align-items:center;gap:4px;min-width:0}
+.tp-st{display:inline-flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;white-space:nowrap}
+.tp-n{font-weight:700;font-size:15px;color:var(--pp-ink)}
+.tp-n small{font-weight:500;color:var(--pp-ink3);font-size:12px;margin-inline-start:4px}
+.tp-delta{font-size:12px;font-weight:600;border-radius:999px;padding:1px 8px;white-space:nowrap;background:#F3F5F8;color:var(--pp-ink2)}
+.tp-delta.up{background:#E8F6EF;color:#13734E}
+.tp-go{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:var(--pp-ink3);justify-self:end}
+.pp .tp-tr:hover .tp-go{background:var(--pp-soft);color:var(--pp-link)}
+.tp-tr .pp-spark{display:block;width:120px;height:28px}
+.tp-meta{display:none}
+.tp-streak{display:flex;gap:3px}
+.tp-streak i{width:11px;height:11px;border-radius:3px;background:var(--pp-hair);display:block}
+.tp-streak i.on{background:#22B07D}.tp-streak i.miss{background:#F3C3C6}.tp-streak i.cur{outline:1.5px solid #9FB0C2;outline-offset:1px}
+.tp-foot{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 20px;font-size:12.5px;color:var(--pp-ink3);background:#FBFCFE}
+.tp-kpis .pp-hero .pp-aside{background:none;padding:0;display:grid;grid-template-columns:repeat(2,minmax(104px,1fr));gap:10px;min-width:0}
+.tp-kpis .pp-hero .pp-aside .r{flex-direction:column-reverse;justify-content:flex-start;gap:0;background:rgba(255,255,255,.72);border-radius:16px;padding:10px 14px;font-size:12px}
+.tp-kpis .pp-hero .pp-aside .r b{font-size:20px;line-height:1.3;font-weight:700}
+@media (min-width:1280px){.tp-kpis .pp-hero .pp-aside{grid-template-columns:repeat(4,minmax(96px,1fr))}}
+.pp .tp-dayb{background:#fff;border-radius:18px;box-shadow:var(--pp-sh);padding:12px;display:flex;flex-direction:column;gap:8px;border:0;text-align:right;color:inherit;font:inherit;cursor:pointer;min-width:0}
+.pp .tp-dayb:hover{box-shadow:0 0 0 1.5px var(--pp-soft),var(--pp-sh)}
+.pp .tp-dayb.today{box-shadow:0 0 0 2px var(--pp-blue),var(--pp-sh)}
+.tp-dayb header{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:13px}
+.tp-dayb header b{font-size:14px}.tp-dayb header span{color:var(--pp-ink3);font-size:12px}
+.tp-meter{height:6px;border-radius:99px;background:#EEF2F6;display:flex;overflow:hidden;gap:2px}
+.tp-meter i{display:block;height:100%}
+.tp-dayb .cnt{font-size:12.5px;color:var(--pp-ink2);display:flex;justify-content:space-between;gap:6px}
+@media (max-width:760px){
+.tp-tools{flex-direction:column;align-items:stretch;border-radius:18px}
+.tp-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.tp-search{width:auto}
+.tp-kpis .pp-hero .pp-aside{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+/* الجدول يتحول للصف المدمج حسب عرضه هو لا عرض الشاشة (القائمة الجانبية تأخذ من المساحة) */
+@container tptbl (max-width:980px){
+.tp-head{display:none}
+.pp .tp-tr{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"who num" "meta meta" "strip strip";gap:6px 10px;padding:12px 14px}
+.pp .tp-tr>*{display:none}
+.pp .tp-tr>.tp-who{display:flex;grid-area:who}
+.pp .tp-tr>.tp-num{display:flex;grid-area:num;justify-content:flex-end}
+.pp .tp-tr>.tp-meta{display:flex;grid-area:meta;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px;padding-inline-start:50px}
+.pp .tp-tr>.tp-strip{display:flex;grid-area:strip;justify-content:flex-start;align-items:center;padding-inline-start:50px}
+.tp-tr .pp-spark{width:96px;height:24px}
+.tp-streak{gap:2px}.tp-streak i{width:7px;height:7px;border-radius:2px}
+.tp-grp{padding:8px 14px 6px}
+.tp-foot{flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px}
+}
 `;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -566,4 +636,65 @@ export function usePendingApplications(endpoint: string, enabled = true) {
     retry: false,
   });
   return Number(data?.counts?.pending ?? data?.total ?? 0);
+}
+
+
+// ── عناصر الجدول المشتركة (إخراج 2026-12-15 ب) ──
+
+/** نقطة ملونة وكلمة: بديل هادئ للشارة الملونة داخل صفوف الجداول. */
+export function StateDot({ color, label, tone }: { color: string; label: string; tone?: string }) {
+  return (
+    <span className="tp-st" style={tone ? { color: tone } : undefined}>
+      <i className="tp-dot" style={{ background: color }} />
+      {label}
+    </span>
+  );
+}
+
+export function LicenseDot({ ml }: { ml: MediaLicense | null | undefined }) {
+  const m = LICENSE_META[licenseKey(ml)];
+  return <StateDot color={m.color} label={m.label} tone={m.color === "#C6D0DA" ? "var(--pp-ink3)" : undefined} />;
+}
+
+export function ToolTab({
+  on,
+  onClick,
+  children,
+  count,
+  dot,
+  testId,
+}: {
+  on?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  count?: number;
+  dot?: string;
+  testId?: string;
+}) {
+  return (
+    <button type="button" className={`tp-tab${on ? " on" : ""}`} onClick={onClick} aria-pressed={on} data-testid={testId}>
+      {dot ? <i className="tp-dot" style={{ background: dot }} /> : null}
+      {children}
+      {count !== undefined ? <span className="c pp-num">{count}</span> : null}
+    </button>
+  );
+}
+
+export function ToolSearch({ value, onChange, placeholder, testId }: { value: string; onChange: (v: string) => void; placeholder: string; testId?: string }) {
+  return (
+    <label className="tp-search">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m21 21-4-4" />
+      </svg>
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        data-testid={testId}
+        style={{ background: "transparent", border: 0, boxShadow: "none" }}
+      />
+    </label>
+  );
 }

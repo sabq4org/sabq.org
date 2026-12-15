@@ -9,13 +9,11 @@ import { useLocation } from "wouter";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import {
   AsideRow,
-  Chip,
   Num,
   PageTop,
   PortalHero,
   PortalPage,
   PortalRoot,
-  SearchBox,
   Sec,
 } from "@/components/publishers-portal/PortalUi";
 import type { PortalTip } from "@/components/publishers-portal/GuideBot";
@@ -28,9 +26,12 @@ import {
   formatCompact,
   formatCount,
   Ico,
-  LICENSE_META,
+  LicenseDot,
   licenseKey,
   PersonMark,
+  StateDot,
+  ToolSearch,
+  ToolTab,
   remindedRecently,
   TEAM_CSS,
   useRemind,
@@ -38,8 +39,6 @@ import {
 } from "@/components/team-pages/teamUi";
 import {
   COMMIT_META,
-  commitLabel,
-  slotText,
   useScheduleSave,
   WEEK_META,
   WEEKDAYS,
@@ -63,7 +62,26 @@ type Decision = {
   age: { text: string; tone: string };
 };
 
-const COMMIT_ORDER: Commitment[] = ["ok", "due_soon", "late", "awaiting_first", "unassigned"];
+const COMMIT_ORDER: Commitment[] = ["late", "due_soon", "awaiting_first", "ok", "unassigned"];
+/** لون كل التزام في شريط الأدوات (نقطة، لا شارة). */
+const COMMIT_DOT: Record<Commitment, string> = {
+  late: "#E0656C",
+  due_soon: "#F0A92E",
+  awaiting_first: "#8B7BE0",
+  ok: "#22B07D",
+  unassigned: "#C6D0DA",
+};
+/** «هذا الأسبوع» في الجدول: نقطة وكلمة هادئة بدل شارة «متأخر عن موعده» الحمراء. */
+const THIS_WEEK: Record<string, { label: string; color: string; tone: string }> = {
+  published: { label: "نُشرت", color: "#22B07D", tone: "var(--pp-g)" },
+  scheduled: { label: "مجدولة", color: "#4CBCFD", tone: "var(--pp-link)" },
+  review: { label: "بانتظار المراجعة", color: "#8B7BE0", tone: "#5B4BC4" },
+  waiting: { label: "موعدها قادم", color: "#F0A92E", tone: "#946000" },
+  late: { label: "لم تصل", color: "#E0656C", tone: "var(--pp-r)" },
+  none: { label: "—", color: "#C6D0DA", tone: "var(--pp-ink3)" },
+  unassigned: { label: "بلا موعد", color: "#C6D0DA", tone: "var(--pp-ink3)" },
+};
+const WRITER_COLS = "minmax(210px,1.4fr) minmax(105px,.8fr) minmax(125px,.9fr) minmax(120px,.9fr) minmax(150px,1fr) minmax(80px,.6fr) 30px";
 const riyadhWeekday = () =>
   ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(
     new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "Asia/Riyadh" }).format(new Date()),
@@ -233,6 +251,29 @@ export default function OpinionWritersPage() {
       );
   }, [writers, filter, search]);
 
+  // الجدول مقسوم حسب يوم الكاتب مثل أسبوع النشر، ثم «بلا يوم محدد».
+  const groups = useMemo(() => {
+    const g: { key: string; day: number; title: string; list: WriterSummary[] }[] = WEEKDAYS.map((d, i) => ({
+      key: `d${i}`,
+      day: i,
+      title: d,
+      list: [] as WriterSummary[],
+    }));
+    const none = { key: "none", day: -1, title: "بلا يوم محدد", list: [] as WriterSummary[] };
+    for (const w of filtered) {
+      if (w.schedule?.active && w.schedule.weekday >= 0 && w.schedule.weekday < 7) g[w.schedule.weekday].list.push(w);
+      else none.list.push(w);
+    }
+    for (const x of g) x.list.sort((a, b) => (a.schedule!.publishTime || "").localeCompare(b.schedule!.publishTime || "") || a.name.localeCompare(b.name, "ar"));
+    return [...g, none].filter((x) => x.list.length);
+  }, [filtered]);
+
+  const goDay = (i: number) => {
+    setFilter("all");
+    setSearch("");
+    window.setTimeout(() => document.getElementById(`tp-day-${i}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+
   const open = openId ? writers.find((w) => w.id === openId) : undefined;
   const openFile = (id: string, tab: "commit" | "arts" | "sched" = "commit") => {
     setOpenTab(tab);
@@ -307,7 +348,7 @@ export default function OpinionWritersPage() {
 
   return (
     <DashboardLayout>
-      <div className="mx-auto max-w-[1400px] pb-10" dir="rtl">
+      <div className="tp-kpis mx-auto max-w-[1240px] pb-10" dir="rtl">
         <PortalRoot>
           <style>{TEAM_CSS}</style>
           {pageTop}
@@ -398,43 +439,59 @@ export default function OpinionWritersPage() {
                 }
               />
 
-              <Sec title="أسبوع النشر" aside="اضغط اسم كاتب لفتح ملفه، والإطار الأزرق اليوم" />
+              <Sec title="أسبوع النشر" aside="الشريط: أخضر نُشرت أو جُدولت، بنفسجي بانتظار المراجعة، أحمر لم تصل. اضغط اليوم لتنزل إلى كتّابه" />
               <div className="pp-wk" data-testid="week-board">
                 {WEEKDAYS.map((d, i) => {
                   const ws = byDay[i];
+                  const c = { ok: 0, review: 0, late: 0 };
+                  for (const w of ws) {
+                    const st = p(w.id)?.thisWeek;
+                    if (st === "published" || st === "scheduled") c.ok += 1;
+                    else if (st === "review") c.review += 1;
+                    else if (st === "late") c.late += 1;
+                  }
+                  const n = Math.max(ws.length, 1);
                   return (
-                    <div key={d} className={`pp-day${i === today ? " today" : ""}`} data-pp-target={`day-${i}`} data-testid={`week-day-${i}`}>
-                      <h5>
-                        {d}
-                        <small>{weekDates[i] ? dateAr(weekDates[i]) : ""}</small>
-                      </h5>
-                      {ws.slice(0, 6).map((w) => {
-                        const st = p(w.id)?.thisWeek;
-                        const meta = st && st !== "none" ? WEEK_META[st] : null;
-                        return (
-                          <button
-                            key={w.id}
-                            type="button"
-                            className="pp-pill"
-                            onClick={() => openFile(w.id)}
-                            title={meta?.label}
-                            data-testid={`week-pill-${w.id}`}
-                          >
-                            <i style={{ background: meta?.color ?? "#C6D0DA" }} />
-                            <span>{w.name}</span>
-                          </button>
-                        );
-                      })}
-                      {ws.length > 6 ? (
-                        <button type="button" className="pp-pill" style={{ justifyContent: "center", color: "var(--pp-ink3)" }} onClick={() => setFilter("all")}>
-                          و<Num>{ws.length - 6}</Num> غيرهم
-                        </button>
-                      ) : null}
-                      {ws.length === 0 ? <div style={{ fontSize: 12.5, color: "var(--pp-ink3)" }}>لا كاتب</div> : null}
-                      <div className="foot">
-                        <Num>{ws.length}</Num> من <Num>{OPINION_WRITERS_PER_DAY_CAP}</Num>
+                    <button
+                      key={d}
+                      type="button"
+                      className={`tp-dayb${i === today ? " today" : ""}`}
+                      onClick={() => (ws.length ? goDay(i) : undefined)}
+                      data-pp-target={`day-${i}`}
+                      data-testid={`week-day-${i}`}
+                    >
+                      <header>
+                        <b>{d}</b>
+                        <span>{weekDates[i] ? dateAr(weekDates[i]) : ""}</span>
+                      </header>
+                      <div className="tp-meter" aria-hidden="true">
+                        <i style={{ width: `${(c.ok / n) * 100}%`, background: "#22B07D" }} />
+                        <i style={{ width: `${(c.review / n) * 100}%`, background: "#8B7BE0" }} />
+                        <i style={{ width: `${(c.late / n) * 100}%`, background: "#E0656C" }} />
                       </div>
-                    </div>
+                      <div className="cnt">
+                        <span>
+                          <Num>{ws.length}</Num> من <Num>{OPINION_WRITERS_PER_DAY_CAP}</Num>
+                        </span>
+                        <span>
+                          {c.late ? (
+                            <span style={{ color: "var(--pp-r)" }}>
+                              <Num>{c.late}</Num> لم تصل
+                            </span>
+                          ) : i === today ? (
+                            "اليوم"
+                          ) : ws.length === 0 ? (
+                            "لا كاتب"
+                          ) : i < today ? (
+                            <>
+                              <Num>{c.ok + c.review}</Num> وصلت
+                            </>
+                          ) : (
+                            "قادم"
+                          )}
+                        </span>
+                      </div>
+                    </button>
                   );
                 })}
               </div>
@@ -515,76 +572,108 @@ export default function OpinionWritersPage() {
                 </button>
               ) : null}
 
-              <div className="pp-tools">
-                <div className="pp-chips">
-                  <Chip on={filter === "all"} onClick={() => setFilter("all")} count={writers.length} testId="filter-all">
+              <div className="tp-tools">
+                <div className="tp-tabs">
+                  <ToolTab on={filter === "all"} onClick={() => setFilter("all")} count={writers.length} testId="filter-all">
                     الكل
-                  </Chip>
+                  </ToolTab>
+                  <span className="tp-sep" />
                   {COMMIT_ORDER.filter((k) => counts[k] > 0 || k === "late").map((k) => (
-                    <Chip key={k} on={filter === k} onClick={() => setFilter(k)} count={counts[k]} testId={`filter-${k}`}>
-                      {COMMIT_META[k].label}
-                    </Chip>
+                    <ToolTab key={k} on={filter === k} onClick={() => setFilter(k)} count={counts[k]} dot={COMMIT_DOT[k]} testId={`filter-${k}`}>
+                      {k === "unassigned" ? "بلا يوم" : k === "due_soon" ? "موعده قريب" : COMMIT_META[k].label}
+                    </ToolTab>
                   ))}
                 </div>
-                <SearchBox value={search} onChange={setSearch} placeholder="الاسم أو التخصص" testId="input-search-writers" />
+                <ToolSearch value={search} onChange={setSearch} placeholder="الاسم أو التخصص" testId="input-search-writers" />
               </div>
-              <div className="pp-grp" data-testid="writers-list">
+              <div className="tp-tbl" style={{ ["--tp-cols" as string]: WRITER_COLS }} data-testid="writers-list">
+                <div className="tp-head" aria-hidden="true">
+                  <span>الكاتب</span>
+                  <span>موعده</span>
+                  <span>هذا الأسبوع</span>
+                  <span>الترخيص</span>
+                  <span>آخر 12 أسبوعًا</span>
+                  <span>قراءة/مقالة</span>
+                  <span />
+                </div>
                 {listQ.isLoading ? (
                   <div className="pp-empty">جارٍ التحميل…</div>
                 ) : filtered.length === 0 ? (
                   <div className="pp-empty">لا كتّاب بهذا الاختيار.</div>
                 ) : (
-                  filtered.map((w) => {
-                    const x = p(w.id);
-                    const lk = licenseKey(w.mediaLicense);
-                    return (
-                      <button
-                        key={w.id}
-                        type="button"
-                        className="pp-row btn"
-                        style={{ width: "100%", border: 0, background: "none", textAlign: "right" }}
-                        onClick={() => openFile(w.id)}
-                        data-pp-target={`ow-${w.id}`}
-                        data-testid={`writer-row-${w.id}`}
-                      >
-                        <PersonMark name={w.name} img={w.profileImageUrl} />
-                        <div className="pp-tx">
-                          <b>{w.name}</b>
-                          <div className="pp-meta">
-                            {w.jobTitle ? <span className="pp-tag t-n">{w.jobTitle}</span> : null}
-                            <span>
-                              <Num>{slotText(w)}</Num>
-                            </span>
-                            <span className={`pp-tag ${COMMIT_META[w.commitment].tone}`}>{commitLabel(w)}</span>
-                            {lk !== "ok" ? <span className={`pp-tag ${LICENSE_META[lk].tone}`}>ترخيص: {LICENSE_META[lk].label}</span> : null}
-                          </div>
-                        </div>
-                        <div className="pp-end">
-                          {x ? (
-                            <div className="pp-spark desk" style={{ width: "auto", height: "auto" }} title="آخر 12 أسبوعًا">
-                              <div className="pp-streak">
-                                {x.weeks12.map((n, i) => (
-                                  <i key={i} className={n > 0 ? "on" : i === 11 ? "" : "miss"} />
-                                ))}
+                  groups.map((g) => (
+                    <div key={g.key}>
+                      <div className="tp-grp" id={g.day >= 0 ? `tp-day-${g.day}` : "tp-day-none"}>
+                        {g.title}
+                        <span>
+                          · <Num>{g.list.length}</Num> {g.list.length === 1 ? "كاتب" : g.list.length <= 10 ? "كتّاب" : "كاتبًا"}
+                          {g.day < 0 ? "، يحتاجون موعدًا" : ""}
+                        </span>
+                      </div>
+                      {g.list.map((w) => {
+                        const x = p(w.id);
+                        const st = !w.schedule?.active ? THIS_WEEK.unassigned : THIS_WEEK[x?.thisWeek ?? "none"] ?? THIS_WEEK.none;
+                        const slot = w.schedule?.active ? `${WEEKDAYS[w.schedule.weekday]} ${w.schedule.publishTime}` : null;
+                        return (
+                          <button
+                            key={w.id}
+                            type="button"
+                            className="tp-tr"
+                            onClick={() => openFile(w.id)}
+                            data-pp-target={`ow-${w.id}`}
+                            data-testid={`writer-row-${w.id}`}
+                          >
+                            <div className="tp-who">
+                              <PersonMark name={w.name} img={w.profileImageUrl} />
+                              <div style={{ minWidth: 0 }}>
+                                <b>{w.name}</b>
+                                {w.jobTitle ? <small>{w.jobTitle}</small> : null}
                               </div>
-                              <div style={{ fontSize: 11.5, color: "var(--pp-ink3)", marginTop: 3 }}>آخر 12 أسبوعًا</div>
                             </div>
-                          ) : null}
-                          <div style={{ minWidth: 80, textAlign: "left" }}>
-                            <b className="pp-num" style={{ fontSize: 17 }}>
-                              {x ? formatCompact(x.avgViews) : "—"}
-                            </b>
-                            <div style={{ fontSize: 12, color: "var(--pp-ink3)" }}>قراءة للمقالة</div>
-                          </div>
-                          <Ico name="chev" size={16} style={{ color: "var(--pp-ink3)" }} />
-                        </div>
-                      </button>
-                    );
-                  })
+                            <div className="tp-cell" style={slot ? undefined : { color: "var(--pp-ink3)" }}>
+                              <Num>{slot ?? "—"}</Num>
+                            </div>
+                            <div>
+                              <StateDot color={st.color} label={st.label} tone={st.tone} />
+                            </div>
+                            <div>
+                              <LicenseDot ml={w.mediaLicense} />
+                            </div>
+                            <div className="tp-strip" title="آخر 12 أسبوعًا">
+                              {x ? (
+                                <div className="tp-streak">
+                                  {x.weeks12.map((n, i) => (
+                                    <i key={i} className={`${n > 0 ? "on" : i === 11 ? "" : "miss"}${i === 11 ? " cur" : ""}`} />
+                                  ))}
+                                </div>
+                              ) : null}
+                            </div>
+                            <div className="tp-num">
+                              <span className="tp-n pp-num">{x ? formatCompact(x.avgViews) : "—"}</span>
+                            </div>
+                            <div className="tp-go">
+                              <Ico name="chev" size={16} />
+                            </div>
+                            <div className="tp-meta">
+                              {slot ? (
+                                <span style={{ color: "var(--pp-ink3)" }}>
+                                  <Num>{slot}</Num>
+                                </span>
+                              ) : null}
+                              <StateDot color={st.color} label={st.label} tone={st.tone} />
+                              {licenseKey(w.mediaLicense) !== "ok" ? <LicenseDot ml={w.mediaLicense} /> : null}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))
                 )}
-                <div className="pp-foot">
-                  <Ico name="clock" size={15} />
-                  المربعات: آخر 12 أسبوعًا، الأخضر وصلت فيه مقالة والوردي بلا مقالة، والأخير هذا الأسبوع.
+                <div className="tp-foot">
+                  <span>المربعات: آخر 12 أسبوعًا. الأخضر وصلت فيه مقالة، والوردي فاتت، والمحاط هذا الأسبوع.</span>
+                  <span>
+                    عرض <Num>{filtered.length}</Num> من <Num>{writers.length}</Num>
+                  </span>
                 </div>
               </div>
             </PortalPage>
