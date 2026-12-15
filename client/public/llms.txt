@@ -6,21 +6,21 @@
 ## سياسة الاستخدام في الذكاء الاصطناعي / AI usage policy
 
 - [سياسة استخدام المحتوى في الذكاء الاصطناعي](https://sabq.org/ai-policy): الترخيص المرجعي Sabq-AI-Use-1.0.
-- مسموح: الاستشهاد في إجابات المساعدات الذكية ومحركات البحث، والملخصات القصيرة (حتى نحو 150 كلمة)، بشرط الإسناد إلى «سبق» ورابط مباشر للمقال على sabq.org.
-- غير مسموح دون اتفاق مكتوب: تدريب النماذج أو ضبطها الدقيق، وإعادة نشر النص الكامل، وتحريف المحتوى أو اقتطاعه بما يغيّر معناه.
-- Allowed: citation in AI answers and search, short summaries (~150 words) with attribution to "Sabq" and a direct link. Not allowed without a written agreement: model training or fine-tuning, full-text republication. Licensing: partnerships@sabq.org
+- مسموح: الاستشهاد في إجابات المساعدات الذكية ومحركات البحث، وقراءة النص الكامل للأخبار المنشورة عبر موصل MCP ونسخ Markdown للاستدلال والاستشهاد، وعرض ملخصات أو اقتباسات قصيرة (حتى نحو 150 كلمة)، بشرط الإسناد إلى «سبق» ورابط مباشر للمقال على sabq.org.
+- غير مسموح دون اتفاق مكتوب: تدريب النماذج أو ضبطها الدقيق، ونسخ النص الكامل أو إعادة نشره أو أرشفته، وتحريف المحتوى أو اقتطاعه بما يغيّر معناه.
+- Allowed: citation in AI answers and search, reading the full text of published news through the MCP connector and Markdown pages for inference and citation, short summaries or quotes (~150 words) shown to users, with attribution to "Sabq" and a direct link. Not allowed without a written agreement: model training or fine-tuning, copying, archiving or republishing the full text. Licensing: partnerships@sabq.org
 - الإشارة الآلية في robots.txt: `Content-Signal: search=yes, ai-input=yes, ai-train=no`
 
 ## أخبار سبق للمساعدات / Sabq News connector
 
-- [صفحة التعريف العامة](https://sabq.org/ai/news): طريقة قراءة الأخبار المنشورة المؤهلة ومراجع دليل الخدمات للمساعدات، دون إعادة نشر النص الكامل.
+- [صفحة التعريف العامة](https://sabq.org/ai/news): طريقة قراءة الأخبار المنشورة المؤهلة ومراجع دليل الخدمات للمساعدات، مع النص الكامل للقراءة والاستشهاد دون إعادة نشره.
 - [OpenAPI](https://api.sabq.org/api/newsroom/openapi.json): عقد JSON للقراءات العامة تحت `/v1`، بما فيها الملخصات والروابط والتواريخ.
 - [موصل MCP](https://api.sabq.org/api/newsroom/mcp): أدوات القراءة العامة عبر Streamable HTTP، ولا يحتاج إلى حساب أو جلسة.
 - [بطاقة MCP](https://sabq.org/.well-known/mcp/server-card.json)
 - نمط Markdown: `https://sabq.org/md/articles/YYYY/MM/{slug}.md` (وللنسختين `/en/md/` و`/ur/md/`).
-- نسخة Markdown للخبر `https://api.sabq.org/api/newsroom/v1/article.md?lang=ar&slug={slug}`: استخدم الـslug من نتيجة القائمة، وتحقق من الحالة الحالية قبل الاستشهاد.
+- نسخة Markdown للخبر `https://api.sabq.org/api/newsroom/v1/article.md?lang=ar&slug={slug}`: تتضمن النص الكامل؛ استخدم الـslug من نتيجة القائمة، وتحقق من الحالة الحالية قبل الاستشهاد.
 - نسخة Markdown للدليل `https://api.sabq.org/api/newsroom/v1/guide.md?slug={slug}`: مراجع دليل الخدمات العربي وتاريخ مراجعته.
-- تعاد ملخصات قصيرة مع رابط الخبر الأصلي وإسناد «سبق»؛ لا توفر الخدمة النص الكامل للأخبار ولا تضمن إتاحة كل خبر أو أي أهلية شخصية.
+- يعاد ملخص الخبر في القوائم والبحث، ويعاد النص الكامل (Markdown) في قراءة الخبر الواحد مع رابط الخبر الأصلي وإسناد «سبق»؛ لا يُعرض للمستخدم أكثر من نحو 150 كلمة منه، ولا تضمن الخدمة إتاحة كل خبر أو أي أهلية شخصية.
 
 ## الأخبار / News
 
