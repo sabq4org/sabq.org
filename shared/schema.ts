@@ -10253,6 +10253,9 @@ export const publishers = pgTable("publishers", {
   // النشر الاجتماعي من لوحة الوكالة: off = مخفي، approval = كل تغريدة
   // تنتظر موافقة فريق سبق (الافتراضي)، direct = تنشر الوكالة أو تجدول بنفسها.
   socialPublishMode: text("social_publish_mode").default("approval").notNull(),
+  // التغريدة المفردة (لا ترتبط بخبر) على حساب سبق: off = مخفية (الافتراضي)،
+  // approval = تنتظر موافقة فريق سبق، direct = تنشر الوكالة أو تجدول بنفسها.
+  freeTweetMode: text("free_tweet_mode").default("off").notNull(),
 
   // Metadata
   notes: text("notes"), // Internal admin notes
@@ -10573,6 +10576,7 @@ export const updatePublisherSchema = z.object({
   address: z.string().optional(),
   isActive: z.boolean().optional(),
   socialPublishMode: z.enum(["off", "approval", "direct"]).optional(),
+  freeTweetMode: z.enum(["off", "approval", "direct"]).optional(),
   suspendedUntil: z.string().nullable().optional(),
   suspensionReason: z.string().optional(),
   publishingEndsAt: z.string().nullable().optional(),

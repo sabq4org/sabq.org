@@ -355,10 +355,15 @@ export interface UpdatePostInput {
 const EDITABLE_POST_STATUSES = ["draft", "scheduled", "failed"] as const;
 
 /** تعديل مسودة أو منشور مجدول أو فاشل — يرفض ما بدأ نشره أو نُشر أو أُلغي */
-export async function updateEditablePost(postId: string, input: UpdatePostInput): Promise<SocialPost> {
+export async function updateEditablePost(
+  postId: string,
+  input: UpdatePostInput,
+  /** يضيّق الحالات المقبولة ذريًا داخل WHERE (مثلًا draft/failed لتعديل الوكالة) */
+  allowedStatuses: readonly (typeof EDITABLE_POST_STATUSES)[number][] = EDITABLE_POST_STATUSES,
+): Promise<SocialPost> {
   const post = await getPost(postId);
   if (!post) throw new SocialPublishValidationError("المنشور غير موجود", 404);
-  if (!EDITABLE_POST_STATUSES.includes(post.status as (typeof EDITABLE_POST_STATUSES)[number])) {
+  if (!allowedStatuses.includes(post.status as (typeof EDITABLE_POST_STATUSES)[number])) {
     throw new SocialPublishValidationError(
       `لا يمكن تعديل منشور حالته «${post.status}»`,
       409,
@@ -428,7 +433,7 @@ export async function updateEditablePost(postId: string, input: UpdatePostInput)
       ...(input.scheduledAt !== undefined ? { scheduledAt: input.scheduledAt } : {}),
       updatedAt: new Date(),
     })
-    .where(and(eq(socialPosts.id, postId), inArray(socialPosts.status, [...EDITABLE_POST_STATUSES])))
+    .where(and(eq(socialPosts.id, postId), inArray(socialPosts.status, [...allowedStatuses])))
     .returning();
   if (!updated) {
     throw new SocialPublishValidationError("تعذر التعديل — المنشور دخل مرحلة النشر", 409);
@@ -498,7 +503,7 @@ export async function schedulePost(
     throw new SocialPublishValidationError("تعذرت الجدولة — تحقق من حالة المنشور", 409);
   }
   void recordTweetScheduledEvent(updated, opts?.actorUserId);
-  if (updated.articleId) {
+  if (updated.articleId || updated.publisherId) {
     void notifyAuthorOfSocialPostStatus(updated.id, "social_scheduled").catch((err) => {
       console.error(`${LOG_PREFIX} فشل إشعار الكاتب بجدولة X:`, err);
     });
@@ -546,7 +551,7 @@ export async function cancelPost(
       409,
     );
   }
-  if (updated.articleId) {
+  if (updated.articleId || updated.publisherId) {
     void notifyAuthorOfSocialPostStatus(updated.id, "social_rejected", {
       reviewerNote: reason,
     }).catch((err) => {
@@ -998,7 +1003,7 @@ export async function publishClaimedPost(
     console.log(`${LOG_PREFIX} نُشر ${claimed.id} → ${result.externalPostUrl}`);
     if (updated) void recordTweetPublishedEvent(updated, actorUserId);
 
-    if (updated?.articleId) {
+    if (updated?.articleId || updated?.publisherId) {
       void notifyAuthorOfSocialPostStatus(updated.id, "social_published").catch((err) => {
         console.error(`${LOG_PREFIX} فشل إشعار الكاتب بالنشر على X:`, err);
       });

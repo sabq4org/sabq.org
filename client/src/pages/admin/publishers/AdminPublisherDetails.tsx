@@ -10,6 +10,7 @@ import { Link, useLocation, useRoute } from "wouter";
 import {
   BarChart3,
   Calendar,
+  Clock,
   Copy,
   CreditCard,
   ExternalLink,
@@ -23,6 +24,7 @@ import {
   Phone,
   Plus,
   Power,
+  Share2,
   StickyNote,
   User,
   X,
@@ -32,7 +34,7 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { AdminPublisherNav } from "@/components/admin/publishers/AdminPublisherNav";
 import { AddCreditPackageDialog } from "@/components/admin/publishers/AddCreditPackageDialog";
 import { EditCreditExpiryDialog } from "@/components/admin/publishers/EditCreditExpiryDialog";
-import { PublisherSocialModeCard } from "@/components/admin/publishers/PublisherSocialModeCard";
+import { PublisherFreeTweetModeRow, PublisherSocialModeCard } from "@/components/admin/publishers/PublisherSocialModeCard";
 import { CreatePublisherDialog } from "@/components/admin/publishers/CreatePublisherDialog";
 import { PublisherMembersCard } from "@/components/admin/publishers/PublisherMembersCard";
 import { PublisherEditorsCard } from "@/components/admin/publishers/PublisherEditorsCard";
@@ -310,7 +312,7 @@ export default function AdminPublisherDetails() {
   };
 
   // نصائح سَنَد للوحة المفتوحة فقط: هدف في لوحة أخرى يترك البوت فوق أزرار لا تخصه.
-  const allTips: Array<PortalTip & { onlyPerf?: boolean; skipOn?: Tab }> = [];
+  const allTips: Array<PortalTip & { onlyPerf?: boolean; onlyTab?: Tab; skipOn?: Tab }> = [];
   if (!publisher.isActive) {
     allTips.push({
       say: <>الوكالة معلّقة: أعضاؤها لا يدخلون البوابة ولا ينشرون حتى تعيد تفعيلها.</>,
@@ -359,9 +361,22 @@ export default function AdminPublisherDetails() {
     allTips.push({
       say: <>نشرها الاجتماعي فوري. إن أردت أن تمر منشوراتها على أطلس أولًا فغيّرها إلى «بموافقة».</>,
       target: "social",
-      onlyPerf: true,
+      onlyTab: "team",
     });
   }
+  const freeMode = publisher.freeTweetMode === "approval" || publisher.freeTweetMode === "direct" ? publisher.freeTweetMode : "off";
+  allTips.push({
+    say:
+      freeMode === "off" ? (
+        <>التغريدات المفردة مغلقة لهذه الوكالة. افتحها «بموافقة» إن طلبوا نشر إعلان أو تهنئة.</>
+      ) : freeMode === "approval" ? (
+        <>التغريدات المفردة بموافقة: كل تغريدة تصلك أولًا، ويصلك واتساب وبريد كما في طلبات الأخبار.</>
+      ) : (
+        <>التغريدات المفردة فورية: تخرج على حساب سبق مباشرة. أنصح بها فقط لوكالة تثق بها.</>
+      ),
+    target: "free-tweets",
+    onlyTab: "team",
+  });
   if (owner && !owner.lastLoginAt) {
     allTips.push({
       say: <>{memberName(owner)} لم يدخل البوابة بعد.</>,
@@ -370,8 +385,8 @@ export default function AdminPublisherDetails() {
     });
   }
   const tips: PortalTip[] = allTips
-    .filter((t) => (!t.onlyPerf || tab === "perf") && t.skipOn !== tab)
-    .map(({ onlyPerf: _o, skipOn: _s, ...t }) => t);
+    .filter((t) => (!t.onlyPerf || tab === "perf") && (!t.onlyTab || t.onlyTab === tab) && t.skipOn !== tab)
+    .map(({ onlyPerf: _o, onlyTab: _t, skipOn: _s, ...t }) => t);
   if (!tips.length) {
     tips.push({
       say: month ? <>نشرت <Num>{month}</Num> {month === 1 ? "خبرًا" : "أخبار"} هذا الشهر. لا شيء ينتظر قرارك في ملفها.</> : <>لم تنشر خبرًا هذا الشهر بعد.</>,
@@ -559,7 +574,6 @@ export default function AdminPublisherDetails() {
                     )}
                   </div>
                 </div>
-                <PublisherSocialModeCard publisherId={publisher.id} mode={publisher.socialPublishMode} variant="portal" />
               </>
             ) : tab === "news" ? (
               <>
@@ -804,6 +818,7 @@ export default function AdminPublisherDetails() {
                 </div>
               </div>
             ) : (
+              <>
               <div className="pp-grid2">
                 <div className="pp-grp" style={{ margin: 0 }} data-pp-target="info">
                   <div className="pp-sec" style={{ margin: "14px 18px 4px" }}>
@@ -853,6 +868,21 @@ export default function AdminPublisherDetails() {
                   </div>
                 </div>
               </div>
+              <div className="pp-sec" style={{ marginTop: 18 }}>
+                <h3>
+                  <Share2 className="h-[18px] w-[18px]" />
+                  النشر على حساب سبق في إكس
+                </h3>
+              </div>
+              <div className="pp-grp">
+                <PublisherSocialModeCard publisherId={publisher.id} mode={publisher.socialPublishMode} variant="row" />
+                <PublisherFreeTweetModeRow publisherId={publisher.id} mode={publisher.freeTweetMode} />
+                <div className="pp-foot">
+                  <Clock className="h-[15px] w-[15px]" style={{ flex: "none", marginTop: 2 }} />
+                  الإعدادان مستقلان: يمكن إغلاق التغريدات المفردة وترك تغريدات الأخبار مفتوحة، أو العكس. الافتراضي لكل الوكالات: مغلق.
+                </div>
+              </div>
+              </>
             )}
           </PortalPage>
         </PortalRoot>
