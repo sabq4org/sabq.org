@@ -996,9 +996,17 @@ function WriterTrackingCard({
           data-testid={`writer-article-update-${article.id}`}
         >
           <b className="shrink-0 font-semibold">جديد:</b>
-          <span className="min-w-0 flex-1 truncate">
-            {latestStyle.label} {formatDistanceToNow(new Date(latest.createdAt), { addSuffix: true, locale: ar })}
-            {latest.reviewerNote && !isInvalid && !needsChanges ? ` · ${latest.reviewerNote}` : ""}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">
+              {latestStyle.label} {formatDistanceToNow(new Date(latest.createdAt), { addSuffix: true, locale: ar })}
+              {latest.reviewerNote && !isInvalid && !needsChanges ? ` · ${latest.reviewerNote}` : ""}
+            </span>
+            {/* المتن يحمل تفاصيل لا تظهر في غيره (مثل موعد نشر التغريدة المجدولة)، فيُعرض قبل «تم الاطلاع». */}
+            {latest.body?.trim() && latest.body.trim() !== latest.reviewerNote?.trim() ? (
+              <span className="mt-0.5 block line-clamp-2 text-xs opacity-90" data-testid={`writer-article-update-body-${article.id}`}>
+                {latest.body.trim()}
+              </span>
+            ) : null}
           </span>
           {updates && updates.length > 1 ? <span className="shrink-0 text-xs">+{updates.length - 1}</span> : null}
           <span className="shrink-0 font-semibold">تم الاطلاع</span>
