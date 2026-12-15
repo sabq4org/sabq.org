@@ -41,8 +41,7 @@ import { buildHeroImagePreload, buildArticleHeroPreload, buildCardImagePreload, 
 import { editionHeroStories } from "@shared/editionHero";
 import { normalizeBylineName } from "@shared/publicByline";
 import { PUBLISHER_TITLE, PUBLISHER_DESCRIPTION, PUBLISHER_PLANS } from "@shared/publisherLanding";
-import { AD_TITLE, AD_DESCRIPTION, describeAdPackage } from "@shared/advertisingOffers";
-import { getPublicAdPackages } from "../services/publicAdPackages";
+import { AD_TITLE, AD_DESCRIPTION } from "@shared/advertisingOffers";
 import { getOpinionFront } from "../services/opinionFrontService";
 import { buildNewsArticleSchemaExtras, getArticleSchemaType, htmlToPlainText } from "../utils/newsArticleSchema";
 import { sanitizeArticleHtml } from "../utils/sanitizeHtml";
@@ -1786,15 +1785,13 @@ const ROUTE_HANDLERS: RouteHandler[] = [
   },
   {
     pattern: /^\/advertise$/,
-    handle: async () => {
-      const offers = await getPublicAdPackages().catch(() => []);
-      return arabicHubMeta("/advertise", AD_TITLE, AD_DESCRIPTION,
-        hiddenIntroHtml(AD_TITLE, [AD_DESCRIPTION, ...offers.map(pkg => pkg.nameAr + " — " + describeAdPackage(pkg))])
-        + (buildLinkListHtml("الخدمات", [
-          { href: "/advertise/create", title: "ابدأ الإعلان الآن" },
-          { href: "/publishers", title: PUBLISHER_TITLE },
-        ]) || ""));
-    },
+    // لا أسعار للعلن ولا للزواحف (قراره 2026-12-15): الباقات تظهر للمعلن بعد التسجيل.
+    handle: async () => arabicHubMeta("/advertise", AD_TITLE, AD_DESCRIPTION,
+      hiddenIntroHtml(AD_TITLE, [AD_DESCRIPTION])
+      + (buildLinkListHtml("الخدمات", [
+        { href: "/advertise/register", title: "سجّل كمعلن" },
+        { href: "/publishers", title: PUBLISHER_TITLE },
+      ]) || "")),
   },
   {
     pattern: /^\/services\/([a-z0-9-]+)$/,

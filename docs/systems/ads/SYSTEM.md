@@ -74,6 +74,13 @@
 - لوحة المعلن تعرض يوم البدء ونسبة النقر وما صُرف وتكلفة النقرة الفعلية (`spentHalalas`, `costPerClickHalalas`: المدفوع قبل الضريبة × نسبة ما ظهر من الهدف).
 - البيانات القائمة: `/mnt/project-files/ads-study/05-native-only-packages.sql` (ينفذه المالك): ينقل الإعلانات الحية أو المعلقة إلى أسفل الخبر، يطفئ الباقات القديمة ويضيف الجديدة، ويعطي الطلبات غير المسددة ظهور الباقة الجديدة بنفس سعرها.
 
+## الأسعار بعد التسجيل — 2026-12-15
+- قرار المالك: لا أسعار ولا باقات للعامة. النموذج المعتمد: https://claude.ai/artifact/Vg7MxG5tLgWsY44Va1oUYH
+- `/advertise` يعرض الخدمة وصندوقًا مقفلًا «سجّل لترى الباقات». التسجيل في `/advertise/register` (الاسم، المنشأة، الجوال، البريد) ثم رمز 6 أرقام بالبريد: `POST /api/advertiser/signup-code/send` ثم `POST /api/advertiser/login-code/verify` الذي ينشئ حساب المعلن موثقًا عند صحة الرمز فقط (`sendAdvertiserSignupCode`, `createVerifiedAdvertiser`). البريد الموجود يتلقى رمز دخول عاديًا، والحساب الموقوف لا يتلقى شيئًا، والرد واحد في كل الحالات.
+- بعد التأكيد ينتقل المعلن إلى `/advertise/packages` (خطوة «pick» في `AdvertiserLanding.tsx`) ثم يكمل البناء والطلب.
+- قفل الخادم: `GET /api/sabq-ads/public/packages` و`POST /api/sabq-ads/public/order` يردان 403 `{locked:true}` بلا جلسة معلن، والطلب يأخذ بريد الحساب لا البريد المرسل. الباقات `private, no-store`. والمساران القديمان `/api/advertiser-payments/public-packages` و`/packages` مقفلان بالطريقة نفسها.
+- وصف الزواحف لـ `/advertise` في `edgeMeta.ts` بلا أسعار ولا أسماء باقات؛ `/advertise/packages` ضمن مسارات noindex.
+
 ## «محاسب سبق»: عرض السعر والفاتورة من نظام المحاسبة — 2026-12-14
 - بوت خارجي (Grok، مربوط بنظام المالك ووافق/الزكاة) يدخل من موصل MCP بتوكن `botpub_`. النموذج المعتمد: https://claude.ai/artifact/62DQJLF7SwQHqAcQscsgwp
 - جدول جديد `sabq_ad_accounting_docs` (`migrations/20261214_sabq_ad_accounting_docs.sql`، ينفذه المالك قبل الدمج). المستند: quote | invoice، status ready | sent | void، PDF في التخزين الخاص `sabq-ads-accounting/<adId>/`.

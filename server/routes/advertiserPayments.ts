@@ -78,16 +78,23 @@ async function getOrCreateWallet(advertiserId: string) {
   return wallet;
 }
 
-router.get("/public-packages", async (_req: Request, res: Response) => {
+// لا أسعار للعلن (قراره 2026-12-15): الباقات للمعلن المسجل دخوله فقط. 403 لا 401 حتى لا تحوّل الواجهة لصفحة الدخول.
+const SIGNUP_FIRST = { error: "سجّل كمعلن لترى الباقات وأسعارها", locked: true };
+
+router.get("/public-packages", async (req: Request, res: Response) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!(await getAdvertiserId(req))) return res.status(403).json(SIGNUP_FIRST);
   try {
     const data = await getPublicAdPackages();
-    res.set("Cache-Control", "public, max-age=60").json({ data });
+    res.json({ data });
   } catch {
     res.status(503).set("Cache-Control", "no-store").json({ error: "تعذّر تحميل الباقات" });
   }
 });
 
-router.get("/packages", async (_req: Request, res: Response) => {
+router.get("/packages", async (req: Request, res: Response) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!(await getAdvertiserId(req))) return res.status(403).json(SIGNUP_FIRST);
   try {
     const packages = await db
       .select()

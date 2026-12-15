@@ -3,16 +3,15 @@
  * الدخول بكلمة المرور يبقى رابطًا صغيرًا للحسابات القديمة.
  * النموذج المعتمد: https://claude.ai/artifact/5UC7wY18GGGWfXK5qzSxAU
  */
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { maskEmail } from "@shared/sabqAds";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAdvertiserProfile } from "@/hooks/useAdvertiser";
 import { AdvertiseShell, LafetBubble } from "@/components/sabq-ads/AdvertiseUi";
+import { CodeBoxes, EMPTY_CODE, safeAdvertiseNext, type CodeBoxesHandle } from "@/components/sabq-ads/CodeBoxes";
 
 type Mode = "email" | "code" | "password";
-
-const toLatin = (s: string) => s.replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 0x06f0));
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   return apiRequest<T>(path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" }, silent: true });
@@ -24,18 +23,20 @@ export default function AdvertiserLogin() {
   const [mode, setMode] = useState<Mode>("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
+  const [digits, setDigits] = useState<string[]>(EMPTY_CODE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [wait, setWait] = useState(0);
-  const boxes = useRef<(HTMLInputElement | null)[]>([]);
+  const boxes = useRef<CodeBoxesHandle>(null);
+  // ?next=/advertise/packages: بعد الدخول يرجع المعلن إلى حيث كان (الباقات أو تجهيز الإعلان).
+  const next = safeAdvertiseNext(typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("next"), "/advertise/dashboard");
 
   useEffect(() => {
     document.title = "دخول المعلنين - سبق";
   }, []);
   useEffect(() => {
-    if (profile?.id) navigate("/advertise/dashboard");
-  }, [profile, navigate]);
+    if (profile?.id) navigate(next);
+  }, [profile, navigate, next]);
   useEffect(() => {
     if (wait <= 0) return;
     const t = setTimeout(() => setWait((w) => w - 1), 1000);
@@ -58,9 +59,9 @@ export default function AdvertiserLogin() {
         setError(r.message);
         if (mode !== "code") return;
       }
-      setDigits(["", "", "", "", "", ""]);
+      setDigits(EMPTY_CODE);
       setMode("code");
-      requestAnimationFrame(() => boxes.current[0]?.focus());
+      requestAnimationFrame(() => boxes.current?.focusFirst());
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر إرسال الرمز");
     } finally {
@@ -70,7 +71,8 @@ export default function AdvertiserLogin() {
 
   async function finish() {
     await queryClient.invalidateQueries({ queryKey: ["/api/advertiser/me"] });
-    navigate("/advertise/dashboard");
+    queryClient.removeQueries({ queryKey: ["/api/sabq-ads/public/packages"] });
+    navigate(next);
   }
 
   async function verify(code: string) {
@@ -82,40 +84,10 @@ export default function AdvertiserLogin() {
       await finish();
     } catch (err) {
       setError(err instanceof Error ? err.message : "الرمز غير صحيح");
-      setDigits(["", "", "", "", "", ""]);
-      requestAnimationFrame(() => boxes.current[0]?.focus());
+      setDigits(EMPTY_CODE);
+      requestAnimationFrame(() => boxes.current?.focusFirst());
     } finally {
       setBusy(false);
-    }
-  }
-
-  function setDigit(i: number, raw: string) {
-    const v = toLatin(raw).replace(/\D/g, "");
-    if (v.length > 1) {
-      fillFrom(v);
-      return;
-    }
-    const next = [...digits];
-    next[i] = v;
-    setDigits(next);
-    if (v && i < 5) boxes.current[i + 1]?.focus();
-    if (next.every(Boolean)) void verify(next.join(""));
-  }
-  function fillFrom(v: string) {
-    const d = v.slice(0, 6).split("");
-    const next = [0, 1, 2, 3, 4, 5].map((k) => d[k] ?? "");
-    setDigits(next);
-    boxes.current[Math.min(d.length, 5)]?.focus();
-    if (d.length === 6) void verify(d.join(""));
-  }
-  function onKey(i: number, e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Backspace" && !digits[i] && i > 0) boxes.current[i - 1]?.focus();
-  }
-  function onPaste(e: ClipboardEvent<HTMLInputElement>) {
-    const v = toLatin(e.clipboardData.getData("text")).replace(/\D/g, "");
-    if (v) {
-      e.preventDefault();
-      fillFrom(v);
     }
   }
 
@@ -143,26 +115,7 @@ export default function AdvertiserLogin() {
             </LafetBubble>
             <div className="card center">
               <h1 style={{ fontSize: 24 }}>اكتب الرمز</h1>
-              <div className="codein" role="group" aria-label="رمز الدخول">
-                {digits.map((d, i) => (
-                  <input
-                    key={i}
-                    ref={(el) => {
-                      boxes.current[i] = el;
-                    }}
-                    value={d}
-                    inputMode="numeric"
-                    autoComplete={i === 0 ? "one-time-code" : "off"}
-                    aria-label={`الرقم ${i + 1}`}
-                    maxLength={6}
-                    onChange={(e) => setDigit(i, e.target.value)}
-                    onKeyDown={(e) => onKey(i, e)}
-                    onPaste={onPaste}
-                    disabled={busy}
-                    data-testid={`code-digit-${i}`}
-                  />
-                ))}
-              </div>
+              <CodeBoxes ref={boxes} digits={digits} onChange={setDigits} onComplete={(c) => void verify(c)} disabled={busy} />
               <p className="small">يدخل تلقائيًا عند آخر رقم. تبقى مسجّلًا أسبوعًا على هذا الجهاز.</p>
               {error && <p className="err" role="alert">{error}</p>}
               <button className="btn" style={{ width: "100%", marginTop: 6 }} disabled={busy || digits.some((x) => !x)} onClick={() => void verify(digits.join(""))}>
@@ -233,10 +186,10 @@ export default function AdvertiserLogin() {
               <div className="item">
                 <div className="grow">
                   <div className="t">ليس عندك حساب؟</div>
-                  <div className="d">أعلن الآن، وحسابك يُنشأ تلقائيًا مع أول إعلان.</div>
+                  <div className="d">سجّل في دقيقة، وتظهر لك الباقات وأسعارها.</div>
                 </div>
-                <Link href="/advertise/register" className="btn sec">
-                  أعلن الآن
+                <Link href={`/advertise/register?next=${encodeURIComponent(next === "/advertise/dashboard" ? "/advertise/packages" : next)}`} className="btn sec">
+                  سجّل كمعلن
                 </Link>
               </div>
             </div>

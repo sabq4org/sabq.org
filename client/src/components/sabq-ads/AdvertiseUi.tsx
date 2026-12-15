@@ -89,6 +89,23 @@ export const ADVERTISE_CSS = `
 .sabq-adv .pkc.on{border-color:var(--blue);box-shadow:0 6px 18px rgba(30,155,230,.18)}
 .sabq-adv .pkc .p{font-size:28px;font-weight:700;line-height:1.1;margin:6px 0 2px}
 .sabq-adv .pkc .p small{font-size:14px;font-weight:500;color:var(--ink2)}
+.sabq-adv .ctas{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.sabq-adv .ctas a.link{font-size:14px}
+.sabq-adv .locked{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center;background:#fff;border-radius:22px;padding:18px 20px;box-shadow:0 1px 3px rgba(27,43,58,.06)}
+.sabq-adv .locked .d{margin-top:4px;font-size:13.5px}
+.sabq-adv .lockrows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.sabq-adv .lockrow{background:var(--bg);border-radius:16px;padding:12px 14px}
+.sabq-adv .lockrow i{display:block;height:20px;width:60%;border-radius:6px;margin-top:6px;background:linear-gradient(90deg,#E2E8EF 25%,#F1F4F8 50%,#E2E8EF 75%);background-size:200% 100%;animation:adv-shine 2.2s linear infinite}
+.sabq-adv .lockrow i.s{height:10px;width:80%;margin-top:0}
+@keyframes adv-shine{from{background-position:200% 0}to{background-position:-200% 0}}
+@media(prefers-reduced-motion:reduce){.sabq-adv .lockrow i{animation:none}}
+@container (max-width:620px){.sabq-adv .locked{grid-template-columns:minmax(0,1fr)}.sabq-adv .lockrows{grid-template-columns:minmax(0,1fr)}}
+.sabq-adv .hi{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
+.sabq-adv .pkc .vat{font-size:12px;color:var(--ink3)}
+.sabq-adv .pkc ul{margin:10px 0 0;padding-inline-start:18px;font-size:13px;color:var(--ink2)}
+.sabq-adv .pkc li{margin:3px 0}
+.sabq-adv .gobar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:14px;background:#fff;border-radius:20px;padding:12px 16px;box-shadow:0 1px 3px rgba(27,43,58,.06)}
+.sabq-adv .gobar .d{font-size:13.5px}
 .sabq-adv .steps3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0}
 .sabq-adv .steps3 .item{border-top:0;border-inline-start:1px solid var(--line);flex-direction:column;align-items:flex-start;gap:4px}
 .sabq-adv .steps3 .item:first-child{border-inline-start:0}

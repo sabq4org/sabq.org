@@ -9,6 +9,7 @@
  * النموذج المعتمد: https://claude.ai/artifact/5UC7wY18GGGWfXK5qzSxAU
  */
 import crypto from "node:crypto";
+import bcrypt from "bcrypt";
 import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { advertiserProfiles } from "@shared/schema";
@@ -21,10 +22,18 @@ export const ADV_CODE_COOLDOWN_SECONDS = 60;
 export const ADV_CODE_WINDOW_SECONDS = 15 * 60;
 export const ADV_CODE_MAX_PER_WINDOW = 5;
 
+export interface SignupInfo {
+  name: string;
+  /** +9665XXXXXXXX */
+  phone: string;
+  company: string | null;
+}
 interface CodeRecord {
   hash: string;
   salt: string;
+  /** فارغ في رمز التسجيل: الحساب يُنشأ بعد التحقق من الرمز. */
   advertiserId: string;
+  signup?: SignupInfo;
   expiresAt: number;
 }
 interface SendLog {
@@ -118,10 +127,9 @@ export interface SendCodeResult {
   retryAfterSeconds?: number;
 }
 
-/** يرسل رمز الدخول إن كان البريد لحساب معلن فعّال. الرد نفسه في الحالتين. لا يرمي. */
-export async function sendAdvertiserLoginCode(email: string): Promise<SendCodeResult> {
+/** حد الإرسال لكل بريد. يسجّل المحاولة ويعيد رسالة الانتظار إن تجاوز الحد، أو null. */
+async function takeSendSlot(email: string): Promise<SendCodeResult | null> {
   const now = Date.now();
-  const generic: SendCodeResult = { ok: true, message: "إن كان البريد مسجلًا لدينا فسيصلك الرمز خلال دقيقة." };
   const raw = await kvGet(sendKey(email));
   let log: SendLog = raw ? JSON.parse(raw) : { count: 0, lastSentAt: 0, windowEndsAt: now + ADV_CODE_WINDOW_SECONDS * 1000 };
   if (log.windowEndsAt <= now) log = { count: 0, lastSentAt: 0, windowEndsAt: now + ADV_CODE_WINDOW_SECONDS * 1000 };
@@ -137,19 +145,12 @@ export async function sendAdvertiserLoginCode(email: string): Promise<SendCodeRe
   // نسجل المحاولة أيًّا كانت النتيجة، حتى لا يصير الحد طريقة لمعرفة البريد المسجل.
   const ttlLeft = Math.max(60, Math.ceil((log.windowEndsAt - now) / 1000));
   await kvSet(sendKey(email), JSON.stringify({ ...log, count: log.count + 1, lastSentAt: now }), ttlLeft);
+  return null;
+}
 
-  const [profile] = await db
-    .select({ id: advertiserProfiles.id, name: advertiserProfiles.name, isActive: advertiserProfiles.isActive })
-    .from(advertiserProfiles)
-    .where(eq(advertiserProfiles.email, email))
-    .limit(1);
-  if (!profile || !profile.isActive) return { ...generic, retryAfterSeconds: ADV_CODE_COOLDOWN_SECONDS };
-
-  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-  const salt = crypto.randomBytes(8).toString("hex");
-  const record: CodeRecord = { hash: hashCode(code, salt), salt, advertiserId: profile.id, expiresAt: now + ADV_CODE_TTL_SECONDS * 1000 };
+function codeEmail(code: string): { text: string; html: string } {
   const text = [
-    `مرحبًا ${profile.name}،`,
+    "مرحبًا،",
     `رمز دخولك إلى حساب المعلن في سبق: ${code}`,
     "صالح 10 دقائق. لا تشاركه مع أحد.",
     "إن لم تطلبه فتجاهل هذه الرسالة.",
@@ -158,14 +159,72 @@ export async function sendAdvertiserLoginCode(email: string): Promise<SendCodeRe
 <p>مرحبًا،</p><p>رمز دخولك إلى حساب المعلن في سبق:</p>
 <p style="font-size:30px;font-weight:700;letter-spacing:6px;direction:ltr;text-align:right">${code}</p>
 <p>صالح 10 دقائق. لا تشاركه مع أحد.</p><p style="color:#6B7A89;font-size:13px">إن لم تطلبه فتجاهل هذه الرسالة. إعلانات سبق</p></div>`;
+  return { text, html };
+}
+
+/** ينشئ الرمز ويرسله ويحفظه. الرمز لا يُحفظ إن فشل الإرسال. */
+async function issueCode(email: string, record: Omit<CodeRecord, "hash" | "salt" | "expiresAt">): Promise<boolean> {
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+  const salt = crypto.randomBytes(8).toString("hex");
+  const full: CodeRecord = { ...record, hash: hashCode(code, salt), salt, expiresAt: Date.now() + ADV_CODE_TTL_SECONDS * 1000 };
   // العنوان بلا الرمز: sendEmailNotification يسجّل العنوان في سجلات الإنتاج.
-  const sent = await sendWithLimits({ to: email, subject: "رمز الدخول إلى حساب المعلن في سبق", text, html });
+  const sent = await sendWithLimits({ to: email, subject: "رمز الدخول إلى حساب المعلن في سبق", ...codeEmail(code) });
   if (!sent.success) {
     console.error("[advertiser-code] email send failed");
-    return { ok: false, message: "تعذر إرسال الرمز الآن. حاول بعد قليل." };
+    return false;
   }
-  await kvSet(codeKey(email), JSON.stringify(record), ADV_CODE_TTL_SECONDS);
+  await kvSet(codeKey(email), JSON.stringify(full), ADV_CODE_TTL_SECONDS);
+  return true;
+}
+
+/** يرسل رمز الدخول إن كان البريد لحساب معلن فعّال. الرد نفسه في الحالتين. لا يرمي. */
+export async function sendAdvertiserLoginCode(email: string): Promise<SendCodeResult> {
+  const generic: SendCodeResult = { ok: true, message: "إن كان البريد مسجلًا لدينا فسيصلك الرمز خلال دقيقة." };
+  const limited = await takeSendSlot(email);
+  if (limited) return limited;
+
+  const [profile] = await db
+    .select({ id: advertiserProfiles.id, name: advertiserProfiles.name, isActive: advertiserProfiles.isActive })
+    .from(advertiserProfiles)
+    .where(eq(advertiserProfiles.email, email))
+    .limit(1);
+  if (!profile || !profile.isActive) return { ...generic, retryAfterSeconds: ADV_CODE_COOLDOWN_SECONDS };
+  if (!(await issueCode(email, { advertiserId: profile.id }))) return { ok: false, message: "تعذر إرسال الرمز الآن. حاول بعد قليل." };
   return { ...generic, retryAfterSeconds: ADV_CODE_COOLDOWN_SECONDS };
+}
+
+/**
+ * تسجيل معلن جديد: رمز على البريد، والحساب يُنشأ فقط بعد إدخال الرمز الصحيح (البريد مؤكد).
+ * بريد مسجل سابقًا يأخذ رمز دخول عاديًا. الرد نفسه في الحالتين، فلا يكشف التسجيل وجود البريد.
+ */
+export async function sendAdvertiserSignupCode(email: string, info: SignupInfo): Promise<SendCodeResult> {
+  const generic: SendCodeResult = { ok: true, message: "أرسلنا رمزًا من 6 أرقام إلى بريدك." };
+  const limited = await takeSendSlot(email);
+  if (limited) return limited;
+  const [profile] = await db
+    .select({ id: advertiserProfiles.id, isActive: advertiserProfiles.isActive })
+    .from(advertiserProfiles)
+    .where(eq(advertiserProfiles.email, email))
+    .limit(1);
+  // حساب موقوف: لا رمز، والرد نفسه.
+  if (profile && !profile.isActive) return { ...generic, retryAfterSeconds: ADV_CODE_COOLDOWN_SECONDS };
+  const record = profile ? { advertiserId: profile.id } : { advertiserId: "", signup: info };
+  if (!(await issueCode(email, record))) return { ok: false, message: "تعذر إرسال الرمز الآن. حاول بعد قليل." };
+  return { ...generic, retryAfterSeconds: ADV_CODE_COOLDOWN_SECONDS };
+}
+
+/** ينشئ حساب المعلن بعد تأكيد البريد. سباق التسجيل مرتين بالبريد نفسه يعيد الحساب الموجود. */
+async function createVerifiedAdvertiser(email: string, info: SignupInfo): Promise<string | null> {
+  // بلا كلمة مرور: العمود إلزامي فنحفظ قيمة عشوائية مشفرة، والدخول برمز البريد.
+  const password = await bcrypt.hash(crypto.randomBytes(24).toString("base64url"), 12);
+  const [row] = await db
+    .insert(advertiserProfiles)
+    .values({ email, password, name: info.name, phone: info.phone, company: info.company, isVerified: true })
+    .onConflictDoNothing({ target: advertiserProfiles.email })
+    .returning({ id: advertiserProfiles.id });
+  if (row) return row.id;
+  const [again] = await db.select({ id: advertiserProfiles.id }).from(advertiserProfiles).where(eq(advertiserProfiles.email, email)).limit(1);
+  return again?.id ?? null;
 }
 
 export type VerifyCodeResult = { ok: true; advertiserId: string } | { ok: false; message: string };
@@ -200,10 +259,12 @@ export async function verifyAdvertiserLoginCode(email: string, rawCode: string):
     const first = await claimSlot(`${key}:used:${record.salt}`, ttl);
     await kvDel(key);
     if (!first) return { ok: false, message: "استُخدم هذا الرمز. اطلب رمزًا جديدًا." };
+    const advertiserId = record.advertiserId || (record.signup ? await createVerifiedAdvertiser(email, record.signup) : null);
+    if (!advertiserId) return { ok: false, message: "تعذر إنشاء الحساب. حاول بعد قليل." };
     const [profile] = await db
       .select({ id: advertiserProfiles.id, isActive: advertiserProfiles.isActive })
       .from(advertiserProfiles)
-      .where(eq(advertiserProfiles.id, record.advertiserId))
+      .where(eq(advertiserProfiles.id, advertiserId))
       .limit(1);
     if (!profile || !profile.isActive) return { ok: false, message: "الحساب غير متاح. تواصل معنا." };
     return { ok: true, advertiserId: profile.id };

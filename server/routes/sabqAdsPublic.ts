@@ -1,8 +1,10 @@
 /**
- * «أعلن معنا» (/advertise): مسارات عامة بلا تسجيل دخول.
- * - GET  /api/sabq-ads/public/packages     الباقات مع الضريبة
+ * «أعلن معنا» (/advertise).
+ * الأسعار والطلب للمعلن المسجل دخوله فقط (قراره 2026-12-15: لا أسعار للعلن):
+ * - GET  /api/sabq-ads/public/packages     الباقات مع الضريبة (جلسة معلن، وإلا 403 locked)
+ * - POST /api/sabq-ads/public/order        إنشاء الطلب (جلسة معلن، حد لكل IP)
+ * بلا تسجيل:
  * - POST /api/sabq-ads/public/autofill     «لافت» يقرأ رابط المعلن (حد لكل IP)
- * - POST /api/sabq-ads/public/order        إنشاء الطلب ورابط الدفع (حد لكل IP)
  * - GET  /api/sabq-ads/public/order/:token حالة الطلب بعد الدفع
  * - POST /api/sabq-ads/public/order/:token/receipt  إيصال التحويل البنكي (تخزين خاص، حد لكل IP)
  * - POST /api/sabq-ads/public/invoice-doc  الشهادة الضريبية أو العنوان الوطني (تخزين خاص، حد لكل IP)
@@ -17,7 +19,7 @@ import { SELF_SERVE_PLACEMENT, normalizeSaudiMobile, parseStartDay } from "@shar
 import { SabqAdsError } from "../services/sabqAdsService";
 import { autofillFromUrl } from "../services/sabqAdsAutofill";
 import multer from "multer";
-import { createOrder, getOrder, listOrderPackages } from "../services/sabqAdsOrders";
+import { createOrder, getAdvertiserEmail, getOrder, listOrderPackages } from "../services/sabqAdsOrders";
 import {
   RECEIPT_MAX_BYTES,
   attachReceipt,
@@ -62,14 +64,17 @@ function baseUrl(): string {
   return (process.env.FRONTEND_URL || "https://sabq.org").replace(/\/+$/, "");
 }
 
-router.get("/api/sabq-ads/public/packages", async (_req, res) => {
+/** 403 لا 401: 401 في الواجهة يعني «انتهت الجلسة» ويحوّل لصفحة الدخول العامة. */
+const SIGNUP_FIRST = { message: "سجّل كمعلن لترى الباقات وأسعارها", locked: true };
+
+router.get("/api/sabq-ads/public/packages", async (req, res) => {
+  noStore(res);
+  if (!sessionId(req)) return res.status(403).json(SIGNUP_FIRST);
   try {
     const [data, paymentMethod] = await Promise.all([listOrderPackages(), currentPaymentMethod()]);
-    res.set("Cache-Control", "public, max-age=60");
     return res.json({ data, paymentMethod });
   } catch (err) {
     console.error("[sabq-ads] packages failed", err);
-    res.set("Cache-Control", "no-store");
     return res.status(503).json({ message: "تعذر تحميل الباقات" });
   }
 });
@@ -148,6 +153,8 @@ function sessionAdvertiserId(req: Request): string | null {
 
 router.post("/api/sabq-ads/public/order", orderLimiter, async (req, res) => {
   noStore(res);
+  const signedIn = sessionId(req);
+  if (!signedIn) return res.status(403).json(SIGNUP_FIRST);
   const parsed = orderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "بيانات ناقصة" });
   const mobile = normalizeSaudiMobile(parsed.data.mobile);
@@ -159,6 +166,10 @@ router.post("/api/sabq-ads/public/order", orderLimiter, async (req, res) => {
     return res.status(400).json({ message: err instanceof Error ? err.message : "تاريخ البدء غير صحيح" });
   }
   try {
+    // الطلب يُربط بحساب الجلسة نفسه، لا ببريد آخر يُكتب في النموذج.
+    const accountEmail = await getAdvertiserEmail(signedIn);
+    if (!accountEmail) return res.status(403).json(SIGNUP_FIRST);
+    parsed.data.email = accountEmail;
     const order = await createOrder(
       {
         destinationUrl: parsed.data.destinationUrl,

@@ -1,17 +1,21 @@
 /**
- * «أعلن معنا» (/advertise): صفحة واحدة بثلاث خطوات (الصق رابطك ← اختر الميزانية ← أرسل الطلب).
+ * «أعلن معنا» (/advertise): الصفحة العامة بلا أسعار، ثم للمعلن المسجل دخوله:
+ * الباقات (/advertise/packages) ← جهّز إعلانك ← أرسل الطلب.
+ * لا أسعار للعلن (قراره 2026-12-15): الخادم يرفض الباقات والطلب بلا جلسة معلن (403 locked)،
+ * فتحوّل الخطوات غير العامة إلى «سجّل كمعلن» (/advertise/register) ثم تعود.
  * الإعلان أسفل الخبر فقط (بقية أماكن الموقع حصرية لشركة DMS)، والفاتورة الضريبية ومرفقاتها إلزامية للجميع.
- * بلا حساب ولا كلمة مرور: البريد يكفي لإرسال رابط التقرير.
- * النموذج المعتمد: https://claude.ai/artifact/TW55UyXWvZrFt5Wmd5Cty4 (السابق Mwj2XxgXL9tGu5xyEPW8SR)
+ * النماذج المعتمدة: https://claude.ai/artifact/Vg7MxG5tLgWsY44Va1oUYH (الأسعار بعد التسجيل)،
+ * https://claude.ai/artifact/TW55UyXWvZrFt5Wmd5Cty4 (أسفل الخبر فقط)
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { AD_TITLE } from "@shared/advertisingOffers";
 import { MAX_START_DELAY_DAYS, SELF_SERVE_PLACEMENT, checkAdContent, fmtNum, normalizeSaudiMobile } from "@shared/sabqAds";
 import { useCanonical } from "@/hooks/useCanonical";
 import { trackEvent } from "@/lib/analytics";
 import { apiUrl } from "@/lib/queryClient";
+import { useAdvertiserProfile } from "@/hooks/useAdvertiser";
 import { EMPTY_INVOICE, InvoiceFields, invoiceMissing, invoicePayload, type InvoiceDraft, type SavedDocs } from "@/components/sabq-ads/InvoiceFields";
 import type { NationalAddress } from "@shared/sabqAdsInvoice";
 import { ADVERTISE_DRAFT_SLOT } from "@/lib/advertiseDraft";
@@ -29,7 +33,13 @@ interface OrderPackage {
   featured: boolean;
 }
 
-type Step = "land" | "build" | "pay";
+type Step = "land" | "pick" | "build" | "pay";
+
+/** «+9665XXXXXXXX» المحفوظ في الحساب ← «05XXXXXXXX» كما يكتبه المعلن. */
+function localMobile(phone: string | null | undefined): string {
+  const m = String(phone ?? "").match(/^\+?966(5\d{8})$/);
+  return m ? `0${m[1]}` : "";
+}
 
 /** يوم في تقويم الرياض بصيغة YYYY-MM-DD، بعد n يومًا من اليوم. */
 function riyadhDay(addDays: number): string {
@@ -132,7 +142,10 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     document.title = AD_TITLE;
   }, []);
 
+  const [, navigate] = useLocation();
   const resume = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("resume") === "1";
+  // رابط وصل مع الصفحة (?url=): يُحفظ قبل أن يُمسح من العنوان، ليُحمل عبر التسجيل إن لزم.
+  const [carriedUrl] = useState(() => (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("url")?.trim() || ""));
   const [step, setStep] = useState<Step>(resume ? "pay" : initialStep);
   const [d, setD] = useState<Draft>(() => (typeof window === "undefined" ? EMPTY : loadDraft()));
   const [fill, setFill] = useState<Fill>({ state: "idle" });
@@ -179,16 +192,21 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     }
   }, [d]);
 
-  const packages = useQuery<{ data: OrderPackage[]; paymentMethod?: "bank" | "tap" }>({
+  const packages = useQuery<{ data: OrderPackage[]; paymentMethod?: "bank" | "tap"; locked?: boolean }>({
     queryKey: ["/api/sabq-ads/public/packages"],
     queryFn: async () => {
-      const r = await fetch(apiUrl("/api/sabq-ads/public/packages"), { credentials: "omit" });
+      const r = await fetch(apiUrl("/api/sabq-ads/public/packages"), { credentials: "same-origin" });
+      // 403 = لم يسجّل بعد: الأسعار للمعلن المسجل دخوله فقط.
+      if (r.status === 403) return { data: [], locked: true };
       if (!r.ok) throw new Error(String(r.status));
       return r.json();
     },
     staleTime: 60_000,
     retry: 1,
   });
+  const locked = packages.data?.locked === true;
+  const signedIn = Boolean(packages.data) && !locked;
+  const { data: profile } = useAdvertiserProfile();
   const pkgs = Array.isArray(packages.data?.data) ? packages.data!.data : [];
   // بلا دفع إلكتروني: المعلن يرسل طلبه، والفريق يرسل بيانات التحويل (shared/sabqAdsTransfer.ts).
   const bankMode = packages.data?.paymentMethod !== "tap";
@@ -204,6 +222,25 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     setStep(s);
     requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: "start" }));
   };
+
+  const registerHref = (nextPath: string) => `/advertise/register?next=${encodeURIComponent(nextPath)}`;
+  // الخطوات غير العامة تحتاج حسابًا: من لم يسجّل يذهب للتسجيل ثم يعود إلى الباقات.
+  // لا نحوّل على نسخة مخزنة قديمة («مقفلة» من قبل الدخول) حتى لا يتقاذف التسجيل والباقات المعلنَ.
+  useEffect(() => {
+    if (step !== "land" && locked && !packages.isFetching) navigate(registerHref(carriedUrl ? `/advertise/packages?url=${encodeURIComponent(carriedUrl)}` : "/advertise/packages"));
+  }, [step, locked, packages.isFetching]);
+
+  // بيانات الحساب تملأ «بياناتك»، والبريد هو بريد الحساب نفسه.
+  useEffect(() => {
+    if (!profile?.id) return;
+    setD((p) => ({
+      ...p,
+      email: profile.email || p.email,
+      name: p.name || profile.name || "",
+      mobile: p.mobile || localMobile(profile.phone),
+      company: p.company || profile.company || "",
+    }));
+  }, [profile?.id]);
 
   async function autofill(rawUrl: string) {
     const url = withHttps(rawUrl);
@@ -225,20 +262,11 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
     }
   }
 
-  function startFromHero() {
-    if (!d.url.trim()) {
-      go("build");
-      return;
-    }
-    trackEvent("advertiser_start", "advertising");
-    go("build");
-    void autofill(d.url);
-  }
-
-  // «ابدأ إعلانك الأول» (/advertise/register) يرسل الرابط هنا ليقرأه «لافت» مباشرة.
+  // رابط وصل مع الصفحة (من التسجيل أو روابط قديمة): «لافت» يقرؤه مباشرة.
   useEffect(() => {
     const u = new URLSearchParams(window.location.search).get("url");
     if (!u) return;
+    trackEvent("advertiser_start", "advertising");
     window.history.replaceState(null, "", window.location.pathname);
     void autofill(u);
   }, []);
@@ -315,9 +343,15 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
   return (
     <AdvertiseShell
       right={
-        <Link href="/advertise/login" className="lk">
-          دخول المعلنين
-        </Link>
+        signedIn ? (
+          <Link href="/advertise/dashboard" className="lk">
+            حسابي
+          </Link>
+        ) : (
+          <Link href="/advertise/login?next=%2Fadvertise%2Fpackages" className="lk">
+            دخول المعلنين
+          </Link>
+        )
       }
     >
       <div ref={topRef} />
@@ -326,36 +360,40 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
           <div className="hero">
             <div>
               <div className="k">إعلانات سبق</div>
-              <h1>إعلانك أمام قرّاء سبق، جاهز في ٣ دقائق</h1>
-              <p className="lead">الصق رابط موقعك أو منتجك، ولافت يجهّز الإعلان من العنوان والصورة. يظهر في بطاقات أسفل الخبر، وتختار ميزانيتك، بلا حساب ولا كلمة مرور.</p>
-              <form
-                className="paste"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  startFromHero();
-                }}
-              >
-                <input
-                  type="text"
-                  inputMode="url"
-                  placeholder="https://example.sa/offer"
-                  aria-label="رابط موقعك"
-                  value={d.url}
-                  onChange={(e) => set({ url: e.target.value })}
-                />
-                <button className="btn" type="submit">
-                  جهّز إعلاني
-                </button>
-              </form>
+              <h1>إعلانك أمام قرّاء سبق، أسفل كل خبر</h1>
+              <p className="lead">
+                {signedIn
+                  ? "اختر باقتك، ثم الصق رابط موقعك أو منتجك، ولافت يجهّز الإعلان من العنوان والصورة."
+                  : "سجّل في دقيقة، وتظهر لك الباقات وأسعارها. بعدها الصق رابط موقعك أو منتجك، ولافت يجهّز الإعلان من العنوان والصورة."}
+              </p>
+              <div className="ctas">
+                {signedIn ? (
+                  <>
+                    <button type="button" className="btn" onClick={() => go("pick")} data-testid="button-show-packages">
+                      اعرض الباقات
+                    </button>
+                    <Link href="/advertise/dashboard" className="link">
+                      إعلاناتي
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Link href={registerHref("/advertise/packages")} className="btn" data-testid="button-register">
+                      سجّل لترى الباقات
+                    </Link>
+                    <Link href="/advertise/login?next=%2Fadvertise%2Fpackages" className="link">
+                      عندك حساب؟ ادخل برمز البريد
+                    </Link>
+                  </>
+                )}
+              </div>
               <div className="trust">
                 <span>نحسب الظهور المرئي فقط</span>
                 <span>رابط تقرير يصلك على بريدك</span>
-                <span>إن رُفض إعلانك نعيد المبلغ كاملًا</span>
+                <span>بلا كلمة مرور</span>
               </div>
             </div>
-            <LafetBubble>
-              أنا <b>لافت</b>. أعطني رابطك وأنا أكتب الإعلان وأختار الصورة.
-            </LafetBubble>
+            <LafetBubble>{signedIn ? "أهلًا بعودتك. اختر باقتك وأجهّز إعلانك." : "سجّل وأريك الباقات، ثم أعطني رابطك وأنا أكتب الإعلان."}</LafetBubble>
           </div>
 
           <h3>أين يظهر إعلانك</h3>
@@ -363,68 +401,59 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
             <MiniPage placement="article_bottom" pulse title="إعلانك بعد الخبر" />
             <div>
               <div className="t">بطاقات أسفل الخبر</div>
-              <div className="d">يظهر إعلانك بطاقةً بين «محتوى مدفوع» أسفل كل خبر، بعد أن يُنهي القارئ القراءة. لا تختار مكانًا: هذا هو المكان.</div>
+              <div className="d">يظهر إعلانك بطاقةً بين «محتوى مدفوع» أسفل كل خبر، بعد أن يُنهي القارئ القراءة.</div>
             </div>
           </div>
 
-          <h3>الميزانية</h3>
-          {packages.isLoading ? (
-            <p className="d">تحميل الباقات…</p>
-          ) : pkgs.length === 0 ? (
-            <p className="d">
-              لا توجد باقات متاحة الآن. <Link href="/contact">تواصل معنا</Link>
-            </p>
-          ) : (
-            <div className="pk">
-              {pkgs.map((p) => {
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`pkc${pkg?.id === p.id ? " on" : ""}`}
-                    aria-pressed={pkg?.id === p.id}
-                    onClick={() => set({ packageId: p.id })}
-                  >
-                    <div className="row">
-                      <span className="d grow">{p.nameAr.replace(/^باقة\s+/, "")}</span>
-                      {p.id === featuredId && <span className="pill blu">ننصح بها</span>}
-                    </div>
-                    <div className="p num">
-                      {fmtSar(p.priceHalalas)} <small>ر.س</small>
-                    </div>
-                    <div className="d">
-                      <span className="num">{fmtNum(p.impressions)}</span> ظهور مرئي
-                      {p.bonusImpressions > 0 && (
-                        <>
-                          {" "}(منها <span className="num">{fmtNum(p.bonusImpressions)}</span> هدية)
-                        </>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
+          <h3>الباقات والأسعار</h3>
+          <div className="locked" data-testid="packages-locked">
+            <div>
+              <div className="t">{signedIn ? "باقاتك جاهزة" : "تظهر الباقات وأسعارها بعد التسجيل"}</div>
+              <div className="d">
+                {signedIn ? "ثلاث باقات حسب عدد مرات الظهور المرئي." : "ثلاث باقات حسب عدد مرات الظهور المرئي. سجّل بالاسم والجوال والبريد، وتراها فورًا."}
+              </div>
+              <div className="lockrows" aria-hidden="true">
+                <div className="lockrow">
+                  <i className="s" />
+                  <i />
+                </div>
+                <div className="lockrow">
+                  <i className="s" />
+                  <i />
+                </div>
+                <div className="lockrow">
+                  <i className="s" />
+                  <i />
+                </div>
+              </div>
             </div>
-          )}
-          <p className="note">«ظهور مرئي» = نصف الإعلان ظاهر على الشاشة ثانية كاملة، والبوتات لا تُحسب. الأسعار قبل ضريبة القيمة المضافة 15%.</p>
+            {signedIn ? (
+              <button type="button" className="btn" onClick={() => go("pick")}>
+                اعرض الباقات
+              </button>
+            ) : (
+              <Link href={registerHref("/advertise/packages")} className="btn">
+                سجّل لترى الباقات
+              </Link>
+            )}
+          </div>
 
           <h3>كيف يعمل</h3>
           <div className="group steps3">
             <div className="item">
               <span className="n">1</span>
-              <span className="t">الصق رابطك</span>
-              <span className="d">لافت يعبّئ العنوان والصورة، وتعدّل ما تريد.</span>
+              <span className="t">سجّل وأكّد بريدك</span>
+              <span className="d">رمز من 6 أرقام يصلك على البريد، بلا كلمة مرور.</span>
             </div>
             <div className="item">
               <span className="n">2</span>
-              <span className="t">اختر ميزانيتك</span>
-              <span className="d">ترى إعلانك أسفل خبر من سبق قبل أن ترسل الطلب.</span>
+              <span className="t">اختر باقتك</span>
+              <span className="d">ترى الباقات وأسعارها مع الضريبة، وتختار ما يناسبك.</span>
             </div>
             <div className="item">
               <span className="n">3</span>
-              <span className="t">{bankMode ? "أرسل طلبك ونتواصل معك" : "ادفع ونراجعه"}</span>
-              <span className="d">
-                {bankMode ? "نرسل لك بيانات التحويل خلال يوم عمل، وبعد السداد نراجعه ويبدأ الظهور." : "مدى أو Apple Pay. نراجعه في ساعات العمل ويبدأ الظهور."}
-              </span>
+              <span className="t">الصق رابطك وأرسل الطلب</span>
+              <span className="d">لافت يجهّز الإعلان، ونرسل لك بيانات التحويل خلال يوم عمل.</span>
             </div>
           </div>
           <p className="note">
@@ -434,10 +463,90 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
         </section>
       )}
 
+      {step === "pick" && (
+        <section>
+          <div className="hi">
+            <LafetBubble>
+              {profile?.name ? `أهلًا ${profile.name.split(/\s+/)[0]}. ` : "أهلًا. "}
+              هذه <b>خدماتنا وأسعارها</b>. اختر باقة ونجهّز إعلانك.
+            </LafetBubble>
+            {signedIn && <span className="pill grn">✓ تم تأكيد حسابك</span>}
+          </div>
+          <h3>الخدمة</h3>
+          <div className="group">
+            <div className="item" style={{ flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
+              <span className="t">بطاقة إعلانية أسفل الخبر</span>
+              <span className="d">إعلانك بالعنوان والصورة والرابط، بين «محتوى مدفوع» أسفل أخبار سبق. ينتهي الإعلان عند بلوغ عدد الظهور، ويصلك تقرير بالأرقام.</span>
+            </div>
+          </div>
+          <h3>الباقات</h3>
+          {packages.isLoading || locked ? (
+            <p className="d">تحميل الباقات…</p>
+          ) : pkgs.length === 0 ? (
+            <p className="d">
+              لا توجد باقات متاحة الآن. <Link href="/contact">تواصل معنا</Link>
+            </p>
+          ) : (
+            <div className="pk" data-testid="packages-list">
+              {pkgs.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`pkc${pkg?.id === p.id ? " on" : ""}`}
+                  aria-pressed={pkg?.id === p.id}
+                  onClick={() => set({ packageId: p.id })}
+                >
+                  <div className="row">
+                    <span className="d grow">{p.nameAr.replace(/^باقة\s+/, "")}</span>
+                    {p.id === featuredId && <span className="pill blu">ننصح بها</span>}
+                  </div>
+                  <div className="p num">
+                    {fmtSar(p.priceHalalas)} <small>ر.س</small>
+                  </div>
+                  <div className="vat">
+                    <span className="num">{fmtSar(p.totalHalalas)}</span> ر.س مع الضريبة
+                  </div>
+                  <ul>
+                    <li>
+                      <span className="num">{fmtNum(p.impressions)}</span> ظهور مرئي
+                      {p.bonusImpressions > 0 && (
+                        <>
+                          {" "}(منها <span className="num">{fmtNum(p.bonusImpressions)}</span> هدية)
+                        </>
+                      )}
+                    </li>
+                    <li>تقرير أسبوعي على البريد</li>
+                  </ul>
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="note">«ظهور مرئي» = نصف الإعلان ظاهر على الشاشة ثانية كاملة، والبوتات لا تُحسب. الضريبة 15%.</p>
+          {pkg && (
+            <div className="gobar">
+              <span className="d">
+                اخترت <b>{pkg.nameAr.replace(/^باقة\s+/, "")}</b>: الخطوة التالية لصق رابطك، ثم موعد البدء وبيانات الفاتورة.
+              </span>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  trackEvent("advertiser_package_pick", "advertising", pkg.nameAr, Math.round(pkg.priceHalalas / 100));
+                  go("build");
+                }}
+                data-testid="button-pick-package"
+              >
+                جهّز إعلاني بهذه الباقة
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
       {step === "build" && (
         <section>
-          <button type="button" className="back" onClick={() => go("land")}>
-            → الرجوع
+          <button type="button" className="back" onClick={() => go("pick")}>
+            → الباقات
           </button>
           <div className="form">
             <div>
@@ -662,17 +771,8 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
                   aria-invalid={d.mobile.trim() !== "" && !mobileOk}
                   onChange={(e) => set({ mobile: e.target.value })}
                 />
-                <input
-                  className="in ltr"
-                  aria-label="البريد"
-                  placeholder="name@company.sa"
-                  type="email"
-                  inputMode="email"
-                  autoComplete="email"
-                  value={d.email}
-                  aria-invalid={d.email.trim() !== "" && !emailOk}
-                  onChange={(e) => set({ email: e.target.value })}
-                />
+                {/* بريد الحساب نفسه: الطلب يُربط بحساب المعلن المسجل دخوله. */}
+                <input className="in ltr" aria-label="البريد" type="email" value={d.email} readOnly aria-readonly="true" />
                 <input
                   className="in"
                   aria-label="اسم الجهة كما يظهر على الإعلان"
@@ -774,6 +874,11 @@ export default function AdvertiserLanding({ initialStep = "land" }: { initialSte
       )}
     </AdvertiseShell>
   );
+}
+
+/** /advertise/packages: الصفحة نفسها مفتوحة على «خدماتنا وأسعارها» (للمعلن المسجل دخوله). */
+export function AdvertisePackagesStep() {
+  return <AdvertiserLanding initialStep="pick" />;
 }
 
 /** /advertise/create (روابط قديمة ولوحة المعلن): الصفحة نفسها مفتوحة على خطوة «جهّز إعلانك». */
