@@ -129,3 +129,26 @@ export async function resolveConnectorAction(actionKey: string, agentId: string,
   const { actions } = await connectorToolsForAgent(agentId, perms);
   return actions.find((a) => a.name === actionKey);
 }
+
+/**
+ * للمهام المجدولة: أول موصل يعمل ومسموح لهذا البوت من خدمة المعرض المطلوبة (مثل sentry)،
+ * مع أدوات القراءة المتاحة له. لا يحتاج مسؤولًا يحادث: الإذن هنا إذن الموصل نفسه.
+ */
+export async function connectorForScheduledTask(
+  agentId: string,
+  galleryKey: string,
+): Promise<{ row: ConnectorRow; tools: ChatTool[]; blocked: string[] } | null> {
+  const rows = (await connectorsForAgent(agentId)).filter((r) => r.galleryKey === galleryKey || hostHas(r.url, galleryKey));
+  if (!rows.length) return null;
+  const row = rows[0];
+  const built = build([row], agentId);
+  return { row, tools: built.tools, blocked: built.blocked };
+}
+
+function hostHas(url: string, word: string): boolean {
+  try {
+    return new URL(url).hostname.split(".").includes(word);
+  } catch {
+    return false;
+  }
+}

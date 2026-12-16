@@ -5,11 +5,12 @@
  */
 import { and, desc, eq, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import { db, getDatabaseStatus } from "../../db";
-import { agentStudioRuns, aiUsageLogs, articles, comments } from "@shared/schema";
+import { agentStudioRuns, aiUsageLogs, articles, comments, type AgentStudioAgentRow } from "@shared/schema";
 import { riyadhDayStartUtc, type AgentRunCard } from "@shared/agentStudio";
 import { runtimeSnapshot } from "../../utils/runtimeDiagnostics";
 import { isLeader } from "../../leaderElection";
 import { DEFAULT_FEATURES } from "../../ai/gateway/defaults";
+import { runSentryWatch } from "./sentryWatch";
 import { listStaffHealthBudgets, listStaffHealthModels, type StaffHealthBudget, type StaffHealthModel } from "../staffSystemHealthService";
 
 export interface CapabilityResult {
@@ -18,9 +19,12 @@ export interface CapabilityResult {
   tokensIn?: number;
   tokensOut?: number;
   costUsd?: number;
+  /** true = لا يُرسل تنبيه حتى لو احتاجت البطاقة انتباهًا (مثل «ينقصني إعداد»: يظهر في البوت فقط). */
+  silent?: boolean;
 }
 
-export type CapabilityHandler = () => Promise<CapabilityResult>;
+/** المعالج يأخذ البوت المنفِّذ (تحتاجه مهام الموصلات)، والمهام الداخلية تتجاهله. */
+export type CapabilityHandler = (agent?: AgentStudioAgentRow) => Promise<CapabilityResult>;
 
 const usd = (n: number) => `${(Math.round(n * 100) / 100).toFixed(2)}$`;
 const pct = (n: number) => `${Math.round(n)}%`;
@@ -514,4 +518,5 @@ export const CAPABILITY_HANDLERS: Record<string, CapabilityHandler> = {
   "editorial.drafts_digest": draftsDigest,
   "readers.engagement_report": engagementReport,
   "ops.system_health": systemHealth,
+  "ops.sentry_watch": runSentryWatch,
 };

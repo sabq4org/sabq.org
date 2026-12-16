@@ -366,8 +366,9 @@ export default function AgentStudioPage() {
   const canChat = has(perms, P.chat);
   const canManage = has(perms, P.manage);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [mobileChat, setMobileChat] = useState(false);
+  // ?bot=<id> من رابط التنبيه يفتح البوت مباشرة
+  const [selectedId, setSelectedId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("bot"));
+  const [mobileChat, setMobileChat] = useState(() => !!selectedId); // رابط التنبيه يفتح المحادثة على الجوال أيضًا
   const [filter, setFilter] = useState<AgentDisplayState | null>(null);
   const [q, setQ] = useState("");
   const [dialog, setDialog] = useState<{ open: boolean; agent: AgentDTO | null }>({ open: false, agent: null });

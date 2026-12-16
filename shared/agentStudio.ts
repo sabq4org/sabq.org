@@ -46,18 +46,19 @@ export const AGENT_MODELS = [
 export const DEFAULT_AGENT_MODEL_ID = "claude-haiku-5-5";
 export type AgentModelId = (typeof AGENT_MODELS)[number]["modelId"];
 
-export const AGENT_SCHEDULES = ["manual", "m30", "h1", "h3", "daily"] as const;
+export const AGENT_SCHEDULES = ["manual", "m30", "h1", "h3", "h12", "daily"] as const;
 export type AgentSchedule = (typeof AGENT_SCHEDULES)[number];
 export const AGENT_SCHEDULE_LABELS: Record<AgentSchedule, string> = {
   manual: "يدويًا",
   m30: "كل 30 دقيقة",
   h1: "كل ساعة",
   h3: "كل 3 ساعات",
+  h12: "كل 12 ساعة (8 ص و8 م)",
   daily: "يوميًا 9:00 ص",
 };
 /** تشغيلات متوقعة شهريًا لكل جدول — لتقدير التكلفة في الواجهة. */
 export const AGENT_SCHEDULE_RUNS_PER_MONTH: Record<AgentSchedule, number> = {
-  manual: 20, m30: 1440, h1: 720, h3: 240, daily: 30,
+  manual: 20, m30: 1440, h1: 720, h3: 240, h12: 60, daily: 30,
 };
 
 export type AgentCapabilityDomain = "editorial" | "comments" | "readers" | "ops" | "ai_ops";
@@ -84,6 +85,10 @@ export interface AgentCapabilityInfo {
   estCentsPerRun: number;
   /** سؤال مقترح يظهر تحت المحادثة لبوت مسندة إليه هذه المهمة. */
   sampleQuestionAr: string;
+  /** مهلة التشغيل بالمللي ثانية (الافتراضي 30 ثانية). */
+  timeoutMs?: number;
+  /** true = التشغيل المجدول الذي يحتاج انتباهًا يرسل تنبيهًا (صندوق الوارد + مكتب سبق). */
+  alertOnAttention?: boolean;
 }
 
 export const AGENT_CAPABILITIES: AgentCapabilityInfo[] = [
@@ -158,6 +163,20 @@ export const AGENT_CAPABILITIES: AgentCapabilityInfo[] = [
     defaultSchedule: "h1",
     estCentsPerRun: 0,
     sampleQuestionAr: "وش أقدم تعليق معلّق؟",
+  },
+  {
+    key: "ops.sentry_watch",
+    domain: "ops",
+    labelAr: "مراقبة أخطاء Sentry",
+    descriptionAr: "يقرأ أخطاء آخر 12 ساعة من موصل Sentry، وينبّهك فقط عند خطأ جديد كثير التكرار أو خطأ يتصاعد، مع سببه المرجّح.",
+    routerHint: "أخطاء الموقع والتطبيقات في Sentry وأي قفزة أو خطأ جديد",
+    kind: "read",
+    free: false,
+    defaultSchedule: "h12",
+    estCentsPerRun: 2,
+    sampleQuestionAr: "هل ظهر خطأ جديد في Sentry اليوم؟",
+    timeoutMs: 150_000,
+    alertOnAttention: true,
   },
 ];
 
@@ -385,6 +404,14 @@ export function computeNextRunAt(schedule: AgentSchedule, from: Date): Date | nu
       // حدود الساعات الثلاث بتوقيت الرياض (0، 3، 6…)
       const local = t + RIYADH_OFFSET_MS;
       const next = Math.floor(local / 10_800_000) * 10_800_000 + 10_800_000;
+      return new Date(next - RIYADH_OFFSET_MS);
+    }
+    case "h12": {
+      // 8:00 و20:00 بتوقيت الرياض
+      const local = new Date(t + RIYADH_OFFSET_MS);
+      const day = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate());
+      const slots = [day + 8 * 3_600_000, day + 20 * 3_600_000, day + 32 * 3_600_000];
+      const next = slots.find((x) => x > local.getTime())!;
       return new Date(next - RIYADH_OFFSET_MS);
     }
     case "daily": {

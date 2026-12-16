@@ -8,7 +8,7 @@
 ## المبدأ المعماري
 - **الكتالوج ثابت في الكود** (`shared/agentStudio.ts` → `AGENT_CAPABILITIES`) وكل قدرة لها معالج في `server/services/agentStudio/capabilities.ts` (`CAPABILITY_HANDLERS`). إضافة قدرة = سطر في الكتالوج + دالة جمع + دالة تنسيق نقية.
 - **المحادثة حلقة أدوات** (المرحلة 2؛ كانت موجّه نوايا يعيد البطاقة نفسها فتتكرر الإجابات): البوابة لا تدعم استدعاء الأدوات الأصلي، فالبروتوكول JSON: `{"action":"tool","tool","args"}` أو `{"action":"answer","reply"}`، يتحقق منه `parseAgentStep`. الأدوات في `server/services/agentStudio/chatTools.ts` (`CHAT_TOOLS`): قراءة بمعطيات (`comments_list` بالحالة والترتيب والعدد، `articles_search`، `articles_top`، `articles_review_queue`، وملخصات القدرات)، معطياتها تُتحقق بـzod، ونتيجتها مقتطعة عند 6000 حرف. **كل أداة مربوطة بصلاحية** (`toolsForPermissions`): البوت لا يرى إلا ما يراه المسؤول الذي يحادثه. أقصى 4 أدوات للرسالة (`AGENT_MAX_TOOL_STEPS`) ثم يُطلب الجواب. أداة خارج المسموح أو JSON معطوب = لا تنفيذ. الاستدعاء عبر `aiGateway.complete` بمفتاح `agent-studio-<slug>` مع تحديد النموذج و`cacheSystemPrompt`. رسالة «اطّلع على: …» تُكتب في المحادثة بما قرأه البوت.
-- **الجدولة**: نبضة كل دقيقة على القائد (`server/jobs/agentStudioJob.ts`) تستدعي `runDueAssignments`. **المطالبة ذرية** (`UPDATE … WHERE next_run_at = <old> RETURNING`) فلا يتكرر تشغيل مع نسختي Render. الجداول: `manual | m30 | h1 | h3 | daily` (h3 وdaily على توقيت الرياض، `computeNextRunAt`).
+- **الجدولة**: نبضة كل دقيقة على القائد (`server/jobs/agentStudioJob.ts`) تستدعي `runDueAssignments`. **المطالبة ذرية** (`UPDATE … WHERE next_run_at = <old> RETURNING`) فلا يتكرر تشغيل مع نسختي Render. الجداول: `manual | m30 | h1 | h3 | h12 | daily` (h3 وh12 وdaily على توقيت الرياض، `computeNextRunAt`؛ h12 = 8:00 و20:00).
 - **الأمان التشغيلي**: مهلة 30 ث لكل تشغيل؛ بعد 3 إخفاقات متتالية يوقف البوت نفسه (`AGENT_MAX_CONSECUTIVE_FAILURES`) ويكتب السبب في المحادثة؛ الاستئناف يصفّر العداد. أسباب الفشل التقنية (SQL وغيرها) تبقى في سجل الخادم، والمحادثة تعرض سببًا مفهومًا (`friendlyRunError`).
 - **الحدود (المرحلة 2)**: لكل بوت `monthly_budget_usd` (افتراضي 5$، null = بلا سقف) و`daily_run_limit` (افتراضي 100 تشغيل ورسالة يوميًا بتوقيت الرياض). الإنفاق من `ai_usage_logs` لمفتاح البوت منذ بداية الشهر بتوقيت الرياض. بلوغ السقف يوقف البوت (`paused_reason = budget`) برسالة واحدة، ولا يُستأنف إلا برفع السقف (409). الحد اليومي يرفض دون إيقاف (429)، والمجدول يتخطى بصمت. `paused_reason`: `manual | failures | budget`.
 - **التشغيل المنقطع**: كل نبضة تغلق أي تشغيل بقي «يعمل» أكثر من 5 دقائق فاشلًا بسبب واضح (`reapStaleRuns`) ويُحسب إخفاقًا.
@@ -28,7 +28,7 @@
 | الإعدادات | `system_settings`: `agent_studio_paused` (إيقاف كل المجدول دون لمس البوتات) |
 | الصلاحيات | `agent_studio.view` / `agent_studio.chat` / `agent_studio.manage` (المشرفون بالـwildcard) |
 
-## القدرات المجدولة (كلها مجانية، لا تستدعي نموذجًا)
+## القدرات المجدولة (كلها مجانية، لا تستدعي نموذجًا، عدا مهام الموصلات)
 | المفتاح | المصدر (قراءة فقط) |
 |---|---|
 | `ai_ops.models_health` | `staffSystemHealthService` (`listStaffHealthModels`، `listStaffHealthBudgets`) |
@@ -37,6 +37,13 @@
 | `editorial.drafts_digest` | `articles`: تنتظر المراجعة/أُعيدت للتعديل، المجدول خلال 24 ساعة، والمجدول الذي فات موعده بأكثر من 10 دقائق (انتباه) |
 | `readers.engagement_report` | `articles` + `comments`: الأكثر قراءة مما نُشر في 24 ساعة، وحجم النشر والتعليقات مقابل معدل 7 أيام (انتباه عند النصف أو أقل) |
 | `ops.system_health` | `runtimeSnapshot` + `getDatabaseStatus` + `select 1`: القاعدة والمسبح والذاكرة وتأخر الحلقة (عتبات أقل من حارس العملية)، وتعثرات البوتات اليوم. يقرأ النسخة التي ينفذ عليها فقط |
+
+### مهام الموصلات (2026-12-16)
+| المفتاح | المصدر |
+|---|---|
+| `ops.sentry_watch` | موصل Sentry المسموح للبوت (`connectorForScheduledTask` في `connectors/agentBridge.ts`) عبر `server/services/agentStudio/sentryWatch.ts`: حلقة أدوات قصيرة بنموذج البوت (find_organizations ثم search_issues) تنتهي بحكم JSON. الانتباه فقط لخطأ جديد خلال 12 ساعة تكرر 20 مرة فأكثر، أو خطأ «escalating» في Sentry. جدولها الافتراضي h12، ومهلتها 150 ث (`timeoutMs` في الكتالوج). نقص الموصل أو أدواته = بطاقة «ينقصني إعداد» صامتة، لا فشل |
+
+**التنبيه:** قدرة عليها `alertOnAttention` وتشغيلها مجدول ونتيجتها `attention` (وليست `silent`) ترسل إشعارًا في صندوق الوارد لمن يملك `agent_studio.manage` (الرابط `/dashboard/agents?bot=<id>`)، وإشعار «مكتب سبق» للمشرفين (`sendStaffAdminPush("adminAlerts")`). المعالج يستقبل البوت المنفِّذ اختياريًا (`CapabilityHandler(agent?)`).
 
 ## المحادثة وبطاقات التشغيل القديمة
 بطاقات التشغيل في سياق المحادثة توسم بوقتها («لقطة قديمة من أمس 18:00»)، وتعليمات النموذج تلزمه باستدعاء الأداة من جديد لأي سؤال عن أرقام الآن (2026-12-01: كان يعيد أرقام بطاقة الظهر).
