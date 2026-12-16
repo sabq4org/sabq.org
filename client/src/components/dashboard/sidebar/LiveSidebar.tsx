@@ -64,7 +64,9 @@ import {
 const INK = "text-[#1B2B3A] dark:text-foreground";
 const SEC = "text-[#55667A] dark:text-muted-foreground";
 const TER = "text-[#617183] dark:text-muted-foreground";
-const ROW_HOVER = "hover:bg-[#F4F7FB] dark:hover:bg-muted/60";
+const ROW_HOVER = "hover:bg-white dark:hover:bg-muted/60";
+/** لون لوح القائمة: أزرق سبق فاتح يفصلها عن خلفية الصفحة الرمادية. */
+const PANEL_BG = "bg-[#E4F1FB]";
 const MASCOT_SRC: Record<"pom" | "zip" | "atlas", string> = {
   pom: "/desk-assets/mascots/pom.webp",
   zip: "/desk-assets/mascots/zip.webp",
@@ -210,10 +212,13 @@ function Tile({ icon: Icon, bg, fg }: { icon: LucideIcon; bg: string; fg: string
 
 function SectionHead({ title, right }: { title: string; right?: ReactNode }) {
   return (
-    <div className="mb-1 mt-3.5 flex h-6 items-center justify-between px-2">
-      <span className={cn("text-[13px]", TER)}>{title}</span>
-      {right}
-    </div>
+    <>
+      <div className="mx-1 mt-3.5 h-px bg-[#BFD8EC] dark:bg-border" aria-hidden="true" />
+      <div className="mb-1 mt-3 flex h-6 items-center justify-between px-2">
+        <span className="text-[12.5px] font-bold text-[#3F5368] dark:text-muted-foreground">{title}</span>
+        {right}
+      </div>
+    </>
   );
 }
 
@@ -287,7 +292,7 @@ function IconButton({
     <>
       {children}
       {dot ? (
-        <span className="absolute left-[7px] top-[6px] h-2 w-2 rounded-full border-2 border-white bg-[#E5484D] dark:border-card" />
+        <span className="absolute left-[7px] top-[6px] h-2 w-2 rounded-full border-2 border-[#E4F1FB] bg-[#E5484D] dark:border-card" />
       ) : null}
     </>
   );
@@ -430,14 +435,14 @@ export function LiveSidebar(props: LiveSidebarProps) {
         href="/dashboard/content-duty"
         tall
         lead={
-          <span className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-visible rounded-full bg-[#E6F4FD] text-[13px] font-bold text-[#0B6FA8]">
+          <span className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-visible rounded-full bg-white text-[13px] font-bold text-[#0B6FA8]">
             {onDuty.avatarUrl ? (
               <img src={onDuty.avatarUrl} alt="" className="h-7 w-7 rounded-full object-cover" />
             ) : (
               onDuty.initial
             )}
             {onDuty.status === "active" ? (
-              <span className="absolute -bottom-px -left-px h-[9px] w-[9px] rounded-full border-2 border-white bg-[#2DB37A] dark:border-card" />
+              <span className="absolute -bottom-px -left-px h-[9px] w-[9px] rounded-full border-2 border-[#E4F1FB] bg-[#2DB37A] dark:border-card" />
             ) : null}
           </span>
         }
@@ -532,7 +537,7 @@ export function LiveSidebar(props: LiveSidebarProps) {
             type="button"
             className={cn(
               "flex min-h-[38px] w-full items-center gap-2.5 rounded-xl px-2 text-start transition-colors",
-              open ? "bg-[#F4F7FB] dark:bg-muted/60" : ROW_HOVER,
+              open ? "bg-white dark:bg-muted/60" : ROW_HOVER,
               INK,
             )}
             data-testid={`sidebar-group-${item.id}`}
@@ -567,10 +572,10 @@ export function LiveSidebar(props: LiveSidebarProps) {
                     aria-current={childActive ? "page" : undefined}
                     data-testid={`sidebar-nav-${child.id}`}
                     className={cn(
-                      "mr-[22px] flex h-[34px] items-center gap-2 border-r border-[#EEF2F6] pl-2 pr-3 text-sm transition-colors dark:border-border",
+                      "mr-[22px] flex h-[34px] items-center gap-2 border-r border-[#BFD8EC] pl-2 pr-3 text-sm transition-colors dark:border-border",
                       childActive
                         ? "rounded-l-lg border-r-2 border-r-[#1E9BE6] bg-[#E6F4FD] font-semibold text-[#0B6FA8] dark:bg-primary/15"
-                        : cn(INK, "hover:bg-[#F4F7FB] dark:hover:bg-muted/60"),
+                        : cn(INK, "hover:bg-white dark:hover:bg-muted/60"),
                     )}
                   >
                     <span className="flex-1 truncate">{child.labelAr || child.labelKey}</span>
@@ -592,7 +597,11 @@ export function LiveSidebar(props: LiveSidebarProps) {
   const searching = props.searchQuery.trim().length > 0;
 
   return (
-    <div className="flex h-full flex-col bg-[#F4F7FB] p-2 dark:bg-background" dir="rtl" data-testid="live-sidebar">
+    <div
+      className={cn("flex h-full flex-col border-l border-[#BFD8EC] dark:border-border dark:bg-background", PANEL_BG)}
+      dir="rtl"
+      data-testid="live-sidebar"
+    >
       <style>{`
         @keyframes sabqSbFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px) rotate(-4deg)}}
         @keyframes sabqSbJoy{0%,100%{transform:translateY(0) scale(1)}40%{transform:translateY(-6px) scale(1.04)}}
@@ -605,7 +614,7 @@ export function LiveSidebar(props: LiveSidebarProps) {
       <nav
         aria-label="القائمة الجانبية"
         className={cn(
-          "flex min-h-0 flex-1 flex-col overflow-y-auto rounded-[22px] bg-white px-3 pb-3 pt-3.5 shadow-[0_1px_2px_rgba(27,43,58,.06),0_8px_24px_rgba(27,43,58,.05)] dark:bg-card",
+          "flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3 pt-4",
           "[scrollbar-width:thin]",
         )}
         style={{ fontFamily: "'IBM Plex Sans Arabic', var(--font-sans, sans-serif)" }}
@@ -674,7 +683,7 @@ export function LiveSidebar(props: LiveSidebarProps) {
                 }
               }}
               placeholder="ابحث في لوحة التحكم"
-              className="h-10 w-full rounded-xl border border-[#EEF2F6] bg-[#F4F7FB] pl-12 pr-9 text-sm outline-none transition-colors placeholder:text-[#617183] focus:border-[#1E9BE6] focus:bg-white dark:border-border dark:bg-muted/40"
+              className="h-10 w-full rounded-xl border border-[#BFD8EC] bg-white pl-12 pr-9 text-sm outline-none transition-colors placeholder:text-[#617183] focus:border-[#1E9BE6] focus:bg-white dark:border-border dark:bg-muted/40"
               aria-label="البحث في لوحة التحكم"
               data-testid="sidebar-navigation-search"
             />
@@ -885,7 +894,7 @@ export function LiveSidebar(props: LiveSidebarProps) {
               <Link
                 href="/dashboard/ai-hub"
                 onClick={closeOnMobile}
-                className="mx-0.5 mb-1.5 mt-4 flex items-center gap-3 rounded-2xl bg-white px-3.5 py-3 shadow-[0_0_0_1px_#EEF2F6,0_6px_16px_rgba(27,43,58,.06)] dark:bg-card"
+                className="mx-0.5 mb-1.5 mt-4 flex items-center gap-3 rounded-2xl bg-white px-3.5 py-3 shadow-[0_0_0_1px_#D6E6F3] dark:bg-card"
                 data-testid="sidebar-ai-spend"
               >
                 <SpendRing percent={pulse.aiSpend.percent} />
@@ -917,7 +926,7 @@ export function LiveSidebar(props: LiveSidebarProps) {
 
         {/* بطاقة المستخدم */}
         <div className="mt-auto pt-2">
-          <div className="flex items-center gap-2.5 rounded-2xl bg-[#F4F7FB] p-2.5 dark:bg-muted/50" data-testid="sidebar-user-card">
+          <div className="flex items-center gap-2.5 rounded-2xl bg-white p-2.5 shadow-[0_0_0_1px_#D6E6F3] dark:bg-card" data-testid="sidebar-user-card">
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#E6F4FD] font-bold text-[#0B6FA8] shadow-[0_0_0_2px_#fff]">
               {props.avatarUrl ? (
                 <img src={props.avatarUrl} alt="" className="h-10 w-10 object-cover" />
