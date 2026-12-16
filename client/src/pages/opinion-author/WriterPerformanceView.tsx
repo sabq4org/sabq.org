@@ -1,5 +1,5 @@
 // تبويب «أدائي» في لوحة الكاتب (إعادة ترتيب 2026-12-16): شريط أرقام واحد، ثم
-// «الأكثر قراءة» و«نبض قرائك» في مجموعتين بيضاوين بالمقاس نفسه، ثم سطر نشاط النشر.
+// «أبرز مقالاتك» و«نبض قرائك» في مجموعتين بيضاوين بالمقاس نفسه، ثم سطر نشاط النشر.
 // حُذفت البطاقات المكررة (مقارنة الشهر، أفضل مقال، التعليق المميز، المتابعون،
 // توزيع المقالات) والرسم اليومي الذي كان يعرض مجموعًا تراكميًا مسطحًا.
 import type { ReactNode } from "react";
@@ -58,7 +58,11 @@ export function WriterPerformanceView({
   const thisMonth = analytics?.comparison?.viewsThisMonth ?? 0;
   const lastMonth = analytics?.comparison?.viewsLastMonth ?? 0;
   const change = lastMonth > 0 ? Math.round(((thisMonth - lastMonth) / lastMonth) * 100) : null;
-  const top = (analytics?.topArticles ?? []).slice(0, 5);
+  // الخادم يرتب topArticles بالتفاعل (قراءات + إعجابات + تعليقات) ويعيد أول عشرة؛
+  // نعرض أبرز خمس منها مرتبة بالقراءات حتى يتطابق الشريط مع الترتيب.
+  const top = [...(analytics?.topArticles ?? [])]
+    .sort((a, b) => (b.views ?? 0) - (a.views ?? 0))
+    .slice(0, 5);
   const maxViews = Math.max(1, ...top.map((a) => a.views || 0));
   const activity = analytics?.publishingActivity;
 
@@ -99,7 +103,7 @@ export function WriterPerformanceView({
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <section className={GROUP} data-testid="writer-performance-top">
-          <h2 className="m-0 px-5 pb-2 pt-4 text-[15px] font-bold">مقالاتك الأكثر قراءة</h2>
+          <h2 className="m-0 px-5 pb-2 pt-4 text-[15px] font-bold">أبرز مقالاتك</h2>
           {top.length === 0 ? (
             <p className="m-0 px-5 pb-5 text-sm text-[#55667A]">تظهر هنا مقالاتك بعد نشرها.</p>
           ) : (
