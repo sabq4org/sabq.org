@@ -24,6 +24,9 @@ type WriterPageFrameProps = {
  * بلا مربع أيقونة (`icon` باقٍ في الواجهة للتوافق ولا يُرسم)، وعلى خلفية الصفحة نفسها
  * (DashboardLayout fullBleed).
  */
+/** عرض وهوامش واحدة لكل صفحات مساحة الكاتب، الرئيسية والفرعية. */
+export const WRITER_PAGE_CONTAINER = "mx-auto w-full max-w-[1240px] px-4 pb-16 pt-6 sm:px-8 sm:pt-8";
+
 export function WriterPageFrame({
   eyebrow,
   title,
@@ -36,7 +39,7 @@ export function WriterPageFrame({
   return (
     <DashboardLayout fullBleed>
       <div className="min-h-full text-[#1B2B3A] dark:text-foreground" dir="rtl">
-        <div className={cn("w-full max-w-[1100px] space-y-6 px-4 pb-16 pt-7 sm:px-8 sm:pt-9", className)}>
+        <div className={cn(WRITER_PAGE_CONTAINER, "space-y-6", className)}>
           <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
             <div className="min-w-0">
               <p className="text-[13px] text-[#5B6B7B] dark:text-muted-foreground" data-testid="text-writer-frame-crumb">
