@@ -28,17 +28,27 @@ function canUse(perms: string[]): boolean {
 interface Built {
   tools: ChatTool[];
   actions: ChatAction[];
+  /** أدوات ممنوعة في موصلات مسموحة لهذا البوت («Sentry: Search Issues») ليسمّيها البوت إن احتاجها. */
+  blocked: string[];
 }
+
+/** حد أسماء الأدوات الممنوعة في تعليمات البوت لكل موصل، حتى لا تطول. */
+const MAX_BLOCKED_PER_CONNECTOR = 60;
 
 function build(rows: ConnectorRow[], agentId: string): Built {
   const tools: ChatTool[] = [];
   const actions: ChatAction[] = [];
+  const blocked: string[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
     const modes = (row.toolModes ?? {}) as Record<string, ConnectorToolMode>;
+    let blockedHere = 0;
     for (const t of row.tools ?? []) {
       const mode = effectiveToolMode(modes[t.name], t.readOnly);
-      if (mode === "off") continue;
+      if (mode === "off") {
+        if (blockedHere++ < MAX_BLOCKED_PER_CONNECTOR) blocked.push(`${row.name}: ${clip(t.title || t.name, 60)}`);
+        continue;
+      }
       const key = connectorToolKey(row.slug, t.name);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -100,16 +110,16 @@ function build(rows: ConnectorRow[], agentId: string): Built {
       }
     }
   }
-  return { tools, actions };
+  return { tools, actions, blocked };
 }
 
 /** أدوات الموصلات لهذا البوت مع هذا المسؤول. لا يكسر المحادثة إن لم تُنشأ الجداول بعد. */
 export async function connectorToolsForAgent(agentId: string, perms: string[]): Promise<Built> {
-  if (!canUse(perms)) return { tools: [], actions: [] };
+  if (!canUse(perms)) return { tools: [], actions: [], blocked: [] };
   try {
     return build(await connectorsForAgent(agentId), agentId);
   } catch {
-    return { tools: [], actions: [] };
+    return { tools: [], actions: [], blocked: [] };
   }
 }
 

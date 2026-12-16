@@ -807,7 +807,7 @@ function riyadhStamp(at: Date, now = new Date()): string {
   return `${riyadhDayLabel(at, now) ?? "اليوم"} ${clock}`;
 }
 
-function chatSystemPrompt(agent: AgentStudioAgentRow, specialty: string[], tools: ChatTool[], actions: ChatAction[]): string {
+function chatSystemPrompt(agent: AgentStudioAgentRow, specialty: string[], tools: ChatTool[], actions: ChatAction[], blockedConnectorTools: string[] = []): string {
   const toolList = tools.length
     ? tools.map((t) => `- ${t.name}: ${t.description} المعطيات: ${t.argsHint}`).join("\n")
     : "- (لا أدوات متاحة لصلاحيات هذا المسؤول)";
@@ -826,6 +826,14 @@ function chatSystemPrompt(agent: AgentStudioAgentRow, specialty: string[], tools
     "أدوات التنفيذ (تُستدعى بالشكل نفسه، لكنها لا تنفّذ: تجهّز بطاقة يراها المسؤول ويضغط فيها «نفّذ» بنفسه):",
     actionList,
     "",
+    ...(blockedConnectorTools.length
+      ? [
+          "أدوات في موصلات خارجية مربوطة لك لكنها «ممنوعة» الآن (لا تستطيع استدعاءها):",
+          blockedConnectorTools.map((n) => `- ${n}`).join("\n"),
+          "إذا كان الجواب يحتاج واحدة منها فلا تقل «لا أملك أداة»: سمِّها للمسؤول باسمها كما هو أعلاه، واطلب منه جعلها «قراءة» من صفحة الموصل في «الموصلات».",
+          "",
+        ]
+      : []),
     "طريقة العمل:",
     "1. إذا احتجت بيانات لتجيب، اطلب أداة واحدة في كل خطوة، بمعطيات تناسب السؤال تحديدًا (مثلًا: أقدم تعليق معلق = comments_list بـ status pending وorder oldest وlimit 1).",
     "2. بعد أن ترى النتيجة، أجب على سؤال المسؤول نفسه مباشرة: اذكر التفاصيل المطلوبة (النص، العنوان، الوقت، الرقم)، لا ملخصًا عامًا مكررًا.",
@@ -833,7 +841,8 @@ function chatSystemPrompt(agent: AgentStudioAgentRow, specialty: string[], tools
     "4. لا تخترع أرقامًا أو حقائق أبدًا؛ كل رقم من نتيجة أداة. إذا لم تجد أداة مناسبة فقل ذلك بوضوح واقترح ما تستطيعه.",
     "5. إذا طُلب فعل له أداة تنفيذ: اجلب ما تحتاجه بأدوات القراءة أولًا (مثل id التعليق)، ثم اطلب أداة التنفيذ مرة واحدة، واكتب في reply جملة قصيرة تقدّم البطاقة. لا تقل أبدًا إنك نفّذت؛ المسؤول هو من يضغط «نفّذ». إذا أعادت الأداة سببًا أو سؤالًا فانقله للمسؤول بوضوح ولا تخمّن (خاصة في الأشخاص والأدوار). فعل بلا أداة تنفيذ: قل إنه غير متاح للبوت بعد، ويتم من صفحته في اللوحة.",
     "6. نتائج المهام السابقة في المحادثة لقطات قديمة بتاريخها. أي سؤال عن أرقام أو حال «الآن» أو «اليوم» (الأكثر قراءة، الإنفاق، التعليقات، الخادم...) اطلب له الأداة من جديد دائمًا، ولا تنقل أرقام لقطة قديمة.",
-    "7. أسلوبك: عربية مختصرة وودودة، أرقام لاتينية، نقاط عند تعدد العناصر. لا تذكر أسماء الأدوات للمسؤول. حوّل الدقائق إلى ساعات أو أيام حين تكبر.",
+    "7. أسلوبك: عربية مختصرة وودودة، أرقام لاتينية، نقاط عند تعدد العناصر. لا تذكر أسماء الأدوات للمسؤول إلا أداة موصل ممنوعة يحتاجها. حوّل الدقائق إلى ساعات أو أيام حين تكبر.",
+    "8. اكتب نصًا عاديًا بلا Markdown: لا ** ولا ` ولا # ولا جداول. للتعداد استخدم «- » أو «1. » في أول السطر فقط.",
     "",
     "ردك دائمًا JSON واحد فقط بأحد شكلين:",
     '{"action":"tool","tool":"<اسم الأداة>","args":{...},"reply":"<ما تبحث عنه بكلمات قليلة>"}',
@@ -910,7 +919,7 @@ export async function chat(agentId: string, text: string, userId: string): Promi
     }
     while (convo.length && convo[0].role !== "user") convo.shift();
 
-    const system: ChatMessage = { role: "system", content: chatSystemPrompt(agent, specialty, tools, actions) };
+    const system: ChatMessage = { role: "system", content: chatSystemPrompt(agent, specialty, tools, actions, cx.blocked) };
     let pendingActionId: string | null = null;
     const used: string[] = [];
     const seen = new Set<string>();
