@@ -324,6 +324,12 @@
         "server/storyMatcher.ts",
         "server/smartCategoriesEngine.ts",
         "client/src/components/DashboardLayout.tsx",
+        "client/src/components/dashboard/sidebar/**",
+        "client/src/hooks/useSidebarPulse.ts",
+        "shared/sidebarPulse.ts",
+        "server/services/sidebarPulseService.ts",
+        "server/routes/sidebarPulse.ts",
+        "tests/unit/sidebarPulse.test.ts",
         "client/src/components/DashboardSessionLoading.tsx",
         "e2e/dashboard-session-loading.spec.ts",
         "e2e/fixtures/dashboard-session.*",
@@ -725,7 +731,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-15"
+      "lastReviewed": "2026-12-16"
     },
     {
       "id": "ifox",
