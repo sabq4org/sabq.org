@@ -1317,6 +1317,15 @@ export const navConfig: NavItem[] = [
         permissions: ["mcp_bots.manage"],
       },
       {
+        id: "connectors",
+        labelKey: "nav.connectors",
+        labelAr: "الموصلات",
+        path: "/dashboard/connectors",
+        icon: Plug,
+        roles: ["admin", "system_admin"],
+        permissions: ["connectors.manage"],
+      },
+      {
         id: "sports_tournaments",
         labelKey: "nav.sports_tournaments",
         labelAr: "البطولات الرياضية",

@@ -16921,6 +16921,55 @@ export const agentStudioActions = pgTable("agent_studio_actions", {
 ]);
 export type AgentStudioActionRow = typeof agentStudioActions.$inferSelect;
 
+// ── «الموصلات» (connectors) — shared/connectors.ts، docs/systems/connectors/SYSTEM.md ──
+// بوتات الاستوديو تستخدم خدمات خارجية عبر MCP. الأسرار مشفرة AES-256-GCM ولا تُعاد للصفحة أبدًا.
+export const connectors = pgTable("connectors", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  slug: varchar("slug", { length: 48 }).notNull().unique(),
+  name: varchar("name", { length: 80 }).notNull(),
+  galleryKey: varchar("gallery_key", { length: 40 }),
+  url: text("url").notNull(),
+  authType: varchar("auth_type", { length: 8 }).notNull().default("key"), // oauth | key | none
+  status: varchar("status", { length: 16 }).notNull().default("draft"), // draft | active | paused | auth_expired | error
+  enabled: boolean("enabled").notNull().default(false),
+  // v1:iv:tag:ct — مفتاح أو رموز OAuth (وصول + تحديث + بيانات العميل)
+  secretEnc: text("secret_enc"),
+  secretHint: varchar("secret_hint", { length: 8 }),
+  // حالة تسجيل الدخول الجارية: state مجزأ + verifier مشفر، تنتهي بعد 10 دقائق
+  oauthStateHash: varchar("oauth_state_hash", { length: 64 }),
+  oauthPendingEnc: text("oauth_pending_enc"),
+  oauthPendingExpiresAt: timestamp("oauth_pending_expires_at"),
+  tools: jsonb("tools").$type<Array<{ name: string; title?: string; description?: string; readOnly: boolean; inputSchema?: unknown }>>().notNull().default(sql`'[]'::jsonb`),
+  toolModes: jsonb("tool_modes").$type<Record<string, "off" | "read" | "approve">>().notNull().default(sql`'{}'::jsonb`),
+  allowedAgentIds: jsonb("allowed_agent_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  dailyLimit: integer("daily_limit").notNull().default(200),
+  consecutiveAuthFailures: integer("consecutive_auth_failures").notNull().default(0),
+  lastError: text("last_error"),
+  lastErrorAt: timestamp("last_error_at"),
+  lastSyncAt: timestamp("last_sync_at"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  deletedAt: timestamp("deleted_at"),
+});
+export type ConnectorRow = typeof connectors.$inferSelect;
+
+export const connectorCalls = pgTable("connector_calls", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  connectorId: varchar("connector_id").notNull().references(() => connectors.id),
+  agentId: varchar("agent_id"),
+  toolName: varchar("tool_name", { length: 200 }).notNull(),
+  kind: varchar("kind", { length: 8 }).notNull(), // read | action | test
+  ok: boolean("ok").notNull(),
+  errorAr: text("error_ar"),
+  durationMs: integer("duration_ms"),
+  requestedBy: varchar("requested_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_connector_calls_connector").on(table.connectorId, table.createdAt),
+]);
+export type ConnectorCallRow = typeof connectorCalls.$inferSelect;
+
 // ───── رادار سبق للأخبار v2 (2026-12-02) — جداول مستقلة عن radar_* القديم ─────
 // المنطق الصافي في shared/newsRadar.ts؛ الخدمة في server/services/newsRadar/.
 

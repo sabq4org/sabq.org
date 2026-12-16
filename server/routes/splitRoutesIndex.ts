@@ -174,6 +174,7 @@ import articleArchiversRouter from "./articleArchivers";
 import botBannedWordsRouter from "./botBannedWords";
 import mcpRouter from "./mcp";
 import mcpBotsAdminRouter from "./mcpBotsAdmin";
+import connectorsAdminRouter from "./connectorsAdmin";
 import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
 import servicePagesRouter from "./servicePages";
@@ -396,6 +397,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(mcpRouter);
   // صفحة «صلاحيات البوتات» — /api/admin/mcp-bots (mcp_bots.manage)
   app.use(mcpBotsAdminRouter);
+  // صفحة «الموصلات» — /api/admin/connectors (connectors.manage): بوتات الاستوديو تستخدم خدمات خارجية عبر MCP
+  app.use(connectorsAdminRouter);
   app.use(seoWeeklyRouter);
   app.use(infathRouter);
   app.use(servicePagesRouter);

@@ -374,6 +374,7 @@ const ServiceGuideDesk = lazy(() => retryImport(() => import("@/pages/dashboard/
 const ServiceGuideManagement = lazy(() => retryImport(() => import("@/pages/dashboard/ServiceGuideManagement")));
 const PromiseTracker = lazy(() => retryImport(() => import("@/pages/dashboard/PromiseTracker")));
 const McpBotsPermissions = lazy(() => retryImport(() => import("@/pages/dashboard/McpBotsPermissions")));
+const ConnectorsPage = lazy(() => retryImport(() => import("@/pages/dashboard/ConnectorsPage")));
 const InfathManagement = lazy(() => retryImport(() => import("@/pages/dashboard/InfathManagement")));
 const SmartRadar = lazy(() => retryImport(() => import("@/pages/dashboard/SmartRadar")));
 const NewsRadar = lazy(() => retryImport(() => import("@/pages/dashboard/NewsRadar")));
@@ -1022,6 +1023,7 @@ function Router() {
         <Route path="/dashboard/world-days">{() => <LazyRoute component={WorldDaysManagement} />}</Route>
         <Route path="/dashboard/promises">{() => <LazyRoute component={PromiseTracker} />}</Route>
         <Route path="/dashboard/mcp-bots">{() => <LazyRoute component={McpBotsPermissions} />}</Route>
+        <Route path="/dashboard/connectors">{() => <LazyRoute component={ConnectorsPage} />}</Route>
 
         <Route path="/dashboard/mawaeed">
           {() => (
