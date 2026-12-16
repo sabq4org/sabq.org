@@ -56,10 +56,11 @@ import {
 import { storage } from "../../storage";
 import { aiGateway } from "../../ai/gateway";
 import { CAPABILITY_HANDLERS } from "./capabilities";
-import { canViewAllArticles, getChatTool, serializeToolResult, toolsForPermissions, type ChatTool, type ChatToolContext } from "./chatTools";
+import { canViewAllArticles, serializeToolResult, toolsForPermissions, type ChatTool, type ChatToolContext } from "./chatTools";
 import { getEffectiveUserPermissions } from "../../rbac";
 import type { ChatMessage } from "../../ai/gateway/types";
 import { ActionError, actionsForPermissions, getChatAction, type ActionContext, type ChatAction } from "./actions";
+import { connectorToolsForAgent, resolveConnectorAction } from "../connectors/agentBridge";
 
 export class AgentStudioError extends Error {
   constructor(public status: number, message: string) {
@@ -868,8 +869,10 @@ export async function chat(agentId: string, text: string, userId: string): Promi
     ]);
     const toolCtx: ChatToolContext = { userId, canViewAllArticles: canViewAllArticles(perms, me?.role) };
     const specialty = asg.map((a) => getCapability(a.capabilityKey)?.labelAr).filter((x): x is string => !!x);
-    const tools = toolsForPermissions(perms);
-    const actions = actionsForPermissions(perms);
+    // أدوات الموصلات الخارجية المسموحة لهذا البوت (صفحة «الموصلات») تنضم لأدواته.
+    const cx = await connectorToolsForAgent(agentId, perms);
+    const tools = [...toolsForPermissions(perms), ...cx.tools];
+    const actions = [...actionsForPermissions(perms), ...cx.actions];
     const actionCtx: ActionContext = { userId, perms, agentName: agent.name };
 
     // سياق المحادثة: آخر الرسائل النصية + ملخصات بطاقات التشغيل (ليفهم «وش أقدمها؟» بعد بطاقة)
@@ -947,7 +950,7 @@ export async function chat(agentId: string, text: string, userId: string): Promi
         reply = decision.reply;
         break;
       }
-      const action = getChatAction(decision.tool);
+      const action = actions.find((a) => a.name === decision.tool);
       if (action) {
         const outcome = await proposeAction(agent, action, decision.args, actionCtx);
         if (outcome.actionId) {
@@ -960,7 +963,7 @@ export async function chat(agentId: string, text: string, userId: string): Promi
         convo.push({ role: "user", content: `[نتيجة ${action.name}]\n${outcome.messageAr}` });
         continue;
       }
-      const tool = getChatTool(decision.tool)!;
+      const tool = tools.find((t) => t.name === decision.tool)!;
       const key = `${tool.name}:${JSON.stringify(decision.args)}`;
       let resultText: string;
       if (seen.has(key)) {
@@ -1084,10 +1087,10 @@ export async function decideAction(
       const [row] = await db.update(agentStudioActions).set(values).where(eq(agentStudioActions.id, act.id)).returning();
       return toActionDTO(row, ctx.userId);
     };
-    const action = getChatAction(act.actionKey);
-    if (!action) return finish({ status: "failed", errorAr: "هذا النوع من الطلبات لم يعد متاحًا" });
     // صلاحيات لحظة التنفيذ لا لحظة الطلب
     const perms = await getEffectiveUserPermissions(ctx.userId);
+    const action = getChatAction(act.actionKey) ?? (await resolveConnectorAction(act.actionKey, agentId, perms));
+    if (!action) return finish({ status: "failed", errorAr: "هذا النوع من الطلبات لم يعد متاحًا" });
     if (!perms.includes("*") && !action.permissions.some((c) => perms.includes(c))) {
       return finish({ status: "failed", errorAr: `لم تعد تملك صلاحية «${action.labelAr}»` });
     }

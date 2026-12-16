@@ -125,6 +125,8 @@ export const PERMISSION_TRACKS: PermissionTrack[] = [
     label: "البوتات والموصل",
     steps: [
       { code: "mcp_bots.manage", label: "إدارة البوتات وصلاحياتها", hint: "إنشاء بوتات الموصل ومنحها أي دور غير إداري وإيقافها" },
+      { code: "connectors.use", label: "استخدام الموصلات عبر البوتات", hint: "يطلب من بوتات الاستوديو قراءة خدمة خارجية أو تجهيز فعل فيها بموافقته" },
+      { code: "connectors.manage", label: "إدارة الموصلات", hint: "إضافة موصل لأي خدمة وتسجيل الدخول وضبط أدواته وإيقافه" },
     ],
   },
 ];

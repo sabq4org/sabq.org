@@ -1,7 +1,7 @@
 {
   "$schemaNote": "Machine-readable catalog of Sabq product systems. Consumed by scripts/systems-inventory.mjs and /api/admin/systems-catalog. aiFeatureKeys must be exclusive (one system owner) to avoid double-counting.",
   "version": 2,
-  "updatedAt": "2026-12-13",
+  "updatedAt": "2026-12-16",
   "systems": [
     {
       "id": "account-center",
@@ -1026,7 +1026,12 @@
         "docs/gulf-live-guide.md",
         "docs/MATCH_EVENT_ALERTS.md"
       ],
-      "pathGlobs": ["shared/sportsPages.ts", "client/src/pages/sports/**", "client/src/styles/sports-pages.css", "server/routes/sportsPages.ts", "server/services/sportsPagesService.ts", 
+      "pathGlobs": [
+        "shared/sportsPages.ts",
+        "client/src/pages/sports/**",
+        "client/src/styles/sports-pages.css",
+        "server/routes/sportsPages.ts",
+        "server/services/sportsPagesService.ts",
         "server/utils/providerBackpressureReply.ts",
         "server/services/sportsComponentSnapshot.ts",
         "client/src/hooks/useSportsHomeQuery.ts",
@@ -1813,7 +1818,9 @@
       "category": "ai",
       "summary": "بوتات بشخصيات تُسند لها مهام قراءة من كتالوج ثابت، وتُحادَث لتشغيلها، مع جدولة على القائد وإيقاف ذاتي بعد 3 إخفاقات. المرحلة الأولى لا تكتب على أي نظام.",
       "docPath": "docs/systems/agent-studio/SYSTEM.md",
-      "relatedDocs": [],
+      "relatedDocs": [
+        "docs/systems/connectors/SYSTEM.md"
+      ],
       "pathGlobs": [
         "shared/agentStudio.ts",
         "server/services/agentStudio/**",
@@ -1826,7 +1833,7 @@
         "tests/unit/staffAgentStudio.test.ts",
         "client/public/desk-assets/mascots/**"
       ],
-      "lastReviewed": "2026-12-02"
+      "lastReviewed": "2026-12-16"
     },
     {
       "id": "economy-live",
@@ -2027,6 +2034,28 @@
         "tests/unit/mcpBotsAdmin.test.ts"
       ],
       "lastReviewed": "2026-12-13"
+    },
+    {
+      "id": "connectors",
+      "nameAr": "الموصلات",
+      "nameEn": "Outbound MCP connectors",
+      "status": "active",
+      "category": "ai",
+      "summary": "صفحة يضيف منها المسؤول موصل MCP لأي خدمة خارجية (OAuth أو مفتاح مشفّر)، ويحدد لكل أداة ممنوع/قراءة/تنفيذ بموافقتك وأي بوتات الاستوديو تستعملها، مع حد يومي وإيقاف ذاتي عند انتهاء الدخول.",
+      "docPath": "docs/systems/connectors/SYSTEM.md",
+      "relatedDocs": [
+        "docs/systems/agent-studio/SYSTEM.md",
+        "docs/systems/mcp-connector/SYSTEM.md"
+      ],
+      "pathGlobs": [
+        "shared/connectors.ts",
+        "server/services/connectors/**",
+        "server/routes/connectorsAdmin.ts",
+        "client/src/pages/dashboard/ConnectorsPage.tsx",
+        "migrations/20261216_connectors.sql",
+        "tests/unit/connectors.test.ts"
+      ],
+      "lastReviewed": "2026-12-16"
     }
   ]
 }

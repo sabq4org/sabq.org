@@ -211,7 +211,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
     icon: Settings,
     subsections: [
       { label: "الإعدادات", itemIds: ["system_settings", "editor_alerts", "dashboard-appearance", "publisher_tokens", "mcp_bots"] },
-      { label: "المصادر والتكاملات", itemIds: ["rss_feeds", "integrations", "storage"] },
+      { label: "المصادر والتكاملات", itemIds: ["rss_feeds", "integrations", "connectors", "storage"] },
       { label: "المراقبة والأدوات", itemIds: ["audits", "admin_tools", "systems_catalog"] },
     ],
   },

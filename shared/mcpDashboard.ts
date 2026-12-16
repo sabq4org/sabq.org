@@ -94,6 +94,8 @@ const DENIED_PATH_PATTERNS: RegExp[] = [
   /^\/api\/mcp\b/,
   // البوت لا يدير البوتات: صفحة «صلاحيات البوتات» خارج الكتالوج دائمًا.
   /^\/api\/admin\/mcp-bots\b/,
+  // ولا يدير الموصلات الخارجية (أسرار خدمات وتسجيل دخول): صفحة «الموصلات» للبشر فقط.
+  /^\/api\/admin\/connectors\b/,
   /^\/api\/admin\/service-guides\b/i,
   /^\/api\/test\//,
   /^\/api\/(desk|oauth|apple|google)\//,
