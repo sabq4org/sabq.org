@@ -568,9 +568,12 @@ export async function runCapability(
 
     let status: "succeeded" | "failed" = "succeeded";
     try {
+      const timeoutMs = cap.timeoutMs ?? 30_000;
       const result = await Promise.race([
-        handler(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("انتهت مهلة التشغيل (30 ثانية)")), 30_000)),
+        handler(agent),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`انتهت مهلة التشغيل (${Math.round(timeoutMs / 1000)} ثانية)`)), timeoutMs),
+        ),
       ]);
       await db
         .update(agentStudioRuns)
@@ -585,6 +588,9 @@ export async function runCapability(
         })
         .where(eq(agentStudioRuns.id, run.id));
       await db.update(agentStudioAgents).set({ consecutiveFailures: 0 }).where(eq(agentStudioAgents.id, agentId));
+      if (trigger === "schedule" && cap.alertOnAttention && result.card.attention && !result.silent) {
+        void alertAttention(agent, result.card);
+      }
     } catch (err) {
       status = "failed";
       const raw = err instanceof Error ? err.message : String(err);
@@ -612,6 +618,42 @@ export async function runCapability(
     await db.update(agentStudioAssignments).set({ lastRunAt: new Date() }).where(eq(agentStudioAssignments.id, asg.id));
     return { runId: run.id, status };
   });
+}
+
+/** تنبيه مهمة مجدولة وجدت ما يستحق: صندوق الوارد لمديري الاستوديو + إشعار «مكتب سبق» للمشرفين. لا يرمي. */
+async function alertAttention(agent: AgentStudioAgentRow, card: AgentRunCard): Promise<void> {
+  try {
+    const [{ listStaffPermissionRecipientUserIds, sendStaffAdminPush }, { storage }] = await Promise.all([
+      import("../staffAppPushService"),
+      import("../../storage"),
+    ]);
+    const body = [card.summaryAr, card.callout?.text].filter(Boolean).join(" — ").slice(0, 240);
+    const ids = await listStaffPermissionRecipientUserIds("agent_studio.manage", null);
+    await Promise.all(
+      ids.slice(0, 50).map((userId) =>
+        storage
+          .createNotification({
+            userId,
+            type: "agent_studio_alert",
+            title: `${agent.name}: ${card.title}`,
+            body,
+            deeplink: `/dashboard/agents?bot=${agent.id}`,
+            metadata: { agentId: agent.id },
+          })
+          .catch(() => null),
+      ),
+    );
+    await sendStaffAdminPush("adminAlerts", {
+      title: `${agent.name}: ${card.title}`,
+      body,
+      type: "admin_alert",
+      deeplink: "sabqdesk://notifications",
+      data: { agentId: agent.id },
+      collapseId: `agent-alert-${agent.id}`,
+    });
+  } catch (err) {
+    console.error("[agent-studio] attention alert failed:", err instanceof Error ? err.message : err);
+  }
 }
 
 /**
