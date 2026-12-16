@@ -44,3 +44,11 @@ describe("tag links in article body", () => {
     expect(out).toEqual([{ slug: "iran", name: "إيران" }]);
   });
 });
+
+describe("tag links switch (2026-12-16)", () => {
+  it("returns no tag rules without querying the database while switched off", async () => {
+    const mod = await import("../../server/services/tagLinksService");
+    expect(mod.TAG_LINKS_ENABLED).toBe(false);
+    await expect(mod.getTagLinkRuleInputs()).resolves.toEqual([]);
+  });
+});
