@@ -18,17 +18,35 @@ export const SENTRY_WATCH_WINDOW_HOURS = 12;
 /** أدوات Sentry التي تحتاجها المهمة على «قراءة». */
 export const SENTRY_WATCH_REQUIRED_TOOLS = ["find_organizations", "search_issues"] as const;
 
+/** نص يُقصّ بدل أن يُرفض: النموذج قد يطيل، والحكم يبقى صالحًا. */
+const clipped = (max: number) => z.string().trim().transform((s) => s.slice(0, max));
+const optionalText = (max: number) =>
+  z.preprocess((v) => (typeof v === "string" ? v : v == null ? null : String(v)), clipped(max).nullish());
+const optionalCount = (max: number) =>
+  z.preprocess(
+    (v) => (v == null || v === "" || v === "null" ? null : typeof v === "string" ? Number(v.replace(/[,\s]/g, "")) : v),
+    z.number().int().min(0).max(max).nullish().catch(null),
+  );
 const itemSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  events: z.coerce.number().int().min(0).max(100_000_000).nullish(),
-  why: z.string().trim().max(300).nullish(),
-  cause: z.string().trim().max(300).nullish(),
+  title: clipped(200).pipe(z.string().min(1)),
+  events: optionalCount(100_000_000),
+  why: optionalText(300),
+  cause: optionalText(300),
 });
 const verdictSchema = z.object({
-  alert: z.boolean(),
-  summary: z.string().trim().min(1).max(300),
-  items: z.array(itemSchema).max(5).default([]),
-  totalIssues: z.coerce.number().int().min(0).max(1_000_000).nullish(),
+  alert: z.preprocess((v) => (v === "true" ? true : v === "false" ? false : v), z.boolean()),
+  summary: clipped(300).pipe(z.string().min(1)),
+  // عنصر تالف لا يُسقط الحكم كله: يُحذف وحده، ونكتفي بأول 5.
+  items: z.preprocess(
+    (v) => (Array.isArray(v) ? v : []),
+    z.array(z.unknown()).transform((arr) =>
+      arr
+        .map((it) => itemSchema.safeParse(it))
+        .flatMap((r) => (r.success ? [r.data] : []))
+        .slice(0, 5),
+    ),
+  ),
+  totalIssues: optionalCount(1_000_000),
 });
 export type SentryWatchVerdict = z.infer<typeof verdictSchema>;
 
@@ -38,7 +56,12 @@ export function parseSentryVerdict(raw: string): SentryWatchVerdict | null {
   if (!match) return null;
   try {
     const obj = JSON.parse(match[0]) as Record<string, unknown>;
-    const inner = typeof obj.verdict === "object" && obj.verdict ? obj.verdict : obj;
+    const base = typeof obj.verdict === "object" && obj.verdict ? (obj.verdict as Record<string, unknown>) : obj;
+    // ملخص ناقص؟ نأخذ «reply» إن وُجد بدل رفض حكم سليم.
+    const inner =
+      (typeof base.summary !== "string" || !base.summary.trim()) && typeof obj.reply === "string"
+        ? { ...base, summary: obj.reply }
+        : base;
     const parsed = verdictSchema.safeParse(inner);
     return parsed.success ? parsed.data : null;
   } catch {
@@ -118,14 +141,22 @@ export async function runSentryWatch(agent?: AgentStudioAgentRow): Promise<Capab
     { role: "user", content: `ابدأ الفحص المجدول الآن (${new Date().toISOString()}).` },
   ];
   const ctx = { userId: agent.createdBy ?? "system", canViewAllArticles: false };
+  // النموذج يكتب أحيانًا اسم أداة Sentry وحده (search_issues) بدل الاسم الكامل.
+  const resolveTool = (name: string) =>
+    tools.find((t) => t.name === name) ?? tools.find((t) => t.name.endsWith(`__${name}`));
+  const allowed = [...tools.map((t) => t.name), ...tools.map((t) => t.name.split("__").pop() ?? t.name)];
   const maxSteps = AGENT_MAX_TOOL_STEPS + 1;
+  /** فرص تصحيح الصيغة: رد بلا حكم صالح لا يُسقط المهمة من أول مرة. */
+  const maxRepairs = 2;
+  let repairs = 0;
   let tokensIn = 0;
   let tokensOut = 0;
   let costUsd = 0;
   let modelId: string | null = null;
+  let toolSteps = 0;
 
-  for (let step = 0; step <= maxSteps; step++) {
-    const last = step === maxSteps;
+  for (;;) {
+    const last = toolSteps >= maxSteps;
     const msgs = last ? [...convo, { role: "user" as const, content: "اكتفِ بما جمعته وأجب الآن بالشكل answer مع verdict." }] : convo;
     const res = await aiGateway.complete({
       feature: `agent-studio-${agent.slug}`,
@@ -133,21 +164,34 @@ export async function runSentryWatch(agent?: AgentStudioAgentRow): Promise<Capab
       model: { provider: agent.modelProvider as "anthropic", modelId: agent.modelId },
       timeoutMs: 30_000,
       messages: [system, ...msgs],
-      options: { maxTokens: 1500, jsonMode: true, cacheSystemPrompt: true },
+      options: { maxTokens: 2000, jsonMode: true, cacheSystemPrompt: true },
     });
     tokensIn += res.usage.inputTokens;
     tokensOut += res.usage.outputTokens;
     costUsd += res.estimatedCostUsd;
     modelId = res.modelId;
     const raw = res.truncated ? "" : res.content;
-    const step1 = parseAgentStep(raw, last ? [] : tools.map((t) => t.name));
-    if (step1.type === "answer") {
+    const step1 = parseAgentStep(raw, last ? [] : allowed);
+    const tool = step1.type === "tool" ? resolveTool(step1.tool) : undefined;
+    if (!tool) {
       const verdict = parseSentryVerdict(raw);
-      if (!verdict) throw new Error("رد النموذج لم يتضمن حكمًا صالحًا");
-      return { card: formatSentryWatch(verdict, cx.row.name), modelId, tokensIn, tokensOut, costUsd };
+      if (verdict) return { card: formatSentryWatch(verdict, cx.row.name), modelId, tokensIn, tokensOut, costUsd };
+      if (repairs >= maxRepairs) {
+        console.warn("[sentry-watch] invalid verdict:", res.truncated ? "(truncated)" : raw.slice(0, 300));
+        throw new Error("رد النموذج لم يتضمن حكمًا صالحًا");
+      }
+      repairs += 1;
+      if (raw) convo.push({ role: "assistant", content: raw.slice(0, 2000) });
+      convo.push({
+        role: "user",
+        content: res.truncated
+          ? "ردك انقطع لطوله. أعد الحكم مختصرًا: JSON واحد بالشكل answer مع verdict، وحتى 5 عناصر بجمل قصيرة."
+          : "ردك لم يكن بالشكل المطلوب. أجب الآن بـ JSON واحد فقط بالشكل answer مع verdict (alert و summary إلزاميان).",
+      });
+      continue;
     }
-    const tool = tools.find((t) => t.name === step1.tool)!;
-    const parsed = tool.args.safeParse(step1.args);
+    toolSteps += 1;
+    const parsed = tool.args.safeParse(step1.type === "tool" ? step1.args : {});
     let resultText: string;
     if (!parsed.success) {
       resultText = `معطيات غير صالحة. الشكل الصحيح: ${tool.argsHint}`;
@@ -158,8 +202,7 @@ export async function runSentryWatch(agent?: AgentStudioAgentRow): Promise<Capab
         resultText = `تعذرت القراءة: ${err instanceof Error ? err.message.slice(0, 200) : "خطأ"}`;
       }
     }
-    convo.push({ role: "assistant", content: JSON.stringify({ action: "tool", tool: tool.name, args: step1.args }) });
+    convo.push({ role: "assistant", content: JSON.stringify({ action: "tool", tool: tool.name, args: step1.type === "tool" ? step1.args : {} }) });
     convo.push({ role: "user", content: `[نتيجة ${tool.name}]\n${resultText}` });
   }
-  throw new Error("لم يصل البوت إلى حكم");
 }
