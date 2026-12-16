@@ -84,6 +84,17 @@ function tileColors(c: { galleryKey: string | null; name: string }): { mono: str
   return { mono: (latin.slice(0, 2) || c.name.slice(0, 1)).replace(/^./, (x) => x.toUpperCase()), tint: C.blueSoft, ink: C.link, logo: null };
 }
 
+/** ينتقل لصفحة دخول الخدمة فقط إن كان الرابط https (لا javascript: ولا غيره). */
+function openAuthorizeUrl(raw: string): void {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return;
+  }
+  if (u.protocol === "https:") window.location.assign(u.toString());
+}
+
 function Tile({ mono, tint, ink, logo, size = 44 }: { mono: string; tint: string; ink: string; logo?: string | null; size?: number }) {
   const radius = size >= 56 ? 18 : 14;
   if (logo) {
@@ -397,7 +408,7 @@ function AddView({ overview, galleryKey, go }: { overview: ConnectorsOverview; g
     onSuccess: ({ view, authorizeUrl }) => {
       qc.invalidateQueries({ queryKey: KEY });
       if (authorizeUrl) {
-        window.location.assign(authorizeUrl);
+        openAuthorizeUrl(authorizeUrl);
         return;
       }
       toast({ title: view.tools.length ? `اتصلت: ${view.tools.length} أداة` : "حُفظ الموصل", description: view.tools.length ? "كل الأدوات تبدأ «ممنوع». اختر ما تسمح به." : view.lastError ?? undefined });
@@ -521,7 +532,7 @@ function DetailView({ c, overview, go }: { c: ConnectorView; overview: Connector
       const r = await apiRequest<{ authorizeUrl: string }>(`/api/admin/connectors/${c.id}/oauth/start`, { method: "POST" });
       return r.authorizeUrl;
     },
-    onSuccess: (u) => window.location.assign(u),
+    onSuccess: (u) => openAuthorizeUrl(u),
     onError: async (err) => toast({ title: "تعذر بدء تسجيل الدخول", description: await readError(err), variant: "destructive" }),
   });
   const remove = useMutation({

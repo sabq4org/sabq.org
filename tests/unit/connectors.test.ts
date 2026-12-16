@@ -191,3 +191,16 @@ describe("MCP client + OAuth against a fake server (fetch mocked)", () => {
     vi.doUnmock("dns/promises");
   });
 });
+
+describe("oauth endpoint safety", () => {
+  it("accepts only public https endpoints", async () => {
+    const { httpsEndpoint, buildAuthorizeUrl } = await import("../../server/services/connectors/oauth");
+    expect(httpsEndpoint("https://auth.example.com/authorize")).toBe("https://auth.example.com/authorize");
+    expect(httpsEndpoint("javascript:alert(1)//https://x.com")).toBeNull();
+    expect(httpsEndpoint("http://auth.example.com/authorize")).toBeNull();
+    expect(httpsEndpoint("https://127.0.0.1/authorize")).toBeNull();
+    expect(() =>
+      buildAuthorizeUrl({ authorizationEndpoint: "javascript:alert(1)//", clientId: "c", redirectUri: "https://sabq.org/cb", challenge: "x", state: "s", resource: "https://r" }),
+    ).toThrow();
+  });
+});

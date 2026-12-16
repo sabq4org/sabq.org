@@ -5,6 +5,7 @@
 import crypto from "crypto";
 import { McpCallError, safeFetch } from "./mcpClient";
 import { redactSecrets } from "./secrets";
+import { validateConnectorUrl } from "@shared/connectors";
 
 interface AuthServerMeta {
   authorizationEndpoint: string;
@@ -66,11 +67,18 @@ export async function discoverAuthServer(mcpUrl: string): Promise<AuthServerMeta
   for (const u of [...wellKnown(base, "oauth-authorization-server"), ...wellKnown(base, "openid-configuration")]) {
     const m = await getJson(u);
     if (m && typeof m.authorization_endpoint === "string" && typeof m.token_endpoint === "string") {
+      // نقاط الدخول تأتي من الخدمة نفسها: https عامة فقط، وإلا قد يُفتح رابط javascript: في متصفح المسؤول.
+      const authorizationEndpoint = httpsEndpoint(m.authorization_endpoint);
+      const tokenEndpoint = httpsEndpoint(m.token_endpoint);
+      const registrationEndpoint = typeof m.registration_endpoint === "string" ? httpsEndpoint(m.registration_endpoint) : undefined;
+      if (!authorizationEndpoint || !tokenEndpoint || (typeof m.registration_endpoint === "string" && !registrationEndpoint)) {
+        throw new McpCallError("الخدمة أعلنت روابط دخول غير آمنة، فرفضتها سبق.", null);
+      }
       return {
         resource,
-        authorizationEndpoint: m.authorization_endpoint,
-        tokenEndpoint: m.token_endpoint,
-        registrationEndpoint: typeof m.registration_endpoint === "string" ? m.registration_endpoint : undefined,
+        authorizationEndpoint,
+        tokenEndpoint,
+        registrationEndpoint: registrationEndpoint ?? undefined,
         scopes,
       };
     }
@@ -104,6 +112,12 @@ export async function registerClient(registrationEndpoint: string, redirectUri: 
   return { clientId: j.client_id, clientSecret: typeof j.client_secret === "string" ? j.client_secret : undefined };
 }
 
+/** رابط https عام صالح (بلا بيانات دخول ولا عنوان داخلي)، أو null. */
+export function httpsEndpoint(raw: string): string | null {
+  const v = validateConnectorUrl(raw);
+  return v.ok ? v.url : null;
+}
+
 export function buildAuthorizeUrl(input: {
   authorizationEndpoint: string;
   clientId: string;
@@ -114,6 +128,7 @@ export function buildAuthorizeUrl(input: {
   scopes?: string[];
 }): string {
   const u = new URL(input.authorizationEndpoint);
+  if (u.protocol !== "https:") throw new McpCallError("رابط الدخول غير آمن", null);
   u.searchParams.set("response_type", "code");
   u.searchParams.set("client_id", input.clientId);
   u.searchParams.set("redirect_uri", input.redirectUri);
