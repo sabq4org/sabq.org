@@ -1,6 +1,6 @@
 # مكتبة الوسائط (`media-library`)
 
-> آخر مراجعة: 2026-11-11 | المالك: content
+> آخر مراجعة: 2026-12-16 | المالك: content
 
 ## الغرض
 تخزين وبحث وحوكمة وأوصاف أصول الوسائط. توليد الصور من المحرر يُنسب لنظام `editorial`.
@@ -29,6 +29,12 @@
 - المساران القديمان `/api/payments/webhook` و`/api/advertiser-payments/webhook` خارج هذه الدفعة، ويحتاجان مراجعة مستقلة لعقد التوقيع وترتيب middleware؛ لم يتغير `tapPaymentService.verifyWebhookSignature` المشترك.
 
 - **وسم الصور المولدة في نسخ R2 (2026-10-13):** `prepareR2Objects` يكتب وسم IPTC `trainedAlgorithmicMedia` (XMP) في كل نسخة WebP إن كان الغرض ينتهي بـ`-ai-generated` أو `-openai-generated` (`isAiGeneratedImagePurpose`). الصور الحقيقية لا تُوسم، والأصل يُحفظ كما رُفع دون تغيير.
+
+## حفظ أغلفة فيديو X على R2 — 2026-12-16
+
+- تنسخ مهمة نقل الصور نفسها أغلفة `pbs.twimg.com` لأخبار الفيديو العربية المنشورة خلال آخر ثلاثة أيام. تستخدم رابط الغلاف كما اختاره المحرر، بما فيه مقاس الصورة، وتحفظ المقابلة في `image_migrations` لإعادة استخدامها. يشمل ذلك مسارات `media` و`ext_tw_video_thumb` و`amplify_video_thumb` و`tweet_video_thumb`.
+- بعد نجاح الرفع إلى R2 فقط تُستبدل الروابط المطابقة في `videoThumbnailUrl` و`imageUrl` ونسخة Lite. يُعاد فحص حالة النشر وقفل التحرير وتطابق الصور عند الكتابة. يبقى الرابط الأصلي عند الفشل، وتُعاد المحاولة بعد ست ساعات ما دام الخبر مؤهلاً. طابور النقل اليدوي خاص بصور Cloudflare.
+- يغطي `tests/unit/imageRelocation.integration.test.ts` مسار النقل على PostgreSQL محلي بجداول مؤقتة ومحاكاة للجلب والرفع.
 
 ## نقل صور Cloudflare Images النشطة إلى R2 — 2026-11-11
 

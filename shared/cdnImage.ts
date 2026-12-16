@@ -17,8 +17,16 @@ const CLOUDFLARE_BLOCKED_PATHS = [
   '/public-objects/',
 ];
 
-const ALLOWED_EXTERNAL_HOSTS = ['sabq.org'];
 const NEWS_IMAGES_R2_HOSTS = ['media.sabq.org'];
+
+// URL.hostname is normalized by the URL parser. Match whole DNS labels only.
+export function isSabqImageHost(hostname: string): boolean {
+  return hostname === 'sabq.org' || hostname.endsWith('.sabq.org');
+}
+
+function isCloudflareImagesHost(hostname: string): boolean {
+  return hostname === 'imagedelivery.net' || hostname.endsWith('.imagedelivery.net');
+}
 
 const NEWS_IMAGES_R2_WIDTHS = [480, 960, 1600] as const;
 
@@ -66,34 +74,26 @@ export function buildCloudflareUrl(src: string, options?: CloudflareUrlOptions):
 
   if (src.includes('/cdn-cgi/image/')) return src;
 
-  if (src.includes('imagedelivery.net')) {
-    // Use flexible variants for full-quality delivery.
-    // Format: /w=WIDTH,q=QUALITY,fit=scale-down
-    // Falls back to /public if flexible variants aren't enabled.
-    const parts: string[] = [];
-    if (options?.width) parts.push(`w=${options.width}`);
-    if (options?.height) parts.push(`h=${options.height}`);
-    parts.push(`q=${options?.quality || 90}`);
-    if (options?.width && options?.height) {
-      parts.push('fit=cover');
-      parts.push('gravity=auto');
-    } else {
-      parts.push('fit=scale-down');
-    }
-    return src.replace(/\/[^/]+$/, `/${parts.join(',')}`);
-  }
-
-  if (src.startsWith('data:') || src.startsWith('blob:')) return src;
+  if (src.startsWith('//') || src.startsWith('data:') || src.startsWith('blob:')) return src;
 
   let imagePath = src;
-  if (src.startsWith('http')) {
+  if (/^https?:/i.test(src)) {
     try {
       const url = new URL(src);
-      if (isNewsImagesR2Url(url)) {
-        return buildNewsImagesR2Variant(url, options?.width);
+      if (isCloudflareImagesHost(url.hostname)) {
+        const parts: string[] = [];
+        if (options?.width) parts.push(`w=${options.width}`);
+        if (options?.height) parts.push(`h=${options.height}`);
+        parts.push(`q=${options?.quality || 90}`);
+        if (options?.width && options?.height) {
+          parts.push('fit=cover', 'gravity=auto');
+        } else {
+          parts.push('fit=scale-down');
+        }
+        return src.replace(/\/[^/]+$/, `/${parts.join(',')}`);
       }
-      const isAllowedHost = ALLOWED_EXTERNAL_HOSTS.some(host => url.hostname.endsWith(host));
-      if (!isAllowedHost) return src;
+      if (isNewsImagesR2Url(url)) return buildNewsImagesR2Variant(url, options?.width);
+      if (!isSabqImageHost(url.hostname)) return src;
       imagePath = url.pathname + url.search;
     } catch {
       return src;
@@ -128,21 +128,22 @@ export const RESPONSIVE_WIDTHS = [320, 640, 960, 1280, 1920] as const;
 export function generateResponsiveSrcSet(src: string, quality: number = 85): string {
   if (!src) return '';
 
-  try {
-    const r2Url = new URL(src);
-    if (isNewsImagesR2Url(r2Url)) {
-      return availableNewsImagesR2Widths(r2Url).map((width) => {
-        const variant = new URL(r2Url.toString());
-        variant.pathname = variant.pathname.replace(/\/w\d+\.webp$/i, `/w${width}.webp`);
-        return `${variant.toString()} ${width}w`;
-      }).join(', ');
+  if (src.startsWith('//') || src.startsWith('data:') || src.startsWith('blob:')) return '';
+  if (/^https?:/i.test(src)) {
+    try {
+      const url = new URL(src);
+      if (!isSabqImageHost(url.hostname) && !isCloudflareImagesHost(url.hostname)) return '';
+      if (isNewsImagesR2Url(url)) {
+        return availableNewsImagesR2Widths(url).map((width) => {
+          const variant = new URL(url.toString());
+          variant.pathname = variant.pathname.replace(/\/w\d+\.webp$/i, `/w${width}.webp`);
+          return `${variant.toString()} ${width}w`;
+        }).join(', ');
+      }
+    } catch {
+      return '';
     }
-  } catch {
-    // Relative paths continue through the existing Cloudflare Image Resizing path.
   }
-
-  if (src.startsWith('http') && !src.includes('imagedelivery.net') && !ALLOWED_EXTERNAL_HOSTS.some(host => src.includes(host))) return '';
-  if (src.startsWith('data:') || src.startsWith('blob:')) return '';
 
   const entries = RESPONSIVE_WIDTHS.map(w => {
     const transformed = buildCloudflareUrl(src, { width: w, quality });

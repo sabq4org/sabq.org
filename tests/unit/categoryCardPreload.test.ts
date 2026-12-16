@@ -21,6 +21,14 @@ function clientCardRequest(article: Parameters<typeof getArticleCardImageSrc>[0]
 const updatedAt = new Date("2026-09-20T10:00:00.000Z");
 
 describe("category landing card preload", () => {
+  it("requests the unmodified X cover with or without an article update timestamp", () => {
+    const url = "https://pbs.twimg.com/media/HZqs4aoXAAAhMAx.jpg";
+    for (const article of [{ imageUrl: url }, { videoThumbnailUrl: url, updatedAt }]) {
+      expect(clientCardRequest(article)).toEqual({ href: url, srcset: "" });
+      expect(buildCardImagePreload(article)).toEqual({ href: url });
+    }
+  });
+
   it("matches the client card URL for a Cloudflare Images source", () => {
     const article = { imageUrl: "https://imagedelivery.net/HASH/abc-123/public", updatedAt };
     const client = clientCardRequest(article);

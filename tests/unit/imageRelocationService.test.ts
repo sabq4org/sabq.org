@@ -25,6 +25,7 @@ vi.mock("../../server/services/newsImageStorageService", () => ({
 
 import {
   isImageRelocationEnabled,
+  isXVideoCover,
   parseCloudflareImageUrl,
   relocateCloudflareImageToR2,
   relocatedLiteUrl,
@@ -38,6 +39,23 @@ const THUMB = "https://media.sabq.org/news/2026/11/11111111-2222-3333-4444-55555
 function imageResponse(type = "image/jpeg", bytes = 10): Response {
   return new Response(new Uint8Array(bytes), { status: 200, headers: { "content-type": type } });
 }
+
+describe("X video covers", () => {
+  it.each([
+    "https://pbs.twimg.com/media/HZqs4aoXAAAhMAx.jpg",
+    "https://pbs.twimg.com/media/HZqs4aoXAAAhMAx?format=jpg&name=large",
+    "https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/Ab-c_1.jpg",
+    "https://pbs.twimg.com/amplify_video_thumb/123/img/Ab-c_1.jpg",
+    "https://pbs.twimg.com/tweet_video_thumb/Ab-c_1.png",
+  ])("accepts %s", url => expect(isXVideoCover(url)).toBe(true));
+
+  it.each([
+    null, NEW, OLD, "https://pbs.twimg.com/profile_images/123/avatar.jpg",
+    "https://pbs.twimg.com.invalid/media/a.jpg", "http://pbs.twimg.com/media/a.jpg",
+    "https://pbs.twimg.com/media/a.jpg?v=g1v", "https://pbs.twimg.com/media/../avatar.jpg",
+    "https://pbs.twimg.com/media/" + "a".repeat(1024),
+  ])("ignores unrelated or malformed URLs (%#)", url => expect(isXVideoCover(url)).toBe(false));
+});
 
 describe("parseCloudflareImageUrl", () => {
   it("maps every variant of one image to the same canonical /public key", () => {

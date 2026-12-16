@@ -274,7 +274,7 @@ router.get("/api/homepage-lite", cacheControl(AUTOSCALE_CACHE.HOMEPAGE), async (
           slug: row.slug,
           englishSlug: row.englishSlug,
           excerpt: row.excerpt,
-          imageUrl: row.imageUrl,
+          imageUrl: row.isVideoTemplate && !row.imageUrl?.trim() ? row.videoThumbnailUrl || row.imageUrl : row.imageUrl,
           thumbnailUrl: row.thumbnailUrl,
           imageFocalPoint: row.imageFocalPoint,
           categoryId: row.categoryId,

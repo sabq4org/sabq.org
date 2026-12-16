@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, gt, inArray, like, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, like, lt, lte, notLike, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { articleEditLocks, articles, imageMigrations } from "@shared/schema";
+import { fetchPublicImage } from "../utils/publicImageFetch";
 import { newsImageStorageService } from "./newsImageStorageService";
 
 /**
- * نقل صور Cloudflare Images النشطة إلى R2 (media.sabq.org).
+ * نقل صور Cloudflare Images النشطة وأغلفة فيديو X إلى R2 (media.sabq.org).
  *
  * Cloudflare Images يحتسب كل تسليم للصورة حتى لو خرج من الكاش، بينما R2 لا
  * يحتسب الخروج. الرفع الجديد يذهب إلى R2 أصلًا؛ الذي يبقى على الخدمة المدفوعة
@@ -19,6 +20,18 @@ const FETCH_TIMEOUT_MS = 15_000;
 const MAX_SOURCE_BYTES = 25 * 1024 * 1024;
 const FAILED_RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
 const CF_IMAGES_PREFIX = "https://imagedelivery.net/";
+const X_IMAGES_PREFIX = "https://pbs.twimg.com/";
+// Shared by PostgreSQL and JS. Preserve the exact rendition selected by the editor.
+const X_COVER = /^https:\/\/pbs[.]twimg[.]com\/(media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/[a-zA-Z0-9_-]+(\/[a-zA-Z0-9_-]+)*([.](jpg|jpeg|png|webp))?([?](format|name)=[a-zA-Z0-9_-]+(&(format|name)=[a-zA-Z0-9_-]+)*)?$/;
+
+export function isXVideoCover(url: unknown): url is string {
+  return typeof url === "string" && url.length <= 1024 && X_COVER.test(url);
+}
+
+interface XVideoCoverRef {
+  canonicalUrl: string;
+  source: "x";
+}
 
 export const RELOCATION_PENDING = "pending";
 /** صف في الطابور يطلب النسخة الصغيرة (صور شخصية تُعرض بمقاس صغير). */
@@ -127,6 +140,13 @@ export async function relocateCloudflareImageToR2(
   ref: CloudflareImageRef,
   options: { preferThumbnail?: boolean; now?: Date } = {},
 ): Promise<RelocationResult> {
+  return relocateImageToR2(ref, options);
+}
+
+async function relocateImageToR2(
+  ref: CloudflareImageRef | XVideoCoverRef,
+  options: { preferThumbnail?: boolean; now?: Date } = {},
+): Promise<RelocationResult> {
   const now = options.now ?? new Date();
   const [existing] = await db
     .select()
@@ -144,16 +164,17 @@ export async function relocateCloudflareImageToR2(
   ) {
     return { ok: false, error: existing.error || "previous attempt failed" };
   }
-  const preferThumbnail = options.preferThumbnail || wantsThumbnail(existing?.status);
+  const isX = "source" in ref;
+  const preferThumbnail = !isX && (options.preferThumbnail || wantsThumbnail(existing?.status));
 
   try {
-    const source = await downloadSource(ref.canonicalUrl);
+    const source = isX ? await fetchPublicImage(ref.canonicalUrl) : await downloadSource(ref.canonicalUrl);
     const upload = await newsImageStorageService.upload({
       buffer: source.buffer,
-      filename: `${ref.imageId}.${extensionFor(source.mimeType)}`,
+      filename: `${isX ? "x-video-cover" : ref.imageId}.${extensionFor(source.mimeType)}`,
       mimeType: source.mimeType,
       purpose: "article-relocated",
-      metadata: { source: "cf-images-relocation" },
+      metadata: { source: isX ? "x-video-cover" : "cf-images-relocation" },
       forceR2: true,
     });
     const newUrl = preferThumbnail ? upload.thumbnailUrl || upload.deliveryUrl : upload.deliveryUrl;
@@ -161,7 +182,7 @@ export async function relocateCloudflareImageToR2(
 
     const completed = {
       newUrl,
-      cloudflareId: ref.imageId,
+      cloudflareId: isX ? null : ref.imageId,
       status: RELOCATION_COMPLETED,
       fileSize: source.buffer.length,
       error: null,
@@ -175,7 +196,7 @@ export async function relocateCloudflareImageToR2(
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
     const failed = {
-      cloudflareId: ref.imageId,
+      cloudflareId: isX ? null : ref.imageId,
       status: preferThumbnail ? RELOCATION_FAILED_THUMBNAIL : RELOCATION_FAILED,
       error: message,
       completedAt: now,
@@ -198,9 +219,13 @@ export async function processRelocationQueue(limit: number): Promise<{ done: num
     .select({ oldUrl: imageMigrations.oldUrl, status: imageMigrations.status })
     .from(imageMigrations)
     .where(
-      or(
-        inArray(imageMigrations.status, PENDING_STATUSES),
-        and(inArray(imageMigrations.status, FAILED_STATUSES), lt(imageMigrations.completedAt, retryBefore)),
+      and(
+        // X covers retry only while still referenced by an eligible article.
+        notLike(imageMigrations.oldUrl, `${X_IMAGES_PREFIX}%`),
+        or(
+          inArray(imageMigrations.status, PENDING_STATUSES),
+          and(inArray(imageMigrations.status, FAILED_STATUSES), lt(imageMigrations.completedAt, retryBefore)),
+        ),
       ),
     )
     .orderBy(asc(imageMigrations.id))
@@ -226,7 +251,7 @@ export async function processRelocationQueue(limit: number): Promise<{ done: num
 }
 
 /**
- * الأخبار المنشورة حديثًا بصورة من الأرشيف القديم: تُنسخ صورتها إلى R2 ويُبدَّل
+ * الأخبار المنشورة حديثًا بصورة من الأرشيف القديم أو غلاف فيديو من X: تُنسخ صورتها إلى R2 ويُبدَّل
  * رابط الخبر. لا يُلمس خبر مفتوح في المحرر (قفل تحرير حي)، ولا يُغيَّر
  * updated_at حتى لا يفشل حفظ المحرر بتعارض نسخة زائف.
  */
@@ -237,33 +262,45 @@ export async function relocateRecentArticleImages(
   const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
   const retryBefore = new Date(Date.now() - FAILED_RETRY_AFTER_MS);
   const noLiveEditLock = sql`not exists (select 1 from ${articleEditLocks} l where l.article_id = ${articles.id} and l.expires_at > (clock_timestamp() at time zone 'UTC'))`;
+  const eligibleArticle = and(
+    eq(articles.status, "published"),
+    gt(articles.publishedAt, since),
+    lte(articles.publishedAt, new Date()),
+    noLiveEditLock,
+  );
+  const eligibleCover = (column: typeof articles.imageUrl | typeof articles.videoThumbnailUrl) =>
+    sql`${articles.isVideoTemplate} and length(${column}) <= 1024 and ${column} ~ ${X_COVER.source}`;
+  // Match the exact cover first. A different editorial hero must stay independent.
+  const cover = sql<string | null>`case
+    when ${eligibleCover(articles.videoThumbnailUrl)} then ${articles.videoThumbnailUrl}
+    when ${eligibleCover(articles.imageUrl)} then ${articles.imageUrl}
+  end`;
+  const recent = db.select({
+    id: articles.id,
+    imageUrl: articles.imageUrl,
+    videoThumbnailUrl: articles.videoThumbnailUrl,
+    liteOptimizedImageUrl: articles.liteOptimizedImageUrl,
+    publishedAt: articles.publishedAt,
+    cover: cover.as("x_cover"),
+  }).from(articles).where(eligibleArticle).as("recent");
   // صورة فشل نقلها قبل قليل لا تحجز مكانًا في الدفعة، حتى تصل المهمة إلى بقية الأخبار.
-  const notRecentlyFailed = sql`not exists (select 1 from ${imageMigrations} m where m.old_url = regexp_replace(${articles.imageUrl}, '/[^/]+$', '/public') and m.status in ('failed', 'failed_thumb') and m.completed_at > (${retryBefore.toISOString()}::timestamptz at time zone 'UTC'))`;
-  const candidates = await db
-    .select({
-      id: articles.id,
-      imageUrl: articles.imageUrl,
-      liteOptimizedImageUrl: articles.liteOptimizedImageUrl,
-    })
-    .from(articles)
-    .where(
-      and(
-        eq(articles.status, "published"),
-        gt(articles.publishedAt, since),
-        like(articles.imageUrl, `${CF_IMAGES_PREFIX}%`),
-        noLiveEditLock,
-        notRecentlyFailed,
-      ),
-    )
-    .orderBy(desc(articles.publishedAt))
+  const sourceKey = sql`coalesce(${recent.cover}, regexp_replace(${recent.imageUrl}, '/[^/]+$', '/public'))`;
+  const candidates = await db.select().from(recent)
+    .where(and(
+      or(sql`${recent.cover} is not null`, like(recent.imageUrl, `${CF_IMAGES_PREFIX}%`)),
+      sql`not exists (select 1 from ${imageMigrations} m where m.old_url = ${sourceKey} and m.status in ('failed', 'failed_thumb') and m.completed_at > (${retryBefore.toISOString()}::timestamptz at time zone 'UTC'))`,
+    ))
+    .orderBy(desc(recent.publishedAt))
     .limit(limit);
 
   let swapped = 0;
   let failed = 0;
   for (const article of candidates) {
-    const ref = parseCloudflareImageUrl(article.imageUrl);
-    if (!ref || !article.imageUrl) continue;
-    const result = await relocateCloudflareImageToR2(ref);
+    const ref = isXVideoCover(article.cover)
+      ? { source: "x" as const, canonicalUrl: article.cover }
+      : parseCloudflareImageUrl(article.imageUrl);
+    if (!ref) continue;
+    const result = await relocateImageToR2(ref);
     if (!result.ok || !result.newUrl) {
       failed += 1;
       continue;
@@ -272,16 +309,23 @@ export async function relocateRecentArticleImages(
     // أو يغيّر صورته، أو يعيده مسودة.
     const updated = await db
       .update(articles)
-      .set({
+      .set("source" in ref ? {
+        imageUrl: article.imageUrl === ref.canonicalUrl ? result.newUrl : undefined,
+        videoThumbnailUrl: article.videoThumbnailUrl === ref.canonicalUrl ? result.newUrl : undefined,
+        liteOptimizedImageUrl: sql`case when ${articles.liteOptimizedImageUrl} = ${ref.canonicalUrl} then ${result.newUrl} else ${articles.liteOptimizedImageUrl} end`,
+      } : {
         imageUrl: result.newUrl,
         liteOptimizedImageUrl: relocatedLiteUrl(article.liteOptimizedImageUrl, ref, result.newUrl),
       })
       .where(
         and(
           eq(articles.id, article.id),
-          eq(articles.imageUrl, article.imageUrl),
-          eq(articles.status, "published"),
-          noLiveEditLock,
+          sql`${articles.imageUrl} is not distinct from ${article.imageUrl}`,
+          "source" in ref ? and(
+            eq(articles.isVideoTemplate, true),
+            sql`${articles.videoThumbnailUrl} is not distinct from ${article.videoThumbnailUrl}`,
+          ) : undefined,
+          eligibleArticle,
         ),
       )
       .returning({ id: articles.id });
