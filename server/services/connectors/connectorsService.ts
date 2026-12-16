@@ -266,16 +266,33 @@ async function accessToken(row: ConnectorRow, forceRefresh = false): Promise<str
     if (forceRefresh || stale) throw new McpCallError("انتهى تسجيل الدخول ولا يمكن تجديده تلقائيًا", 401, true);
     return secret.accessToken;
   }
-  const t = await refreshTokens({
-    tokenEndpoint: secret.tokenEndpoint,
-    refreshToken: secret.refreshToken,
-    clientId: secret.clientId,
-    clientSecret: secret.clientSecret,
-    resource: secret.resource,
+  return refreshLocked(row.id, secret.accessToken);
+}
+
+/**
+ * تجديد واحد لكل موصل في المرة: قفل الصف، ثم إعادة قراءة السر. إن جدده طلب آخر للتو
+ * (رمز مختلف عما بدأنا به) نستعمل الجديد بدل صرف رمز التحديث مرتين، فمزوّد يدوّر
+ * رموز التحديث لا يرفض الطلب الثاني ويوقف الموصل بلا سبب.
+ */
+async function refreshLocked(connectorId: string, usedAccessToken: string): Promise<string> {
+  return db.transaction(async (tx) => {
+    const [fresh] = await tx.select({ secretEnc: connectors.secretEnc }).from(connectors).where(eq(connectors.id, connectorId)).for("update");
+    const current = decryptJson<ConnectorSecret>(fresh?.secretEnc ?? null);
+    if (!current || current.kind !== "oauth") throw new McpCallError("لا يوجد دخول محفوظ لهذا الموصل", null, true);
+    const freshEnough = current.expiresAt === undefined || current.expiresAt - Date.now() >= 60_000;
+    if (current.accessToken !== usedAccessToken && freshEnough) return current.accessToken;
+    if (!current.refreshToken) throw new McpCallError("انتهى تسجيل الدخول ولا يمكن تجديده تلقائيًا", 401, true);
+    const t = await refreshTokens({
+      tokenEndpoint: current.tokenEndpoint,
+      refreshToken: current.refreshToken,
+      clientId: current.clientId,
+      clientSecret: current.clientSecret,
+      resource: current.resource,
+    });
+    const next: ConnectorSecret = { ...current, accessToken: t.accessToken, refreshToken: t.refreshToken ?? current.refreshToken, expiresAt: t.expiresAt };
+    await tx.update(connectors).set({ secretEnc: encryptJson(next), updatedAt: new Date() }).where(eq(connectors.id, connectorId));
+    return t.accessToken;
   });
-  const next: ConnectorSecret = { ...secret, accessToken: t.accessToken, refreshToken: t.refreshToken ?? secret.refreshToken, expiresAt: t.expiresAt };
-  await db.update(connectors).set({ secretEnc: encryptJson(next), updatedAt: new Date() }).where(eq(connectors.id, row.id));
-  return t.accessToken;
 }
 
 /** ينفّذ طلبًا على الخدمة؛ إن رُفض الدخول يجدد الرمز مرة ويعيد المحاولة. */
@@ -511,7 +528,9 @@ export async function callConnectorTool(input: ConnectorCallInput): Promise<Tool
     .select({ n: sql<number>`count(*)::int` })
     .from(connectorCalls)
     .where(and(eq(connectorCalls.connectorId, row.id), gte(connectorCalls.createdAt, riyadhDayStart()), sql`${connectorCalls.kind} <> 'test'`));
-  if (n >= row.dailyLimit) throw new ConnectorError(429, `بلغ موصل ${row.name} حده اليومي (${row.dailyLimit} استدعاء)`, "DAILY_LIMIT");
+  const inFlight = inFlightCalls.get(row.id) ?? 0;
+  if (n + inFlight >= row.dailyLimit) throw new ConnectorError(429, `بلغ موصل ${row.name} حده اليومي (${row.dailyLimit} استدعاء)`, "DAILY_LIMIT");
+  inFlightCalls.set(row.id, inFlight + 1);
 
   const started = Date.now();
   try {
@@ -523,8 +542,18 @@ export async function callConnectorTool(input: ConnectorCallInput): Promise<Tool
     const message = await recordFailure(row, err);
     await logCall({ connectorId: row.id, agentId: input.agentId, toolName: input.toolName, kind: input.kind, ok: false, errorAr: message, durationMs: Date.now() - started, requestedBy: input.userId });
     throw new ConnectorError(502, message, "CALL_FAILED");
+  } finally {
+    const left = (inFlightCalls.get(row.id) ?? 1) - 1;
+    if (left > 0) inFlightCalls.set(row.id, left);
+    else inFlightCalls.delete(row.id);
   }
 }
+
+/**
+ * نداءات جارية على هذه النسخة، تُحسب مع السجل عند فحص الحد اليومي. الحد تشغيلي مرن:
+ * أقصى تجاوز ممكن = نداءات متزامنة على النسخة الأخرى في اللحظة نفسها.
+ */
+const inFlightCalls = new Map<string, number>();
 
 /** موصلات يستطيع هذا البوت استخدامها الآن، مع أدواتها المسموحة. */
 export async function connectorsForAgent(agentId: string): Promise<ConnectorRow[]> {

@@ -120,15 +120,21 @@ export function effectiveToolMode(mode: ConnectorToolMode | undefined, readOnly:
   return mode;
 }
 
+function shortHash(text: string, len: number): string {
+  let h = 2166136261;
+  for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  return h.toString(36).padStart(len, "0").slice(-len);
+}
+
 /** اسم الأداة كما يراه نموذج البوت (≤48 حرفًا، يطابق عمود action_key). */
 export function connectorToolKey(connectorSlug: string, toolName: string): string {
-  const slug = connectorSlug.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 14) || "x";
+  const normalized = connectorSlug.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "x";
+  // معرّف طويل يُقص، فتُلحق به بصمة من المعرّف كاملًا حتى لا يتطابق موصلان يشتركان في البداية.
+  const slug = normalized.length <= 14 ? normalized : `${normalized.slice(0, 9)}_${shortHash(connectorSlug, 4)}`;
   const tool = toolName.replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_|_$/g, "") || "tool";
   const full = `cx_${slug}__${tool}`;
   if (full.length <= 48) return full;
-  let h = 0;
-  for (const ch of toolName) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const suffix = h.toString(36).slice(0, 6);
+  const suffix = shortHash(toolName, 6);
   return `cx_${slug}__${tool.slice(0, 48 - 6 - slug.length - 6)}_${suffix}`;
 }
 

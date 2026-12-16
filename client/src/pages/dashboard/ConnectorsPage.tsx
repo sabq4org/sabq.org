@@ -10,6 +10,7 @@ import { useLocation, useSearch } from "wouter";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { connectorLogo } from "./connectorLogos";
 import { AGENT_MASCOT_IMAGES, type AgentMascot } from "@shared/agentStudio";
 import {
   CONNECTORS_MASCOT,
@@ -76,16 +77,24 @@ function statusOf(c: ConnectorView): [string, string, string] {
   return STATUS[c.status] ?? STATUS.paused;
 }
 
-function tileColors(c: { galleryKey: string | null; name: string }): { mono: string; tint: string; ink: string } {
+function tileColors(c: { galleryKey: string | null; name: string }): { mono: string; tint: string; ink: string; logo: string | null } {
   const g = galleryItem(c.galleryKey);
-  if (g) return { mono: g.monogram, tint: g.tint, ink: g.ink };
+  if (g) return { mono: g.monogram, tint: g.tint, ink: g.ink, logo: connectorLogo(g.key) };
   const latin = c.name.replace(/[^A-Za-z0-9]/g, "");
-  return { mono: (latin.slice(0, 2) || c.name.slice(0, 1)).replace(/^./, (x) => x.toUpperCase()), tint: C.blueSoft, ink: C.link };
+  return { mono: (latin.slice(0, 2) || c.name.slice(0, 1)).replace(/^./, (x) => x.toUpperCase()), tint: C.blueSoft, ink: C.link, logo: null };
 }
 
-function Tile({ mono, tint, ink, size = 44 }: { mono: string; tint: string; ink: string; size?: number }) {
+function Tile({ mono, tint, ink, logo, size = 44 }: { mono: string; tint: string; ink: string; logo?: string | null; size?: number }) {
+  const radius = size >= 56 ? 18 : 14;
+  if (logo) {
+    return (
+      <div style={{ width: size, height: size, borderRadius: radius, display: "grid", placeItems: "center", background: "#fff", boxShadow: "0 0 0 1px rgba(27,43,58,.08), 0 2px 6px rgba(27,43,58,.05)", flex: "none" }}>
+        <img src={logo} alt="" width={Math.round(size * 0.56)} height={Math.round(size * 0.56)} style={{ objectFit: "contain" }} />
+      </div>
+    );
+  }
   return (
-    <div dir="ltr" style={{ width: size, height: size, borderRadius: size >= 56 ? 18 : 14, display: "grid", placeItems: "center", fontWeight: 700, fontSize: size >= 56 ? 20 : 15, background: tint, color: ink, flex: "none" }}>
+    <div dir="ltr" style={{ width: size, height: size, borderRadius: radius, display: "grid", placeItems: "center", fontWeight: 700, fontSize: size >= 56 ? 20 : 15, background: tint, color: ink, flex: "none" }}>
       {mono}
     </div>
   );
@@ -321,7 +330,7 @@ function GalleryTile({ g, onAdd }: { g: ConnectorGalleryItem; onAdd: () => void 
   const how = g.auth === "oauth" ? "تسجيل دخول" : g.auth === "key" ? "مفتاح API" : "تسجيل دخول أو مفتاح";
   return (
     <div style={{ background: "#fff", borderRadius: 18, padding: 16, display: "flex", gap: 14, alignItems: "flex-start", boxShadow: "0 1px 2px rgba(27,43,58,.04),0 6px 18px rgba(27,43,58,.05)", border: ready ? "1.5px solid #BFE3F8" : "1px solid transparent" }}>
-      <Tile mono={g.monogram} tint={g.tint} ink={g.ink} size={40} />
+      <Tile mono={g.monogram} tint={g.tint} ink={g.ink} logo={connectorLogo(g.key)} size={40} />
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
           <b style={{ fontSize: 15, fontWeight: 600 }}>{g.name}</b>
@@ -353,7 +362,7 @@ function EmptyView({ overview, go }: { overview: ConnectorsOverview; go: (q: str
         <div className="cx-gallery">
           {sug.map((s) => (
             <div key={s.key} style={{ background: "#fff", borderRadius: 18, padding: 18, display: "flex", flexDirection: "column", gap: 10, boxShadow: "0 6px 18px rgba(27,43,58,.05)" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}><Tile mono={s.monogram} tint={s.tint} ink={s.ink} /><b style={{ fontSize: 16 }}>{s.name}</b></div>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}><Tile mono={s.monogram} tint={s.tint} ink={s.ink} logo={connectorLogo(s.key)} /><b style={{ fontSize: 16 }}>{s.name}</b></div>
               <div style={{ fontSize: 14, color: C.mute, lineHeight: 1.6 }}>{s.descAr}. تستخدمها سبق في: {s.usedForAr}.</div>
               <button type="button" onClick={() => go(`?add=${s.key}`)} style={btn(C.blueSoft, C.link, { height: 40, justifyContent: "center" })}>ربط</button>
             </div>
