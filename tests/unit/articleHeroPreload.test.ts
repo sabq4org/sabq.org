@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { OptimizedImage } from "../../client/src/components/OptimizedImage";
-import { HERO_SIZES_ATTR } from "../../shared/cdnImage";
+import { buildCloudflareUrl, generateResponsiveSrcSet, HERO_SIZES_ATTR } from "../../shared/cdnImage";
 import { ARTICLE_HERO_QUALITY, buildArticleHeroPreload, buildHeroImagePreload, getCacheBustedImageUrl } from "../../shared/articleHeroPreload";
 
 const publication = { status: "published", publishedAt: "2020-01-01T00:00:00Z", updatedAt: "2020-01-02T00:00:00Z" };
@@ -47,5 +47,30 @@ describe("article hero discovery", () => {
     expect(getCacheBustedImageUrl(url, "2020-01-03")).not.toBe(versioned);
     expect(buildArticleHeroPreload({ ...publication, imageUrl: url })?.imagesrcset).toContain("quality=85");
     expect(buildHeroImagePreload(url)?.imagesrcset).toContain("quality=72");
+  });
+
+  it("leaves third-party image URLs byte-for-byte unchanged", () => {
+    const twitterUrl = "https://pbs.twimg.com/media/HZqs4aoXAAAhMAx.jpg?name=small";
+    const protocolRelativeUrl = "//pbs.twimg.com/media/HZqs4aoXAAAhMAx.jpg";
+
+    expect(getCacheBustedImageUrl(twitterUrl, publication.updatedAt)).toBe(twitterUrl);
+    expect(getCacheBustedImageUrl(protocolRelativeUrl, publication.updatedAt)).toBe(protocolRelativeUrl);
+    expect(buildArticleHeroPreload({ ...publication, imageUrl: twitterUrl })).toEqual({ href: twitterUrl });
+  });
+
+  it("still versions first-party domains and their subdomains", () => {
+    const url = "https://images.sabq.org/uploads/hero.jpg?format=webp";
+    expect(getCacheBustedImageUrl(url, publication.updatedAt)).toBe(
+      url + "&v=" + Math.floor(Date.parse(publication.updatedAt) / 1000).toString(36),
+    );
+  });
+
+  it("does not classify third-party URL text as a CDN host", () => {
+    const external = "https://example.com/media/a.jpg?next=imagedelivery.net";
+    const protocolRelative = "//external.example/media/a.jpg";
+    expect(buildCloudflareUrl(external, { width: 640 })).toBe(external);
+    expect(generateResponsiveSrcSet(external)).toBe("");
+    expect(buildCloudflareUrl(protocolRelative, { width: 640 })).toBe(protocolRelative);
+    expect(generateResponsiveSrcSet(protocolRelative)).toBe("");
   });
 });

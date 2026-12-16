@@ -1,6 +1,10 @@
 # SEO و SSR (`seo-ssr`)
 
-> آخر مراجعة 2026-12-13 (دليل الخدمات وصفحات المواعيد) | المالك: platform
+> آخر مراجعة 2026-12-16 (صور البطاقات والتحميل المسبق) | المالك: platform
+
+## روابط صور البطاقات — 2026-12-16
+
+تضيف `getCacheBustedImageUrl` معامل النسخة إلى الصور المحلية ونطاقات سبق فقط. تستخدم البطاقة والتحميل المسبق رابط الصورة الخارجية كما ورد، لأن إضافة `?v=` إلى بعض صور X ترجع 404. تظل مقاسات Cloudflare Images وR2 متاحة. تُعيد `/api/homepage-lite` غلاف الفيديو في `imageUrl` إذا غابت الصورة الرئيسية لخبر الفيديو.
 
 ## صفحات الشخصيات والكيانات · 2026-12-14
 - صفحة عامة `/entity/:slug` (`client/src/pages/entity/EntityPage.tsx`) وفهرس `/entities` لكل صف في `smart_entities` حالته `active` وفيه `metadata.page` صالح وفق `entityPageMetaSchema` (`shared/entityPages.ts`). بلا أعمدة جديدة. الكيان بلا `metadata.page` يبقى على الصفحة القديمة `EntityDetail.tsx`.

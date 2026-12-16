@@ -1000,6 +1000,7 @@
         "server/services/imageRelocationService.ts",
         "server/jobs/imageRelocationJob.ts",
         "tests/unit/imageRelocationService.test.ts",
+        "tests/unit/imageRelocation.integration.test.ts",
         "server/routes/mediaLibrary.ts",
         "server/routes/mediaStoreRoutes.ts",
         "client/src/pages/dashboard/MediaLibrary.tsx",
@@ -1016,7 +1017,7 @@
       "owners": [
         "content"
       ],
-      "lastReviewed": "2026-11-11"
+      "lastReviewed": "2026-12-16"
     },
     {
       "id": "sports-tournaments",
@@ -1379,6 +1380,8 @@
         "server/utils/robotsTxt.ts",
         "tests/unit/robotsTxt.test.ts",
         "shared/articleHeroPreload.ts",
+        "shared/cdnImage.ts",
+        "tests/unit/articleHeroPreload.test.ts",
         "tests/unit/edgeMetadataBudget.test.ts",
         "server/utils/creatorSchema.ts",
         "server/utils/newsArticleSchema.ts",

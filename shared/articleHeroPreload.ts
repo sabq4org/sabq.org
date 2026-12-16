@@ -1,4 +1,4 @@
-import { buildCloudflareUrl, generateResponsiveSrcSet, normalizeImageSrc, HERO_SIZES_ATTR, DEFAULT_IMAGE_SIZES_ATTR } from "./cdnImage";
+import { buildCloudflareUrl, generateResponsiveSrcSet, isSabqImageHost, normalizeImageSrc, HERO_SIZES_ATTR, DEFAULT_IMAGE_SIZES_ATTR } from "./cdnImage";
 
 export const ARTICLE_HERO_QUALITY = 85;
 export const ARTICLE_HERO_FALLBACK_WIDTH = 640;
@@ -9,8 +9,12 @@ export function getCacheBustedImageUrl(
 ): string {
   if (!imageUrl) return '';
 
-  // Don't add cache busting to data URLs or blob URLs
-  if (imageUrl.startsWith('data:') || imageUrl.startsWith('blob:')) {
+  // External image providers can reject unknown query parameters (X returns
+  // 404 for ?v=). Resolve relative paths against the same base on edge and web.
+  try {
+    const url = new URL(imageUrl, "https://sabq.org");
+    if (!isSabqImageHost(url.hostname) || !/^https?:$/.test(url.protocol)) return imageUrl;
+  } catch {
     return imageUrl;
   }
 
