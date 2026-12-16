@@ -46,7 +46,8 @@ import { EditorPresenceBar } from "./admin/EditorPresenceBar";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { useNav, trackNavClick } from "@/nav/useNav";
+import { useNav, trackNavClick, isCompactNavRole } from "@/nav/useNav";
+import { LiveSidebar } from "./dashboard/sidebar/LiveSidebar";
 import { AppBreadcrumbs } from "./AppBreadcrumbs";
 import { InternalAnnouncement } from "./InternalAnnouncement";
 import { MeetingCallAlert } from "./meetings/MeetingCallAlert";
@@ -81,6 +82,8 @@ export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpe
     }
   });
   const [searchQuery, setSearchQuery] = useState("");
+  // القائمة الحية تُظهر حقل البحث عند الطلب (زر البحث أو ⌘K).
+  const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -100,7 +103,8 @@ export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpe
       if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         if (window.matchMedia("(max-width: 767px)").matches) return;
-        searchInputRef.current?.focus();
+        setSearchOpen(true);
+        window.requestAnimationFrame(() => searchInputRef.current?.focus());
       }
     };
 
@@ -210,6 +214,8 @@ export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpe
   // بطاقة هوية أعلى الشريط — كتّاب الرأي/الزاوية والمراسل ومدير المحتوى
   const isIdentitySidebar =
     role === "opinion_author" || role === "angle_writer" || role === "reporter" || role === "content_manager";
+  // «القائمة الجانبية الحية» (2026-12-16) لفريق التحرير والإدارة؛ القوائم المختصرة وبطاقة الهوية كما هي.
+  const isLiveSidebar = !isIdentitySidebar && !isCompactNavRole(role);
   const {
     isMediaLicensed,
     showExpiringSoonBadge,
@@ -288,6 +294,26 @@ export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpe
           : "كاتب رأي";
   const IdentityRoleIcon =
     role === "reporter" ? Mic : role === "content_manager" ? Newspaper : PenLine;
+
+  const accountRoleLabel =
+    (user as { roleLabel?: string | null })?.roleLabel
+    || (user?.role === "system_admin" || user?.role === "system.admin" || user?.role === "superadmin" || user?.role === "super_admin"
+      ? "مسؤول النظام"
+      : user?.role === "admin"
+        ? "مسؤول النظام"
+        : user?.role === "editor"
+          ? "محرر"
+        : user?.role === "reporter"
+          ? "مراسل"
+          : user?.role === "content_manager"
+            ? "مدير محتوى"
+            : user?.role === "opinion_author"
+              ? "كاتب رأي"
+              : user?.role === "angle_writer"
+                ? "كاتب زاوية"
+                : user?.role === "author"
+                  ? "كاتب"
+                  : "عضو");
 
   const renderNavItem = (item: NavItem) => {
     const Icon = item.icon;
@@ -420,7 +446,7 @@ export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpe
   }
 
   const sidebarStyle = {
-    "--sidebar-width": "16rem",
+    "--sidebar-width": isLiveSidebar ? "20rem" : "16rem",
     "--sidebar-width-icon": "3rem",
   } as React.CSSProperties;
 
@@ -429,6 +455,37 @@ export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpe
     <DirectionProvider dir="rtl">
     <SidebarProvider defaultOpen={defaultSidebarOpen} style={sidebarStyle}>
       <div className="flex h-screen w-full" dir="rtl">
+        {isLiveSidebar ? (
+        <Sidebar side="right" collapsible="offcanvas" className="border-l-0">
+          <SidebarContent className="gap-0 overflow-hidden p-0">
+            <LiveSidebar
+              tree={treeFiltered}
+              flat={flat}
+              activeItemId={activeItem?.id ?? null}
+              openGroupId={openGroupId}
+              onOpenGroupChange={setOpenGroupId}
+              onNavClick={handleNavClick}
+              hasNew={newFeatureNav.hasNew}
+              userId={user.id}
+              displayName={identityDisplayName}
+              roleLabel={accountRoleLabel}
+              initials={getInitials(user.firstName, user.lastName, user.email)}
+              avatarUrl={user.profileImageUrl}
+              permissions={user.permissions || []}
+              searchQuery={searchQuery}
+              onSearchQueryChange={setSearchQuery}
+              searchInputRef={searchInputRef}
+              searchOpen={searchOpen}
+              onSearchOpenChange={setSearchOpen}
+              searchResults={searchResults}
+              createBlocked={createBlocked}
+              createBlockedReason={createBlockedReason}
+              onCreateBlocked={openMediaLicenseForm}
+              onLogout={handleLogout}
+            />
+          </SidebarContent>
+        </Sidebar>
+        ) : (
         <Sidebar side="right" collapsible="offcanvas" className="border-l-0">
           <SidebarContent className="pr-0">
             <SidebarGroup>
@@ -694,6 +751,7 @@ export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpe
             </SidebarGroup>
           </SidebarContent>
         </Sidebar>
+        )}
 
         <SidebarInset className="flex flex-col flex-1 w-full min-w-0 min-h-0 overflow-hidden">
           <header className="flex h-14 md:h-16 shrink-0 items-center gap-2 md:gap-4 border-b px-3 md:px-6">
@@ -750,24 +808,7 @@ export function DashboardLayout({ children, fullBleed = false, defaultSidebarOpe
                         : user?.email}
                     </p>
                     <p className="text-xs text-muted-foreground truncate">
-                      {(user as { roleLabel?: string | null })?.roleLabel
-                        || (user?.role === "system_admin" || user?.role === "system.admin" || user?.role === "superadmin" || user?.role === "super_admin"
-                          ? "مسؤول النظام"
-                          : user?.role === "admin"
-                            ? "مسؤول النظام"
-                            : user?.role === "editor"
-                              ? "محرر"
-                            : user?.role === "reporter"
-                              ? "مراسل"
-                              : user?.role === "content_manager"
-                                ? "مدير محتوى"
-                                : user?.role === "opinion_author"
-                                  ? "كاتب رأي"
-                                  : user?.role === "angle_writer"
-                                    ? "كاتب زاوية"
-                                    : user?.role === "author"
-                                      ? "كاتب"
-                                      : "عضو")}
+                      {accountRoleLabel}
                     </p>
                   </div>
                 </div>
