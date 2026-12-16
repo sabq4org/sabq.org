@@ -16,6 +16,14 @@ const TTL_MS = 10 * 60 * 1000;
 const QUERY_TIMEOUT_MS = 8000;
 const LEADER_NAMES = ["خادم الحرمين الشريفين", "الملك سلمان", "ولي العهد", "محمد بن سلمان", "الأمير محمد بن سلمان"];
 
+/**
+ * موقوف 2026-12-16: استعلام المرشحين (مسح سنة من الأخبار وكلماتها) يتجاوز مهلة 8 ثوانٍ
+ * في كل مرة، ولا يُحفظ الفشل فيُعاد مع كل طلب: نحو 1,450 مرة في الساعة، وتأخير
+ * seo-bundle حتى 8 ثوانٍ. روابط الكيانات لا تتأثر. للإعادة: true بعد جعل الاستعلام
+ * أخف (أو حسابه في مهمة خلفية) وحفظ الفشل مؤقتًا.
+ */
+export const TAG_LINKS_ENABLED = false;
+
 let memo: { at: number; value: Promise<TagLinkRuleInput[]> } | null = null;
 
 function rowsOf(result: unknown): any[] {
@@ -72,6 +80,7 @@ export function excludeEntityNames(tags: { slug: string; name: string }[], entit
 }
 
 export function getTagLinkRuleInputs(): Promise<TagLinkRuleInput[]> {
+  if (!TAG_LINKS_ENABLED) return Promise.resolve([]);
   if (memo && Date.now() - memo.at < TTL_MS) return memo.value;
   const value = (async () => {
     const [tags, entities] = await Promise.all([loadTagCandidates(), getEntityLinkRuleInputs().catch(() => [])]);
