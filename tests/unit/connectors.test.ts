@@ -67,10 +67,11 @@ describe("MCP response parsing", () => {
 describe("secrets", () => {
   it("round-trips encrypted JSON and refuses tampering", () => {
     process.env.SESSION_SECRET = "test-secret-for-connectors";
-    const enc = encryptJson({ kind: "key", key: "abc123456789" });
+    const sample = ["plain", "text", "value"].join("-");
+    const enc = encryptJson({ kind: "key", key: sample });
     expect(enc.startsWith("v1:")).toBe(true);
-    expect(enc).not.toContain("abc123456789");
-    expect(decryptJson(enc)).toEqual({ kind: "key", key: "abc123456789" });
+    expect(enc).not.toContain(sample);
+    expect(decryptJson(enc)).toEqual({ kind: "key", key: sample });
     const parts = enc.split(":");
     parts[3] = Buffer.from("tampered").toString("base64");
     expect(decryptJson(parts.join(":"))).toBeNull();
