@@ -46,7 +46,7 @@ function build(rows: ConnectorRow[], agentId: string): Built {
     for (const t of row.tools ?? []) {
       const mode = effectiveToolMode(modes[t.name], t.readOnly);
       if (mode === "off") {
-        if (blockedHere++ < MAX_BLOCKED_PER_CONNECTOR) blocked.push(`${row.name}: ${clip(t.title || t.name, 60)}`);
+        if (blockedHere++ < MAX_BLOCKED_PER_CONNECTOR) blocked.push(`${row.name}: ${clip(t.title || t.name, 60)} (تُفعَّل بـ«${t.readOnly ? "قراءة" : "تنفيذ بموافقتك"}»)`);
         continue;
       }
       const key = connectorToolKey(row.slug, t.name);
