@@ -227,11 +227,6 @@ const COMPACT_NAV_ROLES = new Set<UserRole>([
   "guest",
 ]);
 
-/** أدوار القائمة المختصرة (بلا مجموعات): المراسل والكاتب والناشر والمعلن والضيف. */
-export function isCompactNavRole(role: UserRole): boolean {
-  return COMPACT_NAV_ROLES.has(role);
-}
-
 /**
  * Reorganize the already-authorized navigation leaves by staff workflow.
  * Access is intentionally filtered first; this layer changes presentation only.

@@ -95,7 +95,6 @@ import { registerShortsRoutes } from "./shorts";
 import { registerCalendarRoutes } from "./calendar";
 import coverageRouter from "./coverage";
 import promiseTrackerRouter from "./promiseTracker";
-import sidebarPulseRouter from "./sidebarPulse";
 import { registerTaskRoutes } from "./tasks";
 import { registerWalletRoutes } from "./wallet";
 import { registerWorldCupRoutes } from "./worldCup";
@@ -314,8 +313,6 @@ export function registerSplitRoutes(app: Express) {
   // خطط التغطية ورابط الاشتراك في «تقويم سبق» (المرحلة 3، docs/systems/calendar/SYSTEM.md)
   app.use(coverageRouter);
   app.use(promiseTrackerRouter);
-  // «القائمة الجانبية الحية» في لوحة التحكم — GET /api/admin/sidebar-pulse
-  app.use(sidebarPulseRouter);
   registerTaskRoutes(app);
   registerWalletRoutes(app);
   registerWorldCupRoutes(app);
