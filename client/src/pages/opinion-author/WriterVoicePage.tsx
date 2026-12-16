@@ -270,7 +270,7 @@ export default function WriterVoicePage() {
         </label>
       </WriterSurface>
       {!supported ? <CheckLine tone="warn">متصفحك لا يدعم التسجيل. افتح الصفحة من Safari أو Chrome بإصدار حديث.</CheckLine> : null}
-      <Button className="h-12 rounded-full text-[15px] font-bold" disabled={!agreed || !supported} onClick={() => { setStep("room"); void recorder.checkRoom(); }}>
+      <Button className="h-12 rounded-full text-[15px] font-bold sm:w-auto sm:min-w-[220px] sm:self-start sm:px-10" disabled={!agreed || !supported} onClick={() => { setStep("room"); void recorder.checkRoom(); }}>
         ابدأ
       </Button>
       {status === "ready" ? <button type="button" className="text-sm text-[#0B6FA8]" onClick={() => setStep("home")}>رجوع إلى صوتي</button> : null}
@@ -288,7 +288,7 @@ export default function WriterVoicePage() {
       {recorder.phase === "checking" ? <p className="text-center text-sm text-[#6B7C8F]" aria-live="polite">جارٍ القياس… <span className="tabular-nums">{Math.min(5, Math.ceil(recorder.elapsed))}</span></p> : null}
       {noise === "quiet" || noise === "acceptable" ? <CheckLine tone="ok">المكان هادئ، يمكنك البدء</CheckLine> : null}
       {noise === "noisy" ? <CheckLine tone="warn">نسمع ضجيجًا ثابتًا، ربما مكيّف أو تلفاز. أطفئه أو انتقل لغرفة أخرى ثم أعد الفحص.</CheckLine> : null}
-      <Button className="h-12 rounded-full text-[15px] font-bold" disabled={noise == null || recorder.phase === "checking"} onClick={() => { setStep("record"); void recorder.startRecording(); }}>
+      <Button className="h-12 rounded-full text-[15px] font-bold sm:w-auto sm:min-w-[220px] sm:self-start sm:px-10" disabled={noise == null || recorder.phase === "checking"} onClick={() => { setStep("record"); void recorder.startRecording(); }}>
         {noise === "noisy" ? "ابدأ رغم ذلك" : "ابدأ التسجيل"}
       </Button>
       <button type="button" className="text-sm text-[#0B6FA8]" disabled={recorder.phase === "checking"} onClick={() => void recorder.checkRoom()}>أعد الفحص</button>
@@ -415,7 +415,7 @@ export default function WriterVoicePage() {
           )}
         </div>
       </WriterSurface>
-      <Button variant="outline" className="h-12 rounded-full border-[#D7E7F3] text-[15px] font-bold text-[#0B6FA8]" onClick={startOver}>سجّل من جديد</Button>
+      <Button variant="outline" className="h-12 rounded-full border-[#D7E7F3] text-[15px] font-bold text-[#0B6FA8] sm:w-auto sm:min-w-[220px] sm:self-start sm:px-10" onClick={startOver}>سجّل من جديد</Button>
       {confirmDelete ? (
         <WriterSurface className="flex flex-col gap-3 p-4 sm:p-5">
           <b>تأكيد الحذف</b>
@@ -456,7 +456,7 @@ export default function WriterVoicePage() {
       description={step === "home" && status === "ready" ? "صوتك المستنسخ لقراءة مقالاتك" : "سجّل صوتك مرة واحدة ليكون جاهزًا لقراءة مقالاتك. صوتك لمقالاتك أنت فقط، وباختيارك"}
       titleTestId="writer-voice-title"
     >
-      <div className="max-w-[720px]">{content}</div>
+      <div>{content}</div>
     </WriterPageFrame>
   );
 }

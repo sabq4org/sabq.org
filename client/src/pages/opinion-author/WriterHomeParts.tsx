@@ -165,6 +165,9 @@ export function WriterWeeklySlotCard({
   const dayNum = next.toLocaleDateString("ar", { day: "numeric", timeZone: RIYADH, numberingSystem: "latn" });
   const dayName = next.toLocaleDateString("ar", { weekday: "long", timeZone: RIYADH });
   const time = next.toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit", timeZone: RIYADH, numberingSystem: "latn" });
+  const deadline = new Date(banner.submitDeadline);
+  const deadlineDay = deadline.toLocaleDateString("ar", { weekday: "long", day: "numeric", month: "long", timeZone: RIYADH, numberingSystem: "latn" });
+  const deadlineTime = deadline.toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit", timeZone: RIYADH, numberingSystem: "latn" });
   return (
     <section
       className={cn(
@@ -180,9 +183,17 @@ export function WriterWeeklySlotCard({
       </div>
       <div className="min-w-0 flex-1">
         <p className="m-0 text-[13px] text-[#55667A]">
-          موعدك الأسبوعي: كل {WEEKDAYS_AR[banner.weekday] ?? dayName} · <span dir="ltr">{time}</span>
+          {compact ? "موعدك" : "موعدك الأسبوعي:"} كل {WEEKDAYS_AR[banner.weekday] ?? dayName} ·{" "}
+          <span className="whitespace-nowrap">{time}</span>
         </p>
-        <p className="m-0 mt-0.5 text-[15px] font-bold text-[#1B2B3A]">سلّم قبل {dateTime(banner.submitDeadline)}</p>
+        {compact ? (
+          <p className="m-0 mt-0.5 text-[14px] font-bold leading-6 text-[#1B2B3A]">
+            سلّم قبل <span className="whitespace-nowrap">{deadlineDay}</span>
+            <span className="block text-[13px] font-medium text-[#55667A]">الساعة {deadlineTime}</span>
+          </p>
+        ) : (
+          <p className="m-0 mt-0.5 text-[15px] font-bold text-[#1B2B3A]">سلّم قبل {dateTime(banner.submitDeadline)}</p>
+        )}
         {compact ? (
           <button
             type="button"

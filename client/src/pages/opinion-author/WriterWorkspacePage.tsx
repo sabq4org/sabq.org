@@ -5,6 +5,8 @@ import { useLocation } from "wouter";
 import { format, formatDistanceToNow } from "date-fns";
 import { ar } from "date-fns/locale";
 import { DashboardLayout } from "@/components/DashboardLayout";
+import { WRITER_PAGE_CONTAINER } from "@/components/writer/WriterPageFrame";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,17 +27,7 @@ import {
 } from "./WriterPriorityRail";
 import { WriterAnnouncementsBoard } from "./WriterAnnouncementsBoard";
 import { WriterHomeHeader, WriterWeeklySlotCard, WriterTabPills, WriterPipelineSteps, ArticleStatusChips, filterTrackedArticles, type ArticleStatusFilter } from "./WriterHomeParts";
-import {
-  ContributorStatsRow,
-  PerformanceChart,
-  BestArticleCard,
-  EngagementTable,
-  FollowerCard,
-  FeaturedCommentCard,
-  PublishingActivityCard,
-  MonthComparisonCard,
-  ArticleStatusBreakdown,
-} from "@/components/contributor-dashboard";
+import { WriterPerformanceView } from "./WriterPerformanceView";
 import {
   ArrowLeft,
   BellRing,
@@ -170,7 +162,6 @@ type EditorialNotification = import("./WriterPriorityRail").EditorialNotificatio
 /** «مقالاتي» تعرض أول 6 مقالات، و«عرض أقدم» يضيف 10 كل مرة. */
 const ARTICLES_PAGE = 6;
 
-const EMPTY_COMPARISON = { viewsThisMonth: 0, viewsLastMonth: 0, likesThisMonth: 0, likesLastMonth: 0 };
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -461,9 +452,9 @@ export default function WriterWorkspacePage() {
   };
 
   return (
-    <DashboardLayout>
+    <DashboardLayout fullBleed>
       <div className="relative min-h-full w-full text-right" dir="rtl" style={{ direction: "rtl" }}>
-        <div className="w-full space-y-4 p-1 sm:space-y-5 sm:p-0" dir="rtl">
+        <div className={cn(WRITER_PAGE_CONTAINER, "space-y-4 sm:space-y-5")} dir="rtl">
           <WriterHomeHeader
             greeting={greeting()}
             name={[user?.firstName, user?.lastName].filter(Boolean).join(" ") || firstName}
@@ -666,61 +657,13 @@ export default function WriterWorkspacePage() {
               </div>
             </TabsContent>
 
-            <TabsContent value="performance" className="mt-3 space-y-3 sm:space-y-5">
-              <section className="grid grid-cols-[2fr_1fr_1fr] overflow-hidden rounded-[22px] bg-white shadow-[0_1px_3px_rgba(27,43,58,0.06)]" data-testid="writer-performance-kpis">
-                <div className="px-4 py-4 sm:px-5">
-                  <p className="m-0 text-[13px] text-[#55667A]">قراءات هذا الشهر</p>
-                  <p className="m-0 text-[28px] font-bold tabular-nums text-[#1E9BE6] sm:text-[34px]">{(analytics?.comparison?.viewsThisMonth ?? workspace?.monthlyBrief?.views ?? 0).toLocaleString("en-US")}</p>
-                </div>
-                <div className="border-r border-[#EEF2F6] px-4 py-4 sm:px-5">
-                  <p className="m-0 text-[13px] text-[#55667A]">منشورة</p>
-                  <p className="m-0 text-[22px] font-bold tabular-nums text-[#1B2B3A]">{analytics?.publishedArticles ?? 0}</p>
-                </div>
-                <div className="border-r border-[#EEF2F6] px-4 py-4 sm:px-5">
-                  <p className="m-0 text-[13px] text-[#55667A]">متابعون</p>
-                  <p className="m-0 text-[22px] font-bold tabular-nums text-[#1B2B3A]">{(analytics?.followers?.count ?? 0).toLocaleString("en-US")}</p>
-                </div>
-              </section>
-              <div className="grid gap-3 sm:gap-5 lg:grid-cols-2">
-                <Card className="border-border shadow-none">
-                  <CardHeader className="p-3 sm:p-6">
-                    <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-                      <span className="rounded-md bg-primary/10 p-1"><Users className="h-4 w-4 text-primary" /></span>
-                      نبض قرائك
-                    </CardTitle>
-                    <CardDescription className="line-clamp-2 text-xs sm:text-sm">{workspace?.readerPulse?.message}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-3 p-3 pt-0 sm:space-y-4 sm:p-6 sm:pt-0">
-                    <div className="grid grid-cols-2 gap-2 sm:gap-3">
-                      <Metric value={workspace?.readerPulse?.commentsCount ?? 0} label="تعليق حديث" />
-                      <Metric value={`${workspace?.readerPulse?.positiveShare ?? 0}%`} label="نبض إيجابي" />
-                    </div>
-                    {workspace?.readerPulse?.highlightedComment && (
-                      <blockquote className="rounded-lg border-r-4 border-primary bg-muted/30 p-3 text-sm leading-6 sm:rounded-xl sm:p-4 sm:leading-7">
-                        <p>«{workspace.readerPulse.highlightedComment.content}»</p>
-                        <footer className="mt-2 text-xs text-muted-foreground">حول: {workspace.readerPulse.highlightedComment.articleTitle}</footer>
-                      </blockquote>
-                    )}
-                  </CardContent>
-                </Card>
-              </div>
-              <ContributorStatsRow totalViews={analytics?.totalViews ?? 0} totalLikes={analytics?.totalLikes ?? 0} totalComments={analytics?.totalComments ?? 0} totalBookmarks={analytics?.totalBookmarks ?? 0} comparison={analytics?.comparison} loading={analyticsQuery.isLoading} />
-              <div className="grid gap-3 md:grid-cols-3 sm:gap-4">
-                <ArticleStatusBreakdown published={analytics?.publishedArticles ?? 0} draft={analytics?.draftArticles ?? 0} pending={analytics?.pendingArticles ?? 0} needsChanges={analytics?.needsChangesArticles ?? 0} rejected={analytics?.rejectedArticles ?? 0} loading={analyticsQuery.isLoading} />
-                <MonthComparisonCard comparison={analytics?.comparison ?? EMPTY_COMPARISON} loading={analyticsQuery.isLoading} />
-                <BestArticleCard article={analytics?.bestArticleThisWeek ?? null} loading={analyticsQuery.isLoading} onNavigate={(id) => navigate(`/article/${id}`)} />
-              </div>
-              <PerformanceChart dailyStats={analytics?.dailyStats ?? []} loading={analyticsQuery.isLoading} />
-              <div className="grid gap-3 lg:grid-cols-3 sm:gap-4">
-                <div className="lg:col-span-2">
-                  <EngagementTable articles={analytics?.topArticles ?? []} loading={analyticsQuery.isLoading} onNavigate={(id) => navigate(`/article/${id}`)} />
-                </div>
-                <FeaturedCommentCard comment={analytics?.featuredComment ?? null} loading={analyticsQuery.isLoading} onNavigate={(id) => navigate(`/article/${id}`)} />
-              </div>
-              <div className="grid gap-3 md:grid-cols-2 sm:gap-4">
-                <FollowerCard count={analytics?.followers?.count ?? 0} dailyGrowth={analytics?.followers?.dailyGrowth ?? []} loading={analyticsQuery.isLoading} />
-                <PublishingActivityCard lastPublishedAt={analytics?.publishingActivity?.lastPublishedAt ?? null} daysSinceLastPublished={analytics?.publishingActivity?.daysSinceLastPublished ?? null} thisWeekCount={analytics?.publishingActivity?.thisWeekCount ?? 0} thisMonthCount={analytics?.publishingActivity?.thisMonthCount ?? 0} loading={analyticsQuery.isLoading} />
-              </div>
+            <TabsContent value="performance" className="mt-3 space-y-4">
+              <WriterPerformanceView
+                analytics={analytics ?? null}
+                readerPulse={workspace?.readerPulse ?? null}
+                loading={analyticsQuery.isLoading}
+                onOpenArticle={(id) => navigate(`/article/${id}`)}
+              />
             </TabsContent>
           </Tabs>
 
@@ -803,14 +746,6 @@ export default function WriterWorkspacePage() {
   );
 }
 
-function Metric({ value, label }: { value: string | number; label: string }) {
-  return (
-    <div className="rounded-lg border border-border bg-muted/30 px-2.5 py-2 sm:rounded-xl sm:px-3">
-      <p className="text-lg font-bold tabular-nums text-foreground sm:text-2xl">{value}</p>
-      <p className="text-[11px] text-muted-foreground sm:text-xs">{label}</p>
-    </div>
-  );
-}
 
 function EmptyState({ icon: Icon, title, text }: { icon: typeof Feather; title: string; text: string }) {
   return (
