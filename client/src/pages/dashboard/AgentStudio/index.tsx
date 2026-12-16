@@ -22,6 +22,12 @@ import {
 import { Mascot, MASCOT_CSS } from "./Mascot";
 import { BotDialog, DeleteBotDialog, TEMPLATES } from "./BotDialog";
 
+/** ردود قديمة فيها Markdown: «**عريض**» يُعرض عريضًا، وتُحذف علامات ` (البوت يكتب الآن نصًا عاديًا). */
+function BotText({ text }: { text: string }) {
+  const parts = text.replace(/`/g, "").split(/\*\*(.+?)\*\*/g);
+  return <>{parts.map((p, i) => (i % 2 ? <strong key={i}>{p}</strong> : p))}</>;
+}
+
 const OVERVIEW_KEY = ["/api/admin/agent-studio/overview"];
 const msgsKey = (id: string) => [`/api/admin/agent-studio/agents/${id}/messages`];
 
@@ -310,7 +316,7 @@ function Chat({ agent, canChat, canManage, onEdit }: { agent: AgentDTO; canChat:
                 <div className="flex max-w-[560px] items-end gap-2.5 self-start">
                   <Mascot kind={agent.avatarKey} size={28} animate={false} />
                   <div className="flex flex-col gap-1">
-                    <div className="whitespace-pre-wrap rounded-[20px_20px_6px_20px] bg-white px-4 py-3 text-[15px] leading-7 shadow-[0_1px_3px_rgba(27,43,58,0.06)]">{m.content}</div>
+                    <div className="whitespace-pre-wrap rounded-[20px_20px_6px_20px] bg-white px-4 py-3 text-[15px] leading-7 shadow-[0_1px_3px_rgba(27,43,58,0.06)]"><BotText text={m.content} /></div>
                     <span className="text-[11px] text-[#617183]">{shortTime(m.createdAt)}</span>
                   </div>
                 </div>
