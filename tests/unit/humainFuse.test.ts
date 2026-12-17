@@ -101,3 +101,12 @@ describe('wavPcm', () => {
     expect(wavPcm(streamed).data.length).toBe(4);
   });
 });
+
+describe('FUSE network failures', () => {
+  it('names the network cause (DNS, refused, TLS) without leaking anything else', async () => {
+    fetchMock.mockRejectedValue(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND', hostname: 'x' } }));
+    await expect(synthesizeHumain('نص', abdullah, 2000)).rejects.toThrow('FUSE_NETWORK_ERROR:ENOTFOUND');
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+    await expect(synthesizeHumain('نص', abdullah, 2000)).rejects.toThrow(/^FUSE_NETWORK_ERROR$/);
+  });
+});

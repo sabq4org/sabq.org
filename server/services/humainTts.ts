@@ -190,8 +190,11 @@ async function synthesizeFuse(text: string, voiceId: string, key: string, timeou
           body: JSON.stringify({ model: FUSE_TTS_MODEL, input: withFuseNewsStyle(chunk), voice, response_format: 'wav' }),
           signal: controller.signal,
         });
-      } catch {
-        throw new HumainTtsError(controller.signal.aborted ? 'TTS_DEADLINE_EXCEEDED' : 'FUSE_NETWORK_ERROR');
+      } catch (error) {
+        if (controller.signal.aborted) throw new HumainTtsError('TTS_DEADLINE_EXCEEDED');
+        // undici hides the reason (DNS, refused, TLS) in `cause`; its code says why we never reached FUSE.
+        const cause = (error as { cause?: { code?: unknown } })?.cause?.code;
+        throw new HumainTtsError(`FUSE_NETWORK_ERROR${typeof cause === 'string' && /^[A-Z0-9_]{2,40}$/.test(cause) ? `:${cause}` : ''}`);
       }
       if (!response.ok) {
         const body = await response.json().catch(() => null) as { error?: { type?: string } } | null;
