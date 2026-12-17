@@ -50,7 +50,7 @@ export function summaryAudioCatalog() {
     elevenlabsVoices: ARABIC_NEWS_VOICES.map(v => ({ id: v.voice_id, name: v.name })),
     configured: {
       gemini: Boolean(process.env.GEMINI_API_KEY?.trim() || process.env.AI_INTEGRATIONS_GEMINI_API_KEY?.trim()),
-      humain: Boolean(process.env.HUMAIN_VOICE_API_KEY?.trim()),
+      humain: Boolean(process.env.FUSE_API_KEY?.trim() || process.env.HUMAIN_VOICE_API_KEY?.trim()),
       elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY?.trim()),
     },
   };

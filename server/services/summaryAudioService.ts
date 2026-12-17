@@ -44,6 +44,11 @@ function checkedGemini(buffer: Buffer): SummaryAudio {
   return { buffer, provider: 'gemini', contentType: 'audio/wav' };
 }
 
+/** HUMAIN through FUSE (FUSE_API_KEY, preferred) or the old Socket.IO environment. */
+function humainConfigured(): boolean {
+  return Boolean(process.env.FUSE_API_KEY?.trim() || process.env.HUMAIN_VOICE_API_KEY?.trim());
+}
+
 function geminiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY?.trim() || process.env.AI_INTEGRATIONS_GEMINI_API_KEY?.trim());
 }
@@ -72,7 +77,7 @@ export type SummaryVoiceProvider = SummaryAudio['provider'];
 
 function providerConfigured(provider: SummaryVoiceProvider): boolean {
   if (provider === 'gemini') return geminiConfigured();
-  if (provider === 'humain') return Boolean(process.env.HUMAIN_VOICE_API_KEY?.trim());
+  if (provider === 'humain') return humainConfigured();
   if (provider === 'elevenlabs') return Boolean(process.env.ELEVENLABS_API_KEY?.trim());
   return Boolean(getGoogleTTSService());
 }
@@ -113,7 +118,7 @@ async function attemptGemini(text: string, next: string): Promise<SummaryAudio |
 }
 
 async function attemptHumain(text: string, voiceId: string, next: string): Promise<SummaryAudio | null> {
-  if (Date.now() < humainUnavailableUntil || !process.env.HUMAIN_VOICE_API_KEY?.trim()) return null;
+  if (Date.now() < humainUnavailableUntil || !humainConfigured()) return null;
   try {
     return checked(await synthesizeHumain(text, voiceId), 'humain');
   } catch (error) {
