@@ -100,7 +100,123 @@ const { parentPort, workerData } = require('node:worker_threads');
 })();
 `;
 
+/**
+ * HUMAIN FUSE (2026-12): the OpenAI-compatible HTTP endpoint HUMAIN asked us to move
+ * to while the Socket.IO environment is under maintenance. Used whenever FUSE_API_KEY
+ * is set; removing the key returns to the old environment (rollback).
+ */
+export const FUSE_TTS_URL = 'https://api.fuse.humainaic.com/v1/audio/speech';
+export const FUSE_TTS_MODEL = 'humain/voice-tts';
+/** Dashboard voices are the old environment's ids; FUSE names the same voices. */
+export const FUSE_VOICE_NAMES: Record<string, string> = {
+  'cabd361b-cb91-4eb6-8d35-c8660bf82e7a': 'abdullah',
+  '9bbc9620-a2ff-489b-b292-5007210f49ca': 'abdulaziz',
+  '42e38a63-849a-481a-b5bf-3c1b7a985de3': 'nourah',
+  '19965876-8cd6-4b8c-9af4-35cbec69ff1d': 'sara',
+};
+
+export function fuseConfigured(): boolean {
+  return Boolean(process.env.FUSE_API_KEY?.trim());
+}
+
+/** FUSE's news speaking style is a `[news]` tag at the start of the text. */
+export function withFuseNewsStyle(text: string): string {
+  return `[news] ${text.replace(/[<>[\]]/g, ' ')}`;
+}
+
+/** The PCM16 samples and format of one WAV (any chunk order, streamed sizes allowed). */
+export function wavPcm(wav: Buffer): { sampleRate: number; channels: number; data: Buffer } {
+  if (wav.length < 12 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') {
+    throw new HumainTtsError('TTS_INVALID_AUDIO');
+  }
+  let offset = 12;
+  let format: { sampleRate: number; channels: number } | null = null;
+  const parts: Buffer[] = [];
+  while (offset + 8 <= wav.length) {
+    const id = wav.toString('ascii', offset, offset + 4);
+    const start = offset + 8;
+    let size = wav.readUInt32LE(offset + 4);
+    // Only an unknown (streamed) size may take the rest; a declared size past the body is truncated audio.
+    if (id === 'data' && (size === 0 || size === 0xffffffff)) size = wav.length - start;
+    if (start + size > wav.length) throw new HumainTtsError('TTS_INVALID_AUDIO');
+    if (id === 'fmt ') {
+      if (size < 16 || wav.readUInt16LE(start) !== 1 || wav.readUInt16LE(start + 14) !== 16) throw new HumainTtsError('TTS_INVALID_AUDIO');
+      format = { channels: wav.readUInt16LE(start + 2), sampleRate: wav.readUInt32LE(start + 4) };
+    } else if (id === 'data') parts.push(wav.subarray(start, start + size));
+    offset = start + size + (size % 2);
+  }
+  const data = Buffer.concat(parts);
+  if (!format || format.channels < 1 || format.sampleRate < 8000 || !data.length || data.length % 2) throw new HumainTtsError('TTS_INVALID_AUDIO');
+  return { ...format, data };
+}
+
+function wavFrom(format: { sampleRate: number; channels: number }, pcm: Buffer): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVE', 8);
+  header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(format.channels, 22); header.writeUInt32LE(format.sampleRate, 24);
+  header.writeUInt32LE(format.sampleRate * format.channels * 2, 28);
+  header.writeUInt16LE(format.channels * 2, 32); header.writeUInt16LE(16, 34); header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+/** HTTP status / error.type → the codes the summary chain already understands. */
+function fuseErrorCode(status: number, type: string | undefined): string {
+  // Not a content rejection: a 400 here is more likely our request shape, so fall back.
+  if (status === 400) return 'FUSE_INVALID_REQUEST';
+  if (status === 402) return 'FUSE_INSUFFICIENT_CREDIT';
+  if (status === 401 || status === 403) return 'FUSE_UNAUTHORIZED';
+  if (status === 404) return 'FUSE_VOICE_NOT_FOUND';
+  if (status === 429) return 'FUSE_RATE_LIMITED';
+  return `FUSE_${type ? type.toUpperCase() : `HTTP_${status}`}`;
+}
+
+async function synthesizeFuse(text: string, voiceId: string, key: string, timeoutMs: number): Promise<Buffer> {
+  const voice = FUSE_VOICE_NAMES[voiceId];
+  if (!voice) throw new HumainTtsError('FUSE_VOICE_NOT_FOUND');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let format: { sampleRate: number; channels: number } | null = null;
+    const parts: Buffer[] = [];
+    let bytes = 0;
+    for (const chunk of splitHumainText(text)) {
+      let response: Response;
+      try {
+        response = await fetch(FUSE_TTS_URL, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: FUSE_TTS_MODEL, input: withFuseNewsStyle(chunk), voice, response_format: 'wav' }),
+          signal: controller.signal,
+        });
+      } catch {
+        throw new HumainTtsError(controller.signal.aborted ? 'TTS_DEADLINE_EXCEEDED' : 'FUSE_NETWORK_ERROR');
+      }
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: { type?: string } } | null;
+        throw new HumainTtsError(fuseErrorCode(response.status, body?.error?.type));
+      }
+      const part = wavPcm(Buffer.from(await response.arrayBuffer()));
+      if (format && (format.sampleRate !== part.sampleRate || format.channels !== part.channels)) throw new HumainTtsError('TTS_INVALID_AUDIO');
+      format = part;
+      bytes += part.data.length;
+      if (bytes > 16 * 1024 * 1024) throw new HumainTtsError('TTS_AUDIO_TOO_LARGE');
+      parts.push(part.data);
+    }
+    if (!format) throw new HumainTtsError('TTS_INCOMPLETE_AUDIO');
+    return wavFrom(format, Buffer.concat(parts));
+  } catch (error) {
+    if (error instanceof HumainTtsError) throw error;
+    throw new HumainTtsError(controller.signal.aborted ? 'TTS_DEADLINE_EXCEEDED' : 'TTS_SYNTHESIS_FAILED');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function synthesizeHumain(text: string, voiceId: string, timeoutMs = 25_000): Promise<Buffer> {
+  const fuseKey = process.env.FUSE_API_KEY?.trim();
+  if (fuseKey) return synthesizeFuse(text, voiceId, fuseKey, timeoutMs);
   const key = process.env.HUMAIN_VOICE_API_KEY?.trim();
   if (!key) throw new HumainTtsError('HUMAIN_NOT_CONFIGURED');
   const chunks = splitHumainText(text).map(withNewsStyle);

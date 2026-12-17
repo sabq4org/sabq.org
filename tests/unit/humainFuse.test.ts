@@ -1,0 +1,103 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FUSE_TTS_MODEL, FUSE_TTS_URL, FUSE_VOICE_NAMES, HumainTtsError, isContentRejection, splitHumainText, synthesizeHumain, wavPcm, withFuseNewsStyle } from '../../server/services/humainTts';
+import { HUMAIN_NEWS_VOICES } from '../../server/services/summaryAudioSettings';
+
+vi.mock('../../server/storage', () => ({ storage: {} }));
+
+function wav(samples: number[], sampleRate = 24000): Buffer {
+  const pcm = Buffer.from(Int16Array.from(samples).buffer);
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVE', 8);
+  header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24); header.writeUInt32LE(sampleRate * 2, 28); header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34);
+  header.write('data', 36); header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+const abdullah = 'cabd361b-cb91-4eb6-8d35-c8660bf82e7a';
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubEnv('FUSE_API_KEY', 'unit-test-fuse-key');
+  vi.stubEnv('HUMAIN_VOICE_API_KEY', 'unit-test-old-key');
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+describe('HUMAIN FUSE', () => {
+  it('maps every dashboard voice to its FUSE name', () => {
+    for (const voice of HUMAIN_NEWS_VOICES) expect(FUSE_VOICE_NAMES[voice.id]).toMatch(/^(abdullah|abdulaziz|nourah|sara)$/);
+  });
+
+  it('posts the documented request with the news style and returns one WAV', async () => {
+    fetchMock.mockResolvedValue(new Response(wav([1, 2]), { status: 200 }));
+    const audio = await synthesizeHumain('نشرة أخبار', abdullah, 2000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(FUSE_TTS_URL);
+    expect(init.headers.Authorization).toBe('Bearer unit-test-fuse-key');
+    expect(JSON.parse(init.body)).toEqual({ model: FUSE_TTS_MODEL, input: '[news] نشرة أخبار', voice: 'abdullah', response_format: 'wav' });
+    expect(wavPcm(audio).data).toEqual(Buffer.from(Int16Array.from([1, 2]).buffer));
+  });
+
+  it('keeps each request under 1,500 characters and joins the parts under one header', async () => {
+    fetchMock.mockImplementation(async () => new Response(wav([7]), { status: 200 }));
+    const text = 'خبر مهم جدا. '.repeat(250);
+    const audio = await synthesizeHumain(text, abdullah, 2000);
+    const parts = splitHumainText(text).length;
+    expect(parts).toBeGreaterThan(1);
+    expect(fetchMock).toHaveBeenCalledTimes(parts);
+    for (const [, init] of fetchMock.mock.calls) expect(Array.from(JSON.parse(init.body).input).length).toBeLessThanOrEqual(1500);
+    expect(audio.readUInt32LE(40)).toBe(parts * 2);
+    expect(audio.readUInt32LE(24)).toBe(24000);
+  });
+
+  it('keeps the sample rate FUSE returns', async () => {
+    fetchMock.mockResolvedValue(new Response(wav([3], 22050), { status: 200 }));
+    expect((await synthesizeHumain('نص', abdullah, 2000)).readUInt32LE(24)).toBe(22050);
+  });
+
+  it.each([
+    [402, 'insufficient_quota', 'FUSE_INSUFFICIENT_CREDIT'],
+    [403, 'permission_error', 'FUSE_UNAUTHORIZED'],
+    [429, 'rate_limit_error', 'FUSE_RATE_LIMITED'],
+    [503, 'service_unavailable', 'FUSE_SERVICE_UNAVAILABLE'],
+    [400, 'invalid_request_error', 'FUSE_INVALID_REQUEST'],
+  ])('turns HTTP %i into %s, which falls back (not a content rejection)', async (status, type, code) => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: { type } }), { status }));
+    const error = await synthesizeHumain('نص', abdullah, 2000).catch(e => e);
+    expect(error).toBeInstanceOf(HumainTtsError);
+    expect(error.message).toBe(code);
+    expect(isContentRejection(error)).toBe(false);
+  });
+
+  it('rejects a body that is not PCM16 WAV', async () => {
+    fetchMock.mockResolvedValue(new Response(Buffer.from('ID3 not wav'), { status: 200 }));
+    await expect(synthesizeHumain('نص', abdullah, 2000)).rejects.toThrow('TTS_INVALID_AUDIO');
+  });
+
+  it('aborts at the deadline', async () => {
+    fetchMock.mockImplementation((_url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))));
+    await expect(synthesizeHumain('نص', abdullah, 30)).rejects.toThrow('TTS_DEADLINE_EXCEEDED');
+  });
+
+  it('refuses a voice FUSE does not know', async () => {
+    await expect(synthesizeHumain('نص', 'unknown-voice', 2000)).rejects.toThrow('FUSE_VOICE_NOT_FOUND');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('strips markup brackets so the style tag stays the only tag', () => {
+    expect(withFuseNewsStyle('أ<b>[x]')).toBe('[news] أ b  x ');
+  });
+});
+
+describe('wavPcm', () => {
+  it('rejects a WAV whose declared data size is longer than the body (truncated audio)', () => {
+    const full = wav([1, 2]);
+    expect(() => wavPcm(full.subarray(0, full.length - 2))).toThrow('TTS_INVALID_AUDIO');
+  });
+  it('accepts a streamed WAV with an unknown data size', () => {
+    const streamed = wav([1, 2]); streamed.writeUInt32LE(0xffffffff, 40);
+    expect(wavPcm(streamed).data.length).toBe(4);
+  });
+});
