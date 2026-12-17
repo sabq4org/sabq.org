@@ -136,7 +136,8 @@ export function wavPcm(wav: Buffer): { sampleRate: number; channels: number; dat
     const id = wav.toString('ascii', offset, offset + 4);
     const start = offset + 8;
     let size = wav.readUInt32LE(offset + 4);
-    if (id === 'data' && (size === 0 || size === 0xffffffff || start + size > wav.length)) size = wav.length - start;
+    // Only an unknown (streamed) size may take the rest; a declared size past the body is truncated audio.
+    if (id === 'data' && (size === 0 || size === 0xffffffff)) size = wav.length - start;
     if (start + size > wav.length) throw new HumainTtsError('TTS_INVALID_AUDIO');
     if (id === 'fmt ') {
       if (size < 16 || wav.readUInt16LE(start) !== 1 || wav.readUInt16LE(start + 14) !== 16) throw new HumainTtsError('TTS_INVALID_AUDIO');

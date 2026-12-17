@@ -90,3 +90,14 @@ describe('HUMAIN FUSE', () => {
     expect(withFuseNewsStyle('أ<b>[x]')).toBe('[news] أ b  x ');
   });
 });
+
+describe('wavPcm', () => {
+  it('rejects a WAV whose declared data size is longer than the body (truncated audio)', () => {
+    const full = wav([1, 2]);
+    expect(() => wavPcm(full.subarray(0, full.length - 2))).toThrow('TTS_INVALID_AUDIO');
+  });
+  it('accepts a streamed WAV with an unknown data size', () => {
+    const streamed = wav([1, 2]); streamed.writeUInt32LE(0xffffffff, 40);
+    expect(wavPcm(streamed).data.length).toBe(4);
+  });
+});
