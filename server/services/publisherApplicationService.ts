@@ -9,6 +9,7 @@ import { nanoid } from "nanoid";
 import { db } from "../db";
 import {
   publisherApplications,
+  publisherCreditLogs,
   publisherCredits,
   publishers,
   roles,
@@ -214,9 +215,10 @@ export async function approvePublisherApplication(
     if (individual && (settings.packageCredits === 10 || settings.packageCredits === 15)) {
       const size = settings.packageCredits as IndividualPackageSize;
       const expiry = settings.publishingEndsAt ? new Date(`${settings.publishingEndsAt}T23:59:59+03:00`) : null;
-      await tx.insert(publisherCredits).values({
+      const packageName = individualPackageName(size);
+      const [credit] = await tx.insert(publisherCredits).values({
         publisherId: publisher.id,
-        packageName: individualPackageName(size),
+        packageName,
         totalCredits: size,
         usedCredits: 0,
         remainingCredits: size,
@@ -228,6 +230,16 @@ export async function approvePublisherApplication(
         currency: "SAR",
         createdBy: reviewerId,
         notes: "باقة الفرد عند قبول الطلب",
+      }).returning();
+      await tx.insert(publisherCreditLogs).values({
+        publisherId: publisher.id,
+        creditPackageId: credit.id,
+        actionType: "credit_added",
+        creditsBefore: 0,
+        creditsChanged: size,
+        creditsAfter: size,
+        performedBy: reviewerId,
+        notes: `تمت إضافة باقة ${packageName}`,
       });
     }
 
