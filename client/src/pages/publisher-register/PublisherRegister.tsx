@@ -281,8 +281,9 @@ export default function PublisherRegister() {
     for (const k of REQUIRED_FIELDS[kind]) {
       if (!fields[k].trim()) found[k] = individual && k === "agencyName" ? "الاسم مطلوب" : "هذا الحقل مطلوب";
     }
+    // خطأ سابق على الشعار (رفض ملف جديد، أو فشل رفع مؤقت من الخادم) لا يمنع
+    // إعادة المحاولة ما دام عندنا ملف صالح؛ يُعاد فحصه عند الإرسال.
     if (!logo) found.logo = errors.logo || (individual ? "الصورة المقترحة مطلوبة" : "شعار الجهة مطلوب");
-    else if (errors.logo) found.logo = errors.logo;
     return found;
   };
 
@@ -311,6 +312,12 @@ export default function PublisherRegister() {
       scrollToFirstError();
       return;
     }
+    // الخطوة سليمة: امسح ما بقي عليها من أخطاء سابقة (مثل فشل رفع مؤقت).
+    setErrors((prev) => {
+      const next = { ...prev };
+      for (const k of STEP_FIELDS[kind as PublisherKind][step]) delete next[k];
+      return next;
+    });
     setStep((s) => Math.min(lastStep, s + 1));
     scrollToTop();
   };
