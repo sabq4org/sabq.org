@@ -1249,6 +1249,7 @@ const LOCALIZED_STATIC_PAGES: Record<
   // في client/public/og/ تقدمها Pages مباشرة، مقاس 1200×630.
   "/correspondent/register": { title: "انضم مراسلًا — كن عين سبق في مدينتك | سبق", desc: "انضم إلى مراسلي سبق في مناطق المملكة، وانشر أخبارك باسمك بعد مراجعة فريق التحرير. قدّم طلبك في 5 دقائق تقريبًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name, image: `${SITE_URL}/og/correspondent-register.jpg` },
   "/opinion-author/register": { title: "انضم كاتب رأي — اكتب رأيك على منبر سبق | سبق", desc: "انضم إلى كتّاب الرأي في سبق، وتُنشر مقالاتك باسمك وصورتك بعد مراجعة فريق التحرير. قدّم طلبك في 4 دقائق تقريبًا.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name, image: `${SITE_URL}/og/opinion-author-register.jpg` },
+  "/publisher/register": { title: "سجّل ناشرًا في سبق — للجهات والأفراد | سبق", desc: "انشر أخبارك على منصة سبق باسم جهتك أو باسمك. يراجع فريق سبق طلبك، وتصلك بيانات الدخول على بريدك. التسجيل في دقائق.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name, image: `${SITE_URL}/og/publisher-register.jpg` },
   "/ai": { title: "iFox — مساعد سبق الذكي", desc: "iFox هو مساعد سبق الذكي للأخبار والمعلومات والإجابات الفورية.", locale: "ar_SA", siteName: ARTICLE_BRAND.ar.name },
   // Urdu
   // "/ur" intentionally NOT here: it has a dynamic ROUTE_HANDLERS entry that
