@@ -22,6 +22,27 @@ function apiOrigin(): string {
   return (process.env.PUBLIC_API_URL || "https://api.sabq.org").replace(/\/+$/, "");
 }
 
+export function enDiscoveryPurgeUrls(canonical?: string): string[] {
+  const urls = [
+    `${siteOrigin()}/en`,
+    `${apiOrigin()}/api/edge/seo-meta?path=${encodeURIComponent("/en")}`,
+    `${siteOrigin()}/sitemap-news-en.xml`,
+    `${apiOrigin()}/sitemap-news-en.xml`,
+    `${siteOrigin()}/api/rss/en/articles`,
+    `${apiOrigin()}/api/rss/en/articles`,
+  ];
+  if (canonical) {
+    const path = `/en/article/${encodeURIComponent(canonical)}`;
+    urls.push(
+      `${siteOrigin()}${path}`,
+      `${apiOrigin()}/api/en/articles/${encodeURIComponent(canonical)}`,
+      `${siteOrigin()}/api/en/articles/${encodeURIComponent(canonical)}`,
+      `${apiOrigin()}/api/edge/seo-meta?path=${encodeURIComponent(path)}`,
+    );
+  }
+  return urls;
+}
+
 export async function applyEnBotDraftSurfaceEffects(
   row: EnBotDraftSurface,
   kind: "publish" | "archive" | "update" | "visibility",
@@ -41,14 +62,17 @@ export async function applyEnBotDraftSurfaceEffects(
 
   if (!canonical) return;
   const path = `/en/article/${encodeURIComponent(canonical)}`;
-  const urls = [
-    `${siteOrigin()}${path}`,
-    `${apiOrigin()}/api/en/articles/${encodeURIComponent(canonical)}`,
-    `${siteOrigin()}/api/en/articles/${encodeURIComponent(canonical)}`,
-    `${apiOrigin()}/api/edge/seo-meta?path=${encodeURIComponent(path)}`,
-  ];
-  // خريطة الأخبار مخزنة على الحافة 3 دقائق: امسحها ليرى Googlebot الخبر فورًا.
-  if (kind === "publish" || kind === "archive") urls.push(`${siteOrigin()}/sitemap-news-en.xml`, `${apiOrigin()}/sitemap-news-en.xml`, `${siteOrigin()}/api/rss/en/articles`, `${apiOrigin()}/api/rss/en/articles`);
+  // خريطة الأخبار وصفحة /en مخزنتان على الحافة: امسحهما مع نشر أو أرشفة خبر إنجليزي
+  // ليرى Googlebot الرابط الجديد فورًا (في النشر من البوت أو اللوحة أو الترجمة).
+  const urls =
+    kind === "publish" || kind === "archive"
+      ? enDiscoveryPurgeUrls(canonical)
+      : [
+          `${siteOrigin()}${path}`,
+          `${apiOrigin()}/api/en/articles/${encodeURIComponent(canonical)}`,
+          `${siteOrigin()}/api/en/articles/${encodeURIComponent(canonical)}`,
+          `${apiOrigin()}/api/edge/seo-meta?path=${encodeURIComponent(path)}`,
+        ];
   await purgeUrls(urls).catch((error) => {
     console.error("[EnBotDrafts] English URL purge failed:", error);
   });

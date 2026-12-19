@@ -20,6 +20,8 @@ import {
 import { invalidatePublishedContent } from "./contentInvalidation";
 import { invalidateSitemapXmlCache } from "./sitemapCacheService";
 import { clearNewsSitemapMemoryCache } from "./newsSitemapMemoryCache";
+import { purgeUrls } from "./cloudflarePurge";
+import { enDiscoveryPurgeUrls } from "./enBotDraftPublishEffects";
 
 /** Map an Arabic category to en_categories via slug / englishSlug / name. */
 export async function resolveEnCategoryId(
@@ -381,6 +383,9 @@ Respond in valid JSON format only:
     if (article.englishSlug) notifySearchEngines(article.englishSlug, "ar").catch(() => {});
     invalidatePublishedContent({ reason: "en-translate" });
     invalidateSitemapXmlCache(["__sitemapEnArticles", "index"]).catch(() => {});
+    purgeUrls(enDiscoveryPurgeUrls(enSlug || undefined)).catch((err) =>
+      console.warn("[Translate] Failed to purge EN discovery URLs:", err),
+    );
     try {
       clearNewsSitemapMemoryCache();
     } catch {
