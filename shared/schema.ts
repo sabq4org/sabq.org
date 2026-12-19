@@ -10226,6 +10226,8 @@ export const publishers = pgTable("publishers", {
   
   // Agency/Publisher details
   agencyName: text("agency_name").notNull(),
+  // organization (الافتراضي، كل الصفوف الحالية) | individual
+  kind: text("kind").default("organization").notNull(),
   agencyNameEn: text("agency_name_en"),
   contactPerson: text("contact_person").notNull(),
   contactPersonEn: text("contact_person_en"),
@@ -10479,6 +10481,8 @@ export const userPublisherAccess = pgTable("user_publisher_access", {
 // حقول الإدارة (publishingEndsAt/autoPublish/isActive/notes) تُضبط عند القبول.
 export const publisherApplications = pgTable("publisher_applications", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  // organization | individual — الفرد يُخزَّن بنفس الأعمدة والاسم في agency_name
+  kind: text("kind").default("organization").notNull(),
   agencyName: text("agency_name").notNull(),
   agencyNameEn: text("agency_name_en"),
   contactPerson: text("contact_person").notNull(),
@@ -10582,6 +10586,7 @@ export const updatePublisherSchema = z.object({
   publishingEndsAt: z.string().nullable().optional(),
   autoPublish: z.boolean().optional(),
   notes: z.string().optional(),
+  kind: z.enum(["organization", "individual"]).optional(),
 });
 
 export const insertPublisherCreditSchema = createInsertSchema(publisherCredits).omit({

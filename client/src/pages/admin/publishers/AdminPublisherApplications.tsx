@@ -26,6 +26,7 @@ type Application = {
   loginFirstName: string;
   loginLastName: string;
   loginEmail: string;
+  kind?: "organization" | "individual" | string | null;
   status: "pending" | "approved" | "rejected";
   reviewNotes: string | null;
   reviewedAt: string | null;
@@ -113,6 +114,7 @@ export default function AdminPublisherApplications() {
   const [autoPublish, setAutoPublish] = useState(false);
   const [isActive, setIsActive] = useState(true);
   const [notes, setNotes] = useState("");
+  const [packageCredits, setPackageCredits] = useState<10 | 15>(10);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
 
@@ -136,6 +138,7 @@ export default function AdminPublisherApplications() {
     setAutoPublish(false);
     setIsActive(true);
     setNotes("");
+    setPackageCredits(10);
     setRejecting(false);
     setReason("");
   }, [selected?.id]);
@@ -144,7 +147,13 @@ export default function AdminPublisherApplications() {
     mutationFn: (id: string) =>
       apiRequest<{ message: string; emailSent: boolean }>(`/api/admin/publisher-applications/${id}/approve`, {
         method: "POST",
-        body: JSON.stringify({ publishingEndsAt, autoPublish, isActive, notes }),
+        body: JSON.stringify({
+          publishingEndsAt,
+          autoPublish,
+          isActive,
+          notes,
+          ...(selected?.kind === "individual" ? { packageCredits } : {}),
+        }),
       }),
     onSuccess: (res) => {
       toast({ title: res.message, variant: res.emailSent ? "default" : "destructive" });
@@ -197,7 +206,7 @@ export default function AdminPublisherApplications() {
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-[15px] font-semibold text-[#1B2B3A]">{app.agencyName}</span>
           <span className="truncate text-xs text-[#617183]">
-            {app.contactPerson} · {fmt(app.createdAt)}
+            {app.kind === "individual" ? "فرد" : app.contactPerson} · {fmt(app.createdAt)}
           </span>
         </span>
         {app.status === "pending" ? (
@@ -279,8 +288,11 @@ export default function AdminPublisherApplications() {
                         </span>
                       ) : null}
                       <div className="mt-1.5 flex flex-wrap gap-3.5 text-[13px]">
+                        {selected.kind === "individual" ? (
+                          <span className="rounded-full bg-[#E6F4FD] px-2.5 py-1 text-xs font-semibold text-[#0B6FA8]">فرد</span>
+                        ) : null}
                         <a href={selected.logoUrl} target="_blank" rel="noreferrer" className="text-[#0B6FA8] hover:underline">
-                          فتح الشعار بالحجم الكامل
+                          {selected.kind === "individual" ? "فتح الصورة بالحجم الكامل" : "فتح الشعار بالحجم الكامل"}
                         </a>
                         <span className="text-[#617183]" dir="ltr">
                           {publisherApplicationRef(selected.id)}
@@ -291,15 +303,25 @@ export default function AdminPublisherApplications() {
 
                   <div className="flex flex-col items-start gap-4 xl:flex-row">
                     <div className="w-full min-w-0 flex-1 rounded-[22px] bg-white px-5 py-1.5 shadow-[0_2px_12px_rgba(27,43,58,.06)]">
-                      <Row label="الشخص المسؤول">
-                        {selected.contactPerson}
-                        {selected.contactPersonEn ? <> · <span dir="ltr">{selected.contactPersonEn}</span></> : null}
-                      </Row>
+                      {selected.kind === "individual" ? null : (
+                        <Row label="الشخص المسؤول">
+                          {selected.contactPerson}
+                          {selected.contactPersonEn ? <> · <span dir="ltr">{selected.contactPersonEn}</span></> : null}
+                        </Row>
+                      )}
                       <Row label="البريد"><span dir="ltr">{selected.email}</span></Row>
                       <Row label="الجوال"><span dir="ltr">{selected.phoneNumber}</span></Row>
-                      <Row label="السجل التجاري"><span dir="ltr">{selected.commercialRegistration || "—"}</span></Row>
-                      <Row label="الرقم الضريبي"><span dir="ltr">{selected.taxNumber || "—"}</span></Row>
-                      <Row label="العنوان">{selected.address || "—"}</Row>
+                      {selected.kind === "individual" ? (
+                        <div className="border-b border-[#EEF2F6] py-3 text-[13px] leading-relaxed text-[#55667A]">
+                          فرد: لا سجل تجاري ولا رقم ضريبي ولا عنوان. هذه الحقول لا تظهر أصلًا.
+                        </div>
+                      ) : (
+                        <>
+                          <Row label="السجل التجاري"><span dir="ltr">{selected.commercialRegistration || "—"}</span></Row>
+                          <Row label="الرقم الضريبي"><span dir="ltr">{selected.taxNumber || "—"}</span></Row>
+                          <Row label="العنوان">{selected.address || "—"}</Row>
+                        </>
+                      )}
                       <Row label="حساب الدخول">
                         {selected.loginFirstName} {selected.loginLastName} · <span dir="ltr">{selected.loginEmail}</span>
                       </Row>
@@ -320,6 +342,26 @@ export default function AdminPublisherApplications() {
                         {!rejecting ? (
                           <>
                             <span className="text-[15px] font-semibold">إعدادات الحساب عند القبول</span>
+                            {selected.kind === "individual" ? (
+                              <div className="flex flex-col gap-1.5 text-[13px] text-[#55667A]">
+                                باقة الفرد
+                                <div className="flex gap-2">
+                                  {([10, 15] as const).map((size) => (
+                                    <button
+                                      key={size}
+                                      type="button"
+                                      onClick={() => setPackageCredits(size)}
+                                      className={`h-10 flex-1 rounded-full text-sm font-semibold ${
+                                        packageCredits === size ? "bg-[#1E9BE6] text-white" : "bg-[#E6F4FD] text-[#0B6FA8]"
+                                      }`}
+                                      data-testid={`package-${size}`}
+                                    >
+                                      {size} {size === 10 ? "أخبار" : "خبرًا"}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : null}
                             <label className="flex flex-col gap-1.5 text-[13px] text-[#55667A]">
                               النشر متاح حتى
                               <input
@@ -343,7 +385,7 @@ export default function AdminPublisherApplications() {
                             </label>
                             {selected.loginEmailInUse ? (
                               <span className="rounded-[12px] bg-[#FDECEC] px-3 py-2 text-xs text-[#BF3038]">
-                                بريد الدخول مستخدم لحساب آخر، فلن يكتمل القبول. اطلب من الوكالة بريدًا آخر.
+                                بريد الدخول مستخدم لحساب آخر، فلن يكتمل القبول. اطلب بريدًا آخر.
                               </span>
                             ) : null}
                             <button
@@ -366,13 +408,17 @@ export default function AdminPublisherApplications() {
                               رفض مع ذكر السبب
                             </button>
                             <span className="text-xs leading-relaxed text-[#617183]">
-                              القبول ينشئ حسابًا بدور «ناشر» ويرسل كلمة مرور مؤقتة إلى بريد الدخول. الباقة تُضاف بعدها من صفحة الناشر.
+                              {selected.kind === "individual"
+                                ? "القبول ينشئ حساب فرد وباقة الأخبار المختارة، ويرسل كلمة مرور مؤقتة إلى بريده."
+                                : "القبول ينشئ حسابًا بدور «ناشر» ويرسل كلمة مرور مؤقتة إلى بريد الدخول. الباقة تُضاف بعدها من صفحة الناشر."}
                             </span>
                           </>
                         ) : (
                           <>
                             <span className="text-[15px] font-semibold">سبب الرفض</span>
-                            <span className="text-xs text-[#55667A]">يصل السبب إلى الوكالة في رسالة الرفض.</span>
+                            <span className="text-xs text-[#55667A]">
+                              {selected.kind === "individual" ? "يصل السبب إلى صاحب الطلب في رسالة الرفض." : "يصل السبب إلى الجهة في رسالة الرفض."}
+                            </span>
                             <textarea
                               value={reason}
                               onChange={(e) => setReason(e.target.value)}
@@ -408,7 +454,7 @@ export default function AdminPublisherApplications() {
                         {selected.reviewNotes ? <span className="text-[#1B2B3A]">{selected.reviewNotes}</span> : null}
                         {selected.createdPublisherId ? (
                           <a href={`/dashboard/admin/publishers/${selected.createdPublisherId}`} className="text-[#0B6FA8] hover:underline">
-                            فتح صفحة الناشر وإضافة الباقة
+                            {selected.kind === "individual" ? "فتح صفحة الناشر" : "فتح صفحة الناشر وإضافة الباقة"}
                           </a>
                         ) : null}
                       </div>

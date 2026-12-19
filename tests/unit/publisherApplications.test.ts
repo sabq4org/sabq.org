@@ -5,9 +5,12 @@ vi.mock("../../server/services/email", () => ({ sendEmailNotification: vi.fn(asy
 
 import {
   approvePublisherApplicationSchema,
+  individualApprovalProblem,
+  individualPackageName,
   publisherApplicationRef,
   publisherApplicationSchema,
   publisherLogoProblem,
+  splitPersonName,
 } from "@shared/publisherApplications";
 import {
   buildAdminNoticeEmail,
@@ -51,6 +54,47 @@ describe("publisherApplicationSchema", () => {
     expect(publisherApplicationSchema.safeParse({ ...valid, phoneNumber: "abc" }).success).toBe(false);
     expect(publisherApplicationSchema.safeParse({ ...valid, loginEmail: "no-at" }).success).toBe(false);
   });
+
+  it("keeps a body without kind as an organization", () => {
+    const r = publisherApplicationSchema.parse(valid);
+    expect(r.kind).toBe("organization");
+    expect(r.contactPerson).toBe("سارة العتيبي");
+  });
+
+  it("accepts an individual with name, email and phone only", () => {
+    const r = publisherApplicationSchema.parse({
+      kind: "individual",
+      agencyName: "نورة السبيعي",
+      email: "N.Alsubaie@Example.com",
+      phoneNumber: "+966 55 418 2206",
+      consent: true,
+      commercialRegistration: "1010",
+      taxNumber: "300",
+      address: "الرياض",
+    });
+    expect(r.kind).toBe("individual");
+    expect(r.email).toBe("n.alsubaie@example.com");
+    expect(r.loginEmail).toBe("n.alsubaie@example.com");
+    expect(r.loginFirstName).toBe("نورة");
+    expect(r.loginLastName).toBe("السبيعي");
+    expect(r.contactPerson).toBe("نورة السبيعي");
+    expect(r.commercialRegistration).toBeUndefined();
+    expect(r.taxNumber).toBeUndefined();
+    expect(r.address).toBeUndefined();
+  });
+
+  it("uses the same word for a one-word individual name", () => {
+    expect(splitPersonName("لمى")).toEqual({ firstName: "لمى", lastName: "لمى" });
+    const r = publisherApplicationSchema.parse({
+      kind: "individual",
+      agencyName: "لمى",
+      email: "l@example.com",
+      phoneNumber: "+966551112233",
+      consent: "true",
+    });
+    expect(r.loginFirstName).toBe("لمى");
+    expect(r.loginLastName).toBe("لمى");
+  });
 });
 
 describe("publisherLogoProblem", () => {
@@ -73,6 +117,16 @@ describe("approvePublisherApplicationSchema", () => {
   });
   it("rejects a malformed date", () => {
     expect(approvePublisherApplicationSchema.safeParse({ publishingEndsAt: "18/11/2027" }).success).toBe(false);
+  });
+  it("accepts an individual package of 10 or 15", () => {
+    expect(approvePublisherApplicationSchema.parse({ packageCredits: 10 }).packageCredits).toBe(10);
+    expect(approvePublisherApplicationSchema.parse({ packageCredits: "15" }).packageCredits).toBe(15);
+    expect(approvePublisherApplicationSchema.safeParse({ packageCredits: 12 }).success).toBe(false);
+    expect(individualApprovalProblem("individual", undefined)).toMatch("10");
+    expect(individualApprovalProblem("individual", 10)).toBeNull();
+    expect(individualApprovalProblem("organization", undefined)).toBeNull();
+    expect(individualPackageName(10)).toBe("باقة 10 أخبار");
+    expect(individualPackageName(15)).toBe("باقة 15 خبرًا");
   });
 });
 
@@ -111,5 +165,14 @@ describe("publisher application emails", () => {
   it("shows the short reference in the receipt", () => {
     expect(publisherApplicationRef(app.id)).toBe("PUB-4F7A");
     expect(buildReceivedEmail(app).html).toContain("PUB-4F7A");
+  });
+
+  it("uses individual wording for a person", () => {
+    const person = { ...app, kind: "individual", agencyName: "نورة السبيعي", contactPerson: "نورة السبيعي" } as PublisherApplication;
+    const received = buildReceivedEmail(person);
+    expect(received.html).toContain("صورتك المقترحة");
+    expect(received.html).not.toContain("شعار الوكالة");
+    expect(buildApprovedEmail(person, "abcd-efgh-ijkl").html).toContain("لوحة الناشر");
+    expect(buildAdminNoticeEmail(person).subject).toContain("فرد");
   });
 });

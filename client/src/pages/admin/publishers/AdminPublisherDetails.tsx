@@ -423,6 +423,7 @@ export default function AdminPublisherDetails() {
                 <AgencyMark name={publisher.agencyName} logoUrl={publisher.logoUrl} size={64} />
                 <div style={{ minWidth: 0 }}>
                   <div className="pp-eyebrow">
+                    {publisher.kind === "individual" ? <span className="pp-tag t-b">فرد</span> : <span className="pp-tag t-n">جهة</span>}
                     {publisher.isActive ? <span className="pp-tag t-g">نشطة</span> : <span className="pp-tag t-r">معلّقة</span>}
                     <span className="pp-tag t-b">{publisher.autoPublish ? "نشر فوري" : "نشر بموافقة"}</span>
                     {unlimited ? (
@@ -833,13 +834,18 @@ export default function AdminPublisherDetails() {
                   {publisher.phoneNumber ? (
                     <InfoRow icon={<Phone className="h-[18px] w-[18px]" />} label="الجوال" value={publisher.phoneNumber} copy={publisher.phoneNumber} />
                   ) : null}
-                  {publisher.commercialRegistration ? (
+                  {publisher.kind === "individual" ? (
+                    <div className="px-[18px] py-3 text-[13px] leading-relaxed" style={{ color: "var(--pp-ink3)" }}>
+                      فرد: لا سجل تجاري ولا رقم ضريبي ولا عنوان. هذه الحقول لا تظهر أصلًا.
+                    </div>
+                  ) : null}
+                  {publisher.kind === "individual" ? null : publisher.commercialRegistration ? (
                     <InfoRow icon={<FileText className="h-[18px] w-[18px]" />} label="السجل التجاري" value={publisher.commercialRegistration} copy={publisher.commercialRegistration} />
                   ) : null}
-                  {publisher.taxNumber ? (
+                  {publisher.kind === "individual" ? null : publisher.taxNumber ? (
                     <InfoRow icon={<Hash className="h-[18px] w-[18px]" />} label="الرقم الضريبي" value={publisher.taxNumber} copy={publisher.taxNumber} />
                   ) : null}
-                  {publisher.address ? <InfoRow icon={<MapPin className="h-[18px] w-[18px]" />} label="العنوان" value={publisher.address} /> : null}
+                  {publisher.kind === "individual" || !publisher.address ? null : <InfoRow icon={<MapPin className="h-[18px] w-[18px]" />} label="العنوان" value={publisher.address} />}
                   {publisher.notes ? <InfoRow icon={<StickyNote className="h-[18px] w-[18px]" />} label="ملاحظات" value={publisher.notes} /> : null}
                   <InfoRow icon={<Calendar className="h-[18px] w-[18px]" />} label="تاريخ الإنشاء" value={dateAr(publisher.createdAt as unknown as string, true)} />
                 </div>
@@ -852,8 +858,8 @@ export default function AdminPublisherDetails() {
                         <Power className="h-[18px] w-[18px]" />
                       </div>
                       <div className="pp-tx">
-                        <b style={{ fontSize: 14 }}>{publisher.isActive ? "تعليق الوكالة" : "تفعيل الوكالة"}</b>
-                        <small>{publisher.isActive ? "يوقف دخولها ونشرها حتى تعيد تفعيلها." : "يعيد لأعضائها الدخول والنشر حسب باقتهم."}</small>
+                        <b style={{ fontSize: 14 }}>{publisher.isActive ? (publisher.kind === "individual" ? "تعليق الحساب" : "تعليق الوكالة") : (publisher.kind === "individual" ? "تفعيل الحساب" : "تفعيل الوكالة")}</b>
+                        <small>{publisher.isActive ? "يوقف الدخول والنشر حتى تعيد التفعيل." : "يعيد الدخول والنشر حسب الباقة."}</small>
                       </div>
                       <button
                         type="button"
@@ -895,7 +901,7 @@ export default function AdminPublisherDetails() {
         <AlertDialog open={showSuspendConfirm} onOpenChange={setShowSuspendConfirm}>
           <AlertDialogContent data-testid="dialog-toggle-active">
             <AlertDialogHeader>
-              <AlertDialogTitle>{publisher.isActive ? "تعليق الوكالة" : "تفعيل الوكالة"}</AlertDialogTitle>
+              <AlertDialogTitle>{publisher.isActive ? (publisher.kind === "individual" ? "تعليق الحساب" : "تعليق الوكالة") : (publisher.kind === "individual" ? "تفعيل الحساب" : "تفعيل الوكالة")}</AlertDialogTitle>
               <AlertDialogDescription>
                 {publisher.isActive
                   ? `سيُحجب دخول كل أعضاء «${publisher.agencyName}» إلى بوابة الناشر فورًا، ويتوقف النشر، ولن تصلهم أي تنبيهات أو تقارير حتى إعادة التفعيل.`

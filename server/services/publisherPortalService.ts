@@ -1024,12 +1024,16 @@ async function buildPortalOverview(publisher: Publisher) {
   return {
     publisher: {
       id: publisher.id,
+      kind: publisher.kind === "individual" ? "individual" : "organization",
       agencyName: publisher.agencyName,
       agencyNameEn: publisher.agencyNameEn,
       contactPerson: publisher.contactPerson,
       email: publisher.email,
       phoneNumber: publisher.phoneNumber,
       logoUrl: publisher.logoUrl,
+      commercialRegistration: publisher.commercialRegistration,
+      taxNumber: publisher.taxNumber,
+      address: publisher.address,
       isActive: publisher.isActive,
       publishingEndsAt: publisher.publishingEndsAt,
       autoPublish: publisher.autoPublish,
@@ -1818,11 +1822,20 @@ function derivePublisherHealth(params: {
  * قائمة الناشرين الغنية للإدارة: الباقة النشطة وصحتها، آخر نشاط،
  * عدد المواد، والطلبات المفتوحة — بأربعة استعلامات مجمعة لا N+1.
  */
-export async function listPublishersRich(opts: { page?: number; limit?: number; isActive?: boolean } = {}) {
+export async function listPublishersRich(opts: {
+  page?: number;
+  limit?: number;
+  isActive?: boolean;
+  kind?: "organization" | "individual";
+} = {}) {
   const page = Math.max(1, opts.page ?? 1);
   const limit = Math.min(60, Math.max(1, opts.limit ?? 24));
 
-  const where = opts.isActive === undefined ? undefined : eq(publishers.isActive, opts.isActive);
+  const filters = [
+    opts.isActive === undefined ? undefined : eq(publishers.isActive, opts.isActive),
+    opts.kind ? eq(publishers.kind, opts.kind) : undefined,
+  ].filter((clause): clause is NonNullable<typeof clause> => clause !== undefined);
+  const where = filters.length ? and(...filters) : undefined;
   const [rows, [{ count }]] = await Promise.all([
     db
       .select()
@@ -1897,6 +1910,7 @@ export async function listPublishersRich(opts: { page?: number; limit?: number; 
       const windowEndsAt = effectivePublishingEndsAt(publisher.publishingEndsAt, creditsByPublisher.get(publisher.id) ?? [], now);
       return {
         id: publisher.id,
+        kind: publisher.kind === "individual" ? "individual" : "organization",
         agencyName: publisher.agencyName,
         logoUrl: publisher.logoUrl,
         contactPerson: publisher.contactPerson,
@@ -1945,6 +1959,20 @@ export async function listPublishersRich(opts: { page?: number; limit?: number; 
  * عدّ حالات صحة كل الوكالات (لا الصفحة الحالية) لشريط الصحة في ترويسة
  * «قائمة الناشرين». نفس منطق listPublishersRich: أول باقة صالحة + آخر باقة.
  */
+/** عدّ الجهات والأفراد على كل الصفوف، لفلتر قائمة الإدارة لا للصفحة الحالية. */
+export async function getPublisherKindCounts(): Promise<{ organization: number; individual: number }> {
+  const rows = await db
+    .select({ kind: publishers.kind, n: sql<number>`count(*)` })
+    .from(publishers)
+    .groupBy(publishers.kind);
+  const counts = { organization: 0, individual: 0 };
+  for (const row of rows) {
+    if (row.kind === "individual") counts.individual = Number(row.n) || 0;
+    else counts.organization += Number(row.n) || 0;
+  }
+  return counts;
+}
+
 export async function getPublisherHealthCounts(): Promise<Record<string, number>> {
   const now = new Date();
   const [rows, credits] = await Promise.all([

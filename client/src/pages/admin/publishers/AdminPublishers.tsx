@@ -54,6 +54,7 @@ interface AgencyPulse {
 
 interface RichPublisher {
   id: string;
+  kind?: "organization" | "individual" | string;
   agencyName: string;
   logoUrl: string | null;
   contactPerson: string;
@@ -203,6 +204,7 @@ export default function AdminPublishers() {
   const [side, setSide] = useState<"sabq" | "agency">("sabq");
   const [showAllQueue, setShowAllQueue] = useState(false);
   const [page, setPage] = useState(1);
+  const [kindFilter, setKindFilter] = useState<"all" | "organization" | "individual">("all");
   const [showCreateDialog, setShowCreateDialog] = useState(false);
 
   const { data: listData, isLoading } = useQuery<{
@@ -210,8 +212,9 @@ export default function AdminPublishers() {
     total: number;
     limit: number;
     healthCounts?: Record<string, number> | null;
+    kindCounts?: { organization: number; individual: number } | null;
   }>({
-    queryKey: ["/api/admin/publishers/rich-list", { page, limit: 60 }],
+    queryKey: ["/api/admin/publishers/rich-list", { page, limit: 60, ...(kindFilter === "all" ? {} : { kind: kindFilter }) }],
   });
   const publishers = Array.isArray(listData?.publishers) ? listData!.publishers : [];
   const total = Number(listData?.total) || 0;
@@ -536,10 +539,36 @@ export default function AdminPublishers() {
 
             <div className="pp-tools">
               <div className="pp-sec" style={{ margin: 0 }}>
-                <h3>الوكالات</h3>
+                <h3>{kindFilter === "individual" ? "الأفراد" : kindFilter === "organization" ? "الجهات" : "الناشرون"}</h3>
                 <small>{group === "all" ? "كل الحالات" : HEALTH_GROUPS.find((g) => g.key === group)?.label}</small>
               </div>
-              <SearchBox value={search} onChange={setSearch} placeholder="ابحث باسم الوكالة" testId="input-search" />
+              <div className="pp-chips" data-testid="publisher-kind-filter">
+                <Chip
+                  on={kindFilter === "all"}
+                  onClick={() => { setKindFilter("all"); setPage(1); }}
+                  count={(listData?.kindCounts?.organization ?? 0) + (listData?.kindCounts?.individual ?? 0)}
+                  testId="kind-all"
+                >
+                  الكل
+                </Chip>
+                <Chip
+                  on={kindFilter === "organization"}
+                  onClick={() => { setKindFilter("organization"); setPage(1); }}
+                  count={listData?.kindCounts?.organization ?? 0}
+                  testId="kind-organization"
+                >
+                  جهات
+                </Chip>
+                <Chip
+                  on={kindFilter === "individual"}
+                  onClick={() => { setKindFilter("individual"); setPage(1); }}
+                  count={listData?.kindCounts?.individual ?? 0}
+                  testId="kind-individual"
+                >
+                  أفراد
+                </Chip>
+              </div>
+              <SearchBox value={search} onChange={setSearch} placeholder="ابحث بالاسم" testId="input-search" />
             </div>
             <div className="pp-grp" data-testid="agency-list">
               {isLoading ? (
@@ -547,7 +576,7 @@ export default function AdminPublishers() {
                   <Skeleton className="h-48 rounded-2xl" />
                 </div>
               ) : filtered.length === 0 ? (
-                <div className="pp-empty">{search || group !== "all" ? "لا وكالات تطابق هذا الاختيار." : "ابدأ بإضافة وكالة جديدة."}</div>
+                <div className="pp-empty">{search || group !== "all" || kindFilter !== "all" ? "لا نتائج تطابق هذا الاختيار." : "ابدأ بإضافة ناشر جديد."}</div>
               ) : (
                 filtered.map((p) => {
                   const health = getHealthMeta(p.health);
@@ -560,6 +589,7 @@ export default function AdminPublishers() {
                       <div className="pp-tx">
                         <b>{p.agencyName}</b>
                         <div className="pp-meta">
+                          {p.kind === "individual" ? <span className="pp-tag t-b">فرد</span> : null}
                           <span className={`pp-tag ${p.autoPublish ? "t-v" : "t-n"}`}>{p.autoPublish ? "نشر فوري" : "بمراجعة التحرير"}</span>
                           <span className={`pp-tag ${exp.tone}`} data-testid={`publisher-health-${p.id}`} title={health.label}>
                             {exp.text}

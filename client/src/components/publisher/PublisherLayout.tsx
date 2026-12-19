@@ -6,6 +6,7 @@ import {
   LogOut,
   Globe,
   LayoutDashboard,
+  UserRound,
   FileText,
   CreditCard,
   BookOpen,
@@ -33,6 +34,7 @@ interface PortalPublisherBrief {
     logoUrl: string | null;
     autoPublish: boolean;
     isActive: boolean;
+    kind?: string;
   };
   stats?: { needsChanges?: number };
   activeCredit: {
@@ -56,6 +58,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { id: "publisher-dashboard", href: "/dashboard/publisher", label: "لوحة التحكم", short: "لوحة التحكم", icon: LayoutDashboard, testId: "nav-publisher-dashboard" },
+  { id: "publisher-profile", href: "/dashboard/publisher/profile", label: "بياناتي", short: "بياناتي", icon: UserRound, testId: "nav-publisher-profile" },
   { id: "publisher-articles", href: "/dashboard/publisher/articles", label: "أخباري", short: "أخباري", icon: FileText, testId: "nav-publisher-articles" },
   { id: "publisher-campaigns", href: "/dashboard/publisher/campaigns", label: "الحملات", short: "الحملات", icon: FolderKanban, testId: "nav-publisher-campaigns" },
   { id: "publisher-social", href: "/dashboard/publisher/social", label: "النشر الاجتماعي", short: "النشر الاجتماعي", icon: Share2, testId: "nav-publisher-social" },
@@ -167,12 +170,14 @@ export function PublisherLayout({ children }: PublisherLayoutProps) {
               <AgencyMark name={agencyName} logoUrl={publisher?.logoUrl} />
               <div style={{ minWidth: 0 }}>
                 <b data-testid="text-agency-name-sidebar" title={agencyName}>{agencyName}</b>
-                <span
-                  className={`pp-tag ${publisher?.autoPublish ? "t-v" : "t-n"}`}
-                  style={{ marginTop: 4 }}
-                  data-testid={publisher?.autoPublish ? "badge-auto-publish-sidebar" : "badge-review-publish-sidebar"}
-                >
-                  {publisher?.autoPublish ? "نشر فوري" : "بمراجعة التحرير"}
+                <span style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                  <span className="pp-tag t-b">{publisher?.kind === "individual" ? "فرد" : "جهة"}</span>
+                  <span
+                    className={`pp-tag ${publisher?.autoPublish ? "t-v" : "t-n"}`}
+                    data-testid={publisher?.autoPublish ? "badge-auto-publish-sidebar" : "badge-review-publish-sidebar"}
+                  >
+                    {publisher?.autoPublish ? "نشر فوري" : "بمراجعة التحرير"}
+                  </span>
                 </span>
               </div>
             </div>

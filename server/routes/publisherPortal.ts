@@ -20,6 +20,7 @@ import {
   notifyPublisherMembers,
   listAgencyReviewQueue,
   getPublisherHealthCounts,
+  getPublisherKindCounts,
   listGuideSectionsAdmin,
   listOwnPublisherRequests,
   listPublisherRequests,
@@ -822,17 +823,21 @@ router.get("/api/admin/publishers/rich-list", requireAuth, requirePublisherManag
     const page = Math.max(1, parseInt(req.query.page as string) || 1);
     const limit = Math.min(60, Math.max(1, parseInt(req.query.limit as string) || 24));
     const isActive = req.query.isActive === "true" ? true : req.query.isActive === "false" ? false : undefined;
-    const list = await listPublishersRich({ page, limit, isActive });
+    const rawKind = String(req.query.kind ?? "");
+    const kind = rawKind === "individual" || rawKind === "organization" ? rawKind : undefined;
+    const list = await listPublishersRich({ page, limit, isActive, kind });
     // «نبض» كل وكالة (نشر الشهر + آخر 14 يومًا) لخط النشاط في القائمة. قراءة فقط،
     // وفشله لا يُسقط القائمة: تعود الوكالة بلا نبض.
-    const [pulses, healthCounts] = await Promise.all([
+    const [pulses, healthCounts, kindCounts] = await Promise.all([
       loadAgencyPulses(list.publishers.map((p) => p.id)).catch(() => new Map()),
       // شريط الصحة على كل الوكالات لا الصفحة الحالية
       getPublisherHealthCounts().catch(() => null),
+      getPublisherKindCounts().catch(() => null),
     ]);
     res.json({
       ...list,
       healthCounts,
+      kindCounts,
       publishers: list.publishers.map((p) => (pulses.has(p.id) ? { ...p, pulse: pulses.get(p.id) } : p)),
     });
   } catch (error) {

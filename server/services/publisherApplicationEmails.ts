@@ -44,10 +44,26 @@ const button = (href: string, label: string) =>
 const muted = (t: string) => `<p style="margin:8px 0;font-size:13px;color:#55667A;">${t}</p>`;
 const ltr = (t: string) => `<span dir="ltr">${escapeHtml(t)}</span>`;
 
+function isIndividual(app: PublisherApplication): boolean {
+  return app.kind === "individual";
+}
+
 export function buildReceivedEmail(app: PublisherApplication) {
   const name = escapeHtml(app.contactPerson);
   const agency = escapeHtml(app.agencyName);
   const ref = publisherApplicationRef(app.id);
+  if (isIndividual(app)) {
+    return {
+      subject: "استلمنا طلب تسجيلك في سبق",
+      html: layout(
+        `<p style="margin:0 0 8px;">مرحبًا ${name}،</p>
+<p style="margin:0;">شكرًا لتسجيلك ناشرًا في سبق. وصلنا اسمك وصورتك المقترحة، ويراجعها فريقنا الآن.</p>
+${box(`رقم الطلب: <b dir="ltr">${ref}</b><br/>بريد الدخول بعد الموافقة: ${ltr(app.loginEmail)}`)}
+${muted("لا ترد على هذه الرسالة. سنراسلك بالنتيجة على هذا البريد.")}`,
+      ),
+      text: `مرحبًا ${app.contactPerson}،\nشكرًا لتسجيلك ناشرًا في سبق. وصلنا طلبك وصورتك المقترحة ويراجعهما فريقنا الآن.\nرقم الطلب: ${ref}\nبريد الدخول بعد الموافقة: ${app.loginEmail}`,
+    };
+  }
   return {
     subject: `استلمنا طلب تسجيل ${app.agencyName} في سبق`,
     html: layout(
@@ -62,6 +78,7 @@ ${muted("لا ترد على هذه الرسالة. سنراسلك بالنتيج
 
 export function buildApprovedEmail(app: PublisherApplication, temporaryPassword: string) {
   const loginUrl = `${frontendUrl()}/login`;
+  const panel = isIndividual(app) ? "لوحة الناشر" : "لوحة الوكالة";
   return {
     subject: `تم قبول ${app.agencyName} ناشرًا في سبق: بيانات الدخول`,
     html: layout(
@@ -69,7 +86,7 @@ export function buildApprovedEmail(app: PublisherApplication, temporaryPassword:
 <p style="margin:0;">يسعدنا قبول <b>${escapeHtml(app.agencyName)}</b> ناشرًا في سبق. حسابك جاهز:</p>
 ${box(`البريد: ${ltr(app.loginEmail)}<br/>كلمة المرور المؤقتة: <b dir="ltr" style="letter-spacing:1px;">${escapeHtml(temporaryPassword)}</b>`, "#E6F4FD")}
 ${muted("ستُطلب منك كلمة مرور جديدة عند أول دخول.")}
-${button(loginUrl, "الدخول إلى لوحة الوكالة")}
+${button(loginUrl, `الدخول إلى ${panel}`)}
 ${muted("دليل الناشر داخل اللوحة يشرح إضافة الأخبار والمراجعة.")}`,
     ),
     text: `مرحبًا ${app.loginFirstName}،\nتم قبول ${app.agencyName} ناشرًا في سبق.\nالبريد: ${app.loginEmail}\nكلمة المرور المؤقتة: ${temporaryPassword}\nستُطلب منك كلمة مرور جديدة عند أول دخول.\nالدخول: ${loginUrl}`,
@@ -91,16 +108,17 @@ ${muted("يمكنك التقديم من جديد بعد تصحيح البيان�
 
 export function buildAdminNoticeEmail(app: PublisherApplication) {
   const reviewUrl = `${frontendUrl()}/dashboard/admin/publisher-applications`;
+  const who = isIndividual(app) ? "فرد" : "ناشر";
   return {
-    subject: `طلب ناشر جديد: ${app.agencyName}`,
+    subject: `طلب ${who} جديد: ${app.agencyName}`,
     html: layout(
-      `<p style="margin:0 0 8px;"><b>${escapeHtml(app.agencyName)}</b></p>
+      `<p style="margin:0 0 8px;"><b>${escapeHtml(app.agencyName)}</b>${isIndividual(app) ? " · فرد" : ""}</p>
 <p style="margin:0;font-size:14px;color:#55667A;">${escapeHtml(app.contactPerson)} · ${ltr(app.phoneNumber)}</p>
-<p style="margin:12px 0 0;">وصل طلب تسجيل ناشر جديد ينتظر المراجعة.</p>
+<p style="margin:12px 0 0;">وصل طلب تسجيل ${who} جديد ينتظر المراجعة.</p>
 ${button(reviewUrl, "مراجعة الطلب")}
 ${muted("لا يحمل هذا البريد أي بيانات دخول.")}`,
     ),
-    text: `طلب ناشر جديد: ${app.agencyName}\n${app.contactPerson} · ${app.phoneNumber}\nالمراجعة: ${reviewUrl}`,
+    text: `طلب ${who} جديد: ${app.agencyName}\n${app.contactPerson} · ${app.phoneNumber}\nالمراجعة: ${reviewUrl}`,
   };
 }
 
