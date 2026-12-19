@@ -1,6 +1,7 @@
-// رابط تسجيل الناشرين العام (/publisher/register) — النموذج المعتمد 2026-11-18:
-// https://claude.ai/artifact/JS7f3BUNPNyyz8eNxR8ShB
-// الطلب يذهب لمراجعة فريق سبق؛ عند القبول تصل بيانات الدخول إلى بريد الدخول.
+// رابط تسجيل الناشرين العام (/publisher/register) مع البوت «سَنَد» (Scout).
+// النموذج المعتمد 2026-12-19: https://claude.ai/artifact/StRUfS69dLxhM7Rb2KifPC
+// جهة: 3 خطوات (الجهة والشعار / التواصل / حساب الدخول والإرسال). فرد: خطوتان.
+// العقد مع الخادم كما هو: POST /api/publisher-applications (multipart).
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import sabqLogo from "@assets/sabq-logo.png";
 import { apiUrl } from "@/lib/queryClient";
@@ -8,82 +9,162 @@ import {
   PUBLISHER_LOGO_ACCEPT,
   publisherApplicationSchema,
   publisherLogoProblem,
+  type PublisherKind,
 } from "@shared/publisherApplications";
-import { Building2, Check, CircleAlert, Loader2, Lock, Upload, UserRound } from "lucide-react";
-import type { PublisherKind } from "@shared/publisherApplications";
+import { CircleAlert, Loader2 } from "lucide-react";
+import { prepareRegistrationImage } from "../opinion-author/registrationUpload";
+import {
+  BOT_DONE,
+  BOT_DONE_INDIVIDUAL,
+  BOT_LINES,
+  BOT_WELCOME,
+  BOT_WELCOME_SHORT,
+  EMPTY_PUBLISHER_FIELDS,
+  REQUIRED_FIELDS,
+  STEP_FIELDS,
+  STEP_NAMES,
+  botErrorLine,
+  completionPercent,
+  formatFileSize,
+  normalizeDigits,
+  normalizePhone,
+  stepOfField,
+  type PublisherFieldKey,
+  type PublisherFields,
+} from "./publisherRegisterForm";
+import "./PublisherRegister.css";
 
-type Fields = {
-  agencyName: string;
-  agencyNameEn: string;
-  contactPerson: string;
-  contactPersonEn: string;
-  email: string;
-  phoneNumber: string;
-  commercialRegistration: string;
-  taxNumber: string;
-  address: string;
-  loginFirstName: string;
-  loginLastName: string;
-  loginEmail: string;
-};
+const MASCOT = "/desk-assets/mascots/scout.webp";
 
-const EMPTY: Fields = {
-  agencyName: "",
-  agencyNameEn: "",
-  contactPerson: "",
-  contactPersonEn: "",
-  email: "",
-  phoneNumber: "",
-  commercialRegistration: "",
-  taxNumber: "",
-  address: "",
-  loginFirstName: "",
-  loginLastName: "",
-  loginEmail: "",
-};
+type Errors = Partial<Record<PublisherFieldKey, string>>;
+type Done = { reference: string; email: string; loginEmail: string; name: string; kind: PublisherKind };
 
-const REQUIRED: Array<keyof Fields> = [
-  "agencyName",
-  "contactPerson",
-  "email",
-  "phoneNumber",
-  "loginFirstName",
-  "loginLastName",
-  "loginEmail",
-];
+const IconOrg = ({ size = 24 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+    <rect x="4" y="3" width="16" height="18" rx="2" />
+    <path d="M9 8h2M13 8h2M9 12h2M13 12h2M10 21v-4h4v4" />
+  </svg>
+);
+const IconPerson = ({ size = 24 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21c1-4 4.5-6 8-6s7 2 8 6" />
+  </svg>
+);
+const IconLock = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </svg>
+);
+const IconCheck = ({ color = "#fff" }: { color?: string }) => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="3.5" aria-hidden="true">
+    <path d="M5 12l5 5 9-10" />
+  </svg>
+);
+const IconChevron = () => (
+  <svg className="pr-choice-chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0B6FA8" strokeWidth="2" aria-hidden="true">
+    <path d="M15 6l-6 6 6 6" />
+  </svg>
+);
 
-type Done = { reference: string; email: string; loginEmail: string };
-
-const inputCls =
-  "h-[46px] w-full min-w-0 rounded-[14px] border border-[#DCE4EC] bg-white px-3.5 text-[15px] text-[#1B2B3A] outline-none transition focus:border-[#1E9BE6] focus:ring-4 focus:ring-[#1E9BE6]/15";
-const sectionCls = "flex flex-col gap-4 rounded-[22px] bg-white p-5 shadow-[0_2px_12px_rgba(27,43,58,.06)] sm:px-7 sm:py-6";
+function Bot({ line, small, error, hop }: { line: string; small?: boolean; error?: boolean; hop?: boolean }) {
+  return (
+    <div className={`pr-bot${small ? " sm" : ""}`} data-testid="publisher-register-bot">
+      <img src={MASCOT} alt="سَنَد، بوت بوابة الناشرين" className={hop ? "pr-hop" : undefined} />
+      {/* key يعيد حركة الفقاعة عند تغيّر الجملة */}
+      <div className={`pr-bubble${error ? " err" : ""}`} key={line} aria-live="polite">
+        <b>سَنَد:</b> {line}
+      </div>
+    </div>
+  );
+}
 
 function Field({
   label,
+  optional,
+  hint,
   error,
   children,
 }: {
   label: string;
+  optional?: boolean;
+  hint?: string;
   error?: string;
   children: ReactNode;
 }) {
   return (
-    <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-[#1B2B3A]">
-      {label}
+    <label className="pr-f" data-field-error={error ? "true" : undefined}>
+      <span>
+        {label}
+        {optional ? <span className="opt"> (اختياري)</span> : null}
+      </span>
       {children}
-      {error ? <span className="text-[13px] font-normal text-[#BF3038]">{error}</span> : null}
+      {hint && !error ? <span className="pr-hint">{hint}</span> : null}
+      {error ? <span className="pr-err">{error}</span> : null}
     </label>
   );
 }
 
-function formatSize(bytes: number) {
-  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+function LiveCard({
+  kind,
+  name,
+  imageUrl,
+  percent,
+  testId,
+}: {
+  kind: PublisherKind;
+  name: string;
+  imageUrl: string | null;
+  percent: number;
+  testId?: string;
+}) {
+  const individual = kind === "individual";
+  const trimmed = name.trim();
+  const shown = trimmed || (individual ? "اسمك" : "اسم جهتك");
+  return (
+    <div className="pr-live">
+      <div className="lbl">
+        <span>{individual ? "هكذا يظهر اسمك في سبق" : "هكذا تظهر جهتكم في سبق"}</span>
+        <span className="pr-chip blue">معاينة حيّة</span>
+      </div>
+      <div className="pr-thumb">
+        <span className="pr-chip">{individual ? "محليات" : "اقتصاد"}</span>
+      </div>
+      <p className="pr-ttl">
+        {individual
+          ? "افتتاح ممشى جديد على الواجهة البحرية في جدة بطول 3 كيلومترات"
+          : "إطلاق مبادرة لتمكين المنشآت الصغيرة والمتوسطة في منطقة الرياض"}
+      </p>
+      <div className="pr-by">
+        <span className={`pr-av${individual ? (imageUrl || !trimmed ? "" : " warm") : " sq"}`}>
+          {imageUrl ? <img src={imageUrl} alt="" /> : individual ? (trimmed ? trimmed.charAt(0) : "؟") : null}
+        </span>
+        <div className="pr-by-txt">
+          <span className="pr-name" data-testid={testId}>
+            {shown}
+          </span>
+          <span className="pr-role">{individual ? "ناشر فرد في سبق" : "ناشر في سبق"}</span>
+        </div>
+      </div>
+      <div className="pr-meter-wrap">
+        <div className="lbl">
+          <span>اكتمال الطلب</span>
+          <b>{percent}%</b>
+        </div>
+        <div className="pr-meter" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-label="اكتمال الطلب">
+          <i style={{ width: `${percent}%` }} />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function PublisherRegister() {
   const [kind, setKind] = useState<PublisherKind | null>(null);
-  const [fields, setFields] = useState<Fields>(EMPTY);
-  const [errors, setErrors] = useState<Partial<Record<keyof Fields | "logo" | "consent", string>>>({});
+  const [step, setStep] = useState(0);
+  const [fields, setFields] = useState<PublisherFields>(EMPTY_PUBLISHER_FIELDS);
+  const [errors, setErrors] = useState<Errors>({});
   const [consent, setConsent] = useState(false);
   const [logo, setLogo] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
@@ -93,9 +174,10 @@ export default function PublisherRegister() {
   const [formError, setFormError] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    document.title = "تسجيل ناشر | سبق";
+    document.title = "سجّل ناشرًا في سبق | سبق";
   }, []);
 
   useEffect(() => {
@@ -104,7 +186,23 @@ export default function PublisherRegister() {
     };
   }, [logoPreview]);
 
-  const set = (key: keyof Fields) => (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  const individual = kind === "individual";
+  const steps = kind ? STEP_NAMES[kind] : [];
+  const lastStep = steps.length - 1;
+  const percent = useMemo(
+    () => (kind ? completionPercent(kind, fields, !!logo, consent) : 0),
+    [kind, fields, logo, consent],
+  );
+
+  const chooseKind = (next: PublisherKind | null) => {
+    setKind(next);
+    setStep(0);
+    setErrors({});
+    setFormError(null);
+    window.scrollTo({ top: 0 });
+  };
+
+  const set = (key: keyof PublisherFields) => (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const value = e.target.value;
     setFields((prev) => {
       const next = { ...prev, [key]: value };
@@ -120,7 +218,7 @@ export default function PublisherRegister() {
     const file = e.target.files?.[0] ?? null;
     e.target.value = "";
     if (!file) return;
-    const problem = publisherLogoProblem(file, { individual: kind === "individual" });
+    const problem = publisherLogoProblem(file, { individual });
     if (problem) {
       setErrors((prev) => ({ ...prev, logo: problem }));
       return;
@@ -132,7 +230,7 @@ export default function PublisherRegister() {
         URL.revokeObjectURL(url);
         setErrors((prev) => ({
           ...prev,
-          logo: kind === "individual"
+          logo: individual
             ? "الصورة صغيرة جدًا. ارفع صورة لا تقل عن 64×64 بكسل."
             : "الشعار صغير جدًا. ارفع صورة لا تقل عن 64×64 بكسل.",
         }));
@@ -156,65 +254,133 @@ export default function PublisherRegister() {
     setLogoDims(null);
   };
 
-  const individual = kind === "individual";
-  const requiredKeys: Array<keyof Fields> = individual
-    ? ["agencyName", "email", "phoneNumber"]
-    : REQUIRED;
-  const filledRequired = useMemo(
-    () => requiredKeys.filter((k) => fields[k].trim()).length + (logo ? 1 : 0),
-    [fields, logo, requiredKeys],
-  );
-  const requiredTotal = requiredKeys.length + 1;
+  /** Values as they will be sent: Arabic digits converted, text trimmed. */
+  const normalized = (): PublisherFields => ({
+    ...fields,
+    phoneNumber: normalizePhone(fields.phoneNumber),
+    commercialRegistration: normalizeDigits(fields.commercialRegistration),
+    taxNumber: normalizeDigits(fields.taxNumber),
+  });
+
+  /** Every problem in the whole form, keyed by field (same rules as the server). */
+  const allErrors = (): Errors => {
+    if (!kind) return {};
+    const values = normalized();
+    const parsed = publisherApplicationSchema.safeParse(
+      individual
+        ? { kind: "individual", agencyName: values.agencyName, email: values.email, phoneNumber: values.phoneNumber, consent }
+        : { kind: "organization", ...values, consent },
+    );
+    const found: Errors = {};
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        const key = issue.path[0] as PublisherFieldKey;
+        if (key && !found[key]) found[key] = issue.message;
+      }
+    }
+    for (const k of REQUIRED_FIELDS[kind]) {
+      if (!fields[k].trim()) found[k] = individual && k === "agencyName" ? "الاسم مطلوب" : "هذا الحقل مطلوب";
+    }
+    // خطأ سابق على الشعار (رفض ملف جديد، أو فشل رفع مؤقت من الخادم) لا يمنع
+    // إعادة المحاولة ما دام عندنا ملف صالح؛ يُعاد فحصه عند الإرسال.
+    if (!logo) found.logo = errors.logo || (individual ? "الصورة المقترحة مطلوبة" : "شعار الجهة مطلوب");
+    return found;
+  };
+
+  const errorsOfStep = (all: Errors, s: number): Errors => {
+    if (!kind) return {};
+    const out: Errors = {};
+    for (const k of STEP_FIELDS[kind][s]) if (all[k]) out[k] = all[k];
+    return out;
+  };
+
+  const scrollToTop = () => {
+    const el = topRef.current;
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const scrollToFirstError = () => {
+    requestAnimationFrame(() => {
+      document.querySelector("[data-field-error='true']")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  };
+
+  const goNext = () => {
+    const stepErrors = errorsOfStep(allErrors(), step);
+    if (Object.keys(stepErrors).length) {
+      setErrors((prev) => ({ ...prev, ...stepErrors }));
+      scrollToFirstError();
+      return;
+    }
+    // الخطوة سليمة: امسح ما بقي عليها من أخطاء سابقة (مثل فشل رفع مؤقت).
+    setErrors((prev) => {
+      const next = { ...prev };
+      for (const k of STEP_FIELDS[kind as PublisherKind][step]) delete next[k];
+      return next;
+    });
+    setStep((s) => Math.min(lastStep, s + 1));
+    scrollToTop();
+  };
+
+  const goTo = (s: number) => {
+    setStep(s);
+    scrollToTop();
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!kind) return;
+    if (step < lastStep) {
+      goNext();
+      return;
+    }
     setFormError(null);
-    const parsed = publisherApplicationSchema.safeParse(
-      individual
-        ? { kind: "individual", agencyName: fields.agencyName, email: fields.email, phoneNumber: fields.phoneNumber, consent }
-        : { kind: "organization", ...fields, consent },
-    );
-    const nextErrors: typeof errors = {};
-    if (!parsed.success) {
-      for (const issue of parsed.error.issues) {
-        const key = issue.path[0] as keyof typeof errors;
-        if (key && !nextErrors[key]) nextErrors[key] = issue.message;
-      }
-    }
-    for (const k of requiredKeys) {
-      if (!fields[k].trim()) nextErrors[k] = individual && k === "agencyName" ? "الاسم مطلوب" : "هذا الحقل مطلوب";
-    }
-    if (!logo) nextErrors.logo = errors.logo || (individual ? "الصورة المقترحة مطلوبة" : "شعار الوكالة مطلوب");
-    if (Object.keys(nextErrors).length) {
-      setErrors(nextErrors);
-      const first = document.querySelector("[data-field-error='true']");
-      first?.scrollIntoView({ behavior: "smooth", block: "center" });
+    const found = allErrors();
+    if (Object.keys(found).length) {
+      setErrors(found);
+      const firstStep = Math.min(...Object.keys(found).map((k) => stepOfField(kind, k)));
+      if (firstStep !== step) setStep(firstStep);
+      scrollToFirstError();
       return;
     }
 
+    const values = normalized();
     const body = new FormData();
     body.append("kind", kind);
     if (individual) {
-      body.append("agencyName", fields.agencyName.trim());
-      body.append("email", fields.email.trim());
-      body.append("phoneNumber", fields.phoneNumber.trim());
+      body.append("agencyName", values.agencyName.trim());
+      body.append("email", values.email.trim());
+      body.append("phoneNumber", values.phoneNumber);
     } else {
-      for (const [k, v] of Object.entries(fields)) if (v.trim()) body.append(k, v.trim());
+      for (const [k, v] of Object.entries(values)) if (v.trim()) body.append(k, v.trim());
     }
     body.append("consent", "true");
-    body.append("logo", logo as File);
 
     setSubmitting(true);
     try {
+      // صورة الفرد تُصغَّر قبل الرفع (صور الجوال الكبيرة). شعار الجهة يُرسل كما هو
+      // حتى لا تضيع الخلفية الشفافة عند التحويل إلى JPEG.
+      const upload = individual ? await prepareRegistrationImage(logo as File, 1200) : (logo as File);
+      body.append("logo", upload);
       const res = await fetch(apiUrl("/api/publisher-applications"), { method: "POST", body, credentials: "include" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (data?.field) setErrors((prev) => ({ ...prev, [data.field]: data.message }));
+        if (data?.field) {
+          setErrors((prev) => ({ ...prev, [data.field]: data.message }));
+          const fieldStep = stepOfField(kind, data.field);
+          if (fieldStep !== step) setStep(fieldStep);
+          scrollToFirstError();
+        }
         setFormError(data?.message || "تعذر إرسال الطلب. حاول مرة أخرى.");
         return;
       }
-      setDone({ reference: data.reference, email: data.email, loginEmail: data.loginEmail });
+      setDone({
+        reference: data.reference,
+        email: data.email,
+        loginEmail: data.loginEmail,
+        name: values.agencyName.trim(),
+        kind,
+      });
       window.scrollTo({ top: 0 });
     } catch {
       setFormError("تعذر الاتصال. تحقق من الإنترنت وحاول مرة أخرى.");
@@ -224,383 +390,601 @@ export default function PublisherRegister() {
   };
 
   const header = (
-    <header className="flex h-14 items-center justify-between border-b border-[#EEF2F6] bg-white px-5 sm:h-[68px] sm:px-16">
-      <a href="/" className="flex items-center gap-2.5 no-underline">
-        <img src={sabqLogo} alt="سبق" className="h-8 w-auto sm:h-10" />
-        <span className="hidden text-[13px] text-[#55667A] sm:inline">بوابة الناشرين</span>
+    <header className="pr-hd">
+      <a href="/" className="pr-brand">
+        <img src={sabqLogo} alt="سبق" />
+        <span>بوابة الناشرين</span>
       </a>
-      <a href="/login" className="text-[13px] text-[#0B6FA8] no-underline hover:underline sm:text-sm">
-        لديك حساب؟ سجّل الدخول
+      <a href="/login" className="pr-link">
+        <span className="pr-only-d">لديك حساب؟ سجّل الدخول</span>
+        <span className="pr-only-m">دخول</span>
       </a>
     </header>
   );
 
+  /* ---------------- تم الإرسال ---------------- */
   if (done) {
+    const doneIndividual = done.kind === "individual";
+    const card = (
+      <div className="pr-stamp-wrap">
+        <LiveCard kind={done.kind} name={done.name} imageUrl={logoPreview} percent={100} />
+        <span className="pr-stamp">قيد المراجعة</span>
+      </div>
+    );
     return (
-      <div dir="rtl" className="min-h-screen bg-[#F4F7FB] text-[#1B2B3A]">
+      <div dir="rtl" className="pr-page">
         {header}
-        <main className="mx-auto flex max-w-[460px] flex-col gap-4 px-5 pb-16 pt-10" data-testid="publisher-register-done">
-          <div className="flex flex-col items-center gap-3 rounded-[22px] border border-white bg-gradient-to-br from-[#E2F2FD] to-[#EEF1FE] px-6 py-7 text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-[20px] bg-white shadow-[0_4px_12px_rgba(27,43,58,.06)]">
-              <Check className="h-8 w-8 text-[#1E9BE6]" strokeWidth={2.6} />
+        <main className="pr-done" data-testid="publisher-register-done">
+          <section className="pr-done-main">
+            <div className="pr-done-bot">
+              <img src={MASCOT} alt="سَنَد" className="pr-hop" />
             </div>
-            <h1 className="m-0 text-2xl font-bold">وصلنا طلبك</h1>
-            <p className="m-0 text-sm text-[#55667A]">
-              أرسلنا تأكيدًا إلى <span dir="ltr">{done.email}</span>
-            </p>
-            <span className="rounded-full bg-white px-3.5 py-1.5 text-[13px] text-[#55667A]">
-              رقم الطلب{" "}
-              <span dir="ltr" className="font-semibold text-[#1B2B3A]">
-                {done.reference}
+            <span className="pr-chip ok">وصلنا طلبك</span>
+            <h1 className="pr-h1">
+              <span className="pr-only-d">
+                {done.name ? `شكرًا، طلب «${done.name}» عند فريق سبق الآن` : "شكرًا، طلبك عند فريق سبق الآن"}
               </span>
-            </span>
-          </div>
-          <span className="px-1 text-[13px] text-[#55667A]">ماذا بعد؟</span>
-          <ol className="m-0 list-none rounded-[22px] bg-white px-[18px] py-1 shadow-[0_2px_12px_rgba(27,43,58,.06)]">
-            {[
-              { n: 1, t: kind === "individual" ? "استلمنا الطلب والصورة" : "استلمنا الطلب والشعار", s: "الآن", c: "bg-[#E8F6EF] text-[#13734E]" },
-              { n: 2, t: "يراجعه فريق سبق", s: "خلال يومي عمل عادةً", c: "bg-[#FFF6E5] text-[#946000]" },
-              { n: 3, t: "تصلك بيانات الدخول", s: done.loginEmail, c: "bg-[#E6F4FD] text-[#0B6FA8]" },
-            ].map((step, i) => (
-              <li key={step.n} className={`flex items-center gap-3 py-3.5 ${i < 2 ? "border-b border-[#EEF2F6]" : ""}`}>
-                <span className={`flex h-[34px] w-[34px] items-center justify-center rounded-[11px] text-sm font-bold ${step.c}`}>
-                  {step.n}
-                </span>
-                <span className="flex flex-col">
-                  <span className="text-[15px] font-semibold">{step.t}</span>
-                  <span className="text-xs text-[#617183]" dir={step.n === 3 ? "ltr" : undefined}>
-                    {step.s}
-                  </span>
+              <span className="pr-only-m">طلبك عند فريق سبق الآن</span>
+            </h1>
+            <p className="pr-lead">
+              رقم الطلب <b className="pr-ref">{done.reference}</b>
+              {done.email ? (
+                <>
+                  {" "}
+                  · أرسلنا تأكيدًا إلى <span dir="ltr">{done.email}</span>
+                </>
+              ) : null}
+            </p>
+            <div className="pr-only-m">{card}</div>
+            <ol className="pr-group">
+              <li className="pr-row lead">
+                <span className="pr-num green">✓</span>
+                <span className="grow">{doneIndividual ? "استلمنا الطلب والصورة" : "استلمنا الطلب والشعار"}</span>
+                <span className="meta">الآن</span>
+              </li>
+              <li className="pr-row lead">
+                <span className="pr-num amber">2</span>
+                <span className="grow">يراجعه فريق سبق</span>
+                <span className="meta">خلال يومي عمل</span>
+              </li>
+              <li className="pr-row lead">
+                <span className="pr-num blue">3</span>
+                <span className="grow">تصلك بيانات الدخول</span>
+                <span className="meta" dir="ltr">
+                  {done.loginEmail}
                 </span>
               </li>
-            ))}
-          </ol>
-          <a href="/" className="mt-1.5 self-center text-sm text-[#0B6FA8] no-underline hover:underline">
-            العودة إلى سبق
-          </a>
+            </ol>
+            <div className="pr-done-actions">
+              <a className="pr-btn pr-only-d" href="/publishers">
+                تعرّف على بوابة الناشرين
+              </a>
+              <a className="pr-btn ghost" href="/">
+                العودة إلى سبق
+              </a>
+            </div>
+          </section>
+          <aside className="pr-done-side">
+            <Bot line={doneIndividual ? BOT_DONE_INDIVIDUAL : BOT_DONE} hop />
+            {card}
+          </aside>
         </main>
       </div>
     );
   }
 
+  /* ---------------- اختيار النوع ---------------- */
   if (!kind) {
     return (
-      <div dir="rtl" className="min-h-screen bg-[#F4F7FB] text-[#1B2B3A]">
+      <div dir="rtl" className="pr-page">
         {header}
-        <main className="mx-auto flex max-w-[760px] flex-col gap-3 px-5 pb-16 pt-10 sm:pt-16">
-          <span className="text-[13px] text-[#55667A]">التسجيل كناشر في سبق</span>
-          <h1 className="m-0 text-[28px] font-bold sm:text-[32px]">كيف تريد التسجيل؟</h1>
-          <p className="m-0 max-w-[560px] text-sm text-[#55667A] sm:text-[15px]">
-            فرد باسمه، أو شركة أو مؤسسة. الاثنان يصبحان ناشرين في سبق، ويراجع فريق سبق الطلب قبل فتح الحساب.
-          </p>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => setKind("individual")}
-              className="flex flex-col items-start gap-3 rounded-[22px] bg-white p-6 text-right shadow-[0_2px_12px_rgba(27,43,58,.06)] transition hover:shadow-[0_0_0_2px_#1E9BE6]"
-              data-testid="choice-individual"
-            >
-              <span className="flex h-12 w-12 items-center justify-center rounded-[16px] bg-[#E6F4FD] text-[#0B6FA8]">
-                <UserRound className="h-6 w-6" />
-              </span>
-              <span className="text-lg font-bold">فرد</span>
-              <span className="text-sm leading-relaxed text-[#55667A]">الاسم الذي يظهر تحت الخبر، والجوال، والبريد، وصورة مقترحة. بلا سجل تجاري ولا رقم ضريبي.</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setKind("organization")}
-              className="flex flex-col items-start gap-3 rounded-[22px] bg-white p-6 text-right shadow-[0_2px_12px_rgba(27,43,58,.06)] transition hover:shadow-[0_0_0_2px_#1E9BE6]"
-              data-testid="choice-organization"
-            >
-              <span className="flex h-12 w-12 items-center justify-center rounded-[16px] bg-[#E6F4FD] text-[#0B6FA8]">
-                <Building2 className="h-6 w-6" />
-              </span>
-              <span className="text-lg font-bold">شركة أو مؤسسة</span>
-              <span className="text-sm leading-relaxed text-[#55667A]">بيانات الجهة كما هي: الشعار، والتواصل، والبيانات التجارية إن وُجدت، وحساب الدخول.</span>
-            </button>
-          </div>
-        </main>
-      </div>
-    );
-  }
-
-  const err = (k: keyof typeof errors) => errors[k];
-  const agencyLabel = fields.agencyName.trim() || (individual ? "اسمك" : "اسم وكالتك");
-  const imageLabel = individual ? "الصورة المقترحة" : "شعار الوكالة";
-
-  return (
-    <div dir="rtl" className="min-h-screen bg-[#F4F7FB] text-[#1B2B3A]">
-      {header}
-      <div className="mx-auto max-w-[1280px] px-4 pb-16 sm:px-16">
-        <div className="flex flex-col gap-2 px-1 pt-6 sm:pt-11">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-[13px] text-[#55667A]">{individual ? "تسجيل فرد" : "للشركات والمؤسسات"}</span>
-            <button type="button" onClick={() => setKind(null)} className="text-[13px] text-[#0B6FA8] hover:underline">
-              تغيير النوع
-            </button>
-          </div>
-          <h1 className="m-0 text-[26px] font-bold sm:text-[32px]">{individual ? "سجّل اسمك ناشرًا في سبق" : "سجّل جهتك ناشرًا في سبق"}</h1>
-          <p className="m-0 max-w-[640px] text-sm text-[#55667A] sm:text-[15px]">
-            {individual
-              ? "الاسم الذي يظهر تحت الخبر، والجوال، والبريد، وصورة مقترحة. يراجع فريق سبق الطلب، وعند الموافقة تصلك كلمة مرور مؤقتة على بريدك."
-              : "املأ بيانات الجهة وارفع شعارها. يراجع فريق سبق الطلب، وعند الموافقة تصلك بيانات الدخول إلى بريدك."}
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2.5">
-            {["تقديم الطلب", "مراجعة فريق سبق", "بيانات الدخول في بريدك"].map((label, i) => (
-              <span
-                key={label}
-                className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm ${
-                  i === 0
-                    ? "bg-[#1E9BE6] font-semibold text-white shadow-[0_6px_16px_rgba(30,155,230,.3)]"
-                    : "bg-white text-[#55667A] shadow-[0_2px_8px_rgba(27,43,58,.06)]"
-                }`}
-              >
-                <span
-                  className={`flex h-[22px] w-[22px] items-center justify-center rounded-full text-xs ${
-                    i === 0 ? "bg-white/25" : "bg-[#E6F4FD] text-[#0B6FA8]"
-                  }`}
-                >
-                  {i + 1}
+        <div className="pr-wrap">
+          <section className="pr-main">
+            <div className="pr-intro choose">
+              <span className="pr-eyebrow">بوابة الناشرين في سبق</span>
+              <h1 className="pr-h1">
+                انشر أخبارك على <span className="accent">منصة سبق</span>
+              </h1>
+              <p className="pr-lead">
+                <span className="pr-only-d">سجّل جهتك أو اسمك. يراجع فريق سبق الطلب، وعند الموافقة تصلك بيانات الدخول على بريدك.</span>
+                <span className="pr-only-m">سجّل جهتك أو اسمك، ويراجع فريق سبق الطلب.</span>
+              </p>
+            </div>
+            <div className="pr-only-d">
+              <Bot line={BOT_WELCOME} />
+            </div>
+            <div className="pr-only-m">
+              <Bot line={BOT_WELCOME_SHORT} small />
+            </div>
+            <div className="pr-choices">
+              <button type="button" className="pr-choice hi" onClick={() => chooseKind("organization")} data-testid="choice-organization">
+                <span className="pr-ic">
+                  <IconOrg />
                 </span>
-                {label}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-6 flex flex-col items-start gap-7 lg:flex-row">
-          <form onSubmit={submit} noValidate className="flex w-full min-w-0 flex-1 flex-col gap-[18px]" data-testid="publisher-register-form">
-            <section className={sectionCls}>
-              <h2 className="m-0 text-[17px] font-semibold">{individual ? "بياناتك" : "الجهة"}</h2>
-              <div className={`grid grid-cols-1 gap-4 ${individual ? "" : "sm:grid-cols-2"}`}>
-                <div data-field-error={!!err("agencyName")}>
-                  <Field label={individual ? "الاسم الذي يظهر تحت الخبر *" : "اسم الجهة (عربي) *"} error={err("agencyName")}>
-                    <input className={inputCls} value={fields.agencyName} onChange={set("agencyName")} name="agencyName" autoComplete={individual ? "name" : "organization"} data-testid="input-agency-name" />
-                  </Field>
-                </div>
-                {individual ? null : (
-                  <Field label="اسم الجهة (إنجليزي)" error={err("agencyNameEn")}>
-                    <input className={`${inputCls} text-left`} dir="ltr" value={fields.agencyNameEn} onChange={set("agencyNameEn")} name="agencyNameEn" />
-                  </Field>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch" data-field-error={!!err("logo")}>
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className={`flex h-[150px] w-full shrink-0 items-center justify-center overflow-hidden rounded-[18px] border-[1.5px] border-dashed bg-[#F5FAFE] sm:w-[150px] ${
-                    err("logo") ? "border-[#E8A1A6]" : "border-[#9CCFEF]"
-                  }`}
-                  aria-label={logo ? `تغيير ${imageLabel}` : `اختيار ${imageLabel}`}
-                  data-testid="button-logo-pick"
-                >
-                  {logoPreview ? (
-                    <img src={logoPreview} alt="" className="max-h-[126px] max-w-[126px] object-contain" data-testid="img-logo-preview" />
-                  ) : (
-                    <span className="flex flex-col items-center gap-2 text-[#0B6FA8]">
-                      <Upload className="h-9 w-9 text-[#1E9BE6]" strokeWidth={1.8} />
-                      <span className="text-sm font-semibold">{individual ? "اختر الصورة" : "اختر الشعار"}</span>
-                    </span>
-                  )}
-                </button>
-                <div className="flex flex-1 flex-col justify-center gap-2">
-                  <span className="text-sm font-medium">{imageLabel} *</span>
-                  {logo ? (
-                    <span className="flex items-center gap-2 self-start rounded-full bg-[#E8F6EF] px-3 py-1.5 text-[13px] text-[#13734E]" dir="ltr">
-                      <Check className="h-3.5 w-3.5" strokeWidth={2.6} />
-                      {logo.name} · {formatSize(logo.size)}
-                      {logoDims ? ` · ${logoDims}` : ""}
-                    </span>
-                  ) : null}
-                  <span className="text-[13px] text-[#55667A]">
-                    {individual
-                      ? "JPG أو PNG أو WebP حتى 10 ميجا. صورة مقترحة، ويمكن لسبق استبدالها عند القبول."
-                      : "JPG أو PNG أو WebP حتى 10 ميجا. الأفضل خلفية شفافة ومقاس مربع."}
+                <span className="pr-choice-body">
+                  <span className="pr-choice-title">شركة أو مؤسسة</span>
+                  <span className="pr-choice-desc">وكالة أو جهة تنشر أخبارها باسمها وشعارها، ويدخل لوحتها شخص مسؤول.</span>
+                  <span className="pr-choice-sub">شعار، شخص مسؤول، وحساب دخول</span>
+                  <ul className="pr-need">
+                    <li>شعار الجهة</li>
+                    <li>الشخص المسؤول وبريده وجواله</li>
+                    <li>السجل التجاري والرقم الضريبي (اختياري)</li>
+                  </ul>
+                  <span className="pr-choice-foot">
+                    <span className="pr-chip blue">3 خطوات · 4 دقائق</span>
+                    <span className="pr-btn sm pr-choice-cta">ابدأ كجهة</span>
                   </span>
-                  {err("logo") ? (
-                    <span className="flex items-start gap-2 rounded-[14px] bg-[#FDECEC] px-3 py-2.5 text-[13px] text-[#BF3038]" role="alert" data-testid="text-logo-error">
-                      <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                      {err("logo")}
-                    </span>
-                  ) : null}
-                  <div className="mt-1 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => fileRef.current?.click()}
-                      className="h-10 rounded-full bg-[#E6F4FD] px-[18px] text-sm font-semibold text-[#0B6FA8]"
-                    >
-                      {logo ? "تغيير" : "اختيار ملف"}
-                    </button>
-                    {logo ? (
-                      <button type="button" onClick={removeLogo} className="h-10 rounded-full px-3 text-sm text-[#BF3038]">
-                        إزالة
-                      </button>
-                    ) : null}
-                  </div>
-                  <input ref={fileRef} type="file" accept={PUBLISHER_LOGO_ACCEPT} className="hidden" onChange={pickLogo} data-testid="input-logo" />
-                </div>
-              </div>
-            </section>
-
-            <section className={sectionCls}>
-              <h2 className="m-0 text-[17px] font-semibold">التواصل</h2>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {individual ? null : (
-                  <>
-                    <div data-field-error={!!err("contactPerson")}>
-                      <Field label="الشخص المسؤول (عربي) *" error={err("contactPerson")}>
-                        <input className={inputCls} value={fields.contactPerson} onChange={set("contactPerson")} name="contactPerson" autoComplete="name" />
-                      </Field>
-                    </div>
-                    <Field label="الشخص المسؤول (إنجليزي)" error={err("contactPersonEn")}>
-                      <input className={`${inputCls} text-left`} dir="ltr" value={fields.contactPersonEn} onChange={set("contactPersonEn")} name="contactPersonEn" />
-                    </Field>
-                  </>
-                )}
-                <div data-field-error={!!err("email")}>
-                  <Field label="البريد الإلكتروني *" error={err("email")}>
-                    <input className={`${inputCls} text-left`} dir="ltr" type="email" value={fields.email} onChange={set("email")} name="email" autoComplete="email" />
-                  </Field>
-                </div>
-                <div data-field-error={!!err("phoneNumber")}>
-                  <Field label="رقم الجوال *" error={err("phoneNumber")}>
-                    <input className={`${inputCls} text-left`} dir="ltr" type="tel" inputMode="tel" placeholder="+966 5x xxx xxxx" value={fields.phoneNumber} onChange={set("phoneNumber")} name="phoneNumber" autoComplete="tel" />
-                  </Field>
-                </div>
-              </div>
-              {individual ? (
-                <div className="flex items-start gap-2.5 rounded-[14px] bg-[#E6F4FD] px-3.5 py-3 text-[13px] text-[#0B6FA8]">
-                  <Lock className="mt-0.5 h-[18px] w-[18px] shrink-0" />
-                  <span>بريدك هذا هو بريد الدخول. بعد الموافقة تصلك كلمة مرور مؤقتة عليه، وتغيّرها عند أول دخول. لا سجل تجاري ولا رقم ضريبي ولا عنوان.</span>
-                </div>
-              ) : null}
-            </section>
-
-            {individual ? null : (
-            <section className={sectionCls}>
-              <div className="flex items-baseline gap-2">
-                <h2 className="m-0 text-[17px] font-semibold">البيانات التجارية</h2>
-                <span className="text-[13px] text-[#55667A]">اختيارية</span>
-              </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="السجل التجاري" error={err("commercialRegistration")}>
-                  <input className={`${inputCls} text-left`} dir="ltr" inputMode="numeric" value={fields.commercialRegistration} onChange={set("commercialRegistration")} name="commercialRegistration" />
-                </Field>
-                <Field label="الرقم الضريبي" error={err("taxNumber")}>
-                  <input className={`${inputCls} text-left`} dir="ltr" inputMode="numeric" value={fields.taxNumber} onChange={set("taxNumber")} name="taxNumber" />
-                </Field>
-              </div>
-              <Field label="العنوان" error={err("address")}>
-                <textarea className={`${inputCls} h-[76px] resize-none py-3`} value={fields.address} onChange={set("address")} name="address" />
-              </Field>
-            </section>
-            )}
-
-            {individual ? null : (
-            <section className={sectionCls}>
-              <div className="flex flex-col gap-1">
-                <h2 className="m-0 text-[17px] font-semibold">حساب الدخول</h2>
-                <span className="text-[13px] text-[#55667A]">الشخص الذي سيدخل لوحة الوكالة وينشر منها.</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
-                <div data-field-error={!!err("loginFirstName")}>
-                  <Field label="الاسم الأول *" error={err("loginFirstName")}>
-                    <input className={inputCls} value={fields.loginFirstName} onChange={set("loginFirstName")} name="loginFirstName" autoComplete="given-name" />
-                  </Field>
-                </div>
-                <div data-field-error={!!err("loginLastName")}>
-                  <Field label="اسم العائلة *" error={err("loginLastName")}>
-                    <input className={inputCls} value={fields.loginLastName} onChange={set("loginLastName")} name="loginLastName" autoComplete="family-name" />
-                  </Field>
-                </div>
-              </div>
-              <div data-field-error={!!err("loginEmail")}>
-                <Field label="بريد تسجيل الدخول *" error={err("loginEmail")}>
-                  <input className={`${inputCls} text-left`} dir="ltr" type="email" value={fields.loginEmail} onChange={set("loginEmail")} name="loginEmail" autoComplete="email" />
-                </Field>
-              </div>
-              <div className="flex items-start gap-2.5 rounded-[14px] bg-[#E6F4FD] px-3.5 py-3 text-[13px] text-[#0B6FA8]">
-                <Lock className="mt-0.5 h-[18px] w-[18px] shrink-0" />
-                <span>لا حاجة لكلمة مرور الآن. بعد الموافقة تصلك كلمة مرور مؤقتة على هذا البريد، وتغيّرها عند أول دخول.</span>
-              </div>
-            </section>
-            )}
-
-            <div data-field-error={!!err("consent")} className="flex flex-col gap-1 px-1.5">
-              <label className="flex items-start gap-2.5 text-sm">
-                <input
-                  type="checkbox"
-                  checked={consent}
-                  onChange={(e) => {
-                    setConsent(e.target.checked);
-                    setErrors((prev) => ({ ...prev, consent: undefined }));
-                  }}
-                  className="mt-0.5 h-5 w-5 shrink-0 accent-[#1E9BE6]"
-                  data-testid="checkbox-consent"
-                />
-                أقر بصحة البيانات، وأوافق على معالجتها لغرض مراجعة الطلب.
-              </label>
-              {err("consent") ? <span className="text-[13px] text-[#BF3038]">{err("consent")}</span> : null}
-            </div>
-
-            {formError ? (
-              <div role="alert" className="flex items-start gap-2 rounded-[14px] bg-[#FDECEC] px-3.5 py-3 text-sm text-[#BF3038]" data-testid="text-form-error">
-                <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                {formError}
-              </div>
-            ) : null}
-
-            <div className="flex flex-col items-stretch gap-3.5 px-1.5 sm:flex-row sm:items-center">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="flex h-[52px] items-center justify-center gap-2 rounded-full bg-[#1E9BE6] px-[34px] text-base font-semibold text-white shadow-[0_8px_18px_rgba(30,155,230,.3)] disabled:opacity-70"
-                data-testid="button-submit"
-              >
-                {submitting ? <Loader2 className="h-5 w-5 animate-spin" /> : null}
-                {submitting ? (individual ? "جارٍ رفع الصورة وإرسال الطلب" : "جارٍ رفع الشعار وإرسال الطلب") : "إرسال الطلب"}
+                </span>
+                <IconChevron />
               </button>
-              <span className="text-center text-[13px] text-[#55667A]">الرد خلال يومي عمل عادةً</span>
-            </div>
-          </form>
-
-          <aside className="hidden w-[340px] shrink-0 flex-col gap-3.5 lg:sticky lg:top-6 lg:flex">
-            <span className="text-[13px] text-[#55667A]">{individual ? "هكذا يظهر اسمك في سبق" : "هكذا تظهر جهتكم في سبق"}</span>
-            <div className="flex flex-col gap-3.5 rounded-[22px] bg-white p-5 shadow-[0_2px_12px_rgba(27,43,58,.06)]">
-              <div className="h-[150px] rounded-[14px] bg-gradient-to-br from-[#DDEBF5] to-[#EEF1FE]" />
-              <span className="text-xs font-semibold text-[#0B6FA8]">{individual ? "خبر باسمك" : "خبر من جهتكم"}</span>
-              <p className="m-0 text-base font-semibold leading-relaxed">{individual ? "عنوان الخبر يظهر هنا لقراء سبق، وتحته اسمك" : "عنوان الخبر الذي تنشره جهتكم يظهر هنا لقراء سبق"}</p>
-              <div className="flex items-center gap-2.5 border-t border-[#EEF2F6] pt-3">
-                {logoPreview ? (
-                  <img src={logoPreview} alt="" className="h-[34px] w-[34px] rounded-full bg-white object-contain" />
-                ) : (
-                  <span className="h-[34px] w-[34px] rounded-full bg-[#E6F4FD]" />
-                )}
-                <span className="flex flex-col">
-                  <span className="text-sm font-semibold" data-testid="text-preview-agency">{agencyLabel}</span>
-                  <span className="text-xs text-[#617183]">ناشر في سبق</span>
+              <button type="button" className="pr-choice" onClick={() => chooseKind("individual")} data-testid="choice-individual">
+                <span className="pr-ic">
+                  <IconPerson />
                 </span>
+                <span className="pr-choice-body">
+                  <span className="pr-choice-title">فرد</span>
+                  <span className="pr-choice-desc">تنشر باسمك وصورتك. بلا سجل تجاري ولا رقم ضريبي.</span>
+                  <span className="pr-choice-sub">اسمك وصورتك وبريدك وجوالك</span>
+                  <ul className="pr-need">
+                    <li>الاسم الذي يظهر تحت الخبر</li>
+                    <li>صورة مقترحة لك</li>
+                    <li>بريدك وجوالك</li>
+                  </ul>
+                  <span className="pr-choice-foot">
+                    <span className="pr-chip blue">خطوتان · دقيقتان</span>
+                    <span className="pr-btn sm ghost pr-choice-cta">ابدأ كفرد</span>
+                  </span>
+                </span>
+                <IconChevron />
+              </button>
+            </div>
+            <div className="pr-only-m">
+              <div className="pr-group">
+                <div className="pr-row">
+                  <span>المراجعة</span>
+                  <span>يوما عمل عادةً</span>
+                </div>
+                <div className="pr-row">
+                  <span>بيانات الدخول</span>
+                  <span>على بريدك</span>
+                </div>
               </div>
             </div>
-            <div className="rounded-[22px] bg-white px-[18px] py-1.5 shadow-[0_2px_12px_rgba(27,43,58,.06)]">
-              <div className="flex justify-between border-b border-[#EEF2F6] py-3 text-sm">
-                <span className="text-[#55667A]">{individual ? "الصورة" : "الشعار"}</span>
-                <span className={logo ? "font-semibold text-[#13734E]" : "text-[#946000]"}>{logo ? "جاهز" : "لم يُرفع بعد"}</span>
+          </section>
+          <aside className="pr-side">
+            <div className="pr-group">
+              <div className="pr-row">
+                <b>كيف تسير الأمور</b>
               </div>
-              <div className="flex justify-between border-b border-[#EEF2F6] py-3 text-sm">
-                <span className="text-[#55667A]">الحقول المطلوبة</span>
-                <span className="font-semibold">
-                  {filledRequired} من {requiredTotal}
-                </span>
+              <div className="pr-row lead">
+                <span className="pr-num blue">1</span>
+                <span className="grow">تقدّم الطلب من هنا</span>
               </div>
-              <div className="flex justify-between py-3 text-sm">
-                <span className="text-[#55667A]">بعد الإرسال</span>
-                <span>مراجعة فريق سبق</span>
+              <div className="pr-row lead">
+                <span className="pr-num amber">2</span>
+                <span className="grow">يراجعه فريق سبق خلال يومي عمل</span>
+              </div>
+              <div className="pr-row lead">
+                <span className="pr-num green">3</span>
+                <span className="grow">تصلك كلمة مرور مؤقتة وتبدأ النشر</span>
+              </div>
+            </div>
+            <div className="pr-group">
+              <div className="pr-row">
+                <span>للأفراد</span>
+                <span>باقة 10 أو 15 خبرًا عند القبول</span>
+              </div>
+              <div className="pr-row">
+                <span>للجهات</span>
+                <span>باقة حسب الاتفاق</span>
               </div>
             </div>
           </aside>
         </div>
+      </div>
+    );
+  }
+
+  /* ---------------- النموذج ---------------- */
+  const err = (k: PublisherFieldKey) => errors[k];
+  const stepErrorKeys = STEP_FIELDS[kind][step].filter((k) => errors[k]);
+  const botLine = stepErrorKeys.length ? botErrorLine(kind, stepErrorKeys[0]) : BOT_LINES[kind][step];
+  const botIsError = stepErrorKeys.length > 0;
+  const nextLabel = step < lastStep ? `التالي: ${steps[step + 1]}` : "إرسال الطلب";
+
+  const sideRows = individual ? (
+    <div className="pr-group">
+      <div className="pr-row">
+        <span>عند القبول</span>
+        <span>باقة 10 أو 15 خبرًا</span>
+      </div>
+      <div className="pr-row">
+        <span>المراجعة</span>
+        <span>يوما عمل عادةً</span>
+      </div>
+      <div className="pr-row">
+        <span>بيانات الدخول</span>
+        <span>على بريدك</span>
+      </div>
+    </div>
+  ) : (
+    <div className="pr-group">
+      <div className="pr-row">
+        <span>بعد الإرسال</span>
+        <span>يراجع فريق سبق الطلب</span>
+      </div>
+      <div className="pr-row">
+        <span>مدة المراجعة</span>
+        <span>يوما عمل عادةً</span>
+      </div>
+      <div className="pr-row">
+        <span>بيانات الدخول</span>
+        <span>على بريدك</span>
+      </div>
+    </div>
+  );
+
+  const logoBlock = (
+    <div className="pr-logo" data-field-error={err("logo") ? "true" : undefined}>
+      <button
+        type="button"
+        className={`pr-drop${individual ? " round" : ""}${logoPreview ? " has" : ""}${err("logo") ? " bad" : ""}`}
+        onClick={() => fileRef.current?.click()}
+        aria-label={logo ? (individual ? "تغيير الصورة" : "تغيير الشعار") : individual ? "اختيار صورة" : "اختيار الشعار"}
+        data-testid="button-logo-pick"
+      >
+        {logoPreview ? (
+          <img src={logoPreview} alt="" data-testid="img-logo-preview" />
+        ) : individual ? (
+          <>
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#1E9BE6" strokeWidth="1.8" aria-hidden="true">
+              <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+              <circle cx="12" cy="13" r="3.5" />
+            </svg>
+            <span>اختر صورة</span>
+          </>
+        ) : (
+          <>
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#1E9BE6" strokeWidth="1.8" aria-hidden="true">
+              <path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
+            </svg>
+            <span>اختر الشعار</span>
+          </>
+        )}
+      </button>
+      <div className="pr-logo-meta">
+        <b>{individual ? "صورتك المقترحة" : "شعار الجهة"}</b>
+        {logo ? (
+          <span className="pr-chip ok file">
+            ✓ {logo.name} · {formatFileSize(logo.size)}
+            {logoDims ? ` · ${logoDims}` : ""}
+          </span>
+        ) : null}
+        <span className="pr-hint" style={{ fontSize: 13 }}>
+          {individual
+            ? "وجه واضح وخلفية فاتحة. JPG أو PNG أو WebP حتى 10 ميجا. يمكن لسبق استبدالها عند القبول."
+            : "JPG أو PNG أو WebP حتى 10 ميجا. الأفضل مربع بخلفية شفافة."}
+        </span>
+        {err("logo") ? (
+          <span className="pr-alert" role="alert" data-testid="text-logo-error">
+            <CircleAlert size={16} />
+            {err("logo")}
+          </span>
+        ) : null}
+        <div className="pr-logo-actions">
+          <button type="button" className="pr-btn sm ghost" onClick={() => fileRef.current?.click()}>
+            {logo ? "تغيير" : "اختيار ملف"}
+          </button>
+          {logo ? (
+            <button type="button" className="pr-back red" onClick={removeLogo}>
+              إزالة
+            </button>
+          ) : null}
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept={PUBLISHER_LOGO_ACCEPT}
+          className="pr-file-input"
+          onChange={pickLogo}
+          data-testid="input-logo"
+        />
+      </div>
+    </div>
+  );
+
+  const consentBox = (
+    <div className="pr-f" data-field-error={err("consent") ? "true" : undefined}>
+      <label className={`pr-check${err("consent") ? " bad" : ""}`}>
+        <input
+          type="checkbox"
+          checked={consent}
+          onChange={(e) => {
+            setConsent(e.target.checked);
+            setErrors((prev) => ({ ...prev, consent: undefined }));
+          }}
+          data-testid="checkbox-consent"
+        />
+        <span className={`pr-box${consent ? " on" : ""}`} aria-hidden="true">
+          {consent ? <IconCheck /> : null}
+        </span>
+        <span style={{ fontWeight: 400 }}>أقر بصحة البيانات، وأوافق على معالجتها لغرض مراجعة الطلب.</span>
+      </label>
+      {err("consent") ? <span className="pr-err">{err("consent")}</span> : null}
+    </div>
+  );
+
+  const input = (key: keyof PublisherFields, opts: { ltr?: boolean; type?: string; inputMode?: "tel" | "numeric" | "email"; autoComplete?: string; placeholder?: string; testId?: string } = {}) => (
+    <input
+      className={`pr-in${opts.ltr ? " ltr" : ""}${err(key) ? " bad" : ""}`}
+      dir={opts.ltr ? "ltr" : undefined}
+      type={opts.type || "text"}
+      inputMode={opts.inputMode}
+      autoComplete={opts.autoComplete}
+      placeholder={opts.placeholder}
+      value={fields[key]}
+      onChange={set(key)}
+      name={key}
+      aria-invalid={err(key) ? true : undefined}
+      data-testid={opts.testId}
+    />
+  );
+
+  let body: ReactNode;
+  if (individual) {
+    body =
+      step === 0 ? (
+        <>
+          <h2>اسمك وصورتك</h2>
+          {logoBlock}
+          <div className="pr-sep" />
+          <Field label="الاسم الذي يظهر تحت الخبر" hint="يظهر للقراء كما تكتبه هنا." error={err("agencyName")}>
+            {input("agencyName", { autoComplete: "name", testId: "input-agency-name" })}
+          </Field>
+        </>
+      ) : (
+        <>
+          <h2>التواصل</h2>
+          <Field label="البريد الإلكتروني" error={err("email")}>
+            {input("email", { ltr: true, type: "email", autoComplete: "email" })}
+          </Field>
+          <Field label="رقم الجوال" hint="نقبل الأرقام العربية والإنجليزية، ونحوّلها عند الإرسال." error={err("phoneNumber")}>
+            {input("phoneNumber", { ltr: true, type: "tel", inputMode: "tel", autoComplete: "tel", placeholder: "05x xxx xxxx" })}
+          </Field>
+          <div className="pr-note">
+            <IconLock />
+            <span>بريدك هذا هو بريد الدخول. بعد الموافقة تصلك كلمة مرور مؤقتة عليه، وتغيّرها عند أول دخول.</span>
+          </div>
+          {consentBox}
+        </>
+      );
+  } else if (step === 0) {
+    body = (
+      <>
+        <h2>الجهة والشعار</h2>
+        {logoBlock}
+        <div className="pr-sep" />
+        <div className="pr-grid stack">
+          <Field label="اسم الجهة بالعربية" error={err("agencyName")}>
+            {input("agencyName", { autoComplete: "organization", testId: "input-agency-name" })}
+          </Field>
+          <Field label="اسم الجهة بالإنجليزية" optional error={err("agencyNameEn")}>
+            {input("agencyNameEn", { ltr: true })}
+          </Field>
+        </div>
+      </>
+    );
+  } else if (step === 1) {
+    body = (
+      <>
+        <div className="pr-card-head">
+          <h2>التواصل</h2>
+          <span className="pr-sub">من يتواصل معه فريق سبق بشأن الطلب.</span>
+        </div>
+        <div className="pr-grid stack">
+          <Field label="الشخص المسؤول" error={err("contactPerson")}>
+            {input("contactPerson", { autoComplete: "name" })}
+          </Field>
+          <Field label="الشخص المسؤول بالإنجليزية" optional error={err("contactPersonEn")}>
+            {input("contactPersonEn", { ltr: true })}
+          </Field>
+          <Field label="البريد الإلكتروني" error={err("email")}>
+            {input("email", { ltr: true, type: "email", autoComplete: "email" })}
+          </Field>
+          <Field label="رقم الجوال" hint="نقبل الأرقام العربية والإنجليزية." error={err("phoneNumber")}>
+            {input("phoneNumber", { ltr: true, type: "tel", inputMode: "tel", autoComplete: "tel", placeholder: "05x xxx xxxx" })}
+          </Field>
+        </div>
+        <div className="pr-sep" />
+        <div className="pr-sec-title">
+          البيانات التجارية <span className="pr-sub">اختيارية</span>
+        </div>
+        <div className="pr-grid stack">
+          <Field label="السجل التجاري" optional error={err("commercialRegistration")}>
+            {input("commercialRegistration", { ltr: true, inputMode: "numeric" })}
+          </Field>
+          <Field label="الرقم الضريبي" optional error={err("taxNumber")}>
+            {input("taxNumber", { ltr: true, inputMode: "numeric" })}
+          </Field>
+        </div>
+        <Field label="العنوان" optional error={err("address")}>
+          <textarea
+            className={`pr-in${err("address") ? " bad" : ""}`}
+            value={fields.address}
+            onChange={set("address")}
+            name="address"
+          />
+        </Field>
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <div className="pr-card-head">
+          <h2>حساب الدخول</h2>
+          <span className="pr-sub">الشخص الذي يدخل لوحة الجهة وينشر منها.</span>
+        </div>
+        <div className="pr-grid">
+          <Field label="الاسم الأول" error={err("loginFirstName")}>
+            {input("loginFirstName", { autoComplete: "given-name" })}
+          </Field>
+          <Field label="اسم العائلة" error={err("loginLastName")}>
+            {input("loginLastName", { autoComplete: "family-name" })}
+          </Field>
+        </div>
+        <Field label="بريد تسجيل الدخول" error={err("loginEmail") ? (err("loginEmail") === "هذا الحقل مطلوب" ? err("loginEmail") : "اكتب بريدًا صحيحًا مثل name@example.com") : undefined}>
+          {input("loginEmail", { ltr: true, type: "email", autoComplete: "email" })}
+        </Field>
+        <div className="pr-note">
+          <IconLock />
+          <span>لا كلمة مرور الآن. بعد الموافقة تصلك كلمة مؤقتة على هذا البريد، وتغيّرها عند أول دخول.</span>
+        </div>
+        <div className="pr-sep" />
+        <div className="pr-group flat">
+          <div className="pr-row">
+            <span>الجهة</span>
+            <span>
+              {fields.agencyName.trim() || "—"}
+              <button type="button" className="edit" onClick={() => goTo(0)}>
+                تعديل
+              </button>
+            </span>
+          </div>
+          <div className="pr-row">
+            <span>الشعار</span>
+            {logo ? <span className="pr-chip ok">جاهز</span> : <span className="pr-chip warn">لم يُرفع بعد</span>}
+          </div>
+          <div className="pr-row">
+            <span>التواصل</span>
+            <span>
+              {[fields.contactPerson.trim().split(/\s+/)[0], normalizePhone(fields.phoneNumber)].filter(Boolean).join(" · ") || "—"}
+              <button type="button" className="edit" onClick={() => goTo(1)}>
+                تعديل
+              </button>
+            </span>
+          </div>
+        </div>
+        {consentBox}
+      </>
+    );
+  }
+
+  return (
+    <div dir="rtl" className="pr-page">
+      {header}
+      <div className="pr-wrap" ref={topRef}>
+        <section className="pr-main">
+          <div className="pr-intro">
+            <span className="pr-eyebrow">
+              {individual ? "تسجيل فرد" : "للشركات والمؤسسات"} ·{" "}
+              <button type="button" onClick={() => chooseKind(null)}>
+                تغيير النوع
+              </button>
+            </span>
+            <h1 className="pr-h1">{individual ? "سجّل اسمك ناشرًا في سبق" : "سجّل جهتك ناشرًا في سبق"}</h1>
+            <p className="pr-lead pr-only-d">
+              {individual
+                ? "تنشر باسمك وصورتك. يراجع فريق سبق الطلب، وعند الموافقة تصلك كلمة مرور مؤقتة على بريدك."
+                : "املأ بيانات الجهة وارفع شعارها. يراجع فريق سبق الطلب، وعند الموافقة تصلك بيانات الدخول."}
+            </p>
+          </div>
+          <div className="pr-prep">
+            <b>جهّز قبل أن تبدأ:</b>
+            {individual ? (
+              <>
+                <span>صورة واضحة لك</span>
+                <span className="dot">•</span>
+                <span>بريدك وجوالك</span>
+                <span className="t">دقيقتان تقريبًا</span>
+              </>
+            ) : (
+              <>
+                <span>شعار الجهة</span>
+                <span className="dot">•</span>
+                <span>بريد وجوال للتواصل</span>
+                <span className="dot">•</span>
+                <span>السجل التجاري (اختياري)</span>
+                <span className="t">4 دقائق تقريبًا</span>
+              </>
+            )}
+          </div>
+
+          {/* على الجوال: البطاقة الحية ثم سَنَد فوق النموذج */}
+          <div className="pr-only-m">
+            <LiveCard kind={kind} name={fields.agencyName} imageUrl={logoPreview} percent={percent} />
+          </div>
+          <div className="pr-only-m">
+            <Bot line={botLine} error={botIsError} small />
+          </div>
+
+          <nav className="pr-steps" aria-label="خطوات الطلب">
+            {steps.map((name, i) => (
+              <button
+                key={name}
+                type="button"
+                className={`pr-step${i === step ? " on" : i < step ? " done" : ""}`}
+                disabled={i >= step}
+                onClick={() => goTo(i)}
+                aria-current={i === step ? "step" : undefined}
+              >
+                <i>{i < step ? "✓" : i + 1}</i>
+                {name}
+              </button>
+            ))}
+          </nav>
+          <div className="pr-seg-wrap">
+            <div className="pr-seg">
+              {steps.map((name, i) => (
+                <i key={name} className={i <= step ? "on" : undefined} />
+              ))}
+            </div>
+            <div className="pr-seg-cap">
+              <b>{steps[step]}</b>
+              <span>
+                الخطوة {step + 1} من {steps.length}
+              </span>
+            </div>
+          </div>
+
+          <form onSubmit={submit} noValidate className="pr-card" data-testid="publisher-register-form">
+            {body}
+            {formError ? (
+              <div className="pr-alert" role="alert" data-testid="text-form-error">
+                <CircleAlert size={16} />
+                {formError}
+              </div>
+            ) : null}
+            <div className="pr-foot">
+              <span className="pr-hint pr-step-label" style={{ fontSize: 13 }}>
+                الخطوة {step + 1} من {steps.length}
+              </span>
+              <div className="pr-foot-actions">
+                {step > 0 ? (
+                  <button type="button" className="pr-back" onClick={() => goTo(step - 1)}>
+                    السابق
+                  </button>
+                ) : null}
+                {/* key مختلف لكل زر حتى لا يتحول زر «التالي» إلى إرسال عند الوصول للخطوة الأخيرة */}
+                {step < lastStep ? (
+                  <button key="next" type="button" className="pr-btn" onClick={goNext} data-testid="button-next">
+                    {nextLabel}
+                  </button>
+                ) : (
+                  <button key="submit" type="submit" className="pr-btn" disabled={submitting} data-testid="button-submit">
+                    {submitting ? <Loader2 size={20} className="animate-spin" /> : null}
+                    {submitting ? (individual ? "جارٍ رفع الصورة وإرسال الطلب" : "جارٍ رفع الشعار وإرسال الطلب") : nextLabel}
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <aside className="pr-side">
+          <Bot line={botLine} error={botIsError} />
+          <LiveCard kind={kind} name={fields.agencyName} imageUrl={logoPreview} percent={percent} testId="text-preview-agency" />
+          {sideRows}
+        </aside>
       </div>
     </div>
   );

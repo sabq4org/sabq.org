@@ -139,6 +139,7 @@ describe('public SEO projections', () => {
     const pages: Array<[string, string, string]> = [
       ['/correspondent/register', '/og/correspondent-register.jpg', 'كن عين سبق في مدينتك'],
       ['/opinion-author/register', '/og/opinion-author-register.jpg', 'اكتب رأيك على منبر سبق'],
+      ['/publisher/register', '/og/publisher-register.jpg', 'للجهات والأفراد'],
     ];
     for (const [path, image, title] of pages) {
       const r = await request('/api/edge/seo-meta', {}, {path});
