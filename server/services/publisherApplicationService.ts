@@ -9,6 +9,8 @@ import { nanoid } from "nanoid";
 import { db } from "../db";
 import {
   publisherApplications,
+  publisherCreditLogs,
+  publisherCredits,
   publishers,
   roles,
   userRoles,
@@ -17,7 +19,12 @@ import {
   type Publisher,
   type PublisherApplication,
 } from "@shared/schema";
-import type { ApprovePublisherApplicationInput } from "@shared/publisherApplications";
+import {
+  individualApprovalProblem,
+  individualPackageName,
+  type ApprovePublisherApplicationInput,
+  type IndividualPackageSize,
+} from "@shared/publisherApplications";
 
 export class PublisherApplicationError extends Error {
   constructor(
@@ -151,10 +158,16 @@ export async function approvePublisherApplication(
       .from(users)
       .where(sql`lower(${users.email}) = ${loginEmail}`)
       .limit(1);
+    const individual = application.kind === "individual";
+    const packageProblem = individualApprovalProblem(application.kind, settings.packageCredits);
+    if (packageProblem) throw new PublisherApplicationError(400, packageProblem);
+
     if (existing) {
       throw new PublisherApplicationError(
         409,
-        "بريد الدخول مستخدم لحساب آخر في سبق. اطلب من الوكالة بريدًا مختلفًا أو عالج الحساب من إدارة المستخدمين.",
+        individual
+          ? "بريد الدخول مستخدم لحساب آخر في سبق. اطلب بريدًا مختلفًا أو عالج الحساب من إدارة المستخدمين."
+          : "بريد الدخول مستخدم لحساب آخر في سبق. اطلب من الوكالة بريدًا مختلفًا أو عالج الحساب من إدارة المستخدمين.",
       );
     }
 
@@ -181,6 +194,7 @@ export async function approvePublisherApplication(
       .insert(publishers)
       .values({
         userId,
+        kind: individual ? "individual" : "organization",
         agencyName: application.agencyName,
         agencyNameEn: application.agencyNameEn,
         contactPerson: application.contactPerson,
@@ -188,15 +202,46 @@ export async function approvePublisherApplication(
         phoneNumber: application.phoneNumber,
         email: application.email,
         logoUrl: application.logoUrl,
-        commercialRegistration: application.commercialRegistration,
-        taxNumber: application.taxNumber,
-        address: application.address,
+        commercialRegistration: individual ? null : application.commercialRegistration,
+        taxNumber: individual ? null : application.taxNumber,
+        address: individual ? null : application.address,
         isActive: settings.isActive ?? true,
         autoPublish: settings.autoPublish ?? false,
         publishingEndsAt: settings.publishingEndsAt ? new Date(`${settings.publishingEndsAt}T23:59:59+03:00`) : null,
         notes: settings.notes ?? null,
       })
       .returning();
+
+    if (individual && (settings.packageCredits === 10 || settings.packageCredits === 15)) {
+      const size = settings.packageCredits as IndividualPackageSize;
+      const expiry = settings.publishingEndsAt ? new Date(`${settings.publishingEndsAt}T23:59:59+03:00`) : null;
+      const packageName = individualPackageName(size);
+      const [credit] = await tx.insert(publisherCredits).values({
+        publisherId: publisher.id,
+        packageName,
+        totalCredits: size,
+        usedCredits: 0,
+        remainingCredits: size,
+        isUnlimited: false,
+        period: "one-time",
+        startDate: new Date(),
+        expiryDate: expiry,
+        isActive: true,
+        currency: "SAR",
+        createdBy: reviewerId,
+        notes: "باقة الفرد عند قبول الطلب",
+      }).returning();
+      await tx.insert(publisherCreditLogs).values({
+        publisherId: publisher.id,
+        creditPackageId: credit.id,
+        actionType: "credit_added",
+        creditsBefore: 0,
+        creditsChanged: size,
+        creditsAfter: size,
+        performedBy: reviewerId,
+        notes: `تمت إضافة باقة ${packageName}`,
+      });
+    }
 
     const [updated] = await tx
       .update(publisherApplications)

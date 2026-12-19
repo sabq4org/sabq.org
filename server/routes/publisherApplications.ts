@@ -71,17 +71,17 @@ const SHARP_FORMATS: Record<string, { mime: string; ext: string }> = {
 };
 
 /** يتحقق من أن الملف صورة حقيقية (لا امتدادًا مزيفًا) ثم يرفعه. */
-async function storeLogo(file: Express.Multer.File, agencyName: string): Promise<{ url: string } | { error: string; status: number }> {
-  const problem = publisherLogoProblem({ type: file.mimetype, size: file.size });
+async function storeLogo(file: Express.Multer.File, agencyName: string, individual = false): Promise<{ url: string } | { error: string; status: number }> {
+  const problem = publisherLogoProblem({ type: file.mimetype, size: file.size }, { individual });
   if (problem) return { error: problem, status: 400 };
 
   let format: { mime: string; ext: string } | undefined;
   try {
     const meta = await sharp(file.buffer).metadata();
     format = meta.format ? SHARP_FORMATS[meta.format] : undefined;
-    if (!format) return { error: "الشعار يجب أن يكون صورة JPG أو PNG أو WebP", status: 400 };
+    if (!format) return { error: individual ? "الصورة يجب أن تكون JPG أو PNG أو WebP" : "الشعار يجب أن يكون صورة JPG أو PNG أو WebP", status: 400 };
     if ((meta.width ?? 0) < 64 || (meta.height ?? 0) < 64) {
-      return { error: "الشعار صغير جدًا. ارفع صورة لا تقل عن 64×64 بكسل.", status: 400 };
+      return { error: individual ? "الصورة صغيرة جدًا. ارفع صورة لا تقل عن 64×64 بكسل." : "الشعار صغير جدًا. ارفع صورة لا تقل عن 64×64 بكسل.", status: 400 };
     }
     if ((meta.pages ?? 1) > 1) return { error: "الشعار المتحرك غير مدعوم", status: 400 };
   } catch {
@@ -122,13 +122,21 @@ router.post("/api/publisher-applications", submitLimiter, parseLogo, async (req:
       return res.status(400).json({ message: issue?.message || "بيانات غير صحيحة", field: issue?.path?.[0] });
     }
     const data = parsed.data;
+    const individual = data.kind === "individual";
 
-    if (!req.file) return res.status(400).json({ message: "شعار الوكالة مطلوب", field: "logo" });
+    if (!req.file) {
+      return res.status(400).json({
+        message: publisherLogoProblem(null, { individual }),
+        field: "logo",
+      });
+    }
 
     if (await isLoginEmailRegistered(data.loginEmail)) {
       return res.status(409).json({
-        message: "هذا البريد مسجّل لحساب في سبق. اكتب بريدًا آخر خاصًا بالوكالة لتسجيل الدخول.",
-        field: "loginEmail",
+        message: individual
+          ? "هذا البريد مسجّل لحساب في سبق. اكتب بريدًا آخر لتسجيل الدخول."
+          : "هذا البريد مسجّل لحساب في سبق. اكتب بريدًا آخر خاصًا بالوكالة لتسجيل الدخول.",
+        field: individual ? "email" : "loginEmail",
       });
     }
 
@@ -136,7 +144,7 @@ router.post("/api/publisher-applications", submitLimiter, parseLogo, async (req:
       return res.status(409).json({ message: "لديكم طلب قيد المراجعة بنفس البريد. سنرد عليكم قريبًا." });
     }
 
-    const logo = await storeLogo(req.file, data.agencyName);
+    const logo = await storeLogo(req.file, data.agencyName, individual);
     if ("error" in logo) return res.status(logo.status).json({ message: logo.error, field: "logo" });
 
     const { consent: _consent, ...fields } = data;
@@ -155,8 +163,8 @@ router.post("/api/publisher-applications", submitLimiter, parseLogo, async (req:
     void sendPublisherApplicationReceived(application).catch(() => {});
     void sendPublisherApplicationAdminNotice(application).catch(() => {});
     void notifyAdmins({
-      title: "طلب ناشر جديد",
-      body: `${application.agencyName} — ${application.contactPerson}`,
+      title: individual ? "طلب فرد جديد" : "طلب ناشر جديد",
+      body: individual ? application.agencyName : `${application.agencyName} — ${application.contactPerson}`,
       deeplink: "/dashboard/admin/publisher-applications",
     });
 
@@ -201,7 +209,9 @@ router.post("/api/admin/publisher-applications/:id/approve", ...adminOnly, async
     const mail = await sendPublisherApplicationApproved(result.application, result.temporaryPassword);
     res.json({
       message: mail.success
-        ? "تم القبول وإرسال بيانات الدخول إلى بريد الوكالة"
+        ? result.application.kind === "individual"
+          ? "تم القبول وإنشاء الباقة وإرسال بيانات الدخول"
+          : "تم القبول وإرسال بيانات الدخول إلى بريد الوكالة"
         : "تم القبول، لكن تعذر إرسال البريد. أعد تعيين كلمة المرور من إدارة المستخدمين.",
       emailSent: mail.success,
       publisherId: result.publisher.id,

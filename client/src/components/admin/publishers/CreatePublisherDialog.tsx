@@ -21,6 +21,7 @@ const createPublisherSchema = z.object({
   userPassword: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل"),
   userFirstName: z.string().min(2, "الاسم الأول مطلوب"),
   userLastName: z.string().min(2, "اسم العائلة مطلوب"),
+  kind: z.enum(["organization", "individual"]).default("organization"),
   agencyName: z.string().min(2, "اسم الوكالة مطلوب (حرفين على الأقل)"),
   agencyNameEn: z.string().optional(),
   contactPerson: z.string().min(2, "اسم الشخص المسؤول مطلوب"),
@@ -40,6 +41,7 @@ const createPublisherSchema = z.object({
 // Edit mode schema - requires userId, no user fields
 const editPublisherSchema = z.object({
   userId: z.string(),
+  kind: z.enum(["organization", "individual"]).default("organization"),
   agencyName: z.string().min(2, "اسم الوكالة مطلوب (حرفين على الأقل)"),
   agencyNameEn: z.string().optional(),
   contactPerson: z.string().min(2, "اسم الشخص المسؤول مطلوب"),
@@ -89,6 +91,7 @@ export function CreatePublisherDialog({
           userPassword: "",
           userFirstName: "",
           userLastName: "",
+          kind: publisher.kind === "individual" ? "individual" : "organization",
           agencyName: publisher.agencyName,
           agencyNameEn: publisher.agencyNameEn || "",
           contactPerson: publisher.contactPerson,
@@ -112,6 +115,7 @@ export function CreatePublisherDialog({
           userPassword: "",
           userFirstName: "",
           userLastName: "",
+          kind: "organization",
           agencyName: "",
           agencyNameEn: "",
           contactPerson: "",
@@ -139,6 +143,7 @@ export function CreatePublisherDialog({
         userPassword: "",
         userFirstName: "",
         userLastName: "",
+        kind: publisher.kind === "individual" ? "individual" : "organization",
         agencyName: publisher.agencyName,
         agencyNameEn: publisher.agencyNameEn || "",
         contactPerson: publisher.contactPerson,
@@ -166,6 +171,7 @@ export function CreatePublisherDialog({
         userPassword: "",
         userFirstName: "",
         userLastName: "",
+        kind: "organization",
         agencyName: "",
         agencyNameEn: "",
         contactPerson: "",
@@ -320,6 +326,9 @@ export function CreatePublisherDialog({
       const payload = {
         ...data,
         publishingEndsAt: data.publishingEndsAt ? data.publishingEndsAt : null,
+        ...(data.kind === "individual"
+          ? { commercialRegistration: "", taxNumber: "", address: "", agencyNameEn: "" }
+          : {}),
       };
       await createMutation.mutateAsync(payload);
     } finally {
@@ -341,6 +350,27 @@ export function CreatePublisherDialog({
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+            <FormField
+              control={form.control}
+              name="kind"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>النوع</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value || "organization"}>
+                    <FormControl>
+                      <SelectTrigger data-testid="select-publisher-kind">
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="organization">شركة أو مؤسسة</SelectItem>
+                      <SelectItem value="individual">فرد</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             {/* 1. بيانات الناشر/الوكالة */}
             <div className="grid grid-cols-2 gap-4">
               <FormField
@@ -479,7 +509,11 @@ export function CreatePublisherDialog({
               </div>
             </div>
 
-            {/* 5. السجل التجاري والضريبي */}
+            {/* 5. السجل التجاري والضريبي — لا تُطلب من الفرد */}
+            {form.watch("kind") === "individual" ? (
+              <p className="text-sm text-muted-foreground">فرد: لا سجل تجاري ولا رقم ضريبي ولا عنوان.</p>
+            ) : (
+            <>
             <div className="grid grid-cols-2 gap-4">
               <FormField
                 control={form.control}
@@ -524,6 +558,8 @@ export function CreatePublisherDialog({
                 </FormItem>
               )}
             />
+            </>
+            )}
 
             {/* 7. بيانات حساب المستخدم (في وضع الإنشاء فقط) */}
             {mode === "create" && (

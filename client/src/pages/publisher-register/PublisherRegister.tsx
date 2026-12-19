@@ -9,7 +9,8 @@ import {
   publisherApplicationSchema,
   publisherLogoProblem,
 } from "@shared/publisherApplications";
-import { Check, CircleAlert, Loader2, Lock, Upload } from "lucide-react";
+import { Building2, Check, CircleAlert, Loader2, Lock, Upload, UserRound } from "lucide-react";
+import type { PublisherKind } from "@shared/publisherApplications";
 
 type Fields = {
   agencyName: string;
@@ -80,6 +81,7 @@ function formatSize(bytes: number) {
 }
 
 export default function PublisherRegister() {
+  const [kind, setKind] = useState<PublisherKind | null>(null);
   const [fields, setFields] = useState<Fields>(EMPTY);
   const [errors, setErrors] = useState<Partial<Record<keyof Fields | "logo" | "consent", string>>>({});
   const [consent, setConsent] = useState(false);
@@ -118,7 +120,7 @@ export default function PublisherRegister() {
     const file = e.target.files?.[0] ?? null;
     e.target.value = "";
     if (!file) return;
-    const problem = publisherLogoProblem(file);
+    const problem = publisherLogoProblem(file, { individual: kind === "individual" });
     if (problem) {
       setErrors((prev) => ({ ...prev, logo: problem }));
       return;
@@ -128,7 +130,12 @@ export default function PublisherRegister() {
     img.onload = () => {
       if (img.naturalWidth < 64 || img.naturalHeight < 64) {
         URL.revokeObjectURL(url);
-        setErrors((prev) => ({ ...prev, logo: "الشعار صغير جدًا. ارفع صورة لا تقل عن 64×64 بكسل." }));
+        setErrors((prev) => ({
+          ...prev,
+          logo: kind === "individual"
+            ? "الصورة صغيرة جدًا. ارفع صورة لا تقل عن 64×64 بكسل."
+            : "الشعار صغير جدًا. ارفع صورة لا تقل عن 64×64 بكسل.",
+        }));
         return;
       }
       setLogo(file);
@@ -149,16 +156,25 @@ export default function PublisherRegister() {
     setLogoDims(null);
   };
 
+  const individual = kind === "individual";
+  const requiredKeys: Array<keyof Fields> = individual
+    ? ["agencyName", "email", "phoneNumber"]
+    : REQUIRED;
   const filledRequired = useMemo(
-    () => REQUIRED.filter((k) => fields[k].trim()).length + (logo ? 1 : 0),
-    [fields, logo],
+    () => requiredKeys.filter((k) => fields[k].trim()).length + (logo ? 1 : 0),
+    [fields, logo, requiredKeys],
   );
-  const requiredTotal = REQUIRED.length + 1;
+  const requiredTotal = requiredKeys.length + 1;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!kind) return;
     setFormError(null);
-    const parsed = publisherApplicationSchema.safeParse({ ...fields, consent });
+    const parsed = publisherApplicationSchema.safeParse(
+      individual
+        ? { kind: "individual", agencyName: fields.agencyName, email: fields.email, phoneNumber: fields.phoneNumber, consent }
+        : { kind: "organization", ...fields, consent },
+    );
     const nextErrors: typeof errors = {};
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
@@ -166,8 +182,10 @@ export default function PublisherRegister() {
         if (key && !nextErrors[key]) nextErrors[key] = issue.message;
       }
     }
-    for (const k of REQUIRED) if (!fields[k].trim()) nextErrors[k] = "هذا الحقل مطلوب";
-    if (!logo) nextErrors.logo = errors.logo || "شعار الوكالة مطلوب";
+    for (const k of requiredKeys) {
+      if (!fields[k].trim()) nextErrors[k] = individual && k === "agencyName" ? "الاسم مطلوب" : "هذا الحقل مطلوب";
+    }
+    if (!logo) nextErrors.logo = errors.logo || (individual ? "الصورة المقترحة مطلوبة" : "شعار الوكالة مطلوب");
     if (Object.keys(nextErrors).length) {
       setErrors(nextErrors);
       const first = document.querySelector("[data-field-error='true']");
@@ -176,7 +194,14 @@ export default function PublisherRegister() {
     }
 
     const body = new FormData();
-    for (const [k, v] of Object.entries(fields)) if (v.trim()) body.append(k, v.trim());
+    body.append("kind", kind);
+    if (individual) {
+      body.append("agencyName", fields.agencyName.trim());
+      body.append("email", fields.email.trim());
+      body.append("phoneNumber", fields.phoneNumber.trim());
+    } else {
+      for (const [k, v] of Object.entries(fields)) if (v.trim()) body.append(k, v.trim());
+    }
     body.append("consent", "true");
     body.append("logo", logo as File);
 
@@ -233,7 +258,7 @@ export default function PublisherRegister() {
           <span className="px-1 text-[13px] text-[#55667A]">ماذا بعد؟</span>
           <ol className="m-0 list-none rounded-[22px] bg-white px-[18px] py-1 shadow-[0_2px_12px_rgba(27,43,58,.06)]">
             {[
-              { n: 1, t: "استلمنا الطلب والشعار", s: "الآن", c: "bg-[#E8F6EF] text-[#13734E]" },
+              { n: 1, t: kind === "individual" ? "استلمنا الطلب والصورة" : "استلمنا الطلب والشعار", s: "الآن", c: "bg-[#E8F6EF] text-[#13734E]" },
               { n: 2, t: "يراجعه فريق سبق", s: "خلال يومي عمل عادةً", c: "bg-[#FFF6E5] text-[#946000]" },
               { n: 3, t: "تصلك بيانات الدخول", s: done.loginEmail, c: "bg-[#E6F4FD] text-[#0B6FA8]" },
             ].map((step, i) => (
@@ -258,18 +283,67 @@ export default function PublisherRegister() {
     );
   }
 
+  if (!kind) {
+    return (
+      <div dir="rtl" className="min-h-screen bg-[#F4F7FB] text-[#1B2B3A]">
+        {header}
+        <main className="mx-auto flex max-w-[760px] flex-col gap-3 px-5 pb-16 pt-10 sm:pt-16">
+          <span className="text-[13px] text-[#55667A]">التسجيل كناشر في سبق</span>
+          <h1 className="m-0 text-[28px] font-bold sm:text-[32px]">كيف تريد التسجيل؟</h1>
+          <p className="m-0 max-w-[560px] text-sm text-[#55667A] sm:text-[15px]">
+            فرد باسمه، أو شركة أو مؤسسة. الاثنان يصبحان ناشرين في سبق، ويراجع فريق سبق الطلب قبل فتح الحساب.
+          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setKind("individual")}
+              className="flex flex-col items-start gap-3 rounded-[22px] bg-white p-6 text-right shadow-[0_2px_12px_rgba(27,43,58,.06)] transition hover:shadow-[0_0_0_2px_#1E9BE6]"
+              data-testid="choice-individual"
+            >
+              <span className="flex h-12 w-12 items-center justify-center rounded-[16px] bg-[#E6F4FD] text-[#0B6FA8]">
+                <UserRound className="h-6 w-6" />
+              </span>
+              <span className="text-lg font-bold">فرد</span>
+              <span className="text-sm leading-relaxed text-[#55667A]">الاسم الذي يظهر تحت الخبر، والجوال، والبريد، وصورة مقترحة. بلا سجل تجاري ولا رقم ضريبي.</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setKind("organization")}
+              className="flex flex-col items-start gap-3 rounded-[22px] bg-white p-6 text-right shadow-[0_2px_12px_rgba(27,43,58,.06)] transition hover:shadow-[0_0_0_2px_#1E9BE6]"
+              data-testid="choice-organization"
+            >
+              <span className="flex h-12 w-12 items-center justify-center rounded-[16px] bg-[#E6F4FD] text-[#0B6FA8]">
+                <Building2 className="h-6 w-6" />
+              </span>
+              <span className="text-lg font-bold">شركة أو مؤسسة</span>
+              <span className="text-sm leading-relaxed text-[#55667A]">بيانات الجهة كما هي: الشعار، والتواصل، والبيانات التجارية إن وُجدت، وحساب الدخول.</span>
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   const err = (k: keyof typeof errors) => errors[k];
-  const agencyLabel = fields.agencyName.trim() || "اسم وكالتك";
+  const agencyLabel = fields.agencyName.trim() || (individual ? "اسمك" : "اسم وكالتك");
+  const imageLabel = individual ? "الصورة المقترحة" : "شعار الوكالة";
 
   return (
     <div dir="rtl" className="min-h-screen bg-[#F4F7FB] text-[#1B2B3A]">
       {header}
       <div className="mx-auto max-w-[1280px] px-4 pb-16 sm:px-16">
         <div className="flex flex-col gap-2 px-1 pt-6 sm:pt-11">
-          <span className="text-[13px] text-[#55667A]">للوكالات والجهات الإعلامية</span>
-          <h1 className="m-0 text-[26px] font-bold sm:text-[32px]">سجّل وكالتك ناشرًا في سبق</h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-[13px] text-[#55667A]">{individual ? "تسجيل فرد" : "للشركات والمؤسسات"}</span>
+            <button type="button" onClick={() => setKind(null)} className="text-[13px] text-[#0B6FA8] hover:underline">
+              تغيير النوع
+            </button>
+          </div>
+          <h1 className="m-0 text-[26px] font-bold sm:text-[32px]">{individual ? "سجّل اسمك ناشرًا في سبق" : "سجّل جهتك ناشرًا في سبق"}</h1>
           <p className="m-0 max-w-[640px] text-sm text-[#55667A] sm:text-[15px]">
-            املأ بيانات الوكالة وارفع شعارها. يراجع فريق سبق الطلب، وعند الموافقة تصلك بيانات الدخول إلى بريدك.
+            {individual
+              ? "الاسم الذي يظهر تحت الخبر، والجوال، والبريد، وصورة مقترحة. يراجع فريق سبق الطلب، وعند الموافقة تصلك كلمة مرور مؤقتة على بريدك."
+              : "املأ بيانات الجهة وارفع شعارها. يراجع فريق سبق الطلب، وعند الموافقة تصلك بيانات الدخول إلى بريدك."}
           </p>
           <div className="mt-4 flex flex-wrap gap-2.5">
             {["تقديم الطلب", "مراجعة فريق سبق", "بيانات الدخول في بريدك"].map((label, i) => (
@@ -297,16 +371,18 @@ export default function PublisherRegister() {
         <div className="mt-6 flex flex-col items-start gap-7 lg:flex-row">
           <form onSubmit={submit} noValidate className="flex w-full min-w-0 flex-1 flex-col gap-[18px]" data-testid="publisher-register-form">
             <section className={sectionCls}>
-              <h2 className="m-0 text-[17px] font-semibold">الوكالة</h2>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <h2 className="m-0 text-[17px] font-semibold">{individual ? "بياناتك" : "الجهة"}</h2>
+              <div className={`grid grid-cols-1 gap-4 ${individual ? "" : "sm:grid-cols-2"}`}>
                 <div data-field-error={!!err("agencyName")}>
-                  <Field label="اسم الوكالة (عربي) *" error={err("agencyName")}>
-                    <input className={inputCls} value={fields.agencyName} onChange={set("agencyName")} name="agencyName" autoComplete="organization" data-testid="input-agency-name" />
+                  <Field label={individual ? "الاسم الذي يظهر تحت الخبر *" : "اسم الجهة (عربي) *"} error={err("agencyName")}>
+                    <input className={inputCls} value={fields.agencyName} onChange={set("agencyName")} name="agencyName" autoComplete={individual ? "name" : "organization"} data-testid="input-agency-name" />
                   </Field>
                 </div>
-                <Field label="اسم الوكالة (إنجليزي)" error={err("agencyNameEn")}>
-                  <input className={`${inputCls} text-left`} dir="ltr" value={fields.agencyNameEn} onChange={set("agencyNameEn")} name="agencyNameEn" />
-                </Field>
+                {individual ? null : (
+                  <Field label="اسم الجهة (إنجليزي)" error={err("agencyNameEn")}>
+                    <input className={`${inputCls} text-left`} dir="ltr" value={fields.agencyNameEn} onChange={set("agencyNameEn")} name="agencyNameEn" />
+                  </Field>
+                )}
               </div>
 
               <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch" data-field-error={!!err("logo")}>
@@ -316,20 +392,20 @@ export default function PublisherRegister() {
                   className={`flex h-[150px] w-full shrink-0 items-center justify-center overflow-hidden rounded-[18px] border-[1.5px] border-dashed bg-[#F5FAFE] sm:w-[150px] ${
                     err("logo") ? "border-[#E8A1A6]" : "border-[#9CCFEF]"
                   }`}
-                  aria-label={logo ? "تغيير الشعار" : "اختيار شعار الوكالة"}
+                  aria-label={logo ? `تغيير ${imageLabel}` : `اختيار ${imageLabel}`}
                   data-testid="button-logo-pick"
                 >
                   {logoPreview ? (
-                    <img src={logoPreview} alt="معاينة الشعار" className="max-h-[126px] max-w-[126px] object-contain" data-testid="img-logo-preview" />
+                    <img src={logoPreview} alt="" className="max-h-[126px] max-w-[126px] object-contain" data-testid="img-logo-preview" />
                   ) : (
                     <span className="flex flex-col items-center gap-2 text-[#0B6FA8]">
                       <Upload className="h-9 w-9 text-[#1E9BE6]" strokeWidth={1.8} />
-                      <span className="text-sm font-semibold">اختر الشعار</span>
+                      <span className="text-sm font-semibold">{individual ? "اختر الصورة" : "اختر الشعار"}</span>
                     </span>
                   )}
                 </button>
                 <div className="flex flex-1 flex-col justify-center gap-2">
-                  <span className="text-sm font-medium">شعار الوكالة *</span>
+                  <span className="text-sm font-medium">{imageLabel} *</span>
                   {logo ? (
                     <span className="flex items-center gap-2 self-start rounded-full bg-[#E8F6EF] px-3 py-1.5 text-[13px] text-[#13734E]" dir="ltr">
                       <Check className="h-3.5 w-3.5" strokeWidth={2.6} />
@@ -337,7 +413,11 @@ export default function PublisherRegister() {
                       {logoDims ? ` · ${logoDims}` : ""}
                     </span>
                   ) : null}
-                  <span className="text-[13px] text-[#55667A]">JPG أو PNG أو WebP حتى 10 ميجا. الأفضل خلفية شفافة ومقاس مربع.</span>
+                  <span className="text-[13px] text-[#55667A]">
+                    {individual
+                      ? "JPG أو PNG أو WebP حتى 10 ميجا. صورة مقترحة، ويمكن لسبق استبدالها عند القبول."
+                      : "JPG أو PNG أو WebP حتى 10 ميجا. الأفضل خلفية شفافة ومقاس مربع."}
+                  </span>
                   {err("logo") ? (
                     <span className="flex items-start gap-2 rounded-[14px] bg-[#FDECEC] px-3 py-2.5 text-[13px] text-[#BF3038]" role="alert" data-testid="text-logo-error">
                       <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -350,7 +430,7 @@ export default function PublisherRegister() {
                       onClick={() => fileRef.current?.click()}
                       className="h-10 rounded-full bg-[#E6F4FD] px-[18px] text-sm font-semibold text-[#0B6FA8]"
                     >
-                      {logo ? "تغيير الشعار" : "اختيار ملف"}
+                      {logo ? "تغيير" : "اختيار ملف"}
                     </button>
                     {logo ? (
                       <button type="button" onClick={removeLogo} className="h-10 rounded-full px-3 text-sm text-[#BF3038]">
@@ -366,14 +446,18 @@ export default function PublisherRegister() {
             <section className={sectionCls}>
               <h2 className="m-0 text-[17px] font-semibold">التواصل</h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div data-field-error={!!err("contactPerson")}>
-                  <Field label="الشخص المسؤول (عربي) *" error={err("contactPerson")}>
-                    <input className={inputCls} value={fields.contactPerson} onChange={set("contactPerson")} name="contactPerson" autoComplete="name" />
-                  </Field>
-                </div>
-                <Field label="الشخص المسؤول (إنجليزي)" error={err("contactPersonEn")}>
-                  <input className={`${inputCls} text-left`} dir="ltr" value={fields.contactPersonEn} onChange={set("contactPersonEn")} name="contactPersonEn" />
-                </Field>
+                {individual ? null : (
+                  <>
+                    <div data-field-error={!!err("contactPerson")}>
+                      <Field label="الشخص المسؤول (عربي) *" error={err("contactPerson")}>
+                        <input className={inputCls} value={fields.contactPerson} onChange={set("contactPerson")} name="contactPerson" autoComplete="name" />
+                      </Field>
+                    </div>
+                    <Field label="الشخص المسؤول (إنجليزي)" error={err("contactPersonEn")}>
+                      <input className={`${inputCls} text-left`} dir="ltr" value={fields.contactPersonEn} onChange={set("contactPersonEn")} name="contactPersonEn" />
+                    </Field>
+                  </>
+                )}
                 <div data-field-error={!!err("email")}>
                   <Field label="البريد الإلكتروني *" error={err("email")}>
                     <input className={`${inputCls} text-left`} dir="ltr" type="email" value={fields.email} onChange={set("email")} name="email" autoComplete="email" />
@@ -385,8 +469,15 @@ export default function PublisherRegister() {
                   </Field>
                 </div>
               </div>
+              {individual ? (
+                <div className="flex items-start gap-2.5 rounded-[14px] bg-[#E6F4FD] px-3.5 py-3 text-[13px] text-[#0B6FA8]">
+                  <Lock className="mt-0.5 h-[18px] w-[18px] shrink-0" />
+                  <span>بريدك هذا هو بريد الدخول. بعد الموافقة تصلك كلمة مرور مؤقتة عليه، وتغيّرها عند أول دخول. لا سجل تجاري ولا رقم ضريبي ولا عنوان.</span>
+                </div>
+              ) : null}
             </section>
 
+            {individual ? null : (
             <section className={sectionCls}>
               <div className="flex items-baseline gap-2">
                 <h2 className="m-0 text-[17px] font-semibold">البيانات التجارية</h2>
@@ -404,7 +495,9 @@ export default function PublisherRegister() {
                 <textarea className={`${inputCls} h-[76px] resize-none py-3`} value={fields.address} onChange={set("address")} name="address" />
               </Field>
             </section>
+            )}
 
+            {individual ? null : (
             <section className={sectionCls}>
               <div className="flex flex-col gap-1">
                 <h2 className="m-0 text-[17px] font-semibold">حساب الدخول</h2>
@@ -432,6 +525,7 @@ export default function PublisherRegister() {
                 <span>لا حاجة لكلمة مرور الآن. بعد الموافقة تصلك كلمة مرور مؤقتة على هذا البريد، وتغيّرها عند أول دخول.</span>
               </div>
             </section>
+            )}
 
             <div data-field-error={!!err("consent")} className="flex flex-col gap-1 px-1.5">
               <label className="flex items-start gap-2.5 text-sm">
@@ -465,18 +559,18 @@ export default function PublisherRegister() {
                 data-testid="button-submit"
               >
                 {submitting ? <Loader2 className="h-5 w-5 animate-spin" /> : null}
-                {submitting ? "جارٍ رفع الشعار وإرسال الطلب" : "إرسال الطلب"}
+                {submitting ? (individual ? "جارٍ رفع الصورة وإرسال الطلب" : "جارٍ رفع الشعار وإرسال الطلب") : "إرسال الطلب"}
               </button>
               <span className="text-center text-[13px] text-[#55667A]">الرد خلال يومي عمل عادةً</span>
             </div>
           </form>
 
           <aside className="hidden w-[340px] shrink-0 flex-col gap-3.5 lg:sticky lg:top-6 lg:flex">
-            <span className="text-[13px] text-[#55667A]">هكذا تظهر وكالتك في سبق</span>
+            <span className="text-[13px] text-[#55667A]">{individual ? "هكذا يظهر اسمك في سبق" : "هكذا تظهر جهتكم في سبق"}</span>
             <div className="flex flex-col gap-3.5 rounded-[22px] bg-white p-5 shadow-[0_2px_12px_rgba(27,43,58,.06)]">
               <div className="h-[150px] rounded-[14px] bg-gradient-to-br from-[#DDEBF5] to-[#EEF1FE]" />
-              <span className="text-xs font-semibold text-[#0B6FA8]">خبر من وكالتك</span>
-              <p className="m-0 text-base font-semibold leading-relaxed">عنوان الخبر الذي تنشره وكالتك يظهر هنا لقراء سبق</p>
+              <span className="text-xs font-semibold text-[#0B6FA8]">{individual ? "خبر باسمك" : "خبر من جهتكم"}</span>
+              <p className="m-0 text-base font-semibold leading-relaxed">{individual ? "عنوان الخبر يظهر هنا لقراء سبق، وتحته اسمك" : "عنوان الخبر الذي تنشره جهتكم يظهر هنا لقراء سبق"}</p>
               <div className="flex items-center gap-2.5 border-t border-[#EEF2F6] pt-3">
                 {logoPreview ? (
                   <img src={logoPreview} alt="" className="h-[34px] w-[34px] rounded-full bg-white object-contain" />
@@ -491,7 +585,7 @@ export default function PublisherRegister() {
             </div>
             <div className="rounded-[22px] bg-white px-[18px] py-1.5 shadow-[0_2px_12px_rgba(27,43,58,.06)]">
               <div className="flex justify-between border-b border-[#EEF2F6] py-3 text-sm">
-                <span className="text-[#55667A]">الشعار</span>
+                <span className="text-[#55667A]">{individual ? "الصورة" : "الشعار"}</span>
                 <span className={logo ? "font-semibold text-[#13734E]" : "text-[#946000]"}>{logo ? "جاهز" : "لم يُرفع بعد"}</span>
               </div>
               <div className="flex justify-between border-b border-[#EEF2F6] py-3 text-sm">

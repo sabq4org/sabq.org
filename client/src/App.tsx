@@ -476,6 +476,7 @@ const MediaStore = lazy(() => retryImport(() => import("@/pages/MediaStore")));
 
 // === LAZY IMPORTS (Publisher) ===
 const PublisherDashboard = lazy(() => retryImport(() => import("@/pages/publisher/PublisherDashboard")));
+const PublisherProfile = lazy(() => retryImport(() => import("@/pages/publisher/PublisherProfile")));
 const PublisherArticles = lazy(() => retryImport(() => import("@/pages/publisher/PublisherArticles")));
 const PublisherArticleEditor = lazy(() => retryImport(() => import("@/pages/publisher/PublisherArticleEditor")));
 const PublisherCredits = lazy(() => retryImport(() => import("@/pages/publisher/PublisherCredits")));
@@ -1239,6 +1240,7 @@ function Router() {
         
         {/* Publisher Dashboard Routes */}
         <Route path="/dashboard/publisher">{() => <LazyRoute component={PublisherDashboard} />}</Route>
+        <Route path="/dashboard/publisher/profile">{() => <LazyRoute component={PublisherProfile} />}</Route>
         <Route path="/dashboard/publisher/articles">{() => <LazyRoute component={PublisherArticles} />}</Route>
         <Route path="/dashboard/publisher/articles/:id/report">{() => <LazyRoute component={PublisherArticleReport} />}</Route>
         <Route path="/dashboard/publisher/reports">{() => <LazyRoute component={PublisherReports} />}</Route>
