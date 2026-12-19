@@ -147,6 +147,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "service-guide-ask", displayName: "اسأل مُعين — دليل الخدمات", category: "analysis", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT, maxTokens: 400 },
   // «اسأل سبق عن الخبر» في صفحة الخبر: إجابة قصيرة من نص الخبر وتغطيات قصته وأدلة سبق فقط (newsAsk).
   { featureKey: "news-ask", displayName: "اسأل سبق — سَنَد في صفحة الخبر", category: "analysis", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT, maxTokens: 500 },
+  // أسئلة مقترحة خاصة بكل خبر في صندوق «اسأل سبق»: مرة لكل نسخة من الخبر وتُحفظ لكل القراء.
+  { featureKey: "news-ask-questions", displayName: "اسأل سبق — أسئلة مقترحة لكل خبر", category: "analysis", primary: HAIKU_5_5, fallbackChain: CHAIN_AFTER_CLAUDE_LIGHT, maxTokens: 300 },
   { featureKey: "promise-tracker-extract", displayName: "سجل الوعود — قراءة الأخبار المنشورة («وفيّ»)", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 1500 },
   { featureKey: "en-auto-translate-select", displayName: "اختيار أخبار الترجمة الإنجليزية", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA, maxTokens: 3000 },
   { featureKey: "sentiment-analysis", displayName: "تحليل المشاعر", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },

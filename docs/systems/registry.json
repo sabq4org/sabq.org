@@ -701,6 +701,7 @@
         "opinion-writer-style-profile",
         "coverage-gap-matcher",
         "news-ask",
+        "news-ask-questions",
         "editor-openai-images",
         "proofread",
         "editorial-research",

@@ -3,7 +3,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { validateQuestion } from "@shared/newsAsk";
-import { askSanad, NewsAskError } from "../services/newsAsk/newsAskService";
+import { askSanad, NewsAskError, suggestQuestions } from "../services/newsAsk/newsAskService";
 import { getRealIp } from "../utils/trustedProxyIp";
 
 const router = Router();
@@ -38,6 +38,31 @@ router.post("/api/news-ask", askLimiter, async (req, res) => {
     if (err instanceof NewsAskError) return res.status(STATUS[err.code]).json({ code: err.code, message: err.message });
     console.error("[news-ask] unexpected:", (err as Error).message);
     return res.status(503).json({ code: "ASK_FAILED", message: "تعذر على سَنَد الإجابة الآن." });
+  }
+});
+
+const questionsLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => getRealIp(req as never),
+  validate: { xForwardedForHeader: false, ip: false, keyGeneratorIpFallback: false },
+  message: { questions: [] },
+});
+
+// أسئلة مقترحة خاصة بالخبر. الجواب نفسه لكل القراء، فيُحفظ في المتصفح والحافة دقائق.
+router.get("/api/news-ask/questions", questionsLimiter, async (req, res) => {
+  const slug = typeof req.query.slug === "string" ? req.query.slug.trim() : "";
+  if (!slug || slug.length > 300) return res.status(400).json({ questions: [] });
+  try {
+    const questions = await suggestQuestions(slug);
+    res.setHeader("Cache-Control", questions.length ? "public, max-age=300, s-maxage=900" : "public, max-age=60");
+    return res.json({ questions });
+  } catch (err) {
+    console.error("[news-ask] questions unexpected:", (err as Error).message);
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({ questions: [] });
   }
 });
 
