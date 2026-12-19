@@ -147,7 +147,9 @@ describe('public SEO projections', () => {
       expect(r.body.image).toBe(`https://sabq.org${image}`);
       expect(r.body.imageWidth).toBe(1200); expect(r.body.imageHeight).toBe(630);
       expect(r.body.title).toContain(title); expect(r.body.description).toBeTruthy();
-      expect(r.body.canonical).toBe(`https://sabq.org${path}`); expect(r.body.robots).toBe('index,follow');
+      expect(r.body.canonical).toBe(`https://sabq.org${path}`);
+      // The publisher page stays out of search (private /publisher area) but keeps its share card.
+      expect(r.body.robots).toBe(path === '/publisher/register' ? 'noindex, follow' : 'index,follow');
     }
   });
   it('gives each leader page its official-photo share card', async () => {
