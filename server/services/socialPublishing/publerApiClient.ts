@@ -25,6 +25,7 @@ import { X_MAX_WEIGHTED_LENGTH, xWeightedLength } from "@shared/socialPostText";
 import { sanitizeSecretText } from "./tokenCrypto";
 import {
   SocialProviderError,
+  type ProviderDeleteInput,
   type ProviderIdentity,
   type ProviderPostResult,
   type SocialPublishProvider,
@@ -763,6 +764,149 @@ export async function resolveExternalRefAfterPublerJob(input: {
   });
 }
 
+// ── حذف منشور صدر ───────────────────────────────────────────────────
+// الوثائق: DELETE /posts/{id}/destroy_single يحذف المنشور من الشبكة ويبقيه
+// لدى Publer بحالة published_deleted، ويعيد job_id. {id} معرف صف Publer لا
+// معرف التغريدة ولا معرف المهمة، فنجده من GET /posts: بمعرف التغريدة في
+// post_link أولاً، وإلا (منشور قديم بلا رابط status) بالنص إن طابق صفاً واحداً.
+
+const DELETE_LOOKUP_PAGES = [0, 1, 2];
+
+function publerRowId(row: Record<string, unknown>): string | null {
+  const id = row.id ?? row._id;
+  if (typeof id === "string" && id.length > 0) return id;
+  if (typeof id === "number" && Number.isFinite(id)) return String(id);
+  return null;
+}
+
+export interface FindPublerRowInput {
+  tweetId: string | null;
+  text: string;
+  linkUrl?: string | null;
+  accountId?: string;
+}
+
+/**
+ * تطابق نصي تام للحذف (لا رجعة فيه): النص كاملاً بعد توحيد المسافات، مع إسقاط
+ * رابط الخبر من آخره إن وُجد. لا نستعمل مطابقة الاسترجاع التقريبية هنا.
+ */
+function exactTextMatchesForDelete(row: Record<string, unknown>, text: string, linkUrl?: string | null): boolean {
+  const link = (linkUrl ?? "").trim();
+  const strip = (value: string) => {
+    const norm = collapseWs(value).trim();
+    return link && norm.endsWith(link) ? norm.slice(0, -link.length).trim() : norm;
+  };
+  const wanted = strip(text);
+  if (wanted.length < MIN_TEXT_SIGNAL) return false;
+  const rowText = typeof row.text === "string" ? strip(row.text) : "";
+  if (rowText !== wanted) return false;
+  if (!link) return true;
+  const attached = typeof row.url === "string" ? row.url.trim() : "";
+  const full = typeof row.text === "string" ? row.text : "";
+  return attached === link || full.includes(link);
+}
+
+/** مرشحو الحذف في صفحة واحدة: تطابق تام بمعرف التغريدة، أو تطابقات نصية تامة. */
+export function matchPublerRowsForDelete(
+  rows: readonly unknown[],
+  input: FindPublerRowInput,
+): { exactId: string | null; textIds: string[] } {
+  const textIds = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as Record<string, unknown>;
+    const accountId = rowAccountId(record);
+    if (input.accountId && accountId && accountId !== input.accountId) continue;
+    const id = publerRowId(record);
+    if (!id) continue;
+    if (input.tweetId) {
+      if (statusFromPostFields(record)?.tweetId === input.tweetId) return { exactId: id, textIds: [] };
+      continue;
+    }
+    if (exactTextMatchesForDelete(record, input.text, input.linkUrl)) textIds.add(id);
+  }
+  return { exactId: null, textIds: Array.from(textIds) };
+}
+
+/**
+ * يختار صف Publer للتغريدة من صفحة واحدة. بمعرف التغريدة: تطابق تام في post_link.
+ * بدونه: نص مطابق تماماً لصف واحد فقط، ويُرفض الغموض حتى لا نحذف تغريدة أخرى.
+ */
+export function findPublerRowForDelete(
+  rows: readonly unknown[],
+  input: FindPublerRowInput,
+): { id: string; ambiguous?: false } | { id: null; ambiguous: boolean } {
+  const { exactId, textIds } = matchPublerRowsForDelete(rows, input);
+  if (exactId) return { id: exactId };
+  if (textIds.length === 1) return { id: textIds[0] };
+  return { id: null, ambiguous: textIds.length > 1 };
+}
+
+export async function deletePublishedPublerPost(
+  publerAccountId: string,
+  post: ProviderDeleteInput,
+  opts: { pollOptions?: PollJobOptions } = {},
+): Promise<{ publerPostId: string; jobId: string }> {
+  const fromUrl = parseXStatusUrl(post.externalPostUrl);
+  const tweetId =
+    fromUrl?.tweetId ??
+    (post.externalPostId && /^\d{1,25}$/.test(post.externalPostId) ? post.externalPostId : null);
+  const window = publerPublishedWindow(post.publishedAt);
+  let rowId: string | null = null;
+  let rowState = "";
+  // بلا معرف تغريدة نجمع المرشحين من كل الصفحات والحالات قبل القرار: صف واحد فقط يُحذف.
+  const textCandidates = new Map<string, string>();
+  // published_deleted أخيراً: محاولة سابقة انتهت مهلتها وقد تكون حذفت فعلاً
+  search: for (const state of ["published", "published_posted", "published_deleted"]) {
+    for (const page of DELETE_LOOKUP_PAGES) {
+      const fetched = await fetchPublishedRows(publerAccountId, page, window, state, DEFAULT_TIMEOUT_MS);
+      if (!fetched.ok) {
+        throw new SocialProviderError(`تعذر البحث عن التغريدة في Publer: ${fetched.message}`, {
+          httpStatus: fetched.httpStatus,
+          retryable: true,
+        });
+      }
+      const { exactId, textIds } = matchPublerRowsForDelete(fetched.rows, {
+        tweetId,
+        text: post.text,
+        linkUrl: post.linkUrl,
+        accountId: publerAccountId,
+      });
+      if (exactId) {
+        rowId = exactId;
+        rowState = state;
+        break search;
+      }
+      for (const id of textIds) if (!textCandidates.has(id)) textCandidates.set(id, state);
+      if (fetched.rows.length === 0) break;
+    }
+  }
+  if (!rowId && !tweetId && textCandidates.size === 1) {
+    const [[id, state]] = Array.from(textCandidates.entries());
+    rowId = id;
+    rowState = state;
+  }
+  if (!rowId) {
+    throw new SocialProviderError(
+      textCandidates.size > 1
+        ? "وُجدت أكثر من تغريدة بالنص نفسه في Publer — احذفها يدوياً من X"
+        : "لم نجد التغريدة في Publer — احذفها يدوياً من X",
+      { retryable: false },
+    );
+  }
+  if (rowState === "published_deleted") return { publerPostId: rowId, jobId: "" };
+  const json = await publerFetch(
+    `/posts/${encodeURIComponent(rowId)}/destroy_single`,
+    { method: "DELETE" },
+    "delete post",
+  );
+  const jobId: string | undefined = json?.data?.job_id ?? json?.job_id;
+  if (jobId) {
+    await pollPublerJob(String(jobId), { ...opts.pollOptions, timeoutRetryable: false });
+  }
+  return { publerPostId: rowId, jobId: jobId ? String(jobId) : "" };
+}
+
 // ── تطبيق عقد المزود ───────────────────────────────────────────────
 
 async function loadPublerLinkedAccount(accountId: string): Promise<SocialPlatformAccount> {
@@ -834,5 +978,10 @@ export const publerProvider: SocialPublishProvider = {
       );
     }
     return result;
+  },
+
+  async deletePost(accountId, post): Promise<void> {
+    const account = await loadPublerLinkedAccount(accountId);
+    await deletePublishedPublerPost(account.externalAccountId!, post);
   },
 };

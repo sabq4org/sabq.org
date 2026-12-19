@@ -18,6 +18,7 @@ import {
 import {
   SocialProviderError,
   type ProviderIdentity,
+  type ProviderDeleteInput,
   type ProviderPostResult,
   type SocialPublishProvider,
 } from "./types";
@@ -472,9 +473,31 @@ async function createPost(
   };
 }
 
+const X_TWEET_ID_RE = /^\d{1,25}$/;
+
+/** DELETE /2/tweets/:id — يتطلب tweet.write (ضمن X_OAUTH_SCOPES). 404 = محذوفة أصلاً. */
+async function deletePost(accountId: string, post: ProviderDeleteInput): Promise<void> {
+  const tweetId = post.externalPostId ?? "";
+  if (!X_TWEET_ID_RE.test(tweetId)) {
+    throw new SocialProviderError("معرف التغريدة غير معروف لدينا — احذفها يدوياً من X", {
+      retryable: false,
+    });
+  }
+  try {
+    const json = await xApiFetch(accountId, `/tweets/${tweetId}`, { method: "DELETE" }, "delete post");
+    if (json?.data?.deleted !== true) {
+      throw new SocialProviderError("لم تؤكد X حذف التغريدة", { retryable: true });
+    }
+  } catch (err) {
+    if (err instanceof SocialProviderError && err.opts.httpStatus === 404) return;
+    throw err;
+  }
+}
+
 export const xProvider: SocialPublishProvider = {
   platform: "x",
   verifyIdentity,
   uploadImage,
   createPost,
+  deletePost,
 };

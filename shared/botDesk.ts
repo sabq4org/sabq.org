@@ -58,6 +58,11 @@ export const botDeskSocialRejectSchema = z
 
 export const botDeskSocialPublishSchema = z.object({}).strict();
 
+/** حذف تغريدة منشورة من X: سبب اختياري يُحفظ في السجل. */
+export const botDeskTweetDeleteSchema = z
+  .object({ reason: z.string().trim().max(300).nullish() })
+  .strict();
+
 /**
  * تغريدة يطلبها المحرر من «نشر سبق» لخبر منشور، أو تغريدة حرة بلا خبر (نص المحرر
  * وروابطه داخله). تُنشر أو تُحال للمكتب حسب صلاحيته.

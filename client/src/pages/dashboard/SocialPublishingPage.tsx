@@ -25,6 +25,7 @@ import {
   Send,
   Share2,
   Sparkles,
+  Trash2,
   Unlink,
   User,
   Video,
@@ -61,8 +62,8 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth, hasPermission } from "@/hooks/useAuth";
 import { fmtRelativeToNow, fmtSocialDateTime } from "@/components/social/socialFormat";
-import { ComposeTweetDialog } from "@/components/social/ComposeTweetDialog";
-import { validateXPostText, X_MAX_WEIGHTED_LENGTH, xWeightedLength } from "@shared/socialPostText";
+import { ComposeTweetDialog, type ComposeTweetInitial } from "@/components/social/ComposeTweetDialog";
+import { composeXPostText, validateXPostText, X_MAX_WEIGHTED_LENGTH, xWeightedLength } from "@shared/socialPostText";
 import { cn } from "@/lib/utils";
 
 interface SafeAccount {
@@ -83,6 +84,9 @@ interface SocialPostRow {
   createdByName?: string | null;
   createdByUserId?: string | null;
   publishedByName?: string | null;
+  /** من ألغى أو رفض أو حذف التغريدة */
+  canceledByName?: string | null;
+  updatedAt?: string | null;
   isAuthorProposal?: boolean;
   /** اسم الوكالة لتغريدة طلبتها وكالة لخبرها */
   agencyName?: string | null;
@@ -122,7 +126,7 @@ interface AttemptRow {
   createdAt: string;
 }
 
-type StatusFilter = "all" | "agency" | "draft" | "scheduled" | "published" | "failed";
+type StatusFilter = "all" | "agency" | "draft" | "scheduled" | "published" | "deleted" | "failed";
 
 /** datetime-local بالتوقيت المحلي للمتصفح */
 function localInputValue(iso: string) {
@@ -164,6 +168,12 @@ const STATUS_META: Record<
     pill: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30",
     strip: "bg-red-500",
     icon: AlertTriangle,
+  },
+  deleted: {
+    label: "محذوفة من X",
+    pill: "bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/25",
+    strip: "bg-red-400",
+    icon: Trash2,
   },
   canceled: {
     label: "ملغي",
@@ -261,7 +271,14 @@ export default function SocialPublishingPage() {
   const initialFilter = useMemo<StatusFilter>(() => {
     try {
       const p = new URLSearchParams(window.location.search).get("filter");
-      if (p === "agency" || p === "draft" || p === "published" || p === "scheduled" || p === "failed") {
+      if (
+        p === "agency" ||
+        p === "draft" ||
+        p === "published" ||
+        p === "deleted" ||
+        p === "scheduled" ||
+        p === "failed"
+      ) {
         return p;
       }
     } catch {}
@@ -272,6 +289,9 @@ export default function SocialPublishingPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [attemptsFor, setAttemptsFor] = useState<string | null>(null);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [composeInitial, setComposeInitial] = useState<ComposeTweetInitial | null>(null);
+  const [deletingPost, setDeletingPost] = useState<SocialPostRow | null>(null);
+  const [deleteReason, setDeleteReason] = useState("");
   const [editingPost, setEditingPost] = useState<SocialPostRow | null>(null);
   const [editText, setEditText] = useState("");
   const [schedulingPost, setSchedulingPost] = useState<SocialPostRow | null>(null);
@@ -391,6 +411,7 @@ export default function SocialPublishingPage() {
       agency: posts.filter((p) => p.status === "draft" && p.agencyName).length,
       draft: posts.filter((p) => p.status === "draft").length,
       published: posts.filter((p) => p.status === "published").length,
+      deleted: posts.filter((p) => p.status === "deleted").length,
       scheduled: posts.filter((p) => p.status === "scheduled").length,
       failed: posts.filter((p) => p.status === "failed").length,
       opinionProposals: posts.filter((p) => p.status === "draft" && p.isAuthorProposal).length,
@@ -473,6 +494,35 @@ export default function SocialPublishingPage() {
       toast({ title: "تعذر الإلغاء", description: error.message, variant: "destructive" });
     },
   });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (arg: { postId: string; reason?: string }) =>
+      apiRequest<SocialPostRow>(`/api/social-publishing/posts/${arg.postId}/delete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: arg.reason || null }),
+      }),
+    onSuccess: () => {
+      setDeletingPost(null);
+      invalidate();
+      toast({ title: "حُذفت التغريدة من X", description: "تبقى في السجل بحالة «محذوفة»." });
+    },
+    onError: (error: any) => {
+      invalidate();
+      toast({ title: "تعذر حذف التغريدة", description: error.message, variant: "destructive" });
+    },
+  });
+
+  // «صحّح وأعد النشر»: مسودة جديدة بالنص (مع رابط الخبر) والوسائط نفسها
+  const openCorrection = (p: SocialPostRow) => {
+    const media = Array.isArray(p.mediaUrls) ? p.mediaUrls.filter(Boolean) : [];
+    setComposeInitial({
+      text: composeXPostText(p.text, p.linkUrl ?? null),
+      imageUrls: p.mediaKind === "image" ? media : p.imageUrl ? [p.imageUrl] : [],
+      videoUrl: p.mediaKind === "video" ? media[0] ?? null : null,
+    });
+    setComposeOpen(true);
+  };
 
   const publishMutation = useMutation({
     mutationFn: async (postId: string) =>
@@ -578,6 +628,7 @@ export default function SocialPublishingPage() {
     { key: "draft", label: "مسودات ومقترحات" },
     { key: "scheduled", label: "مجدول" },
     { key: "published", label: "منشور" },
+    { key: "deleted", label: "محذوف" },
     { key: "failed", label: "فشل" },
   ];
 
@@ -1104,6 +1155,13 @@ export default function SocialPublishingPage() {
                                 </strong>
                               </span>
                             )}
+                            {p.status === "deleted" && p.canceledByName && (
+                              <span data-testid={`text-deleted-by-${p.id}`}>
+                                · حذفها <strong className="font-semibold text-foreground/80">{p.canceledByName}</strong>
+                                {p.updatedAt ? ` ${fmtSocialDateTime(p.updatedAt)}` : ""}
+                                {p.lastError ? ` · السبب: ${p.lastError}` : ""}
+                              </span>
+                            )}
                             {p.publishedByName && p.status === "published" && p.publishedByName !== p.createdByName && (
                               <span>
                                 · نشره <strong className="font-semibold text-foreground/80">{p.publishedByName}</strong>
@@ -1188,7 +1246,12 @@ export default function SocialPublishingPage() {
                     <div className="flex flex-col md:flex-row items-start gap-4 bg-background/80 dark:bg-muted/15 border border-border/70 rounded-2xl p-4 sm:p-5 relative group/box">
                       {/* محتوى النص */}
                       <div className="flex-1 min-w-0 space-y-3 w-full">
-                        <p className="m-0 text-[15px] sm:text-base leading-relaxed sm:leading-8 text-foreground font-normal whitespace-pre-line break-words select-text">
+                        <p
+                          className={cn(
+                            "m-0 text-[15px] sm:text-base leading-relaxed sm:leading-8 text-foreground font-normal whitespace-pre-line break-words select-text",
+                            p.status === "deleted" && "opacity-55 line-through decoration-red-400/60",
+                          )}
+                        >
                           {renderHighlightedSocialText(p.text)}
                         </p>
 
@@ -1306,7 +1369,7 @@ export default function SocialPublishingPage() {
                     <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between pt-2 border-t border-border/40">
                       {/* الإجراءات الخارجية والمحاولات */}
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {p.externalPostUrl && (
+                        {p.externalPostUrl && p.status !== "deleted" && (
                           <Button
                             asChild
                             size="sm"
@@ -1408,6 +1471,36 @@ export default function SocialPublishingPage() {
                           </>
                         )}
 
+                        {p.status === "published" && canPublishNow && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="no-min-touch-size h-8 gap-1 text-xs text-red-600 border-red-500/30 hover:bg-red-500/10 rounded-xl"
+                            disabled={deleteMutation.isPending}
+                            onClick={() => {
+                              setDeletingPost(p);
+                              setDeleteReason("");
+                            }}
+                            data-testid={`button-log-delete-${p.id}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 ml-0.5" />
+                            حذف من X
+                          </Button>
+                        )}
+
+                        {p.status === "deleted" && (canCreate || canPublishNow) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="no-min-touch-size h-8 gap-1 text-xs rounded-xl"
+                            onClick={() => openCorrection(p)}
+                            data-testid={`button-log-correct-${p.id}`}
+                          >
+                            <Edit3 className="h-3.5 w-3.5 ml-0.5" />
+                            صحّح وأعد النشر
+                          </Button>
+                        )}
+
                         {p.status === "scheduled" && canManageScheduled && (
                           <Button
                             size="sm"
@@ -1498,7 +1591,72 @@ export default function SocialPublishingPage() {
       </DashboardPageShell>
 
       {/* تأليف تغريدة مستقلة */}
-      <ComposeTweetDialog open={composeOpen} onOpenChange={setComposeOpen} />
+      <ComposeTweetDialog
+        open={composeOpen}
+        initial={composeInitial}
+        onOpenChange={(open) => {
+          setComposeOpen(open);
+          if (!open) setComposeInitial(null);
+        }}
+      />
+
+      {/* تأكيد حذف تغريدة منشورة من X */}
+      <Dialog
+        open={Boolean(deletingPost)}
+        onOpenChange={(open) => !open && !deleteMutation.isPending && setDeletingPost(null)}
+      >
+        <DialogContent className="w-[calc(100vw-1.25rem)] max-w-md rounded-2xl p-4 sm:p-6" dir="rtl">
+          <DialogHeader className="text-right">
+            <DialogTitle>حذف التغريدة من X؟</DialogTitle>
+            <DialogDescription>
+              لا يمكن التراجع. تختفي من حساب سبق على X، وتبقى في السجل بحالة «محذوفة».
+            </DialogDescription>
+          </DialogHeader>
+          {deletingPost && (
+            <div className="rounded-xl border-r-4 border-border bg-muted/40 px-3 py-2.5 text-sm leading-relaxed break-words">
+              {deletingPost.text}
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <label htmlFor="input-delete-reason" className="text-xs text-muted-foreground">
+              ما الخطأ؟ (اختياري، يُحفظ في السجل)
+            </label>
+            <Input
+              id="input-delete-reason"
+              value={deleteReason}
+              maxLength={300}
+              onChange={(e) => setDeleteReason(e.target.value)}
+              placeholder="مثال: معلومة خاطئة"
+              data-testid="input-delete-reason"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              variant="outline"
+              disabled={deleteMutation.isPending}
+              onClick={() => setDeletingPost(null)}
+            >
+              إلغاء
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleteMutation.isPending}
+              onClick={() => {
+                if (!deletingPost) return;
+                deleteMutation.mutate({ postId: deletingPost.id, reason: deleteReason.trim() });
+              }}
+              data-testid="button-confirm-delete-tweet"
+            >
+              {deleteMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin ml-1" />
+              ) : (
+                <Trash2 className="h-4 w-4 ml-1" />
+              )}
+              احذف من X
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* تأكيد فك الربط */}
       <AlertDialog
