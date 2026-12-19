@@ -297,7 +297,14 @@ export function acceptsMarkdown(accept) {
   return markdown !== null && markdown > 0 && markdown >= html;
 }
 
-function isInjectablePath(p) {
+// Private (noindex) pages that are still shared as links (WhatsApp, X…): the edge
+// injects their share title/description/image from /api/edge/seo-meta, but they
+// stay noindex and are never edge-cached (finalizeHtml stamps X-Robots-Tag and
+// no-store on every noindex path).
+export const SHARE_META_NOINDEX_PATHS = new Set(["/publisher/register"]);
+
+export function isInjectablePath(p) {
+  if (SHARE_META_NOINDEX_PATHS.has(p)) return true;
   if (isNoindexPrefix(p)) return false;
   if (isStaticAsset(p)) return false;
   return true;
@@ -1784,7 +1791,7 @@ async function handleRequest(context) {
   // decision is based on the PATH (not on seoEnabled), so the cache speed-up
   // applies whether SEO is injected here or by the standalone worker.
   const injectable = isInjectablePath(path);
-  const htmlCacheable = injectable && !noindexHost;
+  const htmlCacheable = injectable && !noindexHost && !isNoindexPrefix(path);
 
   // Edge HIT — serve the already-injected shell straight from the edge cache,
   // skipping the origin shell+meta fetch entirely (the TTFB win). Safe because
