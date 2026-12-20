@@ -305,8 +305,8 @@ export default function ContactPage() {
                   </div>
                   <h3 className="font-semibold text-lg mb-2">واتساب</h3>
                   <p className="text-muted-foreground text-sm mb-2">تواصل معنا مباشرة</p>
-                  <p className="font-medium text-green-600 dark:text-green-400 dir-ltr">
-                    +966 500 226 622
+                  <p className="font-medium text-green-600 dark:text-green-400" dir="ltr">
+                    +966500226622
                   </p>
                 </CardContent>
               </Card>
