@@ -55,7 +55,8 @@ struct ContactSheet: View {
 
     /// Canonical contact methods — mirrors the two cards at the top of
     /// sabq.org/contact.
-    private let whatsAppNumber = "+966 500 226 622"
+    // LRI…PDI keeps the leading "+" on the left inside RTL text.
+    private let whatsAppNumber = "\u{2066}+966500226622\u{2069}"
     private let whatsAppURL = URL(string: "https://wa.me/966500226622")!
     private let supportEmail = "info@sabq.org"
     private var emailURL: URL { URL(string: "mailto:\(supportEmail)")! }

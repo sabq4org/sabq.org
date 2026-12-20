@@ -362,7 +362,8 @@ private fun ContactMethodCards() {
             modifier = Modifier.weight(1f),
             iconImage = Icons.Filled.ChatBubble,
             title = "واتساب",
-            value = "+966 500 226 622",
+            // LRI…PDI keeps the leading "+" on the left inside RTL text.
+            value = "\u2066+966500226622\u2069",
             tint = whatsAppTint,
             onClick = {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/966500226622"))
