@@ -141,7 +141,8 @@ export default tseslint.config(
     // 2026-11-16: عدّ قراءات EN انتقل إلى routes/enArticleViews.ts → 35761.
     // 2026-12-12: خرائط أخبار Google انتقلت إلى routes/newsSitemap.ts → 35587.
     // 2026-12-14: مسار /api/accessibility/track انتقل إلى routes/accessibilityTelemetry.ts → 35543.
-    rules: { "max-lines": ["error", { max: 35543 }] },
+    // 2026-12-20: تحليلات المراسل انتقلت إلى routes/reporterAnalytics.ts → 35225.
+    rules: { "max-lines": ["error", { max: 35225 }] },
   },
   {
     files: ["server/storage.ts"],
