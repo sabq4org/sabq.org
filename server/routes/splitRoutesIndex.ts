@@ -58,6 +58,7 @@ import opinionSlotChangeRouter from "./opinionSlotChange";
 import authorsPublicRouter from "./authorsPublic";
 import reporterMediaLicenseRouter from "./reporterMediaLicense";
 import reporterArticleListRouter from "./reporterArticleList";
+import reporterAnalyticsRouter from "./reporterAnalytics";
 import sabqPlusPreviewRouter from "./sabqPlusPreview";
 import nationalDayBlockRouter from "./nationalDayBlock";
 import staffProfilesRouter from "./staffProfiles";
@@ -254,6 +255,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(authorsPublicRouter);
   app.use(reporterMediaLicenseRouter);
   app.use(reporterArticleListRouter);
+  app.use(reporterAnalyticsRouter);
   app.use(sabqPlusPreviewRouter);
   app.use(nationalDayBlockRouter);
   app.use(staffProfilesRouter);

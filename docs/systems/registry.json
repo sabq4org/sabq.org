@@ -289,7 +289,13 @@
         "tests/unit/opinionWriterFeedback.test.ts",
         "server/routes/authorsPublic.ts",
         "server/routes/reporterMediaLicense.ts",
+        "server/routes/reporterAnalytics.ts",
         "server/routes/reportersAdmin.ts",
+        "server/services/reporterAnalyticsService.ts",
+        "server/services/reporterAnalyticsMath.ts",
+        "tests/unit/reporterAnalyticsService.test.ts",
+        "tests/unit/reporterAnalyticsQueryPlan.test.ts",
+        "tests/unit/reporterAnalyticsRoute.test.ts",
         "server/services/teamPulseService.ts",
         "client/src/components/team-pages/teamUi.tsx",
         "client/src/components/team-pages/ReporterFile.tsx",
@@ -725,7 +731,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-19"
+      "lastReviewed": "2026-12-20"
     },
     {
       "id": "ifox",
