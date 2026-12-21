@@ -15,3 +15,64 @@ html.apple-os .category-navigation,
 html.apple-os .sabq-header-font {
   font-family: -apple-system, "SF Arabic", BlinkMacSystemFont, system-ui, sans-serif;
 }
+
+/*
+ * Phones on Apple devices (iPhone, and any Apple browser narrower than
+ * 768px): the whole site switches to SF Arabic, with a type scale tuned for
+ * it (SF Arabic sets wider and heavier than IBM Plex). Approved by the owner
+ * on 2026-12-21 from the before/after mockup
+ * https://claude.ai/artifact/Jt3rVB45AXhhnnrBMTQN2S
+ *
+ * `!important` is needed because Tailwind's `font-sans` and ~40 stylesheet
+ * rules name IBM Plex directly. Only the default visual variant is touched;
+ * a reader who picked the magazine/classic/terminal variant keeps its font.
+ * Code blocks and SVG keep their own fonts. Sizes keep the a11y text scale.
+ */
+@media (max-width: 767px) {
+  html.apple-os:is([data-variant="ai-first"], :not([data-variant])) body,
+  html.apple-os:is([data-variant="ai-first"], :not([data-variant])) body :where(:not(code, pre, kbd, samp, svg, svg *)) {
+    font-family: -apple-system, "SF Arabic", BlinkMacSystemFont, system-ui, sans-serif !important;
+  }
+
+  /* Article page */
+  html.apple-os .article-detail-title {
+    font-size: calc(26px * var(--a11y-text-scale, 1));
+    font-weight: 700;
+    line-height: 1.35;
+  }
+  html.apple-os .article-detail-summary [data-testid="text-ai-summary-title"] {
+    font-size: 15px;
+    color: var(--article-brand);
+  }
+  html.apple-os .article-detail-summary p,
+  html.apple-os .article-detail-summary li {
+    font-size: calc(16px * var(--a11y-text-scale, 1));
+    font-weight: 500;
+    line-height: 1.55;
+    color: var(--article-muted);
+  }
+  html.apple-os .article-prose { line-height: 1.75; }
+  html.apple-os .article-prose :where(h2, h3) {
+    font-size: calc(20px * var(--a11y-text-scale, 1));
+    font-weight: 700;
+    line-height: 1.4;
+  }
+
+  /* Home and lists */
+  html.apple-os .public-hero-title {
+    font-size: 22px;
+    line-height: 1.3;
+  }
+  /* !important: list variants set the size with three-class selectors. */
+  html.apple-os .public-card-title {
+    font-size: 16px !important;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  /* Section heads («آراء تستحق القراءة»، «تابع القراءة»، «أخبارك الذكية») */
+  html.apple-os main h2:is(.text-xl, .text-2xl):not(.public-hero-title) {
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+}

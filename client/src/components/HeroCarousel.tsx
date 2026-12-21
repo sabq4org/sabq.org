@@ -324,7 +324,7 @@ function SafariHeroCarousel({ articles }: HeroCarouselProps) {
                   )}
                 </div>
                 
-                <h2 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg">
+                <h2 className="public-hero-title text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg">
                   {heroArticle.title}
                 </h2>
                 
@@ -654,7 +654,7 @@ function StandardHeroLayout({ articles }: HeroCarouselProps) {
                 </div>
                 
                 {/* Title */}
-                <h2 className="text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg mb-2">
+                <h2 className="public-hero-title text-2xl lg:text-3xl font-bold line-clamp-3 text-white drop-shadow-lg mb-2">
                   {heroArticle.title}
                 </h2>
                 
