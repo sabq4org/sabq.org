@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FUSE_TTS_MODEL, FUSE_TTS_URL, FUSE_VOICE_NAMES, HumainTtsError, isContentRejection, splitHumainText, synthesizeHumain, wavPcm, withFuseNewsStyle } from '../../server/services/humainTts';
+import { FUSE_TTS_MODEL, FUSE_TTS_URL, FUSE_VOICE_NAMES, HumainTtsError, fuseSafeErrorType, isContentRejection, splitHumainText, synthesizeHumain, wavPcm, withFuseNewsStyle } from '../../server/services/humainTts';
 import { HUMAIN_NEWS_VOICES } from '../../server/services/summaryAudioSettings';
 
 vi.mock('../../server/storage', () => ({ storage: {} }));
@@ -140,4 +140,45 @@ describe('FUSE gateway in Saudi Arabia', () => {
     await synthesizeHumain('نص', abdullah, 2000);
     expect(fetchMock.mock.calls[0][0]).toBe(FUSE_TTS_URL);
   });
+});
+
+describe('FUSE rejection detail (log only)', () => {
+  const reject = async (body: BodyInit, status: number, contentType = 'application/json') => {
+    fetchMock.mockResolvedValue(new Response(body, { status, headers: { 'Content-Type': contentType } }));
+    return synthesizeHumain('نص المقال السري', abdullah, 2000).catch(e => e as HumainTtsError);
+  };
+
+  it('keeps the code and adds the status and FUSE error type', async () => {
+    const error = await reject(JSON.stringify({ error: { type: 'permission_error', message: 'nope' } }), 403);
+    expect(error.code).toBe('FUSE_UNAUTHORIZED');
+    expect(error.message).toBe('FUSE_UNAUTHORIZED');
+    expect(error.detail).toBe('status=403 type=permission_error');
+    expect(isContentRejection(error)).toBe(false);
+  });
+
+  it('uses error.code when there is no type', async () => {
+    const error = await reject(JSON.stringify({ error: { code: 'content_filter' } }), 401);
+    expect(error.detail).toBe('status=401 type=content_filter');
+  });
+
+  it('marks a non-JSON body (the gateway page) without logging it', async () => {
+    const error = await reject('<html>403 Forbidden nginx</html>', 403, 'text/html');
+    expect(error.code).toBe('FUSE_UNAUTHORIZED');
+    expect(error.detail).toBe('status=403 type=non_json');
+  });
+
+  it('drops a type that is not a short identifier, so nothing else leaks', async () => {
+    const error = await reject(JSON.stringify({ error: { type: 'Bearer sk-secret for نص المقال', message: 'x' } }), 500);
+    expect(error.detail).toBe('status=500 type=unknown');
+    expect(error.code).toBe('FUSE_HTTP_500');
+    expect(`${error.code} ${error.detail}`).not.toMatch(/secret|Bearer|نص|unit-test/);
+  });
+});
+
+describe('fuseSafeErrorType', () => {
+  it.each([
+    [null, 'non_json'], ['text', 'non_json'], [{}, 'unknown'], [{ error: 'x' }, 'unknown'],
+    [{ error: { type: 42 } }, 'unknown'], [{ error: { type: 'Rate_Limit' } }, 'rate_limit'],
+    [{ error: { type: 'a'.repeat(41) } }, 'unknown'],
+  ])('%j → %s', (body, expected) => expect(fuseSafeErrorType(body)).toBe(expected));
 });

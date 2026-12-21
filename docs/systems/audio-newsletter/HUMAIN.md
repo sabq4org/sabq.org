@@ -69,3 +69,5 @@ ElevenLabs ينفذ محاولة واحدة بمهلة 20 ثانية تشمل ج
 
 
 **Update 2026-12-21.** FUSE accepts calls only from inside Saudi Arabia, so the API reaches it through our own gateway there: `FUSE_GATEWAY_URL` + `FUSE_GATEWAY_TOKEN` (see [FUSE_GATEWAY.md](FUSE_GATEWAY.md)). Unset `FUSE_GATEWAY_URL` to call FUSE directly.
+
+When FUSE rejects a clip, Render logs `HUMAIN unavailable (<code> status=<http> type=<error type>)`. The type is a sanitized identifier only (`non_json` = the gateway's own page, `unknown` = nothing safe to log); text, keys, headers and raw bodies are never logged.

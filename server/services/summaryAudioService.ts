@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { synthesizeHumain, isContentRejection } from './humainTts';
+import { synthesizeHumain, isContentRejection, HumainTtsError } from './humainTts';
 import { GEMINI_TTS_CONFIG_VERSION, GEMINI_TTS_VOICE, isGeminiContentRejection, synthesizeGemini } from './geminiTts';
 import { getElevenLabsService, isElevenLabsQuotaCoolingDown } from './elevenlabs';
 import { getGoogleTTSService } from './googleTts';
@@ -126,7 +126,8 @@ async function attemptHumain(text: string, voiceId: string, next: string): Promi
     humainUnavailableUntil = Date.now() + 60_000;
     // HUMAIN's code (TTS_EMOTION_MARKUP_INVALID, CHARACTER_COUNT_EXCEEDED, ...) says why.
     const code = error instanceof Error ? error.message : 'unknown';
-    console.warn(`[summary-audio] HUMAIN unavailable (${code}); ${next}`);
+    const detail = error instanceof HumainTtsError && error.detail ? ` ${error.detail}` : '';
+    console.warn(`[summary-audio] HUMAIN unavailable (${code}${detail}); ${next}`);
     return null;
   }
 }

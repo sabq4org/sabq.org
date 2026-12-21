@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { stripTextForTts } from '../utils/arabicTtsNormalize';
 
 export class HumainTtsError extends Error {
-  constructor(public readonly code: string) { super(code); this.name = 'HumainTtsError'; }
+  /** Log-only detail (HTTP status + a sanitized error type); never text, keys or raw bodies. */
+  constructor(public readonly code: string, public readonly detail?: string) { super(code); this.name = 'HumainTtsError'; }
 }
 export function isContentRejection(error: unknown): boolean {
   return error instanceof HumainTtsError && ['TTS_INPUT_NOT_ALLOWED', 'TTS_INVALID_INPUT'].includes(error.code);
@@ -179,6 +180,20 @@ function wavFrom(format: { sampleRate: number; channels: number }, pcm: Buffer):
   return Buffer.concat([header, pcm]);
 }
 
+/**
+ * The error type FUSE (OpenAI-style `{ error: { type | code } }`) gives for a rejection, kept only
+ * when it is a short identifier. A non-JSON body (e.g. our nginx gateway's own 403 page) is
+ * `non_json`; anything else is `unknown`. Never returns the message or any of the request.
+ */
+export function fuseSafeErrorType(body: unknown): string {
+  if (!body || typeof body !== 'object') return 'non_json';
+  const error = (body as { error?: unknown }).error;
+  const candidate = error && typeof error === 'object'
+    ? (error as { type?: unknown; code?: unknown }).type ?? (error as { code?: unknown }).code
+    : undefined;
+  return typeof candidate === 'string' && /^[a-z][a-z0-9_.-]{0,39}$/i.test(candidate) ? candidate.toLowerCase() : 'unknown';
+}
+
 /** HTTP status / error.type → the codes the summary chain already understands. */
 function fuseErrorCode(status: number, type: string | undefined): string {
   // Not a content rejection: a 400 here is more likely our request shape, so fall back.
@@ -187,7 +202,7 @@ function fuseErrorCode(status: number, type: string | undefined): string {
   if (status === 401 || status === 403) return 'FUSE_UNAUTHORIZED';
   if (status === 404) return 'FUSE_VOICE_NOT_FOUND';
   if (status === 429) return 'FUSE_RATE_LIMITED';
-  return `FUSE_${type ? type.toUpperCase() : `HTTP_${status}`}`;
+  return `FUSE_${type && type !== 'unknown' && type !== 'non_json' ? type.toUpperCase().replace(/[.-]/g, '_') : `HTTP_${status}`}`;
 }
 
 async function synthesizeFuse(text: string, voiceId: string, key: string, timeoutMs: number): Promise<Buffer> {
@@ -215,8 +230,8 @@ async function synthesizeFuse(text: string, voiceId: string, key: string, timeou
         throw new HumainTtsError(`FUSE_NETWORK_ERROR${typeof cause === 'string' && /^[A-Z0-9_]{2,40}$/.test(cause) ? `:${cause}` : ''}`);
       }
       if (!response.ok) {
-        const body = await response.json().catch(() => null) as { error?: { type?: string } } | null;
-        throw new HumainTtsError(fuseErrorCode(response.status, body?.error?.type));
+        const type = fuseSafeErrorType(await response.json().catch(() => null));
+        throw new HumainTtsError(fuseErrorCode(response.status, type), `status=${response.status} type=${type}`);
       }
       const part = wavPcm(Buffer.from(await response.arrayBuffer()));
       if (format && (format.sampleRate !== part.sampleRate || format.channels !== part.channels)) throw new HumainTtsError('TTS_INVALID_AUDIO');

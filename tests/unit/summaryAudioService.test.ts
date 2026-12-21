@@ -1,7 +1,10 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ gemini: vi.fn(), humain: vi.fn(), eleven: vi.fn(), google: vi.fn(), load: vi.fn(), cooldown: vi.fn() }));
 vi.mock('../../server/services/geminiTts', () => ({ GEMINI_TTS_CONFIG_VERSION: 'test-gemini-v1', GEMINI_TTS_VOICE: 'Orus', synthesizeGemini: mocks.gemini, isGeminiContentRejection: (e: Error) => e.message === 'TTS_INPUT_NOT_ALLOWED' }));
-vi.mock('../../server/services/humainTts', () => ({ synthesizeHumain: mocks.humain, isContentRejection: (e: Error) => e.message === 'TTS_INPUT_NOT_ALLOWED' }));
+const humainErrors = vi.hoisted(() => ({
+  HumainTtsError: class extends Error { constructor(public readonly code: string, public readonly detail?: string) { super(code); } },
+}));
+vi.mock('../../server/services/humainTts', () => ({ synthesizeHumain: mocks.humain, HumainTtsError: humainErrors.HumainTtsError, isContentRejection: (e: Error) => e.message === 'TTS_INPUT_NOT_ALLOWED' }));
 vi.mock('../../server/services/elevenlabs', () => ({ getElevenLabsService: () => ({ textToSpeech: mocks.eleven }), isElevenLabsQuotaCoolingDown: mocks.cooldown }));
 vi.mock('../../server/services/googleTts', () => ({ getGoogleTTSService: () => ({ textToSpeech: mocks.google }) }));
 vi.mock('../../server/services/summaryAudioSettings', () => ({ loadSummaryAudioSettings: mocks.load }));
@@ -277,6 +280,16 @@ describe('stored clip format', () => {
     mocks.humain.mockRejectedValueOnce(new Error('TTS_EMOTION_MARKUP_INVALID'));
     await service.generateSummaryAudio('نص', settings);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('HUMAIN unavailable (TTS_EMOTION_MARKUP_INVALID)'));
+    warn.mockRestore();
+  });
+
+  it('logs FUSE\'s status and error type next to the code, and still falls back', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.humain.mockRejectedValueOnce(new humainErrors.HumainTtsError('FUSE_UNAUTHORIZED', 'status=403 type=permission_error'));
+    mocks.eleven.mockResolvedValueOnce(Buffer.from('eleven-audio'));
+    const result = await service.generateSummaryAudio('نص', settings);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('HUMAIN unavailable (FUSE_UNAUTHORIZED status=403 type=permission_error)'));
+    expect(result.provider).not.toBe('humain');
     warn.mockRestore();
   });
 });
