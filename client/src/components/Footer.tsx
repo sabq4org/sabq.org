@@ -40,16 +40,11 @@ const SERVICE_LINKS: FooterLink[] = [
   { label: "دليل سبق للخدمات", href: "/services/guide" },
 ];
 
-// Publisher sign-up is hidden from the footer for now (2026-12-20).
-// /publishers and /publisher/register still work by direct link.
-// To bring the link back, set this to true.
-const SHOW_PUBLISHERS_LINK = false;
-
 const ABOUT_LINKS: FooterLink[] = [
   { label: "من نحن", href: "/about" },
   { label: "تواصل معنا", href: "/contact" },
   { label: "الإعلان في سبق", href: "/advertise" },
-  ...(SHOW_PUBLISHERS_LINK ? [{ label: "ناشرو سبق", href: "/publishers" }] : []),
+  { label: "انضم كناشر", href: "/publishers" },
   { label: "انضم مراسلًا", href: "/correspondent/register" },
   { label: "للمطورين", href: "/developers" },
   { label: "خلاصات RSS", href: "/rss" },
