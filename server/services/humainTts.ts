@@ -107,6 +107,24 @@ const { parentPort, workerData } = require('node:worker_threads');
  */
 export const FUSE_TTS_URL = 'https://api.fuse.humainaic.com/v1/audio/speech';
 export const FUSE_TTS_MODEL = 'humain/voice-tts';
+
+/**
+ * FUSE accepts calls only from inside Saudi Arabia (HUMAIN, 2026-12-21), and the API runs in
+ * Virginia. FUSE_GATEWAY_URL points the speech call at our own reverse proxy in Saudi Arabia,
+ * which forwards it to FUSE_TTS_URL; FUSE_GATEWAY_TOKEN is the shared secret the proxy checks.
+ * Unset (or not https) = call FUSE directly.
+ */
+export function fuseSpeechUrl(): string {
+  const gateway = process.env.FUSE_GATEWAY_URL?.trim();
+  return gateway && /^https:\/\/[^\s]+$/.test(gateway) ? gateway : FUSE_TTS_URL;
+}
+
+function fuseHeaders(key: string): Record<string, string> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  const token = process.env.FUSE_GATEWAY_TOKEN?.trim();
+  if (token && fuseSpeechUrl() !== FUSE_TTS_URL) headers['X-Sabq-Gateway-Token'] = token;
+  return headers;
+}
 /** Dashboard voices are the old environment's ids; FUSE names the same voices. */
 export const FUSE_VOICE_NAMES: Record<string, string> = {
   'cabd361b-cb91-4eb6-8d35-c8660bf82e7a': 'abdullah',
@@ -184,9 +202,9 @@ async function synthesizeFuse(text: string, voiceId: string, key: string, timeou
     for (const chunk of splitHumainText(text)) {
       let response: Response;
       try {
-        response = await fetch(FUSE_TTS_URL, {
+        response = await fetch(fuseSpeechUrl(), {
           method: 'POST',
-          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          headers: fuseHeaders(key),
           body: JSON.stringify({ model: FUSE_TTS_MODEL, input: withFuseNewsStyle(chunk), voice, response_format: 'wav' }),
           signal: controller.signal,
         });

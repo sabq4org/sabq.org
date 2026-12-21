@@ -110,3 +110,34 @@ describe('FUSE network failures', () => {
     await expect(synthesizeHumain('نص', abdullah, 2000)).rejects.toThrow(/^FUSE_NETWORK_ERROR$/);
   });
 });
+
+describe('FUSE gateway in Saudi Arabia', () => {
+  const ok = () => new Response(wav([1, 2]), { status: 200, headers: { 'Content-Type': 'audio/wav' } });
+
+  it('calls FUSE directly with no gateway header when no gateway is set', async () => {
+    vi.stubEnv('FUSE_GATEWAY_TOKEN', 'unit-test-gateway-token');
+    fetchMock.mockResolvedValue(ok());
+    await synthesizeHumain('نص', abdullah, 2000);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(FUSE_TTS_URL);
+    expect(init.headers['X-Sabq-Gateway-Token']).toBeUndefined();
+  });
+
+  it('sends the same request to the gateway with its token', async () => {
+    vi.stubEnv('FUSE_GATEWAY_URL', 'https://tts-gw.example.test/v1/audio/speech');
+    vi.stubEnv('FUSE_GATEWAY_TOKEN', 'unit-test-gateway-token');
+    fetchMock.mockResolvedValue(ok());
+    await synthesizeHumain('نص', abdullah, 2000);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://tts-gw.example.test/v1/audio/speech');
+    expect(init.headers).toMatchObject({ Authorization: 'Bearer unit-test-fuse-key', 'X-Sabq-Gateway-Token': 'unit-test-gateway-token' });
+    expect(JSON.parse(init.body).voice).toBe('abdullah');
+  });
+
+  it('ignores a gateway that is not https', async () => {
+    vi.stubEnv('FUSE_GATEWAY_URL', 'http://tts-gw.example.test/v1/audio/speech');
+    fetchMock.mockResolvedValue(ok());
+    await synthesizeHumain('نص', abdullah, 2000);
+    expect(fetchMock.mock.calls[0][0]).toBe(FUSE_TTS_URL);
+  });
+});
