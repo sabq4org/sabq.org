@@ -66,3 +66,6 @@ ElevenLabs ينفذ محاولة واحدة بمهلة 20 ثانية تشمل ج
 | سارة | 8.897 ث | 64.88 ث |
 
 قياسات طلب واحد لكل صوت وليست SLA أو تقييماً سمعياً للجودة. فشل الاختبار الأول بسبب صيغة تصدير CommonJS في المكتبة، ثم أُصلح وأُضيف اختبار يمنع تكراره. التحويل إلى ElevenLabs اختُبر بأعطال محاكاة؛ لم يُجرَ اختبار مدفوع مباشر على حساب ElevenLabs أو تعديل إنتاج.
+
+
+**Update 2026-12-21.** FUSE accepts calls only from inside Saudi Arabia, so the API reaches it through our own gateway there: `FUSE_GATEWAY_URL` + `FUSE_GATEWAY_TOKEN` (see [FUSE_GATEWAY.md](FUSE_GATEWAY.md)). Unset `FUSE_GATEWAY_URL` to call FUSE directly.
