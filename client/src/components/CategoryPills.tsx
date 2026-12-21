@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { cn } from "@/lib/utils";
 import type { CategoryWithStats } from "@shared/schema";
 import "@/styles/category-navigation.css";
+import "@/styles/apple-system-font.css";
 
 interface CategoryPillsProps {
   categories: CategoryWithStats[];

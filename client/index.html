@@ -26,6 +26,22 @@
       })();
     </script>
 
+    <!-- Mark Apple devices (Mac, iPhone, iPad) so the header can use Apple's
+         system font (SF Arabic). See client/src/styles/apple-system-font.css.
+         iPadOS reports a Mac user agent, so "Macintosh" covers it too. -->
+    <script data-cfasync="false">
+      (function () {
+        try {
+          var nav = window.navigator || {};
+          var p = (nav.userAgentData && nav.userAgentData.platform) || nav.platform || '';
+          var ua = nav.userAgent || '';
+          if (/mac|iphone|ipad|ipod/i.test(p) || /Macintosh|iPhone|iPad|iPod/.test(ua)) {
+            document.documentElement.classList.add('apple-os');
+          }
+        } catch (_) {}
+      })();
+    </script>
+
     <!-- Suppress third-party script errors in development -->
     <script data-cfasync="false">
       (function() {
