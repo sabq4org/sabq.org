@@ -572,7 +572,19 @@ export async function storeAccountingQueue() {
     .select({ o: publisherStoreOrders, name: publishers.agencyName })
     .from(publisherStoreOrders)
     .innerJoin(publishers, eq(publishers.id, publisherStoreOrders.publisherId))
-    .where(inArray(publisherStoreOrders.status, ["awaiting_payment", "payment_submitted", "paid"]))
+    // شرط المستند الناقص في الاستعلام نفسه قبل الحد، حتى لا تملأ الطلبات المكتملة الطابور.
+    .where(
+      or(
+        and(
+          inArray(publisherStoreOrders.status, ["awaiting_payment", "payment_submitted"]),
+          sql`(${publisherStoreOrders.quoteDoc} IS NULL OR ${publisherStoreOrders.quoteDoc} = 'null'::jsonb)`,
+        ),
+        and(
+          eq(publisherStoreOrders.status, "paid"),
+          sql`(${publisherStoreOrders.invoiceDoc} IS NULL OR ${publisherStoreOrders.invoiceDoc} = 'null'::jsonb)`,
+        ),
+      ),
+    )
     .orderBy(asc(publisherStoreOrders.createdAt))
     .limit(300);
   const item = ({ o, name }: (typeof rows)[number]) => ({
