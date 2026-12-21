@@ -163,7 +163,7 @@ export function Header({ user, onMenuClick, sticky = true }: HeaderProps) {
           </Avatar>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72 text-right">
+      <DropdownMenuContent align="end" className="sabq-header-font w-72 text-right">
         <Suspense fallback={<div className="p-4 text-center text-xs text-muted-foreground">جارٍ التحميل...</div>}>
           <UserAccountMenu user={user} onLogout={handleLogout} />
         </Suspense>
@@ -418,7 +418,7 @@ export function Header({ user, onMenuClick, sticky = true }: HeaderProps) {
         <SheetContent
           side="right"
           dir="rtl"
-          className="w-[300px] flex flex-col p-0 text-right [&>button]:left-4 [&>button]:right-auto"
+          className="sabq-header-font w-[300px] flex flex-col p-0 text-right [&>button]:left-4 [&>button]:right-auto"
         >
           <SheetHeader className="flex-shrink-0 p-4 pl-12 border-b text-right sm:text-right">
             <div className="flex items-center gap-3">

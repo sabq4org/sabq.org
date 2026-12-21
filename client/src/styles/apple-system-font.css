@@ -1,7 +1,8 @@
 /*
- * Apple devices (Mac, iPhone, iPad) read the public header and the category
- * row in Apple's own system font, SF Arabic (sans-serif). The `apple-os`
- * class is set on <html> by the inline script in client/index.html before
+ * Apple devices (Mac, iPhone, iPad) read the public header, the category
+ * row and the header's menus (mobile menu sheet, account menu; they open in
+ * a portal outside <header>, so they carry .sabq-header-font) in Apple's own system font,
+ * SF Arabic (sans-serif). The `apple-os` class is set on <html> by the inline script in client/index.html before
  * first paint. SF Arabic cannot be shipped as a web font (Apple licence), so
  * it is only used where the device already has it; every other device keeps
  * the site's current font.
@@ -10,6 +11,7 @@
  * Firefox on macOS ignore it and pick "SF Arabic" by name.
  */
 html.apple-os header[role="banner"],
-html.apple-os .category-navigation {
+html.apple-os .category-navigation,
+html.apple-os .sabq-header-font {
   font-family: -apple-system, "SF Arabic", BlinkMacSystemFont, system-ui, sans-serif;
 }
