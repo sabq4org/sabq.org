@@ -148,7 +148,11 @@ describe("Claude-first editorial defaults", () => {
 });
 
 describe("editorial features on Sonnet 5.6 (2026-12-21)", () => {
-  it.each(["editor-headlines", "proofread", "irab", "opinion-writer-ideas", "opinion-writer-coach", "opinion-writer-first-reader"])(
+  it("keeps headlines on Sonnet 5.5 (5.6 doubled their latency and cost)", () => {
+    expect(DEFAULT_FEATURES.find((f) => f.featureKey === "editor-headlines")?.primary.modelId).toBe("claude-sonnet-5-5");
+  });
+
+  it.each(["proofread", "irab", "opinion-writer-ideas", "opinion-writer-coach", "opinion-writer-first-reader"])(
     "%s starts on Sonnet 5.6 and the model is priced",
     (key) => {
       expect(DEFAULT_FEATURES.find((f) => f.featureKey === key)?.primary.modelId).toBe("claude-sonnet-5-6");

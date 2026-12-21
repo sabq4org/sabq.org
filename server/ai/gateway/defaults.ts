@@ -60,6 +60,7 @@ const GPT_4O: ModelRef = { provider: "openai", modelId: "gpt-4o" };
 const GPT_4O_MINI: ModelRef = { provider: "openai", modelId: "gpt-4o-mini" };
 const SONNET: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-4-6" };
 const HAIKU: ModelRef = { provider: "anthropic", modelId: "claude-haiku-4-5" };
+const SONNET_5_5: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
 const SONNET_5_6: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-6" };
 const HAIKU_5_5: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
 const GPT_TERRA: ModelRef = { provider: "openai", modelId: "gpt-6.1-terra" };
@@ -208,7 +209,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
 
   // Legacy OpenAI transports: fixed caller model/payload; Hub disable switch + usage only.
   { featureKey: "editor-summarize", displayName: "موجز المحرر", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
-  { featureKey: "editor-headlines", displayName: "عناوين المحرر", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
+  // العناوين تبقى على 5.5: تفكير 5.6 الإجباري رفع زمنها من 2.1 إلى 4.4ث وضاعف تكلفتها (عينة 20 خبرًا، 2026-12-21).
+  { featureKey: "editor-headlines", displayName: "عناوين المحرر", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "editor-credibility", displayName: "تقييم المصداقية", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "editor-seo-analysis", displayName: "تحليل SEO للمحرر", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
   { featureKey: "editor-smart-content", displayName: "توليد العناصر التحريرية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
