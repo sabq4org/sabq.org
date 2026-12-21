@@ -794,6 +794,26 @@ export async function linkTweetChargeToPost(logId: string, postId: string): Prom
   await db.update(publisherTweetCreditLogs).set({ postId }).where(eq(publisherTweetCreditLogs.id, logId));
 }
 
+/** هل دُفعت هذه التغريدة من رصيد المتجر ولم تُرد؟ (تعديلها مسموح حتى لو نفد الرصيد بعدها) */
+export async function isStorePaidTweet(publisherId: string, postId: string): Promise<boolean> {
+  try {
+    const [row] = await db
+      .select({ id: publisherTweetCreditLogs.id })
+      .from(publisherTweetCreditLogs)
+      .where(
+        and(
+          eq(publisherTweetCreditLogs.publisherId, publisherId),
+          eq(publisherTweetCreditLogs.postId, postId),
+          eq(publisherTweetCreditLogs.actionType, "credit_used"),
+        ),
+      )
+      .limit(1);
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
 /** يعيد التغريدة للرصيد (فشل الإنشاء، أو رفض الفريق/إلغاؤها). مرة واحدة لكل تغريدة. */
 export async function refundStoreTweet(ref: { logId?: string; postId?: string }, userId: string | null): Promise<boolean> {
   return db.transaction(async (t) => {

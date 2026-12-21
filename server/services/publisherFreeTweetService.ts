@@ -19,7 +19,7 @@ import {
 } from "./socialPublishing/socialPublishingService";
 import { activeSocialTransport } from "./socialPublishing/publerApiClient";
 import { notifyAdmins } from "./publisherPortalService";
-import { chargeStoreTweet, effectiveFreeTweetAccess, linkTweetChargeToPost, refundStoreTweet } from "./publisherStoreService";
+import { chargeStoreTweet, effectiveFreeTweetAccess, isStorePaidTweet, linkTweetChargeToPost, refundStoreTweet } from "./publisherStoreService";
 import { notifyStaffDeskOfSocialProposal } from "./staffAppPushService";
 import { clipDeskAlertExcerpt } from "./deskBotAlerts";
 import {
@@ -92,12 +92,24 @@ async function loadEditableFreeTweet(publisher: Publisher, postId: string) {
 }
 
 /** الوضع الفعلي: الإعداد اليدوي، أو رصيد المتجر (بموافقة سبق). */
+/**
+ * أهلية التغريدة المفردة. تعديل تغريدة دُفعت من رصيد المتجر يبقى مسموحًا
+ * (بانتظار الموافقة) حتى لو نفد الرصيد بعد خصمها؛ الإنشاء الجديد يتبع الرصيد.
+ */
+async function freeTweetAccessFor(publisher: Publisher, postId?: string | null) {
+  const access = await effectiveFreeTweetAccess(publisher);
+  if (access.mode === "off" && postId && (await isStorePaidTweet(publisher.id, postId))) {
+    return { ...access, mode: "approval" as const, source: "store" as const };
+  }
+  return access;
+}
+
 export async function agencyFreeTweetModeEffective(publisher: Publisher): Promise<AgencySocialMode> {
   return (await effectiveFreeTweetAccess(publisher)).mode;
 }
 
 export async function getAgencyFreeTweetStatus(publisher: Publisher, postId?: string | null) {
-  const access = await effectiveFreeTweetAccess(publisher);
+  const access = await freeTweetAccessFor(publisher, postId);
   const mode = access.mode;
   const account = await getConnectedAccount("x");
   const post = postId ? await loadEditableFreeTweet(publisher, postId) : null;
@@ -137,7 +149,7 @@ export async function saveAgencyFreeTweet(
   postId: string | null = null,
   now = new Date(),
 ): Promise<{ outcome: FreeTweetOutcome; post: SocialPost }> {
-  const access = await effectiveFreeTweetAccess(publisher);
+  const access = await freeTweetAccessFor(publisher, postId);
   const mode = access.mode;
   if (mode === "off") throw new SocialPublishValidationError("التغريدات المفردة غير مفعّلة لوكالتكم. اطلبوها من «المتجر».", 403);
   if (!allowedAgencyActions(mode).includes(input.action)) {
