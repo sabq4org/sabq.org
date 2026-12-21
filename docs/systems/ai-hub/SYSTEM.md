@@ -1,6 +1,6 @@
 # مركز التحكم بالذكاء الاصطناعي (`ai-hub`)
 
-> آخر مراجعة: 2026-12-02 | المالك: ai
+> آخر مراجعة: 2026-12-21 | المالك: ai
 
 ## الغرض
 بوابة موحّدة: نماذج، ميزانيات، سجلات الاستخدام، صحة المزودين، متجهات، استوديو البرومبت، ومظلة الاستدعاءات غير المهاجرة (`legacy-ai-manager`).
@@ -83,6 +83,13 @@
 - قرار المالك بعد قياس البطء: كل نص ذكاء اصطناعي يُطلب من مسارات البوتات (`/api/internal/bot-*`: Grok و«نشر سبق» و«مكتب سبق» والمناوبة) يُخدم من Claude أولًا، واللوحة والمهام الخلفية تبقى على إعداداتها. قبلها كان موجز البوت على GPT-6.1 Terra يأخذ 4.7–8.1ث مقابل 1.7–2.5ث على Sonnet 5.5.
 - `server/ai/gateway/botAiContext.ts`: وسيط في `splitRoutesIndex.ts` يشغّل الطلب داخل `AsyncLocalStorage`، فيصل السياق إلى الأعمال التي يبدأها الطلب (`setImmediate` في تجهيز مقال الرأي). في `gateway.prepare` لعمليات `complete` فقط: إن كان أول نموذج من OpenAI وفي السلسلة Claude، يُقدَّم أول Claude ويبقى OpenAI بديلًا بعده. لا يتغير اختيار نموذج صريح (`req.model`) ولا ميزة سلسلتها بلا Claude، ويسري على صفوف `ai_feature_configs` في القاعدة أيضًا.
 
+## التحرير على Sonnet 5.6 — 2026-12-21
+
+- **ما انتقل** من Sonnet 5.5 إلى `claude-sonnet-5-6`: «التحرير الشامل» (`SABQ_EDIT_MODEL`)، العناوين (`editor-headlines`)، التدقيق، الإعراب، أدوات كاتب الرأي (أفكار، المدرب، القارئ الأول)، إعداد `audio-bulletin-script`، والبديل الذي يلي GPT-6.1 Terra في الميزات المنقولة إلى OpenAI. السعر المعلن مطابق لـ5.5. الأقسام الأقدم أدناه تذكر 5.5 لأنها سجل وقتها.
+- **التفكير لا يُطفأ في 5.6**: يرفض `disabled` و`between_tools` و`budget_tokens` بـ400. لذلك ترسل `claudeRequestRules` بلا حقل `thinking` مع `output_config.effort: "low"`، وتضيف `thinkingHeadroomTokens` (4000) إلى `max_tokens` حتى لا يأكل التفكير حد الرد. التفكير يُحسب ضمن توكنات الإخراج.
+- `stop_reason: "schema_enforcement_failed"` (HTTP 200) يُعامل مثل `refusal`: خطأ ينقل الطلب إلى البديل.
+- **الرجوع**: `SABQ_EDIT_MODEL=claude-sonnet-5-5` للتحرير الشامل، وبقية الميزات من إعداداتها في مركز الذكاء. Sonnet 5.5 باقٍ في الكتالوج.
+
 ## تخفيف حمل Claude إلى OpenAI — 2026-12-02
 
 - **ما انتقل** (`defaults.ts`): GPT-6.1 Terra أولًا ثم Sonnet 5.5 ثم Gemini Flash لـ`editor-smart-content`، `editor-summarize`، `editor-seo-analysis`، `en-translate`، `ur-translate`، `audio-bulletin-script`، `opinion-desk-prepare`، `opinion-writer-style-profile`، `duty-monthly-report`، `infographic-ai`. GPT-6 Luna أولًا ثم Haiku 5.5 لـ`article-classification`، `comment-moderation`، `reply-polish`، `en-auto-translate-select`، `image-scene-brief`.
@@ -93,7 +100,7 @@
 
 ## Claude أولًا في التحرير — 2026-11-09
 
-- **قواعد جيل Claude 5.x** في `server/ai/gateway/claudeModelRules.ts`: لا يُرسل `temperature` لأي نموذج من جيل 5 فما بعده (يرفضه بـ400)، ويُطفأ التفكير حيث يقبل النموذج: Haiku 5.5 وSonnet 5 بـ`{type:"disabled"}`، Sonnet 5.5 بـ`{type:"between_tools"}`، وOpus 5.x/Fable بلا حقل. جيل 4.x كما هو. محوّل Anthropic و`seo-generator.ts` يستخدمان القواعد نفسها.
+- **قواعد جيل Claude 5.x** في `server/ai/gateway/claudeModelRules.ts`: لا يُرسل `temperature` لأي نموذج من جيل 5 فما بعده (يرفضه بـ400)، ويُطفأ التفكير حيث يقبل النموذج: Haiku 5.5 وSonnet 5 بـ`{type:"disabled"}`، Sonnet 5.5 بـ`{type:"between_tools"}`، وOpus 5.x/Fable بلا حقل، وSonnet 5.6 بلا حقل مع `effort: "low"`. جيل 4.x كما هو. محوّل Anthropic و`seo-generator.ts` يستخدمان القواعد نفسها.
 - رد `stop_reason: "refusal"` يُرمى خطأ `MODEL_ERROR` فتنتقل البوابة إلى البديل بدل إرجاع نص فارغ.
 - **الافتراضيات الجديدة** (`defaults.ts`): Sonnet 5.5 أولًا ثم GPT-5.1 ثم Gemini Flash للترجمة الإنجليزية، التدقيق، تجهيز مقال الرأي، أدوات كاتب الرأي الأربع، الإنفوجرافيك، وأزرار المحرر (`editor-summarize`, `editor-headlines`, `editor-seo-analysis`, `editor-smart-content`). Haiku 5.5 أولًا للتصنيف، اختيار الترجمة الآلية، مشهد الصورة، الإشراف على التعليقات، صياغة الرد ومنشور X (بديلها GPT-4o-mini حيث كانت).
 - **أزرار المحرر** في `server/openai.ts` تمر الآن عبر `completeEditorText` (`server/ai/editorGatewayText.ts`) بدل `trackedOpenAICompletion`: توجيه وبديل من المركز، تسجيل كامل، دمج الطلبات المتطابقة أثناء التنفيذ للموجز وتحليل SEO. JSON يُقرأ بـ`parseModelJson` (يزيل أسوار الكود). `autoFormat` ونقطة التركيز بقيا على OpenAI.

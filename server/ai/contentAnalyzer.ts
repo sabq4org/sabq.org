@@ -17,7 +17,7 @@ import { trackedOpenAICompletion } from "./gateway/trackedOpenAI";
 import { getModel } from "./gateway/configStore";
 import { computeCostUsd } from "./gateway/costs";
 import { logUsage } from "./gateway/usageLogger";
-import { claudeRequestRules } from "./gateway/claudeModelRules";
+import { claudeRequestRules, isUnusableClaudeStop } from "./gateway/claudeModelRules";
 
 /**
  * تحرير Claude يمر بالـSDK مباشرة (بث + structured outputs) لا عبر البوابة، فكان
@@ -653,8 +653,8 @@ Professional English news story, ready for immediate publication, presenting Sau
       const editRules = claudeRequestRules(SABQ_EDIT_MODEL);
       const claudeRequest = {
         model: SABQ_EDIT_MODEL,
-        max_tokens: 8000,
-        // جيل 5 يرفض temperature، وSonnet 5.5 يفكّر افتراضيًا فنطفئه (claudeModelRules)
+        max_tokens: 8000 + (editRules.thinkingHeadroomTokens ?? 0),
+        // جيل 5 يرفض temperature؛ وإطفاء التفكير أو خفض جهده حسب النموذج (claudeModelRules)
         ...(editRules.sendTemperature ? { temperature: 0.3 } : {}),
         ...(editRules.thinking ? { thinking: editRules.thinking } : {}),
         // تعليمات النظام ثابتة بين الأخبار (~5 آلاف توكن) فتُخزَّن مؤقتًا وتُقرأ بجزء صغير من سعر الإدخال
@@ -662,6 +662,7 @@ Professional English news story, ready for immediate publication, presenting Sau
         messages: [{ role: "user" as const, content: userPrompt }],
         // Structured Outputs: تضمن JSON صالحاً مطابقاً للمخطط (output_config غير موجود في أنواع SDK 0.68 لكنه GA في الـ API)
         output_config: {
+          ...(editRules.effort ? { effort: editRules.effort } : {}),
           format: { type: "json_schema", schema: SABQ_EDITORIAL_JSON_SCHEMA },
         },
       } as any;
@@ -686,6 +687,9 @@ Professional English news story, ready for immediate publication, presenting Sau
 
       if (message.stop_reason === "max_tokens") {
         throw new Error("Claude response truncated (stop_reason=max_tokens)");
+      }
+      if (isUnusableClaudeStop(message.stop_reason)) {
+        throw new Error(`Claude response unusable (stop_reason=${message.stop_reason})`);
       }
 
       let responseText = "";

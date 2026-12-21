@@ -36,8 +36,9 @@ export const DEFAULT_MODELS: DefaultModel[] = [
   // ── Anthropic ──
   { provider: "anthropic", modelId: "claude-opus-4-1", displayName: "Claude Opus 4.1", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 15, costPer1MOutput: 75, costPerUnit: 0, priority: 30 },
   { provider: "anthropic", modelId: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 3, costPer1MOutput: 15, costPerUnit: 0, priority: 10 },
-  // جيل 5.5: لا temperature والتفكير يُطفأ في المحوّل (claudeModelRules.ts). الأسعار من تسعير Anthropic الرسمي.
-  { provider: "anthropic", modelId: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 2, costPer1MOutput: 10, costPerUnit: 0, priority: 5 },
+  // جيل 5.5 وما بعده: لا temperature، وقواعد التفكير في المحوّل (claudeModelRules.ts). الأسعار من تسعير Anthropic الرسمي.
+  { provider: "anthropic", modelId: "claude-sonnet-5-6", displayName: "Claude Sonnet 5.6", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 2, costPer1MOutput: 10, costPerUnit: 0, priority: 5 },
+  { provider: "anthropic", modelId: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 2, costPer1MOutput: 10, costPerUnit: 0, priority: 25 },
   { provider: "anthropic", modelId: "claude-haiku-5-5", displayName: "Claude Haiku 5.5", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 0.1, costPer1MOutput: 0.5, costPerUnit: 0, priority: 15 },
   { provider: "anthropic", modelId: "claude-haiku-4-5", displayName: "Claude Haiku 4.5", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 1, costPer1MOutput: 5, costPerUnit: 0, priority: 20 },
 
@@ -59,7 +60,7 @@ const GPT_4O: ModelRef = { provider: "openai", modelId: "gpt-4o" };
 const GPT_4O_MINI: ModelRef = { provider: "openai", modelId: "gpt-4o-mini" };
 const SONNET: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-4-6" };
 const HAIKU: ModelRef = { provider: "anthropic", modelId: "claude-haiku-4-5" };
-const SONNET_5_5: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
+const SONNET_5_6: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-6" };
 const HAIKU_5_5: ModelRef = { provider: "anthropic", modelId: "claude-haiku-5-5" };
 const GPT_TERRA: ModelRef = { provider: "openai", modelId: "gpt-6.1-terra" };
 const GPT_LUNA: ModelRef = { provider: "openai", modelId: "gpt-6-luna" };
@@ -80,7 +81,7 @@ const CHAIN_AFTER_CLAUDE_LIGHT: ModelRef[] = [GPT_4O_MINI, GEMINI_FLASH];
 // 2026-12-02: تخفيف حمل Claude — المهام المساندة (موجز، ترجمة، تصنيف، SEO، تحليل)
 // تذهب لـOpenAI أولًا وClaude احتياطي. يبقى على Claude: التحرير العميق
 // (editorial-edit) والعناوين (editor-headlines) والتدقيق اللغوي والإعراب وكتّاب الرأي.
-const CHAIN_AFTER_TERRA: ModelRef[] = [SONNET_5_5, GEMINI_FLASH];
+const CHAIN_AFTER_TERRA: ModelRef[] = [SONNET_5_6, GEMINI_FLASH];
 const CHAIN_AFTER_LUNA: ModelRef[] = [HAIKU_5_5, GEMINI_FLASH];
 
 export interface DefaultFeature {
@@ -100,7 +101,7 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   // ── Editorial generation ──
   // نص «نشرة سَبْق» الصوتية؛ بلا temperature لأن نماذج Claude الأحدث ترفضه.
   // النشرة الصوتية عادت إلى Claude في 2026-12-03: gpt-6.1-terra بدّل «استشهد» بـ«قُتل».
-  { featureKey: "audio-bulletin-script", displayName: "نص النشرة الصوتية", category: "editorial", primary: SONNET_5_5, fallbackChain: [GPT_TERRA, GEMINI_FLASH], maxTokens: 6000 },
+  { featureKey: "audio-bulletin-script", displayName: "نص النشرة الصوتية", category: "editorial", primary: SONNET_5_6, fallbackChain: [GPT_TERRA, GEMINI_FLASH], maxTokens: 6000 },
   { featureKey: "newsletter-editorial", displayName: "تحرير سبق في ٣ دقائق", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 3000, temperature: 0.2 },
   // ترجمة الخبر العربي للنسخة الإنجليزية (زر الترجمة + الترجمة الآلية كل ساعتين).
   { featureKey: "en-translate", displayName: "الترجمة للنسخة الإنجليزية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA, maxTokens: 8000, temperature: 0.3 },
@@ -109,8 +110,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   // التدقيق اللغوي للمحرر (نص + عنوان): بدائل خفيفة وسريعة لأن المهمة قصيرة، والمهلة
   // تُضبط في proofreadService (25ث) بدل الافتراضي.
   // «أعرِب» الصفحة العامة: قراءتان مستقلتان لكل جملة ثم مطابقة (irabService).
-  { featureKey: "irab", displayName: "أعرِب — إعراب الجمل", category: "editorial", primary: SONNET_5_5, fallbackChain: [GPT_5_1], maxTokens: 6000 },
-  { featureKey: "proofread", displayName: "التدقيق اللغوي", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "irab", displayName: "أعرِب — إعراب الجمل", category: "editorial", primary: SONNET_5_6, fallbackChain: [GPT_5_1], maxTokens: 6000 },
+  { featureKey: "proofread", displayName: "التدقيق اللغوي", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "data-story", displayName: "قصص البيانات", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "deep-analysis", displayName: "التحليل العميق (عمق)", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "muqtarab-ai", displayName: "ذكاء مقترب", category: "editorial", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
@@ -165,9 +166,9 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "media-caption", displayName: "أوصاف الوسائط", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
   // «جهّز وجدول» في تطبيق الديسك: موجز ونقاط وكلمات مفتاحية وSEO لمقال الرأي في نداء واحد
   { featureKey: "opinion-desk-prepare", displayName: "تجهيز مقال الرأي (مكتب سبق)", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
-  { featureKey: "opinion-writer-ideas", displayName: "كتّاب الرأي — أفكار", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
-  { featureKey: "opinion-writer-coach", displayName: "كتّاب الرأي — المدرب", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
-  { featureKey: "opinion-writer-first-reader", displayName: "كتّاب الرأي — القارئ الأول", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "opinion-writer-ideas", displayName: "كتّاب الرأي — أفكار", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "opinion-writer-coach", displayName: "كتّاب الرأي — المدرب", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "opinion-writer-first-reader", displayName: "كتّاب الرأي — القارئ الأول", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "opinion-writer-style-profile", displayName: "كتّاب الرأي — بصمة الأسلوب", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
   { featureKey: "mobile-article-enrichment", displayName: "إثراء مقالات الجوال", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "seo-generator", displayName: "مولّد SEO", category: "seo", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
@@ -207,7 +208,7 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
 
   // Legacy OpenAI transports: fixed caller model/payload; Hub disable switch + usage only.
   { featureKey: "editor-summarize", displayName: "موجز المحرر", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
-  { featureKey: "editor-headlines", displayName: "عناوين المحرر", category: "editorial", primary: SONNET_5_5, fallbackChain: CHAIN_AFTER_CLAUDE },
+  { featureKey: "editor-headlines", displayName: "عناوين المحرر", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "editor-credibility", displayName: "تقييم المصداقية", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "editor-seo-analysis", displayName: "تحليل SEO للمحرر", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
   { featureKey: "editor-smart-content", displayName: "توليد العناصر التحريرية", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },

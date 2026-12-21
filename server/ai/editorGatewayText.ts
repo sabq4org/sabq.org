@@ -1,7 +1,7 @@
 // أزرار المحرر (الموجز، العناوين، العناصر الذكية، تحليل SEO) عبر بوابة الذكاء
 // بدل استدعاء OpenAI مباشرة: النموذج والبديل يُحددان من مركز الذكاء (أو من
 // defaults.ts عند غياب صف للميزة)، وكل محاولة تُسجَّل في ai_usage_logs.
-// الافتراضي منذ 2026-11-09: Claude Sonnet 5.5 أولًا، ثم GPT-5.1، ثم Gemini Flash.
+// النموذج الأول والبدائل لكل ميزة في gateway/defaults.ts.
 
 import { createHash } from "node:crypto";
 import { aiGateway } from "./gateway";
