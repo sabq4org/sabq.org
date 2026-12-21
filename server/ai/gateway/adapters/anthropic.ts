@@ -3,7 +3,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { AIGatewayError, type AdapterCompleteParams, type AdapterCompleteResult, type ProviderAdapter } from "../types";
 import { claudeJsonOutput } from "../../claudeStructuredOutputs";
-import { claudeRequestRules } from "../claudeModelRules";
+import { claudeRequestRules, isUnusableClaudeStop } from "../claudeModelRules";
 
 let client: Anthropic | null = null;
 
@@ -35,11 +35,16 @@ export const anthropicAdapter: ProviderAdapter = {
       .filter((m) => m.role !== "system")
       .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
     const rules = claudeRequestRules(modelId);
+    // effort وformat يسكنان الحقل نفسه، فندمجهما بدل أن يمحو أحدهما الآخر.
+    const outputConfig = {
+      ...(rules.effort ? { effort: rules.effort } : {}),
+      ...((params.jsonSchema ? claudeJsonOutput(params.jsonSchema).output_config : undefined) as object | undefined),
+    };
 
     const response = await getClient().messages.create(
       {
         model: modelId,
-        max_tokens: params.maxTokens ?? DEFAULT_MAX_TOKENS,
+        max_tokens: (params.maxTokens ?? DEFAULT_MAX_TOKENS) + (rules.thinkingHeadroomTokens ?? 0),
         ...(params.temperature !== undefined && rules.sendTemperature ? { temperature: params.temperature } : {}),
         ...(rules.thinking ? { thinking: rules.thinking } : {}),
         ...(systemParts.length
@@ -50,15 +55,15 @@ export const anthropicAdapter: ProviderAdapter = {
             }
           : {}),
         messages: chat.length ? chat : [{ role: "user", content: "" }],
-        ...(params.jsonSchema ? claudeJsonOutput(params.jsonSchema) : {}),
+        ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
       } as Anthropic.MessageCreateParamsNonStreaming,
       { timeout: params.timeoutMs, signal: params.signal, maxRetries: 0 },
     );
 
-    // رفض أمان (Sonnet 5.5 وما بعده): لا نص يصلح. نرمي خطأً قابلًا للانتقال
+    // رفض أمان (Sonnet 5.5 وما بعده) أو خرج لم يطابق المخطط (Sonnet 5.6): لا نص يصلح. نرمي خطأً قابلًا للانتقال
     // حتى تكمل البوابة على النموذج التالي في السلسلة بدل إعادة نص فارغ.
-    if (response.stop_reason === "refusal") {
-      throw new AIGatewayError(`anthropic/${modelId}: refusal`, {
+    if (isUnusableClaudeStop(response.stop_reason)) {
+      throw new AIGatewayError(`anthropic/${modelId}: ${response.stop_reason}`, {
         code: "MODEL_ERROR",
         provider: "anthropic",
         modelId,

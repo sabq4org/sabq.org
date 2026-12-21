@@ -35,6 +35,15 @@ describe("claudeRequestRules", () => {
     expect(claudeRequestRules("claude-sonnet-5-5")).toEqual({ sendTemperature: false, thinking: { type: "between_tools" } });
   });
 
+  it("lowers effort and adds token headroom for Sonnet 5.6, which rejects every thinking-off value", () => {
+    expect(claudeRequestRules("claude-sonnet-5-6")).toEqual({
+      sendTemperature: false,
+      thinking: undefined,
+      effort: "low",
+      thinkingHeadroomTokens: 4000,
+    });
+  });
+
   it("sends no thinking field for always-thinking models", () => {
     expect(claudeRequestRules("claude-opus-5-5")).toEqual({ sendTemperature: false, thinking: undefined });
     expect(claudeRequestRules("claude-fable-5-1")).toEqual({ sendTemperature: false, thinking: undefined });
@@ -56,6 +65,47 @@ describe("anthropic adapter on Claude 5.x", () => {
     const body = anthropicCreate.mock.calls[0][0];
     expect(body.temperature).toBeUndefined();
     expect(body.thinking).toEqual({ type: "between_tools" });
+  });
+
+  it("sends effort and headroom, and no thinking or temperature, to Sonnet 5.6", async () => {
+    await anthropicAdapter.complete!("claude-sonnet-5-6", { messages: MESSAGES, temperature: 0.8, maxTokens: 1024, timeoutMs: 1000 });
+    const body = anthropicCreate.mock.calls[0][0];
+    expect(body.temperature).toBeUndefined();
+    expect(body.thinking).toBeUndefined();
+    expect(body.output_config).toEqual({ effort: "low" });
+    expect(body.max_tokens).toBe(5024);
+  });
+
+  it("keeps both effort and the JSON schema when structured outputs are on", async () => {
+    vi.stubEnv("CLAUDE_STRUCTURED_OUTPUTS", "on");
+    try {
+      const schema = { type: "object" };
+      await anthropicAdapter.complete!("claude-sonnet-5-6", { messages: MESSAGES, jsonSchema: schema, timeoutMs: 1000 });
+      expect(anthropicCreate.mock.calls[0][0].output_config).toEqual({
+        effort: "low",
+        format: { type: "json_schema", schema },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("leaves the caller's token cap and output_config alone on Sonnet 5.5", async () => {
+    await anthropicAdapter.complete!("claude-sonnet-5-5", { messages: MESSAGES, maxTokens: 1024, timeoutMs: 1000 });
+    const body = anthropicCreate.mock.calls[0][0];
+    expect(body.max_tokens).toBe(1024);
+    expect(body.output_config).toBeUndefined();
+  });
+
+  it("throws when the output never matched the schema", async () => {
+    anthropicCreate.mockResolvedValue({
+      content: [{ type: "text", text: '{"title":"نا' }],
+      usage: { input_tokens: 10, output_tokens: 5 },
+      stop_reason: "schema_enforcement_failed",
+    });
+    await expect(
+      anthropicAdapter.complete!("claude-sonnet-5-6", { messages: MESSAGES, timeoutMs: 1000 }),
+    ).rejects.toThrow(/schema_enforcement_failed/);
   });
 
   it("still sends temperature to Sonnet 4.6", async () => {
@@ -93,6 +143,20 @@ describe("Claude-first editorial defaults", () => {
       const cfg = DEFAULT_FEATURES.find((f) => f.featureKey === key);
       expect(cfg?.primary.provider).toBe("anthropic");
       expect(cfg?.fallbackChain.some((f) => f.provider === "openai")).toBe(true);
+    },
+  );
+});
+
+describe("editorial features on Sonnet 5.6 (2026-12-21)", () => {
+  it("keeps headlines on Sonnet 5.5 (5.6 doubled their latency and cost)", () => {
+    expect(DEFAULT_FEATURES.find((f) => f.featureKey === "editor-headlines")?.primary.modelId).toBe("claude-sonnet-5-5");
+  });
+
+  it.each(["proofread", "irab", "opinion-writer-ideas", "opinion-writer-coach", "opinion-writer-first-reader"])(
+    "%s starts on Sonnet 5.6 and the model is priced",
+    (key) => {
+      expect(DEFAULT_FEATURES.find((f) => f.featureKey === key)?.primary.modelId).toBe("claude-sonnet-5-6");
+      expect(getDefaultModel("anthropic", "claude-sonnet-5-6")?.costPer1MOutput).toBe(10);
     },
   );
 });
