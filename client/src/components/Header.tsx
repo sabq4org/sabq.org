@@ -21,6 +21,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { lazy, Suspense, useEffect, useState } from "react";
 import "@/styles/header-brand.css";
+import "@/styles/apple-system-font.css";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
