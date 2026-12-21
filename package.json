@@ -129,7 +129,7 @@
     "lucide-react": "^0.453.0",
     "mailersend": "^2.6.0",
     "mailparser": "^3.9.0",
-    "mammoth": "^1.11.0",
+    "mammoth": "^1.12.3",
     "memoizee": "^0.4.17",
     "mqtt": "^5.15.2",
     "multer": "^2.5.0",
