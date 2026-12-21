@@ -17,25 +17,32 @@ html.apple-os .sabq-header-font {
 }
 
 /*
- * Phones on Apple devices (iPhone, and any Apple browser narrower than
- * 768px): the whole site switches to SF Arabic, with a type scale tuned for
- * it (SF Arabic sets wider and heavier than IBM Plex). Approved by the owner
- * on 2026-12-21 from the before/after mockup
- * https://claude.ai/artifact/Jt3rVB45AXhhnnrBMTQN2S
+ * The whole project on Apple devices (iPhone, iPad, Mac), at every screen
+ * width, public site and dashboard alike, reads in SF Arabic. Approved by
+ * the owner on 2026-12-21 («نعمم لكل المشروع») after the phone version.
  *
  * `!important` is needed because Tailwind's `font-sans` and ~40 stylesheet
  * rules name IBM Plex directly. Only the default visual variant is touched;
  * a reader who picked the magazine/classic/terminal variant keeps its font.
- * Code blocks and SVG keep their own fonts. Sizes keep the a11y text size
- * setting: rem follows the root size it changes, article sizes use
- * --a11y-text-scale like article-detail.css (sizes assume a 16px root).
+ * Code blocks and SVG keep their own fonts.
+ */
+html.apple-os:is([data-variant="ai-first"], :not([data-variant])) body,
+html.apple-os:is([data-variant="ai-first"], :not([data-variant])) body :where(:not(code, pre, kbd, samp, svg, svg *)) {
+  font-family: -apple-system, "SF Arabic", BlinkMacSystemFont, system-ui, sans-serif !important;
+}
+
+/*
+ * Phones on Apple devices (narrower than 768px) also get a type scale tuned
+ * for SF Arabic (it sets wider and heavier than IBM Plex). Approved by the
+ * owner on 2026-12-21 from the before/after mockup
+ * https://claude.ai/artifact/Jt3rVB45AXhhnnrBMTQN2S
+ * Larger screens keep the site's existing sizes.
+ *
+ * Sizes keep the a11y text size setting: rem follows the root size it
+ * changes, article sizes use --a11y-text-scale like article-detail.css
+ * (sizes assume a 16px root).
  */
 @media (max-width: 767px) {
-  html.apple-os:is([data-variant="ai-first"], :not([data-variant])) body,
-  html.apple-os:is([data-variant="ai-first"], :not([data-variant])) body :where(:not(code, pre, kbd, samp, svg, svg *)) {
-    font-family: -apple-system, "SF Arabic", BlinkMacSystemFont, system-ui, sans-serif !important;
-  }
-
   /* Article page */
   html.apple-os .article-detail-title {
     font-size: calc(26px * var(--a11y-text-scale, 1));
