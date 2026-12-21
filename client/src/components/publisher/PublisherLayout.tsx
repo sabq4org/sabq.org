@@ -13,6 +13,8 @@ import {
   FileBarChart,
   Share2,
   FolderKanban,
+  ShoppingBag,
+  ReceiptText,
   type LucideIcon,
 } from "lucide-react";
 import { NotificationBell } from "../NotificationBell";
@@ -63,6 +65,8 @@ const navItems: NavItem[] = [
   { id: "publisher-campaigns", href: "/dashboard/publisher/campaigns", label: "الحملات", short: "الحملات", icon: FolderKanban, testId: "nav-publisher-campaigns" },
   { id: "publisher-social", href: "/dashboard/publisher/social", label: "النشر الاجتماعي", short: "النشر الاجتماعي", icon: Share2, testId: "nav-publisher-social" },
   { id: "publisher-reports", href: "/dashboard/publisher/reports", label: "التقارير الشهرية", short: "التقارير", icon: FileBarChart, testId: "nav-publisher-reports" },
+  { id: "publisher-store", href: "/dashboard/publisher/store", label: "المتجر", short: "المتجر", icon: ShoppingBag, testId: "nav-publisher-store" },
+  { id: "publisher-orders", href: "/dashboard/publisher/orders", label: "طلباتي", short: "طلباتي", icon: ReceiptText, testId: "nav-publisher-orders" },
   { id: "publisher-credits", href: "/dashboard/publisher/credits", label: "الباقة وكشف الحساب", short: "الباقة", icon: CreditCard, testId: "nav-publisher-credits" },
   { id: "publisher-guide", href: "/dashboard/publisher/guide", label: "دليل النشر", short: "الدليل", icon: BookOpen, testId: "nav-publisher-guide" },
 ];
@@ -96,12 +100,20 @@ export function PublisherLayout({ children }: PublisherLayoutProps) {
     enabled: Boolean(user),
     staleTime: 30_000,
   });
-  const { data: socialSettings } = useQuery<{ mode: "off" | "approval" | "direct" }>({
+  const { data: storeOrders } = useQuery<{ orders: Array<{ status: string }> }>({
+    queryKey: ["/api/publisher/store/orders"],
+    enabled: Boolean(user),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const { data: socialSettings } = useQuery<{ mode: "off" | "approval" | "direct"; freeTweetMode?: "off" | "approval" | "direct" }>({
     queryKey: ["/api/publisher/portal/social/settings"],
     enabled: Boolean(user),
     staleTime: 5 * 60_000,
   });
-  const socialEnabled = Boolean(socialSettings && socialSettings.mode !== "off");
+  const socialEnabled = Boolean(socialSettings && (socialSettings.mode !== "off" || (socialSettings.freeTweetMode ?? "off") !== "off"));
+  // طلبات تنتظر فعلًا من الناشر (عرض سعر للسداد)
+  const ordersWaiting = (Array.isArray(storeOrders?.orders) ? storeOrders!.orders : []).filter((o) => o.status === "awaiting_payment").length;
 
   if (isLoading || !user) {
     return (
@@ -196,7 +208,7 @@ export function PublisherLayout({ children }: PublisherLayoutProps) {
               <small className="h">القائمة</small>
               {items.map((item) => {
                 const Icon = item.icon;
-                const count = item.id === "publisher-articles" ? needsChanges : 0;
+                const count = item.id === "publisher-articles" ? needsChanges : item.id === "publisher-orders" ? ordersWaiting : 0;
                 return (
                   <Link key={item.id} href={item.href} className={isActive(item.href) ? "on" : ""} data-testid={item.testId}>
                     <Icon size={20} />

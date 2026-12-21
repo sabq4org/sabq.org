@@ -10333,6 +10333,104 @@ export const publisherCreditLogs = pgTable("publisher_credit_logs", {
   index("publisher_credit_logs_created_at_idx").on(table.createdAt.desc()),
 ]);
 
+// ─── متجر الناشرين (shared/publisherStore.ts) ───
+// منتجات وباقات يضعها فريق سبق؛ الناشر يطلب ← عرض سعر ← سداد ← فاتورة ← يُفتح الرصيد.
+export const publisherStoreItems = pgTable("publisher_store_items", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  kind: text("kind").default("product").notNull(), // product | package
+  name: text("name").notNull(),
+  description: text("description"),
+  newsCredits: integer("news_credits").default(0).notNull(),
+  newsUnlimited: boolean("news_unlimited").default(false).notNull(),
+  // تغريدات مفردة (لا ترتبط بخبر). تغريدة الخبر تابعة للخبر ولا تُعد هنا.
+  tweetCredits: integer("tweet_credits").default(0).notNull(),
+  validityMonths: integer("validity_months").default(12).notNull(),
+  priceHalalas: integer("price_halalas").notNull(), // قبل الضريبة
+  compareAtHalalas: integer("compare_at_halalas"),
+  audience: text("audience").default("all").notNull(), // all | individual | organization
+  badge: text("badge"),
+  isActive: boolean("is_active").default(true).notNull(),
+  displayOrder: integer("display_order").default(0).notNull(),
+  createdBy: varchar("created_by"),
+  updatedBy: varchar("updated_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("publisher_store_items_active_idx").on(table.isActive, table.displayOrder),
+]);
+export type PublisherStoreItem = typeof publisherStoreItems.$inferSelect;
+
+export const publisherStoreOrders = pgTable("publisher_store_orders", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  orderNumber: text("order_number").notNull().unique(),
+  publisherId: varchar("publisher_id").references(() => publishers.id, { onDelete: "cascade" }).notNull(),
+  requestedBy: varchar("requested_by"),
+  // pending_review | awaiting_payment | payment_submitted | paid | rejected | cancelled
+  status: text("status").default("pending_review").notNull(),
+  buyerKind: text("buyer_kind").default("organization").notNull(),
+  lines: jsonb("lines").notNull(), // StoreOrderLine[] لقطة وقت الطلب
+  subtotalHalalas: integer("subtotal_halalas").notNull(),
+  vatHalalas: integer("vat_halalas").notNull(),
+  totalHalalas: integer("total_halalas").notNull(),
+  note: text("note"),
+  rejectReason: text("reject_reason"),
+  receiptKey: text("receipt_key"),
+  receiptType: text("receipt_type"),
+  receiptAt: timestamp("receipt_at"),
+  quoteDoc: jsonb("quote_doc"), // StoreOrderDoc
+  invoiceDoc: jsonb("invoice_doc"), // StoreOrderDoc
+  accountingNotifiedAt: timestamp("accounting_notified_at"),
+  approvedBy: varchar("approved_by"),
+  approvedAt: timestamp("approved_at"),
+  paidConfirmedBy: varchar("paid_confirmed_by"),
+  paidConfirmedAt: timestamp("paid_confirmed_at"),
+  closedBy: varchar("closed_by"),
+  closedAt: timestamp("closed_at"),
+  newsCreditId: varchar("news_credit_id"),
+  tweetCreditId: varchar("tweet_credit_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("publisher_store_orders_publisher_idx").on(table.publisherId, table.createdAt.desc()),
+  index("publisher_store_orders_status_idx").on(table.status),
+]);
+export type PublisherStoreOrder = typeof publisherStoreOrders.$inferSelect;
+
+// رصيد التغريدات المفردة المشترى من المتجر (مستقل عن رصيد الأخبار).
+export const publisherTweetCredits = pgTable("publisher_tweet_credits", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  publisherId: varchar("publisher_id").references(() => publishers.id, { onDelete: "cascade" }).notNull(),
+  orderId: varchar("order_id"),
+  totalCredits: integer("total_credits").notNull(),
+  usedCredits: integer("used_credits").default(0).notNull(),
+  remainingCredits: integer("remaining_credits").notNull(),
+  startDate: timestamp("start_date").defaultNow().notNull(),
+  expiryDate: timestamp("expiry_date"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("publisher_tweet_credits_publisher_idx").on(table.publisherId, table.isActive),
+]);
+export type PublisherTweetCredit = typeof publisherTweetCredits.$inferSelect;
+
+export const publisherTweetCreditLogs = pgTable("publisher_tweet_credit_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  publisherId: varchar("publisher_id").references(() => publishers.id, { onDelete: "cascade" }).notNull(),
+  creditId: varchar("credit_id").references(() => publisherTweetCredits.id, { onDelete: "cascade" }).notNull(),
+  postId: varchar("post_id"),
+  actionType: text("action_type").notNull(), // credit_added | credit_used | credit_refunded
+  creditsChanged: integer("credits_changed").notNull(),
+  creditsAfter: integer("credits_after").notNull(),
+  performedBy: varchar("performed_by"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("publisher_tweet_credit_logs_publisher_idx").on(table.publisherId, table.createdAt.desc()),
+  uniqueIndex("uq_publisher_tweet_credit_logs_post_action").on(table.postId, table.actionType).where(sql`post_id IS NOT NULL`),
+]);
+
 // دليل الناشر: صفحات إرشادية تحررها الإدارة وتظهر في بوابة الناشر
 // (سياسات المحتوى، حقوق الصور، كيف يعمل الرصيد، ...)
 export const publisherGuideSections = pgTable("publisher_guide_sections", {

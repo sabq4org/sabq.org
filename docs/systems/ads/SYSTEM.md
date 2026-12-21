@@ -1,6 +1,6 @@
 # نظام الإعلانات (`ads`)
 
-> آخر مراجعة: 2026-12-13 | المالك: monetization
+> آخر مراجعة: 2026-12-21 | المالك: monetization
 
 ## الغرض
 إعلانات عادية ومدمجة، بوابة معلنين، مدفوعات، وتحليلات حملات.
@@ -86,6 +86,7 @@
 - جدول جديد `sabq_ad_accounting_docs` (`migrations/20261214_sabq_ad_accounting_docs.sql`، ينفذه المالك قبل الدمج). المستند: quote | invoice، status ready | sent | void، PDF في التخزين الخاص `sabq-ads-accounting/<adId>/`.
 - الإعداد `system_settings.sabq_ads_accounting` (`shared/sabqAdsAccounting.ts`): البوت المختار، بريد التنبيه، الويب هوك (https فقط) ومفتاحه `whsec_` (لا يخرج من الخادم إلا مرة عند إنشائه)، ومفتاحا الإرسال التلقائي (مغلقان افتراضيًا).
 - اختيار البوت يمنحه في سياسة الموصل 3 عمليات فقط (`ACCOUNTANT_READ_OPS`/`WRITE_OPS` عبر `grantBotOperations`)، والمسارات نفسها تتحقق أن `req.user` هو البوت المختار (`requireAccountant`)، لا الأدوار. لا تعطِ البوت دور محرر: مسارات `/api/sabq-ads` القديمة للفريق تقرأ بيانات الفاتورة بالأدوار.
+- منذ 2026-12-21 يمنحه أيضًا 3 عمليات لـ«متجر الناشرين» (`/api/publisher-store/accounting/*`، انظر `docs/systems/editorial/SYSTEM.md` صف «متجر الناشرين»). `notifyAccountantBot` في `server/services/sabqAdsAccounting.ts` يرسل تنبيه المتجر بالبريد والويب هوك نفسيهما، والإرسال التلقائي للإعلانات لا ينطبق على المتجر (مستند المتجر يظهر للناشر فور رفعه).
 - البوت: `GET /api/sabq-ads/accounting/queue`، `GET .../orders/:id` (بيانات الفاتورة + روابط الملفين 10 دقائق)، `POST .../orders/:id/documents` (عرض سعر قبل السداد، فاتورة بعده بمبلغ المسدد ±1 ريال).
 - الفريق: `GET .../board`، `GET .../docs/:id/file`، `POST .../docs/:id/send` (حساس في MCP: كلمة send)، `POST .../orders/:id/renotify`. الإدارة: `GET/PUT .../settings`، `POST .../webhook-key`، `POST .../webhook-test`.
 - المعلن: `GET /api/advertiser/portal/documents(/:id/file)` و`GET /api/sabq-ads/public/order/:token/documents/:id` (المرسل فقط).

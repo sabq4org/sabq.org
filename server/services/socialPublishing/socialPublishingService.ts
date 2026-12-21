@@ -551,6 +551,12 @@ export async function cancelPost(
       409,
     );
   }
+  if (!updated.articleId && updated.publisherId) {
+    // تغريدة مفردة خُصمت من رصيد متجر الناشرين: تعود للرصيد (مرة واحدة).
+    void import("../publisherStoreService")
+      .then((m) => m.refundStoreTweet({ postId: updated.id }, canceledByUserId))
+      .catch((err) => console.error(`${LOG_PREFIX} فشل إعادة رصيد التغريدة المفردة:`, err));
+  }
   if (updated.articleId || updated.publisherId) {
     void notifyAuthorOfSocialPostStatus(updated.id, "social_rejected", {
       reviewerNote: reason,

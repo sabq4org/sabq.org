@@ -121,8 +121,17 @@ export const accountingDocUploadSchema = z
 export type AccountingDocUpload = z.infer<typeof accountingDocUploadSchema>;
 
 /** عمليات الموصل التي يحتاجها البوت (تُمنح له تلقائيًا عند اختياره في الإعدادات). */
-export const ACCOUNTANT_READ_OPS = ["GET /api/sabq-ads/accounting/queue", "GET /api/sabq-ads/accounting/orders/:id"] as const;
-export const ACCOUNTANT_WRITE_OPS = ["POST /api/sabq-ads/accounting/orders/:id/documents"] as const;
+// + عمليات «متجر الناشرين» (shared/publisherStore.ts): البوت نفسه يصدر عروض أسعاره وفواتيره.
+export const ACCOUNTANT_READ_OPS = [
+  "GET /api/sabq-ads/accounting/queue",
+  "GET /api/sabq-ads/accounting/orders/:id",
+  "GET /api/publisher-store/accounting/queue",
+  "GET /api/publisher-store/accounting/orders/:id",
+] as const;
+export const ACCOUNTANT_WRITE_OPS = [
+  "POST /api/sabq-ads/accounting/orders/:id/documents",
+  "POST /api/publisher-store/accounting/orders/:id/documents",
+] as const;
 
 /** مستند كما يظهر للفريق والبوت. */
 export interface AccountingDocView {

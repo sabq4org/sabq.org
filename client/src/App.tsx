@@ -481,6 +481,8 @@ const PublisherArticles = lazy(() => retryImport(() => import("@/pages/publisher
 const PublisherArticleEditor = lazy(() => retryImport(() => import("@/pages/publisher/PublisherArticleEditor")));
 const PublisherCredits = lazy(() => retryImport(() => import("@/pages/publisher/PublisherCredits")));
 const PublisherGuide = lazy(() => retryImport(() => import("@/pages/publisher/PublisherGuide")));
+const PublisherStore = lazy(() => retryImport(() => import("@/pages/publisher/PublisherStore")));
+const PublisherStoreOrders = lazy(() => retryImport(() => import("@/pages/publisher/PublisherStoreOrders")));
 const PublisherArticleReport = lazy(() => retryImport(() => import("@/pages/publisher/PublisherArticleReport")));
 const PublisherReports = lazy(() => retryImport(() => import("@/pages/publisher/PublisherReports")));
 const PublisherSocialCompose = lazy(() => retryImport(() => import("@/pages/publisher/PublisherSocialCompose")));
@@ -490,6 +492,8 @@ const PublisherCampaigns = lazy(() => retryImport(() => import("@/pages/publishe
 const PublisherCampaign = lazy(() => retryImport(() => import("@/pages/publisher/PublisherCampaign")));
 const AdminPublisherCampaign = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherCampaign")));
 const AdminPublisherGuide = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherGuide")));
+const AdminPublisherStoreItems = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherStoreItems")));
+const AdminPublisherStoreOrders = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherStoreOrders")));
 const AdminPublishers = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublishers")));
 const AdminPublisherDetails = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherDetails")));
 const AdminPublisherArticles = lazy(() => retryImport(() => import("@/pages/admin/publishers/AdminPublisherArticles")));
@@ -1253,6 +1257,8 @@ function Router() {
         <Route path="/dashboard/publisher/campaigns/:id">{() => <LazyRoute component={PublisherCampaign} />}</Route>
         <Route path="/dashboard/publisher/credits">{() => <LazyRoute component={PublisherCredits} />}</Route>
         <Route path="/dashboard/publisher/guide">{() => <LazyRoute component={PublisherGuide} />}</Route>
+        <Route path="/dashboard/publisher/store">{() => <LazyRoute component={PublisherStore} />}</Route>
+        <Route path="/dashboard/publisher/orders">{() => <LazyRoute component={PublisherStoreOrders} />}</Route>
         
         {/* Admin Publisher Management Routes */}
         <Route path="/dashboard/admin/publisher-applications">{() => <LazyRoute component={AdminPublisherApplications} />}</Route>
@@ -1268,6 +1274,8 @@ function Router() {
         <Route path="/dashboard/admin/publisher-notifications/:id">{() => <LazyRoute component={AdminPublisherNotificationAgency} />}</Route>
         <Route path="/dashboard/admin/publisher-campaigns/:id">{() => <LazyRoute component={AdminPublisherCampaign} />}</Route>
         <Route path="/dashboard/admin/publisher-guide">{() => <LazyRoute component={AdminPublisherGuide} />}</Route>
+        <Route path="/dashboard/admin/publisher-store">{() => <LazyRoute component={AdminPublisherStoreItems} />}</Route>
+        <Route path="/dashboard/admin/publisher-store/orders">{() => <LazyRoute component={AdminPublisherStoreOrders} />}</Route>
         
         {/* Correspondent Registration Routes */}
         <Route path="/correspondent/register">{() => <LazyRoute component={CorrespondentRegister} />}</Route>

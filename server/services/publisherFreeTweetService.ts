@@ -2,6 +2,8 @@
 // بخبر منشور. يفعّلها فريق سبق لكل وكالة على حدة (مغلق / بموافقة / فوري)،
 // مستقلة عن إعداد تغريدات الأخبار. تمر بمسار النشر الاجتماعي نفسه
 // (articleId فارغ + publisherId)، ولا تُخصم من باقة الأخبار.
+// متجر الناشرين (12-21): من اشترى «تغريدات مفردة» تُفتح له بموافقة سبق، وتُخصم
+// من رصيدها إلا إذا كانت باقة أخباره السارية مفتوحة. الإعداد اليدوي يبقى كما هو بلا عدّ.
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "../db";
 import { socialPosts, type Publisher, type SocialPost } from "@shared/schema";
@@ -17,6 +19,7 @@ import {
 } from "./socialPublishing/socialPublishingService";
 import { activeSocialTransport } from "./socialPublishing/publerApiClient";
 import { notifyAdmins } from "./publisherPortalService";
+import { chargeStoreTweet, effectiveFreeTweetAccess, linkTweetChargeToPost, refundStoreTweet } from "./publisherStoreService";
 import { notifyStaffDeskOfSocialProposal } from "./staffAppPushService";
 import { clipDeskAlertExcerpt } from "./deskBotAlerts";
 import {
@@ -88,8 +91,14 @@ async function loadEditableFreeTweet(publisher: Publisher, postId: string) {
   return post ?? null;
 }
 
+/** الوضع الفعلي: الإعداد اليدوي، أو رصيد المتجر (بموافقة سبق). */
+export async function agencyFreeTweetModeEffective(publisher: Publisher): Promise<AgencySocialMode> {
+  return (await effectiveFreeTweetAccess(publisher)).mode;
+}
+
 export async function getAgencyFreeTweetStatus(publisher: Publisher, postId?: string | null) {
-  const mode = agencyFreeTweetMode(publisher);
+  const access = await effectiveFreeTweetAccess(publisher);
+  const mode = access.mode;
   const account = await getConnectedAccount("x");
   const post = postId ? await loadEditableFreeTweet(publisher, postId) : null;
   if (postId && !post) throw new SocialPublishValidationError("التغريدة غير موجودة أو لم تعد قابلة للتعديل", 404);
@@ -101,6 +110,8 @@ export async function getAgencyFreeTweetStatus(publisher: Publisher, postId?: st
     agencyName: publisher.agencyName,
     videoSupported: activeSocialTransport() === "publer",
     post: post ? toFreeTweetView(post) : null,
+    // رصيد المتجر: metered = تُخصم كل تغريدة جديدة، remaining = الباقي (null = لا باقة متجر)
+    store: { source: access.source, metered: access.metered, remaining: access.remaining },
   };
 }
 
@@ -126,8 +137,9 @@ export async function saveAgencyFreeTweet(
   postId: string | null = null,
   now = new Date(),
 ): Promise<{ outcome: FreeTweetOutcome; post: SocialPost }> {
-  const mode = agencyFreeTweetMode(publisher);
-  if (mode === "off") throw new SocialPublishValidationError("التغريدات المفردة غير مفعّلة لوكالتكم", 403);
+  const access = await effectiveFreeTweetAccess(publisher);
+  const mode = access.mode;
+  if (mode === "off") throw new SocialPublishValidationError("التغريدات المفردة غير مفعّلة لوكالتكم. اطلبوها من «المتجر».", 403);
   if (!allowedAgencyActions(mode).includes(input.action)) {
     throw new SocialPublishValidationError(
       mode === "approval" ? "التغريدات المفردة لوكالتكم تُرسل لموافقة فريق سبق" : "إجراء غير متاح",
@@ -169,19 +181,30 @@ export async function saveAgencyFreeTweet(
     if (!updated) throw new SocialPublishValidationError("تعذر التعديل، التغريدة دخلت مرحلة النشر", 409);
     post = updated;
   } else {
-    post = await createDraftPost({
-      articleId: null,
-      text,
-      textSource: "custom",
-      includeLink: Boolean(linkUrl),
-      linkUrl,
-      imageSource: "none",
-      imageUrl: null,
-      ...media,
-      createdByUserId: userId,
-      publisherId: publisher.id,
-      requestedAt: askedAt,
-    });
+    // رصيد المتجر: نخصم قبل الإنشاء، ونعيده إن فشل الإنشاء.
+    const charge = access.metered ? await chargeStoreTweet(publisher.id, userId, now) : null;
+    if (access.metered && !charge) {
+      throw new SocialPublishValidationError("انتهى رصيد التغريدات المفردة. اطلبوا رصيدًا من «المتجر».", 402);
+    }
+    try {
+      post = await createDraftPost({
+        articleId: null,
+        text,
+        textSource: "custom",
+        includeLink: Boolean(linkUrl),
+        linkUrl,
+        imageSource: "none",
+        imageUrl: null,
+        ...media,
+        createdByUserId: userId,
+        publisherId: publisher.id,
+        requestedAt: askedAt,
+      });
+    } catch (err) {
+      if (charge) await refundStoreTweet({ logId: charge.logId }, userId).catch(() => undefined);
+      throw err;
+    }
+    if (charge) await linkTweetChargeToPost(charge.logId, post.id);
   }
 
   const alert = (headline: string) =>

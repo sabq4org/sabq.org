@@ -1,7 +1,7 @@
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { hasRole, type User } from "@/hooks/useAuth";
-import { Users, FileCheck, BarChart3, BellRing } from "lucide-react";
+import { Users, FileCheck, BarChart3, BellRing, ShoppingBag } from "lucide-react";
 import { PortalRoot } from "@/components/publishers-portal/PortalUi";
 import type { ActionQueueItem } from "@shared/publisherCampaigns";
 
@@ -34,6 +34,12 @@ const navItems: NavItem[] = [
     testId: "nav-analytics",
   },
   {
+    href: "/dashboard/admin/publisher-store",
+    label: "المتجر",
+    icon: ShoppingBag,
+    testId: "nav-publisher-store",
+  },
+  {
     href: "/dashboard/admin/publisher-notifications",
     label: "سجل الإشعارات",
     icon: BellRing,
@@ -51,6 +57,15 @@ export function AdminPublisherNav() {
     queryKey: ["/api/admin/publishers/action-queue"],
     refetchInterval: 60_000,
   });
+  const { data: storeOrders } = useQuery<{ orders: Array<{ status: string }> }>({
+    queryKey: ["/api/admin/publisher-store/orders"],
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  // ما ينتظر قرار الفريق: طلب جديد أو إيصال تحويل وصل
+  const storeCount = (Array.isArray(storeOrders?.orders) ? storeOrders!.orders : []).filter(
+    (o) => o.status === "pending_review" || o.status === "payment_submitted",
+  ).length;
   const reviewCount = (Array.isArray(queue?.sabq) ? queue!.sabq : []).filter((i) => i.kind === "article_review").length;
 
   const isActive = (href: string) => {
@@ -70,7 +85,7 @@ export function AdminPublisherNav() {
         {navItems.filter((item) => !item.adminOnly || isAdmin).map((item) => {
           const Icon = item.icon;
           const active = isActive(item.href);
-          const count = item.testId === "nav-review-articles" ? reviewCount : 0;
+          const count = item.testId === "nav-review-articles" ? reviewCount : item.testId === "nav-publisher-store" ? storeCount : 0;
           return (
             <Link key={item.href} href={item.href} className={active ? "on" : ""} data-testid={item.testId}>
               <Icon className="h-[18px] w-[18px]" />
