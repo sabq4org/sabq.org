@@ -403,6 +403,17 @@
         "tests/unit/internalAnnouncementTargeting.test.ts",
         "tests/unit/editorialStakeholders.test.ts",
         "server/routes/publisherPortal.ts",
+        "shared/publisherStore.ts",
+        "server/services/publisherStoreService.ts",
+        "server/routes/publisherStore.ts",
+        "client/src/pages/publisher/PublisherStore.tsx",
+        "client/src/pages/publisher/PublisherStoreOrders.tsx",
+        "client/src/pages/admin/publishers/AdminPublisherStoreItems.tsx",
+        "client/src/pages/admin/publishers/AdminPublisherStoreOrders.tsx",
+        "client/src/components/publisher-store/storeUi.tsx",
+        "client/src/components/publisher-store/storeStyles.ts",
+        "migrations/20261221_publisher_store.sql",
+        "tests/unit/publisherStore.test.ts",
         "server/services/publisherPortalService.ts",
         "server/services/publisherCreditService.ts",
         "scripts/publisher-credit-reconcile.ts",
@@ -731,7 +742,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-20"
+      "lastReviewed": "2026-12-21"
     },
     {
       "id": "ifox",
@@ -1223,7 +1234,7 @@
       "owners": [
         "monetization"
       ],
-      "lastReviewed": "2026-12-15"
+      "lastReviewed": "2026-12-21"
     },
     {
       "id": "auth-rbac",

@@ -247,7 +247,7 @@ export async function accountingOrderDetails(adId: string) {
 
 // ─── رفع المستند ───
 
-function decodePdf(b64: string): Buffer {
+export function decodePdf(b64: string): Buffer {
   const clean = b64.replace(/^data:application\/pdf;base64,/, "").replace(/\s+/g, "");
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) throw new SabqAdsError("بيانات الملف ليست base64 صحيحة");
   const buf = Buffer.from(clean, "base64");
@@ -313,11 +313,11 @@ export async function uploadAccountingDoc(adId: string, input: AccountingDocUplo
 
 // ─── الإرسال للمعلن ───
 
-async function emailWithTimeout(o: { to: string; subject: string; lines: string[] }, ms = 15_000): Promise<boolean> {
+export async function emailWithTimeout(o: { to: string; subject: string; lines: string[]; footer?: string }, ms = 15_000): Promise<boolean> {
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
   const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:15px;line-height:1.8;color:#1B2B3A">${o.lines
     .map((l) => `<p>${esc(l)}</p>`)
-    .join("")}<p style="color:#6B7A89;font-size:13px">إعلانات سبق</p></div>`;
+    .join("")}<p style="color:#6B7A89;font-size:13px">${esc(o.footer || "إعلانات سبق")}</p></div>`;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const r = await Promise.race([
@@ -481,6 +481,40 @@ export async function notifyAccounting(event: AccountingEvent, adId: string | nu
     }
   } catch (err) {
     console.error("[sabq-ads] accounting notify failed", (err as Error).message);
+  }
+  return out;
+}
+
+/**
+ * تنبيه البوت من نظام آخر (متجر الناشرين): بريده + الويب هوك نفسه الموقّع.
+ * الحمولة بلا بيانات شخصية؛ البوت يقرأ التفاصيل عبر الموصل. أفضل جهد.
+ */
+export async function notifyAccountantBot(o: {
+  event: string;
+  subject: string;
+  lines: string[];
+  payload: Record<string, unknown>;
+}): Promise<{ email: boolean; webhook: number | null; enabled: boolean }> {
+  const out = { email: false, webhook: null as number | null, enabled: false };
+  try {
+    const s = await getAccountingSettings();
+    if (!s.enabled) return out;
+    out.enabled = true;
+    const body = JSON.stringify({ event: o.event, occurredAt: new Date().toISOString(), source: "sabq.org", ...o.payload });
+    if (s.emailAlerts && s.botEmail) {
+      out.email = await emailWithTimeout({ to: s.botEmail, subject: o.subject, lines: [...o.lines, body], footer: "محاسب سبق" });
+    }
+    const url = s.webhookUrl ? allowedWebhookUrl(s.webhookUrl) : null;
+    if (url) {
+      try {
+        out.webhook = await postSigned(url, body, s.webhookKey, o.event);
+        await recordWebhook(o.event, out.webhook, out.webhook >= 200 && out.webhook < 300);
+      } catch {
+        await recordWebhook(o.event, null, false);
+      }
+    }
+  } catch (err) {
+    console.error("[accounting] bot alert failed", (err as Error).message);
   }
   return out;
 }

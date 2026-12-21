@@ -56,7 +56,7 @@ import {
 } from "../services/publisherSocialService";
 import { SocialPublishValidationError } from "../services/socialPublishing/socialPublishingService";
 import {
-  agencyFreeTweetMode,
+  agencyFreeTweetModeEffective,
   getAgencyFreeTweetStatus,
   saveAgencyFreeTweet,
 } from "../services/publisherFreeTweetService";
@@ -551,7 +551,7 @@ function socialError(res: Response, error: unknown, fallback: string) {
 
 router.get("/api/publisher/portal/social/settings", async (req, res) => {
   const publisher = (req as any).publisher;
-  res.json({ mode: agencySocialMode(publisher), freeTweetMode: agencyFreeTweetMode(publisher) });
+  res.json({ mode: agencySocialMode(publisher), freeTweetMode: await agencyFreeTweetModeEffective(publisher) });
 });
 
 router.get("/api/publisher/portal/social/posts", async (req, res) => {
@@ -663,7 +663,7 @@ router.post("/api/publisher/portal/social/free", async (req, res) => {
 router.post("/api/publisher/portal/social/media/upload-url", async (req, res) => {
   try {
     const publisher = (req as any).publisher;
-    if (agencySocialMode(publisher) === "off" && agencyFreeTweetMode(publisher) === "off") {
+    if (agencySocialMode(publisher) === "off" && (await agencyFreeTweetModeEffective(publisher)) === "off") {
       return res.status(403).json({ message: "النشر الاجتماعي غير مفعّل لوكالتكم" });
     }
     const { ObjectStorageService } = await import("../objectStorage");

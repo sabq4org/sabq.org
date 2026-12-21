@@ -23,6 +23,8 @@ interface FreeTweetStatus {
   accountHandle: string;
   agencyName: string;
   videoSupported: boolean;
+  /** رصيد متجر الناشرين: metered = تُخصم كل تغريدة جديدة من remaining. */
+  store?: { source: "manual" | "store" | "none"; metered: boolean; remaining: number | null };
   post: {
     id: string;
     status: string;
@@ -327,9 +329,16 @@ export default function PublisherFreeTweetCompose() {
           title={editing ? "تعديل التغريدة" : "تغريدة جديدة"}
           sub="تغريدة على حساب سبق في إكس، لا ترتبط بخبر."
           actions={
-            <span className={`pp-tag ${approval ? "t-a" : "t-g"}`} style={{ fontSize: 13, padding: "4px 12px" }}>
-              {approval ? "تمر على فريق سبق قبل النشر" : "تُنشر دون مراجعة"}
-            </span>
+            <>
+              {data.store?.source === "store" ? (
+                <span className="pp-tag t-v" style={{ fontSize: 13, padding: "4px 12px" }} data-testid="free-tweet-store-balance">
+                  {data.store.metered ? `رصيدكم: ${data.store.remaining ?? 0} تغريدة مفردة` : "مع باقتكم المفتوحة: لا تُخصم"}
+                </span>
+              ) : null}
+              <span className={`pp-tag ${approval ? "t-a" : "t-g"}`} style={{ fontSize: 13, padding: "4px 12px" }}>
+                {approval ? "تمر على فريق سبق قبل النشر" : "تُنشر دون مراجعة"}
+              </span>
+            </>
           }
         />
         <PortalHero

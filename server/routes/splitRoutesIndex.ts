@@ -149,6 +149,7 @@ import surveysRouter from "./surveys";
 import correspondentApplicationsRouter from "./correspondentApplications";
 import promoteCorrespondentRouter from "./promoteCorrespondent";
 import publisherPortalRouter from "./publisherPortal";
+import publisherStoreRouter from "./publisherStore";
 import publisherCampaignsRouter from "./publisherCampaigns";
 import publisherApplicationsRouter from "./publisherApplications";
 import publisherOnBehalfRouter from "./publisherOnBehalf";
@@ -301,6 +302,7 @@ export function registerSplitRoutes(app: Express) {
   app.use(publisherOnBehalfRouter);
   app.use(adminPublisherNotificationsRouter);
   app.use(publisherPortalRouter);
+  app.use(publisherStoreRouter);
   app.use(deployWebhooksRouter);
   app.use(mailersendWebhookRouter);
   app.use(cspReportRouter);
