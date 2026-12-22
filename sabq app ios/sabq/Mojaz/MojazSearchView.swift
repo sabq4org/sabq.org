@@ -12,6 +12,7 @@ struct MojazSearchView: View {
     @State private var isSearching = false
     @State private var didFail = false
     @State private var attempt = 0
+    @State private var keywords: [String] = []
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -43,6 +44,10 @@ struct MojazSearchView: View {
         .sabqScreen("Search")
         .onAppear { MojazShellState.shared.isSearchVisible = true }
         .onDisappear { MojazShellState.shared.isSearchVisible = false }
+        .task {
+            // قائمة الرئيسية قد تصل بلا كلمات رائجة، فنطلبها من مصدرها.
+            if keywords.isEmpty { keywords = (try? await APIClient.shared.fetchTrendingKeywords()) ?? [] }
+        }
         .task(id: "\(trimmed)#\(attempt)") { await search() }
     }
 
@@ -87,7 +92,7 @@ struct MojazSearchView: View {
     // MARK: قبل السؤال
 
     private var topics: [String] {
-        Array(store.trendingKeywords.filter { !$0.isEmpty }.prefix(4))
+        Array((keywords.isEmpty ? store.trendingKeywords : keywords).filter { !$0.isEmpty }.prefix(4))
     }
 
     private var suggestions: some View {

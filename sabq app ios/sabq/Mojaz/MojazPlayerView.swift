@@ -145,7 +145,6 @@ struct MojazPlayerView: View {
             } else {
                 MojazKaraoke(text: brief.text(for: article), isPlaying: brief.isExpanded && brief.isPlaying && !brief.isPreparing)
                     .id(article.id)
-                    .padding(.top, 10)
                     .padding(.horizontal, 4)
             }
 
@@ -313,6 +312,7 @@ private struct MojazKaraoke: View {
                                 .id(word.id)
                         }
                     }
+                    .padding(.top, 24)
                     .padding(.bottom, 60)
                 }
                 .scrollDisabled(isPlaying)
@@ -326,10 +326,15 @@ private struct MojazKaraoke: View {
         }
         .frame(maxHeight: .infinity)
         .mask {
-            LinearGradient(
-                stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.72), .init(color: .clear, location: 1)],
-                startPoint: .top, endPoint: .bottom
-            )
+            VStack(spacing: 0) {
+                // السطر الخارج من الأعلى يتلاشى بدل أن يُقصّ من نصفه.
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 28)
+                LinearGradient(
+                    stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7), .init(color: .clear, location: 1)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
         }
         .onChange(of: player.currentTime) { _, _ in tick = Date() }
         .accessibilityElement(children: .ignore)
