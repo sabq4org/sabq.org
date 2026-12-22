@@ -1,12 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
+
+vi.mock("../../server/services/authCodeTable", async () => (await import("./helpers/missingAuthCodeTable")).default);
+
 import {
   createTwoFactorChallenge,
   resolveTwoFactorChallenge,
   consumeTwoFactorChallenge,
 } from "../../server/services/mobileTwoFactorChallenge";
 
-// Guards the token-based mobile 2FA flow (security audit S-01). Without REDIS_URL
-// the store uses its in-memory fallback, which is what these assertions exercise.
+// Guards the token-based mobile 2FA flow (security audit S-01). Without Redis
+// or the auth_codes table the store falls back to process memory, which these assertions exercise.
 // Security-critical properties: resolve fails closed on every bad path, and a
 // challenge only stops working once explicitly consumed (on successful verify) —
 // so a wrong code can be retried but a password alone never mints a session.

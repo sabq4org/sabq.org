@@ -1,8 +1,8 @@
 /**
  * رموز التحقق (OTP) المولَّدة داخل سبق — مستقلة عن المزوّد.
  *
- * الرمز 6 أرقام، يُخزّن مهشّرًا (sha256 + secret + salt عشوائي) في Redis
- * (fallback ذاكرة محليًا) بمفتاح otp:{purpose}:{phone}:
+ * الرمز 6 أرقام، يُخزّن مهشّرًا (sha256 + secret + salt عشوائي) في المخزن
+ * المشترك بين النسخ (authCodeStore.ts) بمفتاح otp:{purpose}:{phone}:
  *   • صلاحية 5 دقائق، 5 محاولات تحقق ثم يُحذف.
  *   • حد إرسال: 3 رسائل لكل رقم/غرض خلال 15 دقيقة، وفاصل 60 ثانية بين رسالتين.
  *   • النص يحمل سطر `@sabq.org #123456` في آخره ليعمل التعبئة التلقائية
@@ -12,7 +12,7 @@
  * إن لم يكن أي موصل مهيّأً نعيد configured=false ليتراجع المستدعي لمسار Twilio Verify القديم.
  */
 import crypto from "crypto";
-import { getRedisSessionAdapter } from "../redis";
+import { __resetAuthCodeMemory, authCodeClaim, authCodeDelete, authCodeGet, authCodeSet } from "./authCodeStore";
 import { maskPhone, sendSms, type RoutedSmsResult } from "./sms/smsRouter";
 
 export type OtpPurpose = "login" | "2fa" | "phone_verify";
@@ -35,54 +35,14 @@ interface SendLog {
   windowExpiresAt: number;
 }
 
-const memory = new Map<string, { value: string; expiresAt: number }>();
-function sweep() {
-  const now = Date.now();
-  for (const [k, e] of memory) if (e.expiresAt <= now) memory.delete(k);
-}
-
-async function kvGet(key: string): Promise<string | null> {
-  const redis = getRedisSessionAdapter();
-  if (redis) return redis.get(key);
-  sweep();
-  const e = memory.get(key);
-  return e && e.expiresAt > Date.now() ? e.value : null;
-}
-async function kvSet(key: string, value: string, ttlSeconds: number): Promise<void> {
-  const redis = getRedisSessionAdapter();
-  if (redis) {
-    await redis.set(key, value, { expiration: { type: "EX", value: ttlSeconds } });
-    return;
-  }
-  memory.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
-}
-async function kvDel(key: string): Promise<void> {
-  const redis = getRedisSessionAdapter();
-  if (redis) {
-    await redis.del(key);
-    return;
-  }
-  memory.delete(key);
-}
-
 /**
  * يحجز خانة المحاولة التالية (1..OTP_MAX_ATTEMPTS) لهذا الرمز بالذات، أو null
  * إن استُنفدت. كل خانة مفتاح SET NX مستقل، فطلبان متوازيان لا يأخذان الخانة
  * نفسها. الـsalt في المفتاح يجعل الرمز الجديد يبدأ بعدّاد جديد.
  */
 async function claimAttemptSlot(key: string, salt: string, ttlSeconds: number): Promise<number | null> {
-  const redis = getRedisSessionAdapter();
   for (let slot = 1; slot <= OTP_MAX_ATTEMPTS; slot++) {
-    const slotKey = `${key}:try:${salt}:${slot}`;
-    if (redis) {
-      if ((await redis.setLock(slotKey, "1", ttlSeconds * 1000)) === "OK") return slot;
-      continue;
-    }
-    sweep();
-    if (!memory.has(slotKey)) {
-      memory.set(slotKey, { value: "1", expiresAt: Date.now() + ttlSeconds * 1000 });
-      return slot;
-    }
+    if (await authCodeClaim(`${key}:try:${salt}:${slot}`, ttlSeconds)) return slot;
   }
   return null;
 }
@@ -127,7 +87,7 @@ export interface SendOtpResult {
 /** يولّد رمزًا ويخزّنه ويرسله. لا يرمي. */
 export async function sendOtp(phoneE164: string, purpose: OtpPurpose): Promise<SendOtpResult> {
   const now = Date.now();
-  const logRaw = await kvGet(sendKey(purpose, phoneE164));
+  const logRaw = await authCodeGet(sendKey(purpose, phoneE164));
   let log: SendLog = logRaw ? JSON.parse(logRaw) : { count: 0, lastSentAt: 0, windowExpiresAt: now + OTP_SEND_WINDOW_SECONDS * 1000 };
   if (log.windowExpiresAt <= now) log = { count: 0, lastSentAt: 0, windowExpiresAt: now + OTP_SEND_WINDOW_SECONDS * 1000 };
 
@@ -155,9 +115,9 @@ export async function sendOtp(phoneE164: string, purpose: OtpPurpose): Promise<S
   }
 
   // نخزّن الرمز بعد نجاح الإرسال فقط (رمز لم يصل لا يستهلك محاولات ولا يبطل السابق).
-  await kvSet(codeKey(purpose, phoneE164), JSON.stringify(record), OTP_TTL_SECONDS);
+  await authCodeSet(codeKey(purpose, phoneE164), JSON.stringify(record), OTP_TTL_SECONDS);
   const ttlLeft = Math.max(60, Math.ceil((log.windowExpiresAt - now) / 1000));
-  await kvSet(sendKey(purpose, phoneE164), JSON.stringify({ ...log, count: log.count + 1, lastSentAt: now }), ttlLeft);
+  await authCodeSet(sendKey(purpose, phoneE164), JSON.stringify({ ...log, count: log.count + 1, lastSentAt: now }), ttlLeft);
 
   console.log(`[otp] sent ${purpose} via ${sent.provider} to ${maskPhone(phoneE164)}`);
   return { success: true, configured: true, message: "تم إرسال رمز التحقق إلى رقم جوالك", provider: sent.provider };
@@ -174,12 +134,12 @@ export interface VerifyOtpResult {
 export async function verifyOtp(phoneE164: string, code: string, purpose: OtpPurpose): Promise<VerifyOtpResult> {
   const clean = String(code ?? "").replace(/\D/g, "");
   const key = codeKey(purpose, phoneE164);
-  const raw = await kvGet(key);
+  const raw = await authCodeGet(key);
   if (!raw) return { valid: false, notFound: true, message: "الرمز غير صحيح أو منتهي الصلاحية" };
 
   const record: OtpRecord = JSON.parse(raw);
   if (record.expiresAt <= Date.now()) {
-    await kvDel(key);
+    await authCodeDelete(key);
     return { valid: false, notFound: true, message: "انتهت صلاحية الرمز. اطلب رمزًا جديدًا." };
   }
   // حجز خانة محاولة قبل المقارنة، ذرّيًّا (SET NX لكل خانة). النسخة السابقة
@@ -188,15 +148,15 @@ export async function verifyOtp(phoneE164: string, code: string, purpose: OtpPur
   const ttlLeft = Math.max(1, Math.ceil((record.expiresAt - Date.now()) / 1000));
   const slot = await claimAttemptSlot(key, record.salt, ttlLeft);
   if (slot === null) {
-    await kvDel(key);
+    await authCodeDelete(key);
     return { valid: false, message: "تجاوزت عدد المحاولات. اطلب رمزًا جديدًا." };
   }
   if (clean.length === 6 && safeEqual(hashCode(clean, record.salt), record.hash)) {
-    await kvDel(key);
+    await authCodeDelete(key);
     return { valid: true, message: "تم التحقق بنجاح" };
   }
   if (slot >= OTP_MAX_ATTEMPTS) {
-    await kvDel(key);
+    await authCodeDelete(key);
     return { valid: false, message: "تجاوزت عدد المحاولات. اطلب رمزًا جديدًا." };
   }
   return { valid: false, message: "الرمز غير صحيح" };
@@ -204,5 +164,5 @@ export async function verifyOtp(phoneE164: string, code: string, purpose: OtpPur
 
 /** للاختبارات فقط. */
 export function __resetOtpMemory() {
-  memory.clear();
+  __resetAuthCodeMemory();
 }

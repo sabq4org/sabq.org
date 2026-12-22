@@ -2,7 +2,7 @@
  * دخول المعلنين برمز من 6 أرقام يصل بالبريد (بلا كلمة مرور).
  * المعلن الذي طلب إعلانه من «أعلن معنا» ليس له كلمة مرور يعرفها، فهذا طريقه الوحيد للوحة.
  *
- * - الرمز مهشّر (sha256 + سر + salt) في Redis (ذاكرة محليًا) بمفتاح advcode:{email}، صالح 10 دقائق.
+ * - الرمز مهشّر (sha256 + سر + salt) في المخزن المشترك (authCodeStore.ts) بمفتاح advcode:{email}، صالح 10 دقائق.
  * - 5 محاولات تحقق لكل رمز، كل محاولة تحجز خانة SET NX مستقلة (الطلبات المتوازية لا تتجاوز الحد).
  * - حد إرسال: رسالة كل 60 ثانية، و5 رسائل لكل بريد خلال 15 دقيقة.
  * - لا نكشف هل البريد مسجل: الرد واحد، والرسالة تُرسل فقط لحساب معلن فعّال.
@@ -13,7 +13,7 @@ import bcrypt from "bcrypt";
 import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { advertiserProfiles } from "@shared/schema";
-import { getRedisSessionAdapter } from "../redis";
+import { __resetAuthCodeMemory, authCodeClaim, authCodeDelete, authCodeGet, authCodeSet } from "./authCodeStore";
 import { sendEmailNotification } from "./email";
 
 export const ADV_CODE_TTL_SECONDS = 10 * 60;
@@ -40,43 +40,6 @@ interface SendLog {
   count: number;
   lastSentAt: number;
   windowEndsAt: number;
-}
-
-const memory = new Map<string, { value: string; expiresAt: number }>();
-function sweep() {
-  const now = Date.now();
-  for (const [k, e] of memory) if (e.expiresAt <= now) memory.delete(k);
-}
-async function kvGet(key: string): Promise<string | null> {
-  const redis = getRedisSessionAdapter();
-  if (redis) return redis.get(key);
-  sweep();
-  const e = memory.get(key);
-  return e && e.expiresAt > Date.now() ? e.value : null;
-}
-async function kvSet(key: string, value: string, ttlSeconds: number): Promise<void> {
-  const redis = getRedisSessionAdapter();
-  if (redis) {
-    await redis.set(key, value, { expiration: { type: "EX", value: ttlSeconds } });
-    return;
-  }
-  memory.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
-}
-async function kvDel(key: string): Promise<void> {
-  const redis = getRedisSessionAdapter();
-  if (redis) {
-    await redis.del(key);
-    return;
-  }
-  memory.delete(key);
-}
-async function claimSlot(key: string, ttlSeconds: number): Promise<boolean> {
-  const redis = getRedisSessionAdapter();
-  if (redis) return (await redis.setLock(key, "1", ttlSeconds * 1000)) === "OK";
-  sweep();
-  if (memory.has(key)) return false;
-  memory.set(key, { value: "1", expiresAt: Date.now() + ttlSeconds * 1000 });
-  return true;
 }
 
 export function normalizeAdvertiserEmail(raw: unknown): string | null {
@@ -130,7 +93,7 @@ export interface SendCodeResult {
 /** حد الإرسال لكل بريد. يسجّل المحاولة ويعيد رسالة الانتظار إن تجاوز الحد، أو null. */
 async function takeSendSlot(email: string): Promise<SendCodeResult | null> {
   const now = Date.now();
-  const raw = await kvGet(sendKey(email));
+  const raw = await authCodeGet(sendKey(email));
   let log: SendLog = raw ? JSON.parse(raw) : { count: 0, lastSentAt: 0, windowEndsAt: now + ADV_CODE_WINDOW_SECONDS * 1000 };
   if (log.windowEndsAt <= now) log = { count: 0, lastSentAt: 0, windowEndsAt: now + ADV_CODE_WINDOW_SECONDS * 1000 };
   const since = (now - log.lastSentAt) / 1000;
@@ -144,7 +107,7 @@ async function takeSendSlot(email: string): Promise<SendCodeResult | null> {
   }
   // نسجل المحاولة أيًّا كانت النتيجة، حتى لا يصير الحد طريقة لمعرفة البريد المسجل.
   const ttlLeft = Math.max(60, Math.ceil((log.windowEndsAt - now) / 1000));
-  await kvSet(sendKey(email), JSON.stringify({ ...log, count: log.count + 1, lastSentAt: now }), ttlLeft);
+  await authCodeSet(sendKey(email), JSON.stringify({ ...log, count: log.count + 1, lastSentAt: now }), ttlLeft);
   return null;
 }
 
@@ -173,7 +136,7 @@ async function issueCode(email: string, record: Omit<CodeRecord, "hash" | "salt"
     console.error("[advertiser-code] email send failed");
     return false;
   }
-  await kvSet(codeKey(email), JSON.stringify(full), ADV_CODE_TTL_SECONDS);
+  await authCodeSet(codeKey(email), JSON.stringify(full), ADV_CODE_TTL_SECONDS);
   return true;
 }
 
@@ -235,29 +198,29 @@ export async function verifyAdvertiserLoginCode(email: string, rawCode: string):
     .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660))
     .replace(/\D/g, "");
   const key = codeKey(email);
-  const raw = await kvGet(key);
+  const raw = await authCodeGet(key);
   if (!raw) return { ok: false, message: "الرمز غير صحيح أو انتهت صلاحيته. اطلب رمزًا جديدًا." };
   const record: CodeRecord = JSON.parse(raw);
   if (record.expiresAt <= Date.now()) {
-    await kvDel(key);
+    await authCodeDelete(key);
     return { ok: false, message: "انتهت صلاحية الرمز. اطلب رمزًا جديدًا." };
   }
   const ttl = Math.max(1, Math.ceil((record.expiresAt - Date.now()) / 1000));
   let slot = 0;
   for (let i = 1; i <= ADV_CODE_MAX_ATTEMPTS; i++) {
-    if (await claimSlot(`${key}:try:${record.salt}:${i}`, ttl)) {
+    if (await authCodeClaim(`${key}:try:${record.salt}:${i}`, ttl)) {
       slot = i;
       break;
     }
   }
   if (!slot) {
-    await kvDel(key);
+    await authCodeDelete(key);
     return { ok: false, message: "محاولات كثيرة. اطلب رمزًا جديدًا." };
   }
   if (code.length === 6 && safeEqual(hashCode(code, record.salt), record.hash)) {
     // استهلاك ذرّي: طلبان متزامنان بالرمز الصحيح، أولهما فقط يحجز «used» (SET NX).
-    const first = await claimSlot(`${key}:used:${record.salt}`, ttl);
-    await kvDel(key);
+    const first = await authCodeClaim(`${key}:used:${record.salt}`, ttl);
+    await authCodeDelete(key);
     if (!first) return { ok: false, message: "استُخدم هذا الرمز. اطلب رمزًا جديدًا." };
     const advertiserId = record.advertiserId || (record.signup ? await createVerifiedAdvertiser(email, record.signup) : null);
     if (!advertiserId) return { ok: false, message: "تعذر إنشاء الحساب. حاول بعد قليل." };
@@ -270,7 +233,7 @@ export async function verifyAdvertiserLoginCode(email: string, rawCode: string):
     return { ok: true, advertiserId: profile.id };
   }
   if (slot >= ADV_CODE_MAX_ATTEMPTS) {
-    await kvDel(key);
+    await authCodeDelete(key);
     return { ok: false, message: "محاولات كثيرة. اطلب رمزًا جديدًا." };
   }
   return { ok: false, message: "الرمز غير صحيح" };
@@ -278,5 +241,5 @@ export async function verifyAdvertiserLoginCode(email: string, rawCode: string):
 
 /** للاختبارات فقط. */
 export function __resetAdvertiserCodeMemory() {
-  memory.clear();
+  __resetAuthCodeMemory();
 }
