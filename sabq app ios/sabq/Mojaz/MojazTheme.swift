@@ -251,7 +251,7 @@ struct MojazNewsRow: View {
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(MojazColor.text)
-                Text("\(article.categoryTitle)، \(article.relativeDate)")
+                Text(verbatim: "\(article.categoryTitle)، \(article.relativeDate)")
                     .mojazFont(14)
                     .foregroundStyle(MojazColor.secondary)
                     .lineLimit(1)

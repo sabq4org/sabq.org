@@ -117,7 +117,7 @@ struct MojazLiveView: View {
     private func mainMatch(_ fixture: RsFixture) -> some View {
         VStack(spacing: 12) {
             HStack {
-                Text("دوري روشن، \(fixture.round)")
+                Text(verbatim: "دوري روشن، \(fixture.round)")
                     .mojazFont(15, .bold)
                     .foregroundStyle(MojazColor.link)
                 Spacer(minLength: 8)
@@ -232,7 +232,7 @@ struct MojazLiveView: View {
         let meta = sports.contest?.metadata
         return VStack(alignment: .leading, spacing: 6) {
             Text("القمة القادمة").mojazFont(15, .bold)
-            Text("\(meta?.home?.name ?? "") و\(meta?.away?.name ?? "")")
+            Text(verbatim: "\(meta?.home?.name ?? "") و\(meta?.away?.name ?? "")")
                 .mojazFont(28, .heavy)
             if let date = sports.contest?.locksAtDate {
                 let parts = [

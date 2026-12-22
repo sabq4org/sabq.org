@@ -99,10 +99,10 @@ struct MojazPredictionCard: View {
            let homeName = contest.metadata?.home?.name, let awayName = contest.metadata?.away?.name {
             VStack(spacing: 18) {
                 HStack {
-                    Text("توقّع قمة \(contest.metadata?.round ?? "الجولة")")
+                    Text(verbatim: "توقّع قمة \(contest.metadata?.round ?? "الجولة")")
                     Spacer(minLength: 8)
                     if let date = contest.locksAtDate {
-                        Text("\(SabqFormatters.riyadhDayMonth.string(from: date))، \(SabqFormatters.localTime.string(from: date))")
+                        Text(verbatim: "\(SabqFormatters.riyadhDayMonth.string(from: date))، \(SabqFormatters.localTime.string(from: date))")
                     }
                 }
                 .mojazFont(15, .bold)

@@ -613,7 +613,8 @@ struct FocalCachedAsyncImage<Placeholder: View>: View {
                         .frame(width: proxy.size.width, height: proxy.size.height)
                 }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+            // الإزاحة محسوبة من الزاوية: التوسيط الافتراضي يزيح الصورة الأكبر من إطارها مرتين.
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             .clipped()
             // The whole app runs in RTL (.sabqRTL()), which flips
             // `.topLeading` alignment to actually anchor at top-RIGHT.

@@ -70,8 +70,9 @@ final class MojazBriefStore {
     }
 
     /// تقدير مدة القراءة من عدد الكلمات (سرعة النشرة ≈ 2.4 كلمة في الثانية).
+    /// 0.75 ثانية للكلمة: قياس على صوت الملخصات الفعلي (53 كلمة في نحو 40 ثانية).
     static func estimatedSeconds(_ articles: [Article]) -> Double {
-        articles.reduce(0) { $0 + Double(spokenText(of: $1).split(separator: " ").count) * 0.42 }
+        articles.reduce(0) { $0 + Double(spokenText(of: $1).split(separator: " ").count) * 0.75 }
     }
 
     // MARK: التحكم

@@ -69,12 +69,16 @@ struct MojazShell: View {
 
             if isAtRoot {
                 chrome
+                    // حاوية بكامل الارتفاع حتى يبقى الشريط خلف لوحة المفاتيح لا فوقها.
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             if brief.isExpanded {
                 MojazPlayerView()
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                    // الإزاحة الإضافية تغطي منطقة الأمان العليا فلا يبقى رأس المشغّل ظاهرًا.
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .offset(y: 140)))
                     .zIndex(5)
             }
         }
@@ -136,15 +140,18 @@ struct MojazShell: View {
         .padding(.horizontal, 16)
         .padding(.top, 34)
         .background(alignment: .bottom) {
-            LinearGradient(
-                colors: [MojazColor.background.opacity(0), MojazColor.background],
-                startPoint: .top, endPoint: .bottom
-            )
-            .frame(height: 130)
-            .ignoresSafeArea()
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [MojazColor.background.opacity(0), MojazColor.background],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 130)
+                // يغطي ما تحت الشريط حتى حافة الشاشة.
+                MojazColor.background.frame(height: 60)
+            }
+            .padding(.bottom, -60)
             .allowsHitTesting(false)
         }
-        .ignoresSafeArea(.keyboard)
     }
 
     private func tabButton(_ tab: MojazTab) -> some View {
@@ -175,7 +182,7 @@ struct MojazShell: View {
             }
             .foregroundStyle(isOn ? Color.white : Color(mojaz: 0x3B4C5E))
             .padding(.horizontal, isOn ? 22 : 0)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: isOn ? nil : .infinity)
             .frame(height: 54)
             .background {
                 if isOn {
@@ -227,7 +234,7 @@ private struct MojazMiniPlayer: View {
                             .frame(width: 50, height: 50)
                             .clipShape(Circle())
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("موجزك، \(brief.index + 1) من \(brief.items.count)")
+                            Text(verbatim: "موجزك، \(brief.index + 1) من \(brief.items.count)")
                                 .mojazFont(13, .bold)
                                 .foregroundStyle(MojazColor.link)
                             Text(article.title)
