@@ -301,8 +301,7 @@ private struct SabqDestinations: ViewModifier {
     func body(content: Content) -> some View {
         content
             .navigationDestination(for: Article.self) { article in
-                ArticleDetailView(article: article)
-                    .duoContentInsets()
+                MojazArticleRouter(article: article)
             }
             .navigationDestination(for: OpinionArticle.self) { opinion in
                 OpinionDetailView(opinion: opinion)
@@ -481,8 +480,7 @@ private struct SabqDestinations: ViewModifier {
                 // article detail view by hydrating a minimal Article
                 // shell — ArticleDetailView already refetches the
                 // full payload from the slug via NewsService.
-                ArticleDetailView(article: Article.placeholder(slug: route.slug))
-                    .duoContentInsets()
+                MojazArticleRouter(article: Article.placeholder(slug: route.slug))
             }
             .navigationDestination(for: OpinionSlugRoute.self) { route in
                 // Same pattern as ArticleSlugRoute but for opinion
