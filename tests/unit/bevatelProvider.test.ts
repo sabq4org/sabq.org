@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bevatelProvider } from "../../server/services/sms/bevatelProvider";
 import { buildOtpMessage } from "../../server/services/otpService";
 
-vi.mock("../../server/redis", () => ({ getRedisSessionAdapter: () => null }));
+vi.mock("../../server/redis", () => ({ getRedisClient: () => null }));
+vi.mock("../../server/services/authCodeTable", async () => (await import("./helpers/missingAuthCodeTable")).default);
 
 const fetchMock = vi.fn<typeof fetch>();
 

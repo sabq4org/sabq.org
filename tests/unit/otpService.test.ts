@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const sent: Array<{ to: string; body: string }> = [];
 let routerBehaviour: "ok" | "fail" | "unconfigured" = "ok";
 
-vi.mock("../../server/redis", () => ({ getRedisSessionAdapter: () => null }));
+vi.mock("../../server/redis", () => ({ getRedisClient: () => null }));
+vi.mock("../../server/services/authCodeTable", async () => (await import("./helpers/missingAuthCodeTable")).default);
 vi.mock("../../server/services/sms/smsRouter", () => ({
   maskPhone: (p: string) => p,
   sendSms: async (to: string, body: string) => {
