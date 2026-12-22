@@ -22,7 +22,6 @@ struct SettingsView: View {
 
     @AppStorage("appAppearance") private var appearanceRaw: String = AppAppearance.system.rawValue
     @AppStorage("articleFontSize") private var textSize: Double = Double(SabqType.articleBody.size)
-    @AppStorage(MojazDesign.preferenceName) private var usesMojaz = true
     @AppStorage("homeCardStyle") private var cardStyleRaw: String = "classic"
     @AppStorage("sabq.analytics.consent") private var analyticsConsent = false
 
@@ -680,20 +679,6 @@ struct SettingsView: View {
             AccountSectionHeader(title: "العرض والقراءة")
 
             AccountGroupCard {
-                if FoldableDevice.isPhoneIdiom {
-                    HStack(spacing: 12) {
-                        AccountIconBadge(systemImage: "rectangle.stack.fill", bg: AccountPalette.brandBg, fg: SabqTheme.primary)
-                        Toggle("التصميم الجديد «موجزك»", isOn: $usesMojaz)
-                            .font(SabqFonts.app(size: 14.5, weight: .semibold))
-                            .foregroundStyle(SabqTheme.textPrimary)
-                            .tint(SabqTheme.primary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-
-                    AccountRowDivider()
-                }
-
                 // المظهر
                 HStack(spacing: 12) {
                     AccountIconBadge(systemImage: "sun.max.fill", bg: AccountPalette.amberBg, fg: AccountPalette.amberFg)

@@ -4,8 +4,6 @@ import AVFoundation
 @main
 struct sabqApp: App {
     @AppStorage("appAppearance") private var appearanceRaw: String = AppAppearance.system.rawValue
-    @AppStorage(MojazDesign.preferenceName) private var usesMojaz = true
-    @AppStorage(FoldableDevice.observedDefaultsKey) private var foldableObserved = false
     @AppStorage("sabqHasCompletedOnboardingV2") private var hasOnboarded: Bool = false
     @State private var showAnalyticsConsent = false
     /// حالة الثيم الموسمي — تُقرأ محليًا عند الإقلاع، وتُحدَّث من الخادم بعد
@@ -112,11 +110,7 @@ struct sabqApp: App {
     /// مقروءة بدل أن تُدفن داخل سلسلة المعدِّلات.
     private var rootView: some View {
         ContentView()
-            // «موجزك» تصميم فاتح فقط؛ التصميم السابق يتبع اختيار القارئ.
-            .preferredColorScheme(
-                MojazDesign.isActive(enabled: usesMojaz, foldableObserved: foldableObserved)
-                    ? .light : AppAppearance(rawValue: appearanceRaw)?.colorScheme
-            )
+            .preferredColorScheme(AppAppearance(rawValue: appearanceRaw)?.colorScheme)
             .environment(SabqLiveStream.shared)
             .task {
                 await ensurePushRegistration()
