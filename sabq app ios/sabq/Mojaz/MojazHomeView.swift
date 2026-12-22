@@ -404,7 +404,7 @@ struct MojazHomeView: View {
     private func loadHeadline() async {
         guard let ticker = try? await APIClient.shared.fetchBreakingTicker() else { return }
         withAnimation(.easeOut(duration: 0.3)) {
-            headline = ticker?.headlines.first { !$0.headline.isEmpty }
+            headline = ticker.headlines.first { !$0.headline.isEmpty }
         }
     }
 
