@@ -14,9 +14,8 @@
  *   - consumeTwoFactorChallenge(token) → invalidate, called only AFTER a
  *     successful verification (single-use).
  *
- * Storage: the shared auth-code store (Redis when connected, else the Postgres
- * `auth_codes` table), so any API replica can finish a login another replica
- * started. The store never grants
+ * Storage: the shared auth-code store (Postgres `auth_codes` table), so any API
+ * replica can finish a login another replica started. The store never grants
  * access on its own; it only maps an opaque token → userId for a few minutes,
  * and fails closed (returns null) when the token is missing, expired, or reused.
  */

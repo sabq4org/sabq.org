@@ -1,12 +1,12 @@
 /**
  * مخزن مشترك قصير العمر لرموز التحقق وتحديات 2FA. الترتيب:
- *   1. Redis إن كان متصلًا.
- *   2. جدول `auth_codes` في Postgres (وضع الإنتاج الحالي: نسختان بلا Redis).
- *   3. ذاكرة العملية: فقط إن لم يُنشأ الجدول بعد (أو بلا صلاحية عليه).
+ *   1. جدول `auth_codes` في Postgres، تراه كل نسخ الخادم.
+ *   2. ذاكرة العملية: فقط إن لم يُنشأ الجدول بعد (أو بلا صلاحية عليه).
+ * بلا Redis عمدًا: التبديل بين مخزنين بحسب حالة الاتصال يضيّع رمزًا أُرسل
+ * أثناء انقطاع Redis ثم عاد.
  * خطأ قاعدة عابر يُرمى للمستدعي ولا يتحول إلى الذاكرة: التحول الصامت يعيد
  * رفض الرموز الصحيحة ويضاعف حد المحاولات.
  */
-import { getRedisClient } from "../redis";
 import { tableDelete, tableGet, tableSet, tableSetIfAbsent } from "./authCodeTable";
 
 const memory = new Map<string, { value: string; expiresAt: number }>();
@@ -43,24 +43,15 @@ async function viaTable<T>(run: () => Promise<T>, fallback: () => T): Promise<T>
 }
 
 export async function authCodeGet(key: string): Promise<string | null> {
-  const redis = getRedisClient();
-  if (redis) return redis.get(key);
   return viaTable(() => tableGet(key), () => memoryGet(key));
 }
 
 export async function authCodeSet(key: string, value: string, ttlSeconds: number): Promise<void> {
-  const redis = getRedisClient();
-  if (redis) {
-    await redis.set(key, value, { expiration: { type: "EX", value: ttlSeconds } });
-    return;
-  }
   await viaTable(() => tableSet(key, value, ttlSeconds), () => memorySet(key, value, ttlSeconds));
 }
 
 /** يحجز المفتاح إن لم يكن محجوزًا. ذرّي بين النسخ. */
 export async function authCodeClaim(key: string, ttlSeconds: number): Promise<boolean> {
-  const redis = getRedisClient();
-  if (redis) return (await redis.setLock(key, "1", ttlSeconds * 1000)) === "OK";
   return viaTable(
     () => tableSetIfAbsent(key, "1", ttlSeconds),
     () => {
@@ -72,11 +63,6 @@ export async function authCodeClaim(key: string, ttlSeconds: number): Promise<bo
 }
 
 export async function authCodeDelete(key: string): Promise<void> {
-  const redis = getRedisClient();
-  if (redis) {
-    await redis.del(key);
-    return;
-  }
   await viaTable(() => tableDelete(key), () => { memory.delete(key); });
 }
 

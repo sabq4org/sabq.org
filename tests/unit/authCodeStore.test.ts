@@ -5,7 +5,6 @@ const rows = new Map<string, string>();
 let failure: Error | null = null;
 const guard = () => { if (failure) throw failure; };
 
-vi.mock("../../server/redis", () => ({ getRedisClient: () => null }));
 vi.mock("../../server/services/authCodeTable", () => ({
   tableGet: async (k: string) => { guard(); return rows.get(k) ?? null; },
   tableSet: async (k: string, v: string) => { guard(); rows.set(k, v); },
