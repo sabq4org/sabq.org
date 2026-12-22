@@ -9,6 +9,7 @@
 // with their real feature key; until then their traffic is attributed to the
 // "legacy-ai-manager" feature (or config.feature when provided).
 
+import { OPENAI_LIGHT_MODEL, OPENAI_STANDARD_MODEL } from "./ai/openaiModels";
 import pLimit from 'p-limit';
 import { aiGateway } from './ai/gateway';
 import { GEMINI_FLASH_MODEL } from './ai/geminiModels';
@@ -73,9 +74,9 @@ class AIManager {
     config: AIModelConfig
   ): Promise<AIResponse> {
     // Legacy OpenAI model forcing: keep gpt-5.1 as the default for unspecified /
-    // migrated aliases, but honor explicit cheap models (gpt-4o-mini / gpt-4o /
+    // migrated aliases, but honor explicit cheap models (gpt-6 family /
     // o3-mini). Without this escape hatch every "mini" caller was billed as 5.1.
-    const OPENAI_HONOR_AS_IS = new Set(['o3-mini', 'gpt-4o-mini', 'gpt-4o']);
+    const OPENAI_HONOR_AS_IS = new Set<string>(['o3-mini', OPENAI_LIGHT_MODEL, OPENAI_STANDARD_MODEL]);
     const modelId =
       config.provider === 'openai'
         ? (OPENAI_HONOR_AS_IS.has(config.model) ? config.model : 'gpt-5.1')
@@ -150,7 +151,7 @@ export const AI_MODELS = {
   // OpenAI - Unified GPT-5.1 model for all completions
   GPT_5_1: { provider: 'openai' as const, model: 'gpt-5.1' },
   GPT5: { provider: 'openai' as const, model: 'gpt-5.1' }, // Legacy alias
-  GPT_4O_MINI: { provider: 'openai' as const, model: 'gpt-4o-mini' },
+  GPT_LIGHT: { provider: 'openai' as const, model: OPENAI_LIGHT_MODEL },
   O3_MINI: { provider: 'openai' as const, model: 'o3-mini' },
   GPT4: { provider: 'openai' as const, model: 'gpt-5.1' }, // Migrated to gpt-5.1
 

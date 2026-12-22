@@ -9,10 +9,10 @@ import { aiManager, AI_MODELS, type AIModelConfig } from "../../ai-manager";
 export type ModelTier = "cheap" | "strong" | "mini";
 
 function pickModel(tier: ModelTier): AIModelConfig {
-  // «mini» و«cheap»: gpt-4o-mini — صياغات قصيرة/متكررة (لقطات، مشهد، توجّهات،
+  // «mini» و«cheap»: gpt-6-luna — صياغات قصيرة/متكررة (لقطات، مشهد، توجّهات،
   // معاينات). أرخص بعشرات المرات من gpt-5.1؛ الجودة كافية مع مدقّق/قوالب سقوط.
   // «strong»: gpt-5.1 للسرد الأثقل (digest / copilot / بطاقة مباراة حية).
-  if (tier === "mini" || tier === "cheap") return { ...AI_MODELS.GPT_4O_MINI };
+  if (tier === "mini" || tier === "cheap") return { ...AI_MODELS.GPT_LIGHT };
   return { ...AI_MODELS.GPT_5_1 };
 }
 

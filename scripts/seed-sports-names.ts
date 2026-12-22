@@ -13,7 +13,7 @@
  *      القواميس الثابتة + ملاعبها ومدنها → تعريب آلي.
  *
  * المتطلبات في البيئة: DATABASE_URL (+DB_DRIVER=pg لريلواي)، APIFOOTBALL_KEY،
- * OPENAI_API_KEY. التكلفة الكلية للبذر الكامل أقل من دولار (gpt-4o-mini).
+ * OPENAI_API_KEY. التكلفة الكلية للبذر الكامل أقل من دولار (gpt-6-luna).
  * ملاحظة إنتاج: شغّله بـ railway run كي يرث بيئة الخدمة.
  */
 import { config } from "dotenv";

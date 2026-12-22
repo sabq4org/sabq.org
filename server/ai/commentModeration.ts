@@ -1,5 +1,5 @@
 // Routed through the AI Hub ("comment-moderation" feature): Claude Haiku 5.5 by
-// default (since 2026-11-09), then gpt-4o-mini / Gemini; dashboard-editable.
+// default (since 2026-11-09), then gpt-6-luna / Gemini; dashboard-editable.
 import { aiGateway } from "./gateway";
 import { parseModelJson } from "./editorGatewayText";
 

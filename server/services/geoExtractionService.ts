@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { OPENAI_LIGHT_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 const openai = new OpenAI();
 
@@ -141,8 +142,8 @@ export async function extractGeoLocations(title: string, content: string): Promi
     const cleanContent = stripHtml(content).substring(0, 2000);
     const cleanTitle = stripHtml(title);
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -170,7 +171,7 @@ export async function extractGeoLocations(title: string, content: string): Promi
       response_format: { type: "json_object" },
       max_tokens: 500,
       temperature: 0.1,
-    });
+    }));
 
     const messageContent = response.choices?.[0]?.message?.content;
     if (!messageContent) {

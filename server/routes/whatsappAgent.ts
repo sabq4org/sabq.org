@@ -17,6 +17,7 @@ import OpenAI from "openai";
 import { newsImageStorageService } from "../services/newsImageStorageService";
 import { riyadhDayRange } from "../utils/riyadhDay";
 import { parseLimit, parseOffset } from "../utils/pagination";
+import { OPENAI_STANDARD_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 const router = Router();
 
@@ -166,8 +167,8 @@ async function extractTextFromImage(buffer: Buffer, mimeType: string): Promise<s
     
     console.log("[WhatsApp Agent] 🔍 Running OCR on image using GPT-4o Vision...");
     
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_STANDARD_MODEL,
       messages: [
         {
           role: "user",
@@ -195,7 +196,7 @@ async function extractTextFromImage(buffer: Buffer, mimeType: string): Promise<s
       ],
       max_tokens: 4000,
       temperature: 0.1
-    });
+    }));
     
     const extractedText = response.choices[0]?.message?.content?.trim() || "";
     

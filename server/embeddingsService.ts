@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import { db } from './db';
 import { contentVectors, articles, articleTags, tags } from '@shared/schema';
 import { eq } from 'drizzle-orm';
+import { OPENAI_LIGHT_MODEL, openAIChatBody } from "./ai/openaiModels";
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -84,7 +85,7 @@ export async function generateArticleEmbedding(articleId: string): Promise<{
 }
 
 /**
- * Extract named entities from Arabic text using gpt-4o-mini
+ * Extract named entities from Arabic text using the light OpenAI model
  * Returns people, places, organizations mentioned in the text
  */
 export async function extractEntities(title: string, content: string): Promise<string[]> {
@@ -98,8 +99,8 @@ export async function extractEntities(title: string, content: string): Promise<s
 
 الكيانات:`;
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini', // مهمة استخراج بسيطة (200 توكن إخراج) تعمل عند كل نشر مقال — gpt-4o-mini يكفي بكلفة أقل ~10× من gpt-5.1
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL, // مهمة استخراج بسيطة (200 توكن إخراج) تعمل عند كل نشر مقال — النموذج الخفيف يكفي بكلفة أقل ~10× من gpt-5.1
       messages: [
         {
           role: 'system',
@@ -111,7 +112,7 @@ export async function extractEntities(title: string, content: string): Promise<s
         },
       ],
       max_completion_tokens: 200,
-    });
+    }));
 
     const entitiesText = response.choices[0]?.message?.content?.trim() || '';
     const entities = entitiesText

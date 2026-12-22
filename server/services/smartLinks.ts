@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import type { SmartEntity, SmartTerm } from "@shared/schema";
+import { OPENAI_LIGHT_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -61,8 +62,8 @@ export async function analyzeContent(
     }
 
     // استخدام OpenAI لتحليل المحتوى (Migrated to gpt-5.1)
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const completion = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -108,7 +109,7 @@ ${Array.from(termsMap.keys()).join(", ")}
       ],
       response_format: { type: "json_object" },
       max_completion_tokens: 2048,
-    });
+    }));
 
     const result = JSON.parse(completion.choices[0].message.content || "{}");
     const suggestions: SmartLinkSuggestion[] = [];

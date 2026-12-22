@@ -25,8 +25,8 @@ const source = JSON.parse(await fs.readFile(sourcePath, "utf8"));
 const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 const response = await client.chat.completions.create({
-  model: process.env.AC_TRANSLATION_MODEL || "gpt-4o-mini",
-  temperature: 0.1,
+  model: process.env.AC_TRANSLATION_MODEL || "gpt-6-luna",
+  reasoning_effort: "none",
   response_format: { type: "json_object" },
   messages: [
     {

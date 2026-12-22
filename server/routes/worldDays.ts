@@ -10,6 +10,7 @@ import {
   worldDaysInRange,
 } from "../services/worldDayOccurrences";
 import { clampRange, parseRangeParam } from "../services/calendarOverviewParams";
+import { OPENAI_STANDARD_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 const router = Router();
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
@@ -316,15 +317,15 @@ ${worldDay.description ? `الوصف: ${worldDay.description}` : ""}
   ]
 }`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_STANDARD_MODEL,
       messages: [
         { role: "system", content: "أنت محرر صحفي خبير في إنشاء محتوى إبداعي للمناسبات العالمية. أجب دائماً بصيغة JSON فقط." },
         { role: "user", content: prompt }
       ],
       response_format: { type: "json_object" },
       max_tokens: 2000,
-    });
+    }));
 
     const content = response.choices[0]?.message?.content;
     if (!content) {

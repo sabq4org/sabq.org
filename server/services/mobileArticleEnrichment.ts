@@ -26,6 +26,7 @@ import { articles, categories } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { aiManager } from "../ai-manager";
 import { ifoxQualityService } from "./ifox/qualityService";
+import { OPENAI_LIGHT_MODEL } from "../ai/openaiModels";
 
 interface EnrichmentJsonShape {
   summary?: string;
@@ -205,7 +206,7 @@ export async function enrichArticleAsync(articleId: string): Promise<void> {
     const startedAt = Date.now();
     const aiResponse = await aiManager.generate(prompt, {
       provider: "openai",
-      model: "gpt-4o-mini",
+      model: OPENAI_LIGHT_MODEL,
       feature: "mobile-article-enrichment",
     });
     if (aiResponse.error) {
@@ -247,7 +248,7 @@ export async function enrichArticleAsync(articleId: string): Promise<void> {
       generatedAt: new Date().toISOString(),
       generatedBy: "mobile-enrichment",
       provider: "openai" as const,
-      model: "gpt-4o-mini",
+      model: OPENAI_LIGHT_MODEL,
       manualOverride: false,
     };
 

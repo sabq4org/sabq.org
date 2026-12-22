@@ -5,6 +5,7 @@
 
 import pLimit from "p-limit";
 import pRetry from "p-retry";
+import { currentOpenAIModel, isRetiredOpenAIModel } from "../openaiModels";
 import { CircuitBreaker } from "./circuitBreaker";
 import { isBotAiRequest, preferClaudeFirst } from "./botAiContext";
 import { isRetryableWithinModel, normalizeProviderError } from "./errors";
@@ -64,6 +65,11 @@ const DEFAULT_TIMEOUT_MS = 90_000;
 const DEFAULT_RETRIES = 2;
 const OUTPUT_TRUNCATED_ERROR_CODE = "OUTPUT_TRUNCATED";
 const OUTPUT_TRUNCATED_ERROR_MESSAGE = "Model output was truncated before completion.";
+
+/** نموذج متقاعد في إعدادات قديمة أو في مستدعٍ لم يُحدَّث → بديله الحالي. */
+function withCurrentModel(m: ModelRef): ModelRef {
+  return m.provider === "openai" ? { ...m, modelId: currentOpenAIModel(m.modelId) } : m;
+}
 
 function dedupeCandidates(candidates: ModelRef[]): ModelRef[] {
   const seen = new Set<string>();
@@ -216,6 +222,10 @@ export class AIGateway {
    * models are not probed (cost) — they recover via cooldown expiry.
    */
   async probeModel(ref: ModelRef): Promise<{ ok: boolean; latencyMs: number; errorCode?: string; skipped?: boolean }> {
+    // المتقاعد لا يُستدعى أصلًا، وفحصه بعد إيقافه ينتج إنذارًا كاذبًا.
+    if (ref.provider === "openai" && isRetiredOpenAIModel(ref.modelId)) {
+      return { ok: false, latencyMs: 0, skipped: true };
+    }
     const adapter = this.deps.getAdapter(ref.provider);
     if (!adapter || !adapter.isConfigured()) {
       return { ok: false, latencyMs: 0, errorCode: "NOT_CONFIGURED" };
@@ -261,9 +271,11 @@ export class AIGateway {
 
     let candidates: ModelRef[];
     if (override) {
-      candidates = [override];
+      candidates = [withCurrentModel(override)];
     } else {
-      candidates = dedupeCandidates([...(cfg.primary ? [cfg.primary] : []), ...cfg.fallbackChain]);
+      candidates = dedupeCandidates(
+        [...(cfg.primary ? [cfg.primary] : []), ...cfg.fallbackChain].map(withCurrentModel),
+      );
       // طلبات البوتات تفضّل Claude في النصوص (botAiContext.ts)، وOpenAI يبقى بديلًا.
       if (op === "complete" && isBotAiRequest()) candidates = preferClaudeFirst(candidates);
     }

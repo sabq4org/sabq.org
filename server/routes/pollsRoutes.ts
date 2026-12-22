@@ -9,6 +9,7 @@ import { withCache, CACHE_TTL, memoryCache } from "../memoryCache";
 import rateLimit from "express-rate-limit";
 import { cfKeyGenerator, cfValidate, getRealIp } from "../utils/rateLimiting";
 import { anonVoteCapReached, resolveVoterSessionId } from "../services/pollVoteGuard";
+import { OPENAI_LIGHT_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 const voteLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -396,13 +397,13 @@ router.post("/generate", requireAuth, requirePermission(PERMISSION_CODES.ARTICLE
   "options": ["الخيار 1", "الخيار 2", "الخيار 3"]
 }`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [{ role: "user", content: prompt }],
       temperature: 0.7,
       max_tokens: 300,
       response_format: { type: "json_object" },
-    });
+    }));
 
     const aiResponse = response.choices[0]?.message?.content;
     if (!aiResponse) {

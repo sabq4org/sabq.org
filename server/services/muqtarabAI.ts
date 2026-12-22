@@ -7,10 +7,11 @@ import {
   getAutoGenerationSettings,
   updateAutoGenerationSettings,
 } from "./autoImageGenerationService";
+import { OPENAI_LIGHT_MODEL } from "../ai/openaiModels";
 
 const MODEL = {
   provider: "openai" as const,
-  model: "gpt-4o-mini",
+  model: OPENAI_LIGHT_MODEL,
   jsonMode: true,
   feature: "muqtarab-ai",
 };
