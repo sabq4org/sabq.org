@@ -4,7 +4,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { SABQ_LANGUAGE_STANDARDS_AR, SABQ_PRIMARY_EDITOR_MODEL } from "./ai/sabqEditorialPrompt";
 import { trackedOpenAICompletion } from "./ai/gateway/trackedOpenAI";
 import { GEMINI_FLASH_MODEL } from "./ai/geminiModels";
-import { claudeRequestRules } from "./ai/gateway/claudeModelRules";
+import { claudeRequestRules, isUnusableClaudeStop } from "./ai/gateway/claudeModelRules";
 import { getModel } from "./ai/gateway/configStore";
 import { computeCostUsd } from "./ai/gateway/costs";
 import { logUsage } from "./ai/gateway/usageLogger";
@@ -248,7 +248,7 @@ async function generateWithClaude(
   const startedAt = Date.now();
   const response = await client.messages.create({
     model: model,
-    max_tokens: 2000,
+    max_tokens: 2000 + (rules.thinkingHeadroomTokens ?? 0),
     ...(rules.sendTemperature ? { temperature: 0.3 } : {}),
     ...(rules.thinking ? { thinking: rules.thinking } : {}),
     system: SYSTEM_PROMPTS[language],
@@ -260,6 +260,7 @@ async function generateWithClaude(
     ],
     // Structured Outputs: تضمن JSON صالحاً مطابقاً للمخطط (output_config غير موجود في أنواع SDK 0.68 لكنه GA في الـ API)
     output_config: {
+      ...(rules.effort ? { effort: rules.effort } : {}),
       format: { type: "json_schema", schema: SEO_JSON_SCHEMA },
     },
   } as any);
@@ -267,8 +268,8 @@ async function generateWithClaude(
   if (response.stop_reason === "max_tokens") {
     throw new Error("Claude SEO response truncated (stop_reason=max_tokens)");
   }
-  if ((response.stop_reason as string) === "refusal") {
-    throw new Error("Claude SEO response refused (stop_reason=refusal)");
+  if (isUnusableClaudeStop(response.stop_reason)) {
+    throw new Error(`Claude SEO response unusable (stop_reason=${response.stop_reason})`);
   }
   recordClaudeSeoUsage(model, response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, Date.now() - startedAt);
 

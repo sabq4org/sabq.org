@@ -156,6 +156,9 @@ ${SABQ_SUMMARY_STANDARDS_AR}`,
 
     console.log(`[Summarize] ✅ Response received from ${response.provider}/${response.modelId}`);
 
+    // نص حر بلا JSON: البتر لا يكشفه أي parse، فيصل الموجز ناقصًا إلى المحرر
+    if (response.truncated) throw new Error("Summary truncated (token limit)");
+
     const content = response.content.trim();
 
     if (!content) {

@@ -3,6 +3,7 @@ import OpenAI from "openai";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { z } from "zod";
 import { claudeJsonOutput } from "./ai/claudeStructuredOutputs";
+import { isUnusableClaudeStop } from "./ai/gateway/claudeModelRules";
 import { trackedOpenAICompletion } from "./ai/gateway/trackedOpenAI";
 import { withGeminiFlashFallback } from "./ai/geminiModels";
 
@@ -139,6 +140,18 @@ function safeParseAiJson<T>(
   }
 }
 
+/** نص الرد كاملًا، أو خطأ إن انقطع أو رُفض: الملخص والترجمة نص حر فلا يكشف parse نقصه. */
+function completeClaudeText(response: Anthropic.Message): string {
+  if (response.stop_reason === "max_tokens" || isUnusableClaudeStop(response.stop_reason)) {
+    throw new Error(`Claude response incomplete (stop_reason=${response.stop_reason})`);
+  }
+  return response.content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("")
+    .trim();
+}
+
 export async function summarizeText(
   text: string,
   language: "ar" | "en" | "ur" = "ar"
@@ -179,10 +192,7 @@ ${text}
       ],
     });
 
-    const summary =
-      response.content[0].type === "text"
-        ? response.content[0].text.trim()
-        : "";
+    const summary = completeClaudeText(response);
 
     const summaryWordCount = summary.split(/\s+/).length;
     const compressionRate = Math.round(
@@ -381,7 +391,7 @@ export async function translateContent(
 
     const response = await anthropic.messages.create({
       model: CLAUDE_MODEL,
-      max_tokens: 4000,
+      max_tokens: 8000,
       messages: [
         {
           role: "user",
@@ -403,10 +413,7 @@ ${text}
       ],
     });
 
-    const translatedText =
-      response.content[0].type === "text"
-        ? response.content[0].text.trim()
-        : "";
+    const translatedText = completeClaudeText(response);
 
     const originalLength = text.trim().split(/\s+/).length;
     const translatedLength = translatedText.split(/\s+/).length;
