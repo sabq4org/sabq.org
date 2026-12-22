@@ -95,7 +95,8 @@ struct MojazPlayerView: View {
                             .clipShape(Capsule())
                     }
                     .frame(height: 6)
-                    .animation(.linear(duration: 0.5), value: share)
+                    // حركة متجددة أثناء الإغلاق تمنع اكتمال خروج المشغّل من الشاشة.
+                    .animation(brief.isExpanded ? .linear(duration: 0.5) : nil, value: share)
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -142,7 +143,7 @@ struct MojazPlayerView: View {
                 .padding(.horizontal, 4)
                 Spacer(minLength: 0)
             } else {
-                MojazKaraoke(text: brief.text(for: article), isPlaying: brief.isPlaying && !brief.isPreparing)
+                MojazKaraoke(text: brief.text(for: article), isPlaying: brief.isExpanded && brief.isPlaying && !brief.isPreparing)
                     .id(article.id)
                     .padding(.top, 10)
                     .padding(.horizontal, 4)
@@ -316,6 +317,7 @@ private struct MojazKaraoke: View {
                 }
                 .scrollDisabled(isPlaying)
                 .onChange(of: active) { _, index in
+                    guard MojazBriefStore.shared.isExpanded else { return }
                     withAnimation(.easeInOut(duration: 0.4)) {
                         proxy.scrollTo(max(0, index), anchor: UnitPoint(x: 0.5, y: 0.42))
                     }

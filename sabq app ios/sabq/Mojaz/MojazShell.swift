@@ -77,7 +77,8 @@ struct MojazShell: View {
 
             if brief.isExpanded {
                 MojazPlayerView()
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                    // الإزاحة الإضافية تغطي منطقة الأمان العليا فلا يبقى رأس المشغّل ظاهرًا.
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .offset(y: 140)))
                     .zIndex(5)
             }
         }
