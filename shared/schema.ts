@@ -1103,6 +1103,8 @@ export const articles = pgTable("articles", {
   index("idx_articles_needs_changes_reporter_reviewed")
     .on(table.reporterId, table.reviewedAt.desc())
     .where(sql`${table.reviewStatus} = 'needs_changes'`),
+  // تقارير المناوبة: أغلب الصفوف بلا مراجعة، فالفهرس الجزئي صغير جدًا.
+  index("idx_articles_reviewed_at").on(table.reviewedAt).where(sql`reviewed_at is not null`),
   index("idx_articles_type").on(table.articleType),
   index("idx_articles_published_at").on(table.publishedAt.desc()),
   // ترتيب الموجز بعد خاصية الإنعاش: يغطي فرز COALESCE(resurfaced_at, published_at)

@@ -26,7 +26,10 @@
  * - Any failure returns null; the caller then relays to the origin as before.
  */
 
-export const SITEMAP_EDGE_MAX_TTL_S = 3600;
+// The origin asks for a day on the 500 Arabic archive sitemaps only: they were
+// rebuilt ~20,000 times a day, 29% of the database's time (2026-12-21).
+export const SITEMAP_EDGE_MAX_TTL_S = 86400;
+const CLIENT_MAX_AGE_S = 3600;
 export const SITEMAP_EDGE_MAX_BYTES = 10 * 1024 * 1024;
 const STORED_AT = "X-Sabq-Edge-Stored-At";
 const TTL_HEADER = "X-Sabq-Edge-Ttl";
@@ -56,7 +59,7 @@ function withRemaining(body, status, sourceHeaders, remaining, state) {
   const headers = new Headers(sourceHeaders);
   headers.delete(STORED_AT);
   headers.delete(TTL_HEADER);
-  headers.set("cache-control", `public, max-age=${remaining}, s-maxage=${remaining}`);
+  headers.set("cache-control", `public, max-age=${Math.min(remaining, CLIENT_MAX_AGE_S)}, s-maxage=${remaining}`);
   headers.set("x-edge-cache", state);
   return new Response(body, { status, headers });
 }
