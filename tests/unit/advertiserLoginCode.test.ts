@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const emails: Array<{ to: string; text?: string }> = [];
 let profile: { id: string; name: string; isActive: boolean } | null = { id: "adv-1", name: "موطن الحلول", isActive: true };
 
-vi.mock("../../server/redis", () => ({ getRedisSessionAdapter: () => null }));
+vi.mock("../../server/services/authCodeTable", async () => (await import("./helpers/missingAuthCodeTable")).default);
 vi.mock("../../server/services/email", () => ({
   sendEmailNotification: async (o: { to: string; text?: string }) => {
     emails.push(o);

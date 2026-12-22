@@ -762,6 +762,16 @@ export const phoneRegistrationTickets = pgTable("phone_registration_tickets", {
   index("idx_phone_reg_tickets_phone").on(table.phoneNumber),
 ]);
 
+// رموز التحقق وتحديات 2FA قصيرة العمر، مشتركة بين نسخ الـAPI (server/services/authCodeStore.ts).
+// key_hash = HMAC للمفتاح، فلا يُخزن رقم الجوال أو البريد أو التوكن مقروءًا.
+export const authCodes = pgTable("auth_codes", {
+  keyHash: varchar("key_hash", { length: 64 }).primaryKey(),
+  value: text("value").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (table) => [
+  index("idx_auth_codes_expires").on(table.expiresAt),
+]);
+
 // News categories (with Smart Categories support)
 export const categories = pgTable("categories", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
