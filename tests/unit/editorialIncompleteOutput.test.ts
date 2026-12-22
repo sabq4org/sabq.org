@@ -1,19 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // ردود Claude المقطوعة أو غير المطابقة للمخطط تصل بحالة 200: يجب ألا تصل ناقصة إلى المحرر.
-const { create, gateway, openaiFallback } = vi.hoisted(() => ({
-  create: vi.fn(),
-  gateway: vi.fn(),
-  openaiFallback: vi.fn(),
-}));
+const { create, gateway, openaiFallback } = vi.hoisted(() => {
+  // قبل الاستيراد: عميل OpenAI يُنشأ عند تحميل الوحدة ويرفض غياب المفتاح (كما في CI).
+  process.env.OPENAI_API_KEY ||= "test";
+  return { create: vi.fn(), gateway: vi.fn(), openaiFallback: vi.fn() };
+});
 
 vi.mock("@anthropic-ai/sdk", () => ({ default: class { messages = { create }; } }));
 vi.mock("../../server/ai/gateway", () => ({ aiGateway: { complete: gateway } }));
 vi.mock("../../server/ai/gateway/usageLogger", () => ({ logUsage: vi.fn() }));
 vi.mock("../../server/ai/gateway/configStore", () => ({ getModel: vi.fn(async () => undefined) }));
 vi.mock("../../server/ai/gateway/trackedOpenAI", () => ({ trackedOpenAICompletion: openaiFallback }));
-
-process.env.OPENAI_API_KEY ||= "test";
 
 import { summarizeText, translateContent } from "../../server/ai-content-tools";
 import { summarizeArticle } from "../../server/openai";
