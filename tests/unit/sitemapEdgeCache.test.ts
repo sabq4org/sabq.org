@@ -58,7 +58,7 @@ describe("shared sitemap edge copy", () => {
 
     const miss = await run(serve, get("/sitemap-articles-139.xml", { cookie: "_ga=1; connect.sid=x" }), cache, fetchOrigin);
     expect(miss?.headers.get("x-edge-cache")).toBe("MISS");
-    expect(miss?.headers.get("cache-control")).toBe(`public, max-age=${SITEMAP_EDGE_MAX_TTL_S}, s-maxage=${SITEMAP_EDGE_MAX_TTL_S}`);
+    expect(miss?.headers.get("cache-control")).toBe("public, max-age=3600, s-maxage=3600");
     expect(await miss!.text()).toBe("<urlset/>");
     expect((fetchOrigin.mock.calls[0][0] as Request).headers.has("cookie")).toBe(false);
 
@@ -71,6 +71,27 @@ describe("shared sitemap edge copy", () => {
 
     vi.setSystemTime(new Date("2026-10-24T07:00:01Z"));
     await run(serve, get("/sitemap-articles-139.xml"), cache, fetchOrigin);
+    expect(fetchOrigin).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an archive sitemap for the day the origin asks for, never longer", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T00:00:00Z"));
+    const serve = createSitemapEdgeCache();
+    const cache = memoryCache();
+    const fetchOrigin = vi.fn(async () => xml("public, max-age=1800, s-maxage=604800"));
+    const path = "/sitemap-articles-139.xml";
+    const miss = await run(serve, get(path), cache, fetchOrigin);
+    // Crawlers' own copy stays at an hour; only the shared copy lives a day.
+    expect(miss?.headers.get("cache-control")).toBe(`public, max-age=3600, s-maxage=${SITEMAP_EDGE_MAX_TTL_S}`);
+
+    vi.setSystemTime(new Date("2026-12-22T23:30:00Z"));
+    const hit = await run(serve, get(path), cache, fetchOrigin);
+    expect(hit?.headers.get("cache-control")).toBe("public, max-age=1800, s-maxage=1800");
+    expect(fetchOrigin).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(new Date("2026-12-23T00:00:01Z"));
+    await run(serve, get(path), cache, fetchOrigin);
     expect(fetchOrigin).toHaveBeenCalledTimes(2);
   });
 

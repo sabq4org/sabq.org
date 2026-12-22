@@ -26054,7 +26054,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         if (xml === null) return res.status(404).send("Not found");
 
         res.header('Content-Type', 'application/xml; charset=utf-8');
-        res.setHeader('Cache-Control', 'public, max-age=1800, s-maxage=3600');
+        res.setHeader('Cache-Control', `public, max-age=1800, s-maxage=${spec.table === articles ? 86400 : 3600}`);
         res.send(xml);
       } catch (error) {
         console.error(`Error generating ${cachePrefix} sitemap:`, error);
