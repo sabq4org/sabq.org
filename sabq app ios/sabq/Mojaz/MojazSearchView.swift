@@ -106,7 +106,7 @@ struct MojazSearchView: View {
                             isFocused = false
                             query = topic
                         } label: {
-                            Text("ما آخر أخبار \(topic)؟")
+                            Text(verbatim: "ما آخر أخبار \(topic)؟")
                                 .mojazFont(17, .semibold)
                                 .foregroundStyle(MojazColor.text)
                                 .multilineTextAlignment(.leading)
@@ -204,7 +204,7 @@ struct MojazSearchView: View {
                         .frame(width: 58, height: 58)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("من خبر سبق، \(article.relativeDate)")
+                        Text(verbatim: "من خبر سبق، \(article.relativeDate)")
                             .mojazFont(13, .bold)
                             .foregroundStyle(MojazColor.link)
                         Text(article.title)
@@ -233,7 +233,7 @@ struct MojazSearchView: View {
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(MojazColor.text)
-                Text("\(article.categoryTitle)، \(article.relativeDate)")
+                Text(verbatim: "\(article.categoryTitle)، \(article.relativeDate)")
                     .mojazFont(14)
                     .foregroundStyle(MojazColor.secondary)
             }

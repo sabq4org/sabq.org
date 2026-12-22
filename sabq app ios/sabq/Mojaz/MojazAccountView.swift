@@ -67,7 +67,7 @@ struct MojazAccountView: View {
                     }
                     .redacted(reason: loyalty.summary == nil ? .placeholder : [])
                     if let progress, let next = progress.next {
-                        Text("\(MojazCopy.points(progress.pointsToNext)) وتصبح «\(next.nameAr)»")
+                        Text(verbatim: "\(MojazCopy.points(progress.pointsToNext)) وتصبح «\(next.nameAr)»")
                             .mojazFont(15, .semibold)
                     }
                 }

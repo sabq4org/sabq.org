@@ -274,11 +274,11 @@ private struct MojazArticleView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text("\(article.publicationDate)، \(article.publicationClock)")
+                Text(verbatim: "\(article.publicationDate)، \(article.publicationClock)")
                     .mojazFont(14)
                     .foregroundStyle(MojazColor.secondary)
                 if let updated = article.lastUpdatedLabel {
-                    Text("آخر تحديث: \(updated)")
+                    Text(verbatim: "آخر تحديث: \(updated)")
                         .mojazFont(14)
                         .foregroundStyle(MojazColor.secondary)
                 }
