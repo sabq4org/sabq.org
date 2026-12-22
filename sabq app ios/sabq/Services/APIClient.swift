@@ -660,7 +660,8 @@ actor APIClient {
     }
 
     func fetchTrendingKeywords() async throws -> [String] {
-        try await get(APITrendingResponse.self, path: "/trending-keywords").keywords
+        // على الجذر العام مثل القصص: `/api/v1/trending-keywords` يعيد 404.
+        try await get(APITrendingResponse.self, path: "/trending-keywords", apiRoot: publicAPIBaseURL).keywords
     }
 
     // MARK: - Trending Page
