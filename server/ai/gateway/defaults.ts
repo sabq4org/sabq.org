@@ -24,6 +24,7 @@ export const DEFAULT_MODELS: DefaultModel[] = [
   { provider: "openai", modelId: "gpt-6-luna", displayName: "GPT-6 Luna", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 0.1, costPer1MOutput: 0.5, costPerUnit: 0, priority: 15 },
   { provider: "openai", modelId: "gpt-5.1", displayName: "GPT-5.1", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 1.25, costPer1MOutput: 10, costPerUnit: 0, priority: 10 },
   { provider: "openai", modelId: "o3-mini", displayName: "o3-mini", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 1.1, costPer1MOutput: 4.4, costPerUnit: 0, priority: 30 },
+  // gpt-4o وgpt-4o-mini متوقفان من 2027-01-14 ويُستبدلان عند الطلب (server/ai/openaiModels.ts). باقيان لتسعير السجل القديم.
   { provider: "openai", modelId: "gpt-4o", displayName: "GPT-4o", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 2.5, costPer1MOutput: 10, costPerUnit: 0, priority: 40 },
   { provider: "openai", modelId: "gpt-4o-mini", displayName: "GPT-4o mini", capabilities: ["complete"], pricingUnit: "tokens", costPer1MInput: 0.15, costPer1MOutput: 0.6, costPerUnit: 0, priority: 20 },
   { provider: "openai", modelId: "text-embedding-3-large", displayName: "Embedding 3 Large", capabilities: ["embed"], pricingUnit: "tokens", costPer1MInput: 0.13, costPer1MOutput: 0, costPerUnit: 0, priority: 10 },
@@ -56,8 +57,6 @@ export const DEFAULT_MODELS: DefaultModel[] = [
 
 // Model shorthands for chains below.
 const GPT_5_1: ModelRef = { provider: "openai", modelId: "gpt-5.1" };
-const GPT_4O: ModelRef = { provider: "openai", modelId: "gpt-4o" };
-const GPT_4O_MINI: ModelRef = { provider: "openai", modelId: "gpt-4o-mini" };
 const SONNET: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-4-6" };
 const HAIKU: ModelRef = { provider: "anthropic", modelId: "claude-haiku-4-5" };
 const SONNET_5_5: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
@@ -78,7 +77,7 @@ const CHAIN_AFTER_SONNET: ModelRef[] = [GPT_5_1, GEMINI_PRO];
 const CHAIN_AFTER_MINI: ModelRef[] = [HAIKU, GEMINI_FLASH];
 // Claude أولًا وGPT احتياطي (2026-11-09: تقليل الاعتماد على GPT في التحرير).
 const CHAIN_AFTER_CLAUDE: ModelRef[] = [GPT_5_1, GEMINI_FLASH];
-const CHAIN_AFTER_CLAUDE_LIGHT: ModelRef[] = [GPT_4O_MINI, GEMINI_FLASH];
+const CHAIN_AFTER_CLAUDE_LIGHT: ModelRef[] = [GPT_LUNA, GEMINI_FLASH];
 // 2026-12-02: تخفيف حمل Claude — المهام المساندة (موجز، ترجمة، تصنيف، SEO، تحليل)
 // تذهب لـOpenAI أولًا وClaude احتياطي. يبقى على Claude: التحرير العميق
 // (editorial-edit) والعناوين (editor-headlines) والتدقيق اللغوي والإعراب وكتّاب الرأي.
@@ -115,20 +114,20 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "proofread", displayName: "التدقيق اللغوي", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "data-story", displayName: "قصص البيانات", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "deep-analysis", displayName: "التحليل العميق (عمق)", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
-  { featureKey: "muqtarab-ai", displayName: "ذكاء مقترب", category: "editorial", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "muqtarab-ai", displayName: "ذكاء مقترب", category: "editorial", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "ai-article-generator", displayName: "مولّد المقالات", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "world-cup-news", displayName: "أخبار المونديال", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "sportmonks-news", displayName: "أخبار SportMonks", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "kings-cup-news", displayName: "أخبار كأس الملك", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
-  { featureKey: "saudi-league-story", displayName: "تقرير مباراة الدوري السعودي", category: "sports", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI, maxTokens: 700 },
-  { featureKey: "saudi-league-preview", displayName: "معاينة مباراة الدوري السعودي", category: "sports", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI, maxTokens: 600 },
-  { featureKey: "sports-snaps", displayName: "لقطات رياضية (VARA)", category: "sports", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI, maxTokens: 600 },
-  { featureKey: "sports-intel-scene", displayName: "استخبارات — مشهد المباراة", category: "sports", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
-  { featureKey: "sports-intel-trends", displayName: "استخبارات — التوجّهات", category: "sports", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
-  { featureKey: "sports-intel-prediction", displayName: "استخبارات — ترجيح مختصر", category: "sports", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "saudi-league-story", displayName: "تقرير مباراة الدوري السعودي", category: "sports", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI, maxTokens: 700 },
+  { featureKey: "saudi-league-preview", displayName: "معاينة مباراة الدوري السعودي", category: "sports", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI, maxTokens: 600 },
+  { featureKey: "sports-snaps", displayName: "لقطات رياضية (VARA)", category: "sports", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI, maxTokens: 600 },
+  { featureKey: "sports-intel-scene", displayName: "استخبارات — مشهد المباراة", category: "sports", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "sports-intel-trends", displayName: "استخبارات — التوجّهات", category: "sports", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "sports-intel-prediction", displayName: "استخبارات — ترجيح مختصر", category: "sports", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "sports-intel-digest", displayName: "استخبارات — ملخص يومي", category: "sports", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "sports-intel-copilot", displayName: "استخبارات — المساعد", category: "sports", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
-  { featureKey: "sports-intel-match-pre", displayName: "استخبارات — بطاقة ما قبل المباراة", category: "sports", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "sports-intel-match-pre", displayName: "استخبارات — بطاقة ما قبل المباراة", category: "sports", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "sports-intel-match-live", displayName: "استخبارات — بطاقة مباشرة", category: "sports", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "sports-intel-match-post", displayName: "استخبارات — بطاقة بعد المباراة", category: "sports", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "radar", displayName: "رادار سبق الذكي", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
@@ -137,8 +136,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "news-radar", displayName: "رادار سبق — تلخيص الأخبار", category: "editorial", primary: GPT_LUNA, fallbackChain: [GPT_TERRA], maxTokens: 5000 },
   { featureKey: "news-radar-saudi", displayName: "رادار سبق — السعودية في الإعلام الأجنبي", category: "editorial", primary: GPT_TERRA, fallbackChain: [GPT_LUNA], maxTokens: 5000 },
   { featureKey: "ifox-content", displayName: "iFox — توليد المحتوى", category: "editorial", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
-  { featureKey: "ifox-quality", displayName: "iFox — فحص الجودة", category: "editorial", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
-  { featureKey: "ifox-strategy", displayName: "iFox — الاستراتيجية", category: "editorial", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "ifox-quality", displayName: "iFox — فحص الجودة", category: "editorial", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "ifox-strategy", displayName: "iFox — الاستراتيجية", category: "editorial", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
 
   // ── Analysis & classification ──
   { featureKey: "meeting-minutes", displayName: "مُدوِّن سبق AI — محضر الاجتماعات", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT, maxTokens: 4000 },
@@ -154,24 +153,24 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "sentiment-analysis", displayName: "تحليل المشاعر", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "content-analyzer", displayName: "محلل الجودة التحريرية", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "smart-categories", displayName: "التصنيفات الذكية", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
-  { featureKey: "smart-category-classifier", displayName: "مصنّف التصنيفات", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
-  { featureKey: "story-matcher", displayName: "مطابقة القصص", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "smart-category-classifier", displayName: "مصنّف التصنيفات", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "story-matcher", displayName: "مطابقة القصص", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "smart-insights", displayName: "الرؤى الذكية", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
-  { featureKey: "geo-extraction", displayName: "استخراج المواقع الجغرافية", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
-  { featureKey: "smart-links", displayName: "الروابط الذكية", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
-  { featureKey: "sports-names", displayName: "تعريب الأسماء الرياضية", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "geo-extraction", displayName: "استخراج المواقع الجغرافية", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "smart-links", displayName: "الروابط الذكية", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "sports-names", displayName: "تعريب الأسماء الرياضية", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "story-cards", displayName: "بطاقات القصص", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   { featureKey: "calendar-ai", displayName: "ذكاء التقويم", category: "analysis", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
   // زوايا تغطية مناسبة من «تقويم سبق» مبنية على ما نشرته سبق سابقًا؛ عند الطلب فقط. بلا temperature (نماذج Claude الأحدث ترفضه).
   { featureKey: "calendar-coverage-angles", displayName: "زوايا تغطية المناسبات", category: "editorial", primary: SONNET, fallbackChain: [GPT_5_1], maxTokens: 1500 },
-  { featureKey: "media-caption", displayName: "أوصاف الوسائط", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "media-caption", displayName: "أوصاف الوسائط", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
   // «جهّز وجدول» في تطبيق الديسك: موجز ونقاط وكلمات مفتاحية وSEO لمقال الرأي في نداء واحد
   { featureKey: "opinion-desk-prepare", displayName: "تجهيز مقال الرأي (مكتب سبق)", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
   { featureKey: "opinion-writer-ideas", displayName: "كتّاب الرأي — أفكار", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "opinion-writer-coach", displayName: "كتّاب الرأي — المدرب", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "opinion-writer-first-reader", displayName: "كتّاب الرأي — القارئ الأول", category: "editorial", primary: SONNET_5_6, fallbackChain: CHAIN_AFTER_CLAUDE },
   { featureKey: "opinion-writer-style-profile", displayName: "كتّاب الرأي — بصمة الأسلوب", category: "editorial", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
-  { featureKey: "mobile-article-enrichment", displayName: "إثراء مقالات الجوال", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "mobile-article-enrichment", displayName: "إثراء مقالات الجوال", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
   { featureKey: "seo-generator", displayName: "مولّد SEO", category: "seo", primary: GPT_5_1, fallbackChain: CHAIN_AFTER_GPT },
 
   // ── Moderation / communications ──
@@ -187,11 +186,11 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
 
   // ── Search / embeddings — PINNED: vectors are incompatible across models ──
   { featureKey: "embeddings", displayName: "المتجهات (بحث وتشابه)", category: "search", primary: EMBED_LARGE, fallbackChain: [], allowFailover: false },
-  { featureKey: "entity-extraction", displayName: "استخراج الكيانات", category: "search", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "entity-extraction", displayName: "استخراج الكيانات", category: "search", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
   // رادار الفجوات التحريرية — مثبت على نفس نموذج المتجهات حتى تبقى الأبعاد متوافقة
   { featureKey: "coverage-gap-matcher", displayName: "رادار الفجوات التحريرية", category: "analysis", primary: EMBED_LARGE, fallbackChain: [], allowFailover: false },
   { featureKey: "radar-clustering", displayName: "تجميع قصص الرادار", category: "analysis", primary: EMBED_LARGE, fallbackChain: [], allowFailover: false },
-  { featureKey: "radar-relevance", displayName: "صلة رادار سبق", category: "analysis", primary: GPT_4O_MINI, fallbackChain: CHAIN_AFTER_MINI },
+  { featureKey: "radar-relevance", displayName: "صلة رادار سبق", category: "analysis", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_MINI },
 
   // ── Media generation (same-provider output differs; chains start empty) ──
   // Dedicated editor route executes directly with OPENAI_IMAGES_API_KEY; never gateway failover.
@@ -200,8 +199,8 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   // وصف مشهد صور الأخبار التلقائية (نص قصير قبل توليد الصورة) — سريع ورخيص
   { featureKey: "image-scene-brief", displayName: "وصف مشهد صور الأخبار", category: "media", primary: GPT_LUNA, fallbackChain: CHAIN_AFTER_LUNA },
   { featureKey: "nano-banana-images", displayName: "صور نانو بنانا", category: "media", primary: NANO_BANANA, fallbackChain: [] },
-  { featureKey: "smart-thumbnail", displayName: "الصور المصغرة الذكية", category: "media", primary: GPT_4O, fallbackChain: [] },
-  { featureKey: "visual-ai", displayName: "الذكاء البصري", category: "media", primary: GPT_4O, fallbackChain: [] },
+  { featureKey: "smart-thumbnail", displayName: "الصور المصغرة الذكية", category: "media", primary: GPT_TERRA, fallbackChain: [] },
+  { featureKey: "visual-ai", displayName: "الذكاء البصري", category: "media", primary: GPT_TERRA, fallbackChain: [] },
   { featureKey: "infographic-ai", displayName: "الإنفوجرافيك الذكي", category: "media", primary: GPT_TERRA, fallbackChain: CHAIN_AFTER_TERRA },
 
   // ── Audio (voice/provider selection stays in ttsProviderRegistry) ──
@@ -217,14 +216,14 @@ export const DEFAULT_FEATURES: DefaultFeature[] = [
   { featureKey: "editor-rewrite", displayName: "إعادة صياغة المحرر", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "editor-media-keywords", displayName: "كلمات البحث عن الوسائط", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "editor-auto-format", displayName: "التنسيق الذكي", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
-  { featureKey: "image-focal-point", displayName: "تحديد بؤرة الصورة", category: "editorial", primary: GPT_4O_MINI, fallbackChain: [], allowFailover: false },
+  { featureKey: "image-focal-point", displayName: "تحديد بؤرة الصورة", category: "editorial", primary: GPT_LUNA, fallbackChain: [], allowFailover: false },
   { featureKey: "editor-social-post", displayName: "منشور المحرر الاجتماعي", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "editor-fact-check", displayName: "فحص الحقائق — OpenAI", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "editorial-edit", displayName: "التحرير بأسلوب سبق (Claude)", category: "editorial", primary: SONNET, fallbackChain: [], allowFailover: false },
   { featureKey: "editorial-edit-fallback", displayName: "بديل OpenAI للتحرير", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
-  { featureKey: "editorial-email-analysis", displayName: "تحليل مادة البريد", category: "editorial", primary: GPT_4O_MINI, fallbackChain: [], allowFailover: false },
-  { featureKey: "editorial-content-improvement", displayName: "تحسين المحتوى", category: "editorial", primary: GPT_4O_MINI, fallbackChain: [], allowFailover: false },
-  { featureKey: "editorial-image-alt-text", displayName: "النص البديل للصورة", category: "editorial", primary: GPT_4O_MINI, fallbackChain: [], allowFailover: false },
+  { featureKey: "editorial-email-analysis", displayName: "تحليل مادة البريد", category: "editorial", primary: GPT_LUNA, fallbackChain: [], allowFailover: false },
+  { featureKey: "editorial-content-improvement", displayName: "تحسين المحتوى", category: "editorial", primary: GPT_LUNA, fallbackChain: [], allowFailover: false },
+  { featureKey: "editorial-image-alt-text", displayName: "النص البديل للصورة", category: "editorial", primary: GPT_LUNA, fallbackChain: [], allowFailover: false },
   { featureKey: "ifox-title", displayName: "iFox — العناوين", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "ifox-content-suggestions", displayName: "iFox — اقتراح المحتوى", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },
   { featureKey: "ifox-content-analysis", displayName: "iFox — تحليل المحتوى", category: "editorial", primary: GPT_5_1, fallbackChain: [], allowFailover: false },

@@ -14,6 +14,7 @@ import {
 import { db } from '../db';
 import { categories, articles } from '@shared/schema';
 import { eq, and } from 'drizzle-orm';
+import { OPENAI_LIGHT_MODEL } from "../ai/openaiModels";
 
 export interface CategorySuggestion {
   categoryId: string;
@@ -109,7 +110,7 @@ ${articleContent}
   try {
     const response = await aiManager.generate(prompt, {
       provider: 'openai',
-      model: 'gpt-4o-mini',
+      model: OPENAI_LIGHT_MODEL,
       maxTokens: 500,
       jsonMode: true,
       feature: 'smart-category-classifier',
@@ -228,7 +229,7 @@ ${articleContent}
   try {
     const response = await aiManager.generate(prompt, {
       provider: 'openai',
-      model: 'gpt-4o-mini',
+      model: OPENAI_LIGHT_MODEL,
       maxTokens: 300,
       jsonMode: true,
       feature: 'smart-category-classifier',

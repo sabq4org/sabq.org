@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { OPENAI_LIGHT_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
@@ -58,8 +59,8 @@ export async function generateCalendarEventIdeas(
 
 أعد الإجابة بصيغة JSON فقط`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -72,7 +73,7 @@ export async function generateCalendarEventIdeas(
       ],
       response_format: { type: "json_object" },
       max_completion_tokens: 2048,
-    });
+    }));
 
     const result = JSON.parse(response.choices[0].message.content || "{}");
     return result as CalendarEventAiDraft;
@@ -97,8 +98,8 @@ export async function generateHeadlineVariations(
 
 أعد النتيجة بصيغة JSON: {"headlines": ["...", "...", ...]}`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -111,7 +112,7 @@ export async function generateHeadlineVariations(
       ],
       response_format: { type: "json_object" },
       max_completion_tokens: 512,
-    });
+    }));
 
     const result = JSON.parse(response.choices[0].message.content || "{}");
     return result.headlines || [];
@@ -143,8 +144,8 @@ export async function generateSocialMediaContent(
 
 أعد النتيجة بصيغة JSON: {"content": "...", "hashtags": ["...", ...]}`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -157,7 +158,7 @@ export async function generateSocialMediaContent(
       ],
       response_format: { type: "json_object" },
       max_completion_tokens: 1024,
-    });
+    }));
 
     const result = JSON.parse(response.choices[0].message.content || "{}");
     return {
@@ -188,8 +189,8 @@ export async function generateInfographicDataPoints(
 
 أعد النتيجة بصيغة JSON: {"dataPoints": ["...", "...", ...]}`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -202,7 +203,7 @@ export async function generateInfographicDataPoints(
       ],
       response_format: { type: "json_object" },
       max_completion_tokens: 768,
-    });
+    }));
 
     const result = JSON.parse(response.choices[0].message.content || "{}");
     return result.dataPoints || [];
@@ -227,8 +228,8 @@ export async function generateSEOContent(
 
 أعد النتيجة بصيغة JSON فقط`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -241,7 +242,7 @@ export async function generateSEOContent(
       ],
       response_format: { type: "json_object" },
       max_completion_tokens: 512,
-    });
+    }));
 
     const result = JSON.parse(response.choices[0].message.content || "{}");
     return {
@@ -272,8 +273,8 @@ export async function generateArticleDraft(
 
 أعد النتيجة بصيغة JSON فقط`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -286,7 +287,7 @@ export async function generateArticleDraft(
       ],
       response_format: { type: "json_object" },
       max_completion_tokens: 3072,
-    });
+    }));
 
     const result = JSON.parse(response.choices[0].message.content || "{}");
     return {

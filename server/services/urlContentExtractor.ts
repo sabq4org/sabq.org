@@ -1,5 +1,6 @@
 import puppeteer from "puppeteer";
 import OpenAI from "openai";
+import { OPENAI_STANDARD_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
@@ -455,13 +456,13 @@ ${rawContent.substring(0, 4000)}
 }`;
 
   try {
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_STANDARD_MODEL,
       messages: [{ role: "user", content: prompt }],
       response_format: { type: "json_object" },
       temperature: 0.7,
       max_tokens: 2000
-    });
+    }));
     
     const result = JSON.parse(response.choices[0].message.content || "{}");
     

@@ -1892,7 +1892,7 @@ export async function getMatchDetail(fixtureId: number): Promise<SplMatchDetail 
       for (const p of t.substitutes ?? []) rawNames.push(p.player?.name);
     }
     // لا ننتظر ترجمة الـAI داخل الطلب — كانت تعلّق أول فتح لمركز المباراة ثوانيَ
-    // كاملة أيام المباريات (تشكيلتان جديدتان = دفعة gpt-4o-mini قبل الاستجابة).
+    // كاملة أيام المباريات (تشكيلتان جديدتان = دفعة gpt-6-luna قبل الاستجابة).
     // نرجع بالمتاح فورًا، ونداءٌ خلفي يُكمل الترجمة فتظهر معرّبة خلال دورة
     // التحديث اللحظي التالية (TTL هنا 10ث).
     const tr = await resolveNames(rawNames, { skipAi: true });
@@ -4826,7 +4826,7 @@ export async function generateMatchStory(fixtureId: number): Promise<SplMatchSto
 
     try {
       const res = await aiManager.generate(prompt, {
-        ...AI_MODELS.GPT_4O_MINI,
+        ...AI_MODELS.GPT_LIGHT,
         maxTokens: 700,
         feature: "saudi-league-story",
       });
@@ -4880,7 +4880,7 @@ export async function generateMatchPreview(fixtureId: number): Promise<SplMatchP
 
     try {
       const res = await aiManager.generate(prompt, {
-        ...AI_MODELS.GPT_4O_MINI,
+        ...AI_MODELS.GPT_LIGHT,
         maxTokens: 600,
         feature: "saudi-league-preview",
       });

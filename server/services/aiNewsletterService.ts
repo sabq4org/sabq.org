@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { SABQ_NEWSLETTER_STANDARDS_AR, SABQ_SUMMARY_STANDARDS_AR } from "../ai/sabqEditorialPrompt";
 import type { Article } from "@shared/schema";
+import { OPENAI_LIGHT_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
@@ -12,8 +13,8 @@ export async function generateArticleSummary(article: Article): Promise<string> 
 
     const articleContent = article.content || article.excerpt || article.title;
     
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -34,7 +35,7 @@ ${SABQ_NEWSLETTER_STANDARDS_AR}
       ],
       max_completion_tokens: 200,
       temperature: 0.7,
-    });
+    }));
 
     return response.choices[0]?.message?.content || article.excerpt || 'لا يوجد ملخص متاح';
   } catch (error) {
@@ -61,8 +62,8 @@ export async function generatePersonalizedIntro(
       ? `اهتماماته تشمل: ${categories.join('، ')}` 
       : 'متابع عام للأخبار';
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await openai.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -85,7 +86,7 @@ ${SABQ_NEWSLETTER_STANDARDS_AR}
       ],
       max_completion_tokens: 150,
       temperature: 0.8,
-    });
+    }));
 
     return response.choices[0]?.message?.content || getDefaultIntro(subscriberName, newsletterType);
   } catch (error) {

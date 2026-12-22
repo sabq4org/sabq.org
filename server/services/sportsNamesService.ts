@@ -8,7 +8,7 @@
  *   3) جدول sports_name_translations — الاعتماد التحريري (verified) يتقدّم،
  *      والصفوف pending تعود بالإنجليزية حتى يلتقطها الكرون/الملء بالخلفية
  *   4) جدول wc_player_names القديم (للاعبين فقط — قراءة تراثية)
- *   5) الـAI (gpt-4o-mini) دفعة واحدة للجديد فقط، ثم يُحفظ في (2)+(3)
+ *   5) الـAI (gpt-6-luna) دفعة واحدة للجديد فقط، ثم يُحفظ في (2)+(3)
  *
  * skipAi: يُرجع فورًا بالمتاح ويسجّل الناقص pending — للمسارات الحساسة للزمن
  * (لوحات مباشرة)؛ النداء الكامل بالخلفية يملأ الجدول فيظهر العربي في التحديث
@@ -361,7 +361,7 @@ async function persistRows(
 async function aiArabize(type: SportsNameType, names: string[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   // دفعات 80 اسمًا — ضمن حدود maxTokens وبلا مهلات طويلة. عبر بوابة AI Hub
-  // (failover + تتبّع تكلفة)؛ ميزة sports-names أساسها gpt-4o-mini.
+  // (failover + تتبّع تكلفة)؛ ميزة sports-names أساسها gpt-6-luna.
   for (let i = 0; i < names.length; i += 80) {
     const batch = names.slice(i, i + 80);
     const res = await aiGateway.complete({

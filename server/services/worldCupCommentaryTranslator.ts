@@ -7,7 +7,7 @@
  *      تبديل، أشواط…) تُترجم فوريًا — 0 تكلفة، 0 استدعاء AI.
  *   2) تعريب الأسماء: أسماء اللاعبين/المنتخبات الظاهرة في النص تُحلّ دفعة واحدة
  *      عبر resolveNames (قاموس ثابت + كاش DB + AI، ثم يُكاش لكل اسم للأبد).
- *   3) AI fallback للأنماط المستقبلية غير المعروفة: ترجمة دفعية بـgpt-4o-mini
+ *   3) AI fallback للأنماط المستقبلية غير المعروفة: ترجمة دفعية بـgpt-6-luna
  *      مع كاش ذاكرة دائم لكل نص فريد — لا نكرّر الترجمة ولا نختلط أبدًا.
  *
  * مرجع العيّنات: واجهة commentaries/fixtures/:id ترجع بيانات بـ
@@ -17,6 +17,7 @@
  */
 import OpenAI from "openai";
 import { resolveNames } from "./worldCupNameTranslator";
+import { OPENAI_LIGHT_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 const openai = new OpenAI();
 
@@ -107,7 +108,7 @@ function isArabicOnly(text: string): boolean {
 const aiTranslationCache = new Map<string, string>();
 
 /**
- * يترجم دفعة نصوص إنجليزية للعربية عبر gpt-4o-mini، مع كاش ذاكرة دائم.
+ * يترجم دفعة نصوص إنجليزية للعربية عبر gpt-6-luna، مع كاش ذاكرة دائم.
  * «أفضل جهد»: لو غابت OPENAI_API_KEY أو فشل الطلب، نُعيد النص كما هو (لا عطل).
  */
 async function aiTranslate(texts: string[]): Promise<Record<string, string>> {
@@ -134,8 +135,8 @@ async function aiTranslate(texts: string[]): Promise<Record<string, string>> {
     // القوالب المُعرّبة وحدها بدل تعليق الاستجابة. التعليقات المترجمة تُكاش
     // فلا تتكرّر التكلفة، والمحاولة القادمة (بعد refetch) قد تنجح وتُكمّل النقص.
     const response = await Promise.race([
-      openai.chat.completions.create({
-        model: "gpt-4o-mini",
+      openai.chat.completions.create(openAIChatBody({
+        model: OPENAI_LIGHT_MODEL,
         messages: [
           {
             role: "system",
@@ -150,7 +151,7 @@ async function aiTranslate(texts: string[]): Promise<Record<string, string>> {
         response_format: { type: "json_object" },
         temperature: 0.2,
         max_tokens: Math.min(4000, 200 + todo.length * 80),
-      }),
+      })),
       // 6 ثوانٍ حدّ أعلى — يكفي لـ1-4 تعليقات غير مصنّفة (الحالة الواقعية بعد فلترة
       // المهم: ~4-5 تعليقات للمباراة، أغلبها يغطّيها القالب، يتبقى 1-2 للـAI).
       // لو فُلتر أكبر (مثلاً بث كامل) تأخّر، نُلغي ونعتمد على القوالب، والمحاولة

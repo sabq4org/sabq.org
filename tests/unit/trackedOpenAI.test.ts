@@ -76,7 +76,7 @@ describe("legacy OpenAI accounting and in-flight sharing", () => {
     const calls = [
       trackedOpenAICompletion(client, "editor-summarize", body, { deduplicate: true }),
       trackedOpenAICompletion(client, "seo-generator", body, { deduplicate: true }),
-      trackedOpenAICompletion(client, "editor-summarize", { ...body, model: "gpt-4o-mini" }, { deduplicate: true }),
+      trackedOpenAICompletion(client, "editor-summarize", { ...body, model: "gpt-6-luna" }, { deduplicate: true }),
       trackedOpenAICompletion(client, "editor-summarize", { ...body, max_completion_tokens: 10 }, { deduplicate: true }),
       trackedOpenAICompletion(clientWith(create), "editor-summarize", body, { deduplicate: true }),
     ];

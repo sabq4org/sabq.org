@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type OpenAI from "openai";
 import type { ChatCompletion, ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
+import { openAIChatBody } from "../openaiModels";
 import { getFeatureConfig, getModel } from "./configStore";
 import { computeCostUsd } from "./costs";
 import { normalizeProviderError } from "./errors";
@@ -29,9 +30,10 @@ function recordUsage(entry: UsageLogEntry): void {
 export async function trackedOpenAICompletion(
   client: OpenAI,
   feature: string,
-  body: ChatCompletionCreateParamsNonStreaming,
+  requestBody: ChatCompletionCreateParamsNonStreaming,
   options: { deduplicate?: boolean } = {},
 ): Promise<ChatCompletion> {
+  const body = openAIChatBody(requestBody);
   const config = await getFeatureConfig(feature);
   if (!config.isEnabled) {
     throw new AIGatewayError(`[${feature}] الميزة معطّلة من مركز الذكاء الاصطناعي`, {

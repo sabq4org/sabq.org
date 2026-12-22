@@ -1,6 +1,7 @@
 import { storage } from "../../storage";
 import { aiManager } from "../../ai-manager";
 import type { InsertIfoxQualityCheck, IfoxQualityCheck } from "@shared/schema";
+import { OPENAI_LIGHT_MODEL } from "../../ai/openaiModels";
 
 /**
  * iFox Quality Service
@@ -70,7 +71,7 @@ ${params.content}
     try {
       const response = await aiManager.generate(prompt, {
         provider: "openai",
-        model: "gpt-4o-mini",
+        model: OPENAI_LIGHT_MODEL,
         maxTokens: 2000,
         feature: "ifox-quality",
       });

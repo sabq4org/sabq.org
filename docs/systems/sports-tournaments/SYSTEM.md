@@ -33,7 +33,7 @@
 `world-cup-news`, `sportmonks-news`, `kings-cup-news`, `saudi-league-story`, `saudi-league-preview`, `sports-names`, `sports-snaps`, `sports-intel-trends`, `sports-intel-prediction`, `sports-intel-scene`, `sports-intel-digest`, `sports-intel-copilot`, `sports-intel-match-pre`, `sports-intel-match-live`, `sports-intel-match-post`
 
 ## تكلفة النماذج (2026-07-19)
-- تقارير/معاينات الدوري السعودي ولقطات VARA ومشهد/توجّهات الاستخبارات: **GPT-4o mini**.
+- تقارير/معاينات الدوري السعودي ولقطات VARA ومشهد/توجّهات الاستخبارات: **`gpt-6-luna`**.
 - أخبار البطولات (مونديال / SportMonks / كأس الملك) و digest/copilot وبطاقات live/post: تبقى سلسلة تحريرية أقوى (Sonnet → GPT-5.1).
 - يمكن تغيير النموذج من `/dashboard/ai-hub` لكل feature بعد seed الصفوف الجديدة.
 

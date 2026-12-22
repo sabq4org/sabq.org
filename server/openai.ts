@@ -9,6 +9,7 @@ import {
   SABQ_SUMMARY_STANDARDS_AR,
   SABQ_PRIME_RULE_AR,
 } from "./ai/sabqEditorialPrompt";
+import { OPENAI_LIGHT_MODEL } from "./ai/openaiModels";
 
 // the newest OpenAI model is "gpt-5.1" - unified model for all completions
 // حدود صريحة بدل افتراضات SDK (مهلة 10 دقائق × 2 retries داخليين): أقصى
@@ -1737,7 +1738,7 @@ export interface FocalPointResult {
 export async function detectImageFocalPoint(imageUrl: string): Promise<FocalPointResult> {
   const response = await withRetry(async () => {
     return await trackedOpenAICompletion(openai, "image-focal-point", {
-      model: "gpt-4o-mini",
+      model: OPENAI_LIGHT_MODEL,
       max_tokens: 200,
       response_format: { type: "json_object" },
       messages: [

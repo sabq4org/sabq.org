@@ -13,6 +13,7 @@
 import OpenAI from "openai";
 import type { Article } from "@shared/schema";
 import type { NewsletterTemplateType, ArticleSummary } from "./smartNewsletterTemplates";
+import { OPENAI_LIGHT_MODEL, openAIChatBody } from "../ai/openaiModels";
 
 let openaiClient: OpenAI | null = null;
 
@@ -147,8 +148,8 @@ export async function generateSubjectLines(
     const articleTitles = articles.slice(0, 3).map(a => a.title).join('\n- ');
     const interestsText = subscriberInterests?.join('، ') || 'عام';
 
-    const response = await client.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await client.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -202,7 +203,7 @@ ${topArticle ? `الخبر الأبرز: ${topArticle.title}` : ''}
       max_completion_tokens: 1500,
       temperature: 0.8,
       response_format: { type: "json_object" }
-    });
+    }));
 
     const result = JSON.parse(response.choices[0]?.message?.content || '{"subjects": []}');
     return result.subjects || getDefaultSubjectLines(templateType, subscriberName);
@@ -225,8 +226,8 @@ export async function generateEngagingSummary(article: Article): Promise<Enhance
       return createDefaultEnhancedSummary(article);
     }
 
-    const response = await client.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await client.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -264,7 +265,7 @@ export async function generateEngagingSummary(article: Article): Promise<Enhance
       max_completion_tokens: 400,
       temperature: 0.7,
       response_format: { type: "json_object" }
-    });
+    }));
 
     const result = JSON.parse(response.choices[0]?.message?.content || '{}');
     
@@ -308,8 +309,8 @@ export async function generateDailyQuestion(
 
     const articleTopics = articles.slice(0, 5).map(a => a.title).join('\n');
 
-    const response = await client.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await client.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -350,7 +351,7 @@ ${articleTopics}
       max_completion_tokens: 300,
       temperature: 0.8,
       response_format: { type: "json_object" }
-    });
+    }));
 
     const result = JSON.parse(response.choices[0]?.message?.content || '{}');
     
@@ -389,8 +390,8 @@ export async function generateSmartPersonalizedIntro(
     const topCategories = readingHistory?.slice(0, 3).map(h => h.categoryId).join('، ') || '';
     const interests = subscriberInterests?.join('، ') || 'متنوعة';
 
-    const response = await client.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await client.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -419,7 +420,7 @@ ${topArticle ? `الخبر الأبرز: ${topArticle.title}` : ''}
       ],
       max_completion_tokens: 150,
       temperature: 0.8,
-    });
+    }));
 
     return response.choices[0]?.message?.content || getDefaultSmartIntro(subscriberName, templateType);
   } catch (error) {
@@ -458,8 +459,8 @@ export async function scoreArticlesForEngagement(
       category: a.categoryId,
     }));
 
-    const response = await client.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await client.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -494,7 +495,7 @@ ${JSON.stringify(articlesList, null, 2)}
       max_completion_tokens: 600,
       temperature: 0.5,
       response_format: { type: "json_object" }
-    });
+    }));
 
     const result = JSON.parse(response.choices[0]?.message?.content || '{"rankings": []}');
     
@@ -545,8 +546,8 @@ export async function generateExclusiveTeaser(
       return null;
     }
 
-    const response = await client.chat.completions.create({
-      model: "gpt-4o-mini",
+    const response = await client.chat.completions.create(openAIChatBody({
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -572,7 +573,7 @@ export async function generateExclusiveTeaser(
       max_completion_tokens: 150,
       temperature: 0.8,
       response_format: { type: "json_object" }
-    });
+    }));
 
     const result = JSON.parse(response.choices[0]?.message?.content || '{}');
     

@@ -59,6 +59,7 @@ import { trackedOpenAICompletion } from "../ai/gateway/trackedOpenAI";
 import { z } from "zod";
 import { parsePage, parseLimit } from "../utils/pagination";
 import { requireInboundWebhookSecret } from "../services/emailAgentAuth";
+import { OPENAI_STANDARD_MODEL } from "../ai/openaiModels";
 
 const router = Router();
 
@@ -400,7 +401,7 @@ async function extractTextFromPdfWithOcr(buffer: Buffer): Promise<string> {
         const dataUrl = `data:image/png;base64,${result.base64}`;
         
         const response = await trackedOpenAICompletion(openai, OCR_FEATURE, {
-          model: "gpt-4o",
+          model: OPENAI_STANDARD_MODEL,
           messages: [
             {
               role: "user",
@@ -470,7 +471,7 @@ async function extractTextFromImage(buffer: Buffer, mimeType: string): Promise<s
     console.log("[Email Agent] 🔍 Running OCR on image using GPT-4o Vision...");
     
     const response = await trackedOpenAICompletion(openai, OCR_FEATURE, {
-      model: "gpt-4o",
+      model: OPENAI_STANDARD_MODEL,
       messages: [
         {
           role: "user",

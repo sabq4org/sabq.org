@@ -18,6 +18,7 @@ import { getModel } from "./gateway/configStore";
 import { computeCostUsd } from "./gateway/costs";
 import { logUsage } from "./gateway/usageLogger";
 import { claudeRequestRules, isUnusableClaudeStop } from "./gateway/claudeModelRules";
+import { OPENAI_LIGHT_MODEL } from "./openaiModels";
 
 /**
  * تحرير Claude يمر بالـSDK مباشرة (بث + structured outputs) لا عبر البوابة، فكان
@@ -850,7 +851,7 @@ export async function analyzeEmailContent(text: string): Promise<EmailContentAna
 
     // Migrated from gpt-5 to gpt-5.1
     const response = await trackedOpenAICompletion(openai, "editorial-email-analysis", {
-      model: "gpt-4o-mini",
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -949,7 +950,7 @@ Return the result in JSON format only.`,
 
     // Migrated from gpt-5 to gpt-5.1
     const response = await trackedOpenAICompletion(openai, "editorial-content-improvement", {
-      model: "gpt-4o-mini",
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         {
           role: "system",
@@ -1166,7 +1167,7 @@ ${articleLead}
     const prompt = PROMPTS[language];
     
     const response = await trackedOpenAICompletion(openai, "editorial-image-alt-text", {
-      model: "gpt-4o-mini",
+      model: OPENAI_LIGHT_MODEL,
       messages: [
         { role: "system", content: "You are an expert in generating SEO-optimized, accessible alt text for news images." },
         { role: "user", content: prompt }
