@@ -328,8 +328,9 @@ private struct MojazKaraoke: View {
         .mask {
             VStack(spacing: 0) {
                 // السطر الخارج من الأعلى يتلاشى بدل أن يُقصّ من نصفه.
+                Color.clear.frame(height: 16)
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 28)
+                    .frame(height: 16)
                 LinearGradient(
                     stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7), .init(color: .clear, location: 1)],
                     startPoint: .top, endPoint: .bottom
