@@ -64,6 +64,11 @@ final class SabqAudioPlayer {
     private var commandsInstalled = false
     private var interruptedWhilePlaying = false
 
+    /// متابعة المقاطع («موجزك»): تُستدعى عند نهاية المقطع أو تعذّر تنزيله
+    /// بمفتاحه، وتعيد المقطع التالي أو nil للإيقاف النهائي. nil = السلوك المعتاد.
+    @ObservationIgnored var onItemFinished: ((String) -> Item?)?
+    @ObservationIgnored var onItemFailed: ((String) -> Item?)?
+
     private init() {
         observeAudioSession()
     }
@@ -131,8 +136,8 @@ final class SabqAudioPlayer {
                     self.preparingKey = nil
                     self.start(AVPlayer(url: fileURL))
                 } catch {
-                    guard let self, self.currentKey == item.key else { return }
-                    self.stop()
+                    guard let self, !Task.isCancelled, self.currentKey == item.key else { return }
+                    self.advance(using: self.onItemFailed)
                 }
             }
         }
@@ -205,6 +210,15 @@ final class SabqAudioPlayer {
         SabqAudioSession.deactivate()
     }
 
+    /// المقطع التالي مباشرة (بلا تسليم الجلسة بين المقطعين)، وإلا إيقاف نهائي.
+    private func advance(using next: ((String) -> Item?)?) {
+        if let key = currentKey, let item = next?(key) {
+            play(item)
+        } else {
+            stop()
+        }
+    }
+
     /// تُستدعى من الشاشة عند مغادرتها: توقف فقط إن كان الصوت لمحتواها هي.
     func stopIfCurrent(key: String) {
         guard currentKey == key else { return }
@@ -223,7 +237,10 @@ final class SabqAudioPlayer {
             object: newPlayer.currentItem,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stop() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.advance(using: self.onItemFinished)
+            }
         }
 
         // مصدر الحقيقة لحالة التشغيل هو المشغّل نفسه (يتوقف عند انقطاع الشبكة

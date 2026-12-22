@@ -21,6 +21,7 @@ struct ContentView: View {
     @State private var seasonal = SeasonalThemeStore.shared
     @State private var showCompleteName = false
     @AppStorage(FoldableDevice.observedDefaultsKey) private var foldableObserved = false
+    @AppStorage(MojazDesign.preferenceName) private var usesMojaz = true
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -166,6 +167,8 @@ struct ContentView: View {
             }) { tab in
                 tabNavigation(tab)
             }
+        } else if MojazDesign.isActive(enabled: usesMojaz, foldableObserved: foldableObserved) {
+            MojazShell(path: path(for:))
         } else {
             TabView(selection: $navigation.selectedTab) {
                 ForEach(AppTab.allCases) { tab in
