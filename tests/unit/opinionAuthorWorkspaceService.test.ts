@@ -28,7 +28,8 @@ describe("coachWriterIdea JSON handling", () => {
     expect(result).toMatchObject({ reflection: "فكرة عربية مكتملة" });
     expect(complete).toHaveBeenCalledTimes(2);
     expect(complete.mock.calls[0][0].timeoutMs).toBeGreaterThan(0);
-    expect(complete.mock.calls[1][0].options.maxTokens).toBe(1800);
+    // حد 1400 القديم بتر الردود الفعلية؛ المحاولتان بالسقف الأوسع نفسه.
+    expect(complete.mock.calls.map(([req]) => req.options.maxTokens)).toEqual([4000, 4000]);
   });
 
   it("does not return a partial or fabricated result after the repair fails", async () => {

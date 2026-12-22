@@ -24,6 +24,9 @@ function parseJson<T>(content: string): T {
 }
 
 const IDEA_COACH_TOTAL_TIMEOUT_MS = 30_000;
+// سقف لا تكلفة ثابتة. الحدود السابقة (1400 و1800) بترت JSON العربي: خلال 14 يومًا حتى 22 ديسمبر 2026 انقطعت
+// كل طلبات الأفكار (12 من 12) والقارئ الأول (2 من 2) و3 من 5 طلبات للمدرب، على Sonnet 5.5.
+const WRITER_AI_MAX_TOKENS = 4000;
 
 function deadlineError() {
   return new Error("OPINION_IDEA_COACH_TIMEOUT");
@@ -448,7 +451,7 @@ export async function generateWriterIdeas(userId: string): Promise<{ ideas: Writ
           }),
         },
       ],
-      options: { jsonMode: true, temperature: 0.7, maxTokens: 1400 },
+      options: { jsonMode: true, temperature: 0.7, maxTokens: WRITER_AI_MAX_TOKENS },
     });
     const parsed = parseJson<{ ideas: WriterIdea[] }>(response.content);
     if (!Array.isArray(parsed.ideas) || parsed.ideas.length === 0) throw new Error("INVALID_IDEAS");
@@ -470,7 +473,7 @@ export async function coachWriterIdea(userId: string, idea: string) {
       },
       { role: "user", content: idea },
     ],
-    options: { jsonMode: true, temperature: 0.55, maxTokens: 1400 },
+    options: { jsonMode: true, temperature: 0.55, maxTokens: WRITER_AI_MAX_TOKENS },
   } satisfies Parameters<typeof aiGateway.complete>[0];
   const deadline = Date.now() + IDEA_COACH_TOTAL_TIMEOUT_MS;
   const response = await completeIdeaCoachWithinDeadline(request, deadline);
@@ -489,8 +492,7 @@ export async function coachWriterIdea(userId: string, idea: string) {
           content: "أعد المحاولة. كانت الإجابة السابقة JSON مبتورًا. أعد كائن JSON مكتملًا فقط، دون Markdown أو شرح، وبنفس الحقول المطلوبة. اختصر النصوص إذا لزم كي تنهي جميع السلاسل والأقواس.",
         },
       ],
-      options: { ...request.options, maxTokens: 1800 },
-    }, deadline);
+          }, deadline);
     return parseJson<Record<string, unknown>>(repairedResponse.content);
   }
 }
@@ -523,7 +525,7 @@ export async function reviewWriterArticle(userId: string, articleId: string, ove
       },
       { role: "user", content: JSON.stringify({ title, content }) },
     ],
-    options: { jsonMode: true, temperature: 0.25, maxTokens: 1800 },
+    options: { jsonMode: true, temperature: 0.25, maxTokens: WRITER_AI_MAX_TOKENS },
   });
   return parseJson<Record<string, unknown>>(response.content);
 }

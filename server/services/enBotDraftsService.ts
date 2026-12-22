@@ -597,9 +597,12 @@ export async function regenerateEnBotDraftExtras(
             completeEditorText("editor-summarize", {
               system: EN_SUMMARY_SYSTEM,
               user: plain.slice(0, 12000),
-              maxTokens: 220,
+              maxTokens: 1024,
             }),
-          )
+          ).then((res) => {
+            if (res.truncated) throw new Error("summary truncated (token limit)");
+            return res;
+          })
         : Promise.resolve(null),
       fields.includes("keywords") || fields.includes("seo")
         ? import("../seo-generator").then(({ generateSeoMetadata }) =>

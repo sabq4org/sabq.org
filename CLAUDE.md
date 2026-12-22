@@ -6,6 +6,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Review and verification:** when reviewing a change (including `/code-review` and the `reviewer` agent), read [`REVIEW.md`](REVIEW.md) first and run the reliability-checklist items whose trigger matches the diff. Before committing, run the change for real with the `verify` skill ([`.claude/skills/verify/SKILL.md`](.claude/skills/verify/SKILL.md)).
 
+## Testing effort
+
+Run the tests for what you changed, once. Run the full suite once at the end.
+Don't benchmark, compare old and new, or re-run passing tests unless I ask.
+Do what I asked. If you notice other work worth doing, list it at the end and leave it alone.
+For a bug that's hard to reproduce, or a risky change like a migration, check as much as you need to.
+
+The `verify` run before a commit and the CI gates below still apply.
+
 ## Commands
 
 ```bash
