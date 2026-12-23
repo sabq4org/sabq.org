@@ -9,6 +9,7 @@ import {
   Mail,
 } from "lucide-react";
 import { SiX, SiTiktok, SiWhatsapp } from "react-icons/si";
+import { TrendXIcon } from "@/components/TrendXIcon";
 import sabqLogo from "@assets/sabq-logo.png";
 import { isPublicEnCategoryStatus } from "@shared/enCategoryStatus";
 
@@ -56,6 +57,7 @@ export function UrduFooter() {
     { icon: SiTiktok, href: "https://www.tiktok.com/@sabqorg", label: "ٹک ٹاک" },
     { icon: Linkedin, href: "https://www.linkedin.com/in/sabqorg", label: "لنکڈ ان" },
     { icon: SiWhatsapp, href: "https://whatsapp.com/channel/0029VaCUMDGEAKWA2soRAl02", label: "واٹس ایپ" },
+    { icon: TrendXIcon, href: "https://community.trendx.co/profile/sabqorg", label: "TrendX", iconClass: "h-4 w-12" },
   ];
 
   const mainCategories = categories.slice(0, 8);
@@ -146,7 +148,7 @@ export function UrduFooter() {
             © {currentYear} سبق سمارٹ۔ تمام حقوق محفوظ ہیں
           </p>
 
-          <div className="flex items-center gap-3.5">
+          <div className="grid grid-cols-4 items-center justify-items-center gap-3.5 sm:flex md:pe-12 2xl:pe-0">
             {socialLinks.map((s) => (
               <a
                 key={s.label}
@@ -156,7 +158,7 @@ export function UrduFooter() {
                 className="text-muted-foreground hover:text-foreground transition-colors"
                 aria-label={s.label}
               >
-                <s.icon className="h-4 w-4" aria-hidden="true" />
+                <s.icon className={s.iconClass ?? "h-4 w-4"} aria-hidden="true" />
               </a>
             ))}
           </div>
