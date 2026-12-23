@@ -4,6 +4,7 @@ import { useState, useEffect, type ReactNode, type ComponentType } from "react";
 import { Facebook, Instagram, Youtube, Linkedin, ArrowUp, Mail, ChevronDown, ArrowLeft } from "lucide-react";
 import { SiX, SiTiktok, SiWhatsapp, SiGoogleplay, SiApple, SiHuawei } from "react-icons/si";
 import { SERVICE_PAGES } from "@shared/servicePages/catalog";
+import { TrendXIcon } from "@/components/TrendXIcon";
 import sabqLogo from "../../../public/branding/identity/sabq-logo.svg";
 
 // الفوتر الفاتح (نموذج 2026-12-13): أربعة أعمدة (الأقسام، اقرأ في سبق،
@@ -63,7 +64,7 @@ const LANGS = [
   { label: "اردو", href: "/ur", current: false },
 ];
 
-const SOCIAL_LINKS: { icon: ComponentType<{ className?: string }>; href: string; label: string }[] = [
+const SOCIAL_LINKS: { icon: ComponentType<{ className?: string }>; href: string; label: string; iconClass?: string }[] = [
   { icon: SiX, href: "https://x.com/sabqorg", label: "إكس" },
   { icon: Facebook, href: "https://www.facebook.com/sabq.org", label: "فيسبوك" },
   { icon: Instagram, href: "https://www.instagram.com/sabqorg", label: "إنستغرام" },
@@ -71,6 +72,7 @@ const SOCIAL_LINKS: { icon: ComponentType<{ className?: string }>; href: string;
   { icon: SiTiktok, href: "https://www.tiktok.com/@sabqorg", label: "تيك توك" },
   { icon: Linkedin, href: "https://www.linkedin.com/in/sabqorg", label: "لينكدإن" },
   { icon: SiWhatsapp, href: "https://whatsapp.com/channel/0029VaCUMDGEAKWA2soRAl02", label: "واتساب" },
+  { icon: TrendXIcon, href: "https://community.trendx.co/profile/sabqorg", label: "TrendX", iconClass: "h-auto w-[72%]" },
 ];
 
 const STORES = [
@@ -125,9 +127,10 @@ function LangSwitch() {
 }
 
 function SocialIcons({ size }: { size: "sm" | "lg" }) {
-  const box = size === "lg" ? "h-[42px] w-[42px]" : "h-9 w-9";
+  const box = size === "lg" ? "h-11 w-11" : "h-9 w-9";
+  // في الجوال صفّان من أربع: ثماني أيقونات بمساحة لمس 44px لا يسعها سطر واحد.
   return (
-    <div className={`flex flex-wrap items-center justify-center ${size === "lg" ? "gap-[5px]" : "gap-1.5"}`}>
+    <div className={size === "lg" ? "grid grid-cols-4 gap-x-4 gap-y-2.5" : "flex flex-wrap items-center justify-center gap-1.5"}>
       {SOCIAL_LINKS.map((s) => (
         <a
           key={s.label}
@@ -135,9 +138,9 @@ function SocialIcons({ size }: { size: "sm" | "lg" }) {
           target="_blank"
           rel="noopener noreferrer"
           aria-label={s.label}
-          className={`${box} inline-flex items-center justify-center rounded-full bg-white text-[#55667A] shadow-[0_1px_2px_rgba(27,43,58,0.06)] hover:bg-[#E6F4FD] hover:text-[#0B6FA8] transition-colors`}
+          className={`${box} group inline-flex items-center justify-center rounded-full bg-white text-[#55667A] shadow-[0_1px_2px_rgba(27,43,58,0.06)] hover:bg-[#E6F4FD] hover:text-[#0B6FA8] transition-colors`}
         >
-          <s.icon className="h-4 w-4" aria-hidden="true" />
+          <s.icon className={s.iconClass ?? "h-4 w-4"} aria-hidden="true" />
         </a>
       ))}
     </div>
