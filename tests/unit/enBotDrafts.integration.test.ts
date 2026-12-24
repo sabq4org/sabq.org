@@ -73,6 +73,10 @@ if (url && !["localhost", "127.0.0.1"].includes(new URL(url).hostname)) {
   throw new Error("Local database only");
 }
 
+// Relative on purpose: the schedule endpoint rejects past times, so a fixed date
+// turns this test red once the calendar passes it.
+const daysFromNow = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+
 const dialect = new PgDialect();
 const TOKEN = "en-bot-proof-token-0123456789abcdef-XYZ";
 const NASHR_TOKEN = "nashr-proof-token-0123456789abcdef-XYZ";
@@ -260,8 +264,8 @@ describe.skipIf(!url)("English bot drafts against PostgreSQL", () => {
       categorySlug: "tourism",
     });
     const scheduledDraft = await scheduled.json() as { id: string };
-    expect((await call("POST", `/api/internal/bot-drafts/en/${scheduledDraft.id}/schedule`, { publishAt: "2026-12-20T18:30:00+03:00" })).status).toBe(200);
-    expect((await call("PATCH", `/api/internal/bot-drafts/en/${scheduledDraft.id}/schedule`, { publishAt: "2026-12-21T18:30:00+03:00" })).status).toBe(200);
+    expect((await call("POST", `/api/internal/bot-drafts/en/${scheduledDraft.id}/schedule`, { publishAt: daysFromNow(2) })).status).toBe(200);
+    expect((await call("PATCH", `/api/internal/bot-drafts/en/${scheduledDraft.id}/schedule`, { publishAt: daysFromNow(3) })).status).toBe(200);
     expect((await call("DELETE", `/api/internal/bot-drafts/en/${scheduledDraft.id}/schedule`, {})).status).toBe(200);
 
     const due = await call("POST", "/api/internal/bot-drafts/en", {
@@ -270,8 +274,8 @@ describe.skipIf(!url)("English bot drafts against PostgreSQL", () => {
       categorySlug: "world",
     });
     const dueDraft = await due.json() as { id: string };
-    expect((await call("POST", `/api/internal/bot-drafts/en/${dueDraft.id}/schedule`, { publishAt: "2026-12-22T09:00:00+03:00" })).status).toBe(200);
-    const released = await publishDueScheduledEnBotArticles(new Date("2026-12-22T10:00:00Z"));
+    expect((await call("POST", `/api/internal/bot-drafts/en/${dueDraft.id}/schedule`, { publishAt: daysFromNow(4) })).status).toBe(200);
+    const released = await publishDueScheduledEnBotArticles(new Date(daysFromNow(5)));
     expect(released).toBe(1);
 
     const stored = await pool.query<{

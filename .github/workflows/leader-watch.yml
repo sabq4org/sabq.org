@@ -1,0 +1,45 @@
+name: Leader watch (production)
+
+# تنبيه خارجي: لو لم تمسك أي نسخة من الخادم القيادة تتوقف كل المهام المجدولة
+# (ومنها نشر الأخبار المجدولة) والموقع يبدو سليمًا، كما حدث في 2026-12-06.
+# قراءة فقط من /health. التنبيه Issue واحد معيّن على المالك (scripts/ci/leader-alert.sh).
+# جدولة GitHub قد تتأخر دقائق؛ هذا مراقب احتياطي وليس نبضًا دقيقًا.
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: leader-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Leader present
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+
+      - name: Sample /health for up to 5 minutes
+        id: watch
+        # النتيجة تُقرأ من state؛ فشل السكربت نفسه يترك state فارغًا فتفشل الخطوة التالية.
+        continue-on-error: true
+        run: node scripts/ci/leader-watch.mjs
+
+      - name: Open or close the alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.watch.outputs.state }}
+        run: scripts/ci/leader-alert.sh "$STATE"

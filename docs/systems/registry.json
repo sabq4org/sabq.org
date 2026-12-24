@@ -514,6 +514,8 @@
         "client/src/components/article-editor/EditorialResearchPanel.tsx",
         "tests/unit/editorialResearch*.test.ts",
         "e2e/editorial-research.spec.ts",
+        "e2e/editorial-journey.spec.ts",
+        "scripts/ci/editorial-journey-seed.sql",
         "scripts/sql/add-editorial-research-jobs-2026-09-12.sql",
         "server/services/articleReadOverlay.ts",
         "tests/unit/articleReadOverlay.test.ts",
@@ -742,7 +744,7 @@
       "owners": [
         "editorial"
       ],
-      "lastReviewed": "2026-12-22"
+      "lastReviewed": "2026-12-24"
     },
     {
       "id": "ifox",
@@ -1905,6 +1907,10 @@
         "server/objectStorage.ts",
         "tests/unit/objectStoragePrivate*.test.ts",
         "scripts/private-document-migration.mjs",
+        "scripts/ci/leader-watch.mjs",
+        "scripts/ci/leader-alert.sh",
+        "scripts/ci/assert-db-tests-ran.mjs",
+        "tests/unit/leaderWatch.test.ts",
         "tests/unit/privateDocumentMigration.test.ts",
         "server/leaderElection.ts",
         "server/leaderCron.ts",
@@ -1944,7 +1950,7 @@
       "owners": [
         "platform"
       ],
-      "lastReviewed": "2026-12-13"
+      "lastReviewed": "2026-12-24"
     },
     {
       "id": "mobile-analytics",

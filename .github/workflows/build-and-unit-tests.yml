@@ -92,8 +92,21 @@ jobs:
 
       - name: Unit tests (vitest)
         env:
-          SESSION_REVOCATION_TEST_URL: postgresql://audit_local:local_test_only@127.0.0.1:5432/postgres
-        run: npm run test:unit
+          SESSION_REVOCATION_TEST_URL: &test_db postgresql://audit_local:local_test_only@127.0.0.1:5432/postgres
+          BOT_OWNERSHIP_TEST_URL: *test_db
+          EDITORIAL_IMAGES_TEST_DATABASE_URL: *test_db
+          EDITORIAL_LIST_TEST_DATABASE_URL: *test_db
+          EDITORIAL_RESEARCH_TEST_DATABASE_URL: *test_db
+          EN_BOT_DRAFTS_TEST_URL: *test_db
+          EN_SEARCH_TEST_URL: *test_db
+          MOBILE_WRITE_TEST_DATABASE_URL: *test_db
+          OPINION_SLOT_TEST_DATABASE_URL: *test_db
+          UR_TRANSLATION_TEST_URL: *test_db
+          WRITER_WORKSPACE_TEST_DATABASE_URL: *test_db
+        run: npm run test:unit -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/unit.json"
+
+      - name: Database tests were not skipped
+        run: node scripts/ci/assert-db-tests-ran.mjs "$RUNNER_TEMP/unit.json"
 
       - name: SSR view tests
         run: npm run test:web-next
