@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page, type Response } from "@playwright/test";
 
 /**
  * رحلة الخبر كاملة: دخول المحرر ← كتابة ← مسودة ← نشر ← ظهور للقارئ.
@@ -8,6 +8,31 @@ import { test, expect } from "@playwright/test";
  */
 const baseUrl = process.env.PW_BASE_URL || "http://localhost:5000";
 const isLocal = ["localhost", "127.0.0.1"].includes(new URL(baseUrl).hostname);
+
+async function login(page: Page) {
+  await test.step("دخول المحرر بالبريد", async () => {
+    await page.goto("/login");
+    await page.getByTestId("tab-email").click();
+    await page.getByTestId("input-email").fill(process.env.JOURNEY_EDITOR_EMAIL!);
+    await page.getByTestId("input-password").fill(process.env.JOURNEY_EDITOR_PASSWORD!);
+    await page.getByTestId("button-login").click();
+    await expect(page).not.toHaveURL(/\/login/, { timeout: 60_000 });
+  });
+}
+
+async function writeArticle(page: Page, title: string, body: string) {
+  await test.step("كتابة الخبر", async () => {
+    await page.goto("/dashboard/articles/new");
+    await page.getByTestId("input-title").fill(title, { timeout: 90_000 });
+    await page.getByTestId("rich-text-editor-content").click();
+    await page.keyboard.insertText(body);
+    await page.getByTestId("select-category").click();
+    await page.getByRole("option", { name: "محليات" }).click();
+  });
+}
+
+const isCreate = (r: Response) =>
+  r.request().method() === "POST" && new URL(r.url()).pathname === "/api/admin/articles";
 
 test.describe("رحلة الخبر من الدخول إلى الظهور", () => {
   test.skip(
@@ -24,30 +49,13 @@ test.describe("رحلة الخبر من الدخول إلى الظهور", () =>
     const title = `افتتاح حديقة عامة جديدة في حي النرجس ${Date.now()}`;
     const body = "افتتحت الأمانة اليوم حديقة عامة جديدة تضم مسارات للمشي ومناطق ألعاب للأطفال.";
 
-    await test.step("دخول المحرر بالبريد", async () => {
-      await page.goto("/login");
-      await page.getByTestId("tab-email").click();
-      await page.getByTestId("input-email").fill(process.env.JOURNEY_EDITOR_EMAIL!);
-      await page.getByTestId("input-password").fill(process.env.JOURNEY_EDITOR_PASSWORD!);
-      await page.getByTestId("button-login").click();
-      await expect(page).not.toHaveURL(/\/login/, { timeout: 60_000 });
-    });
-
-    await test.step("كتابة الخبر", async () => {
-      await page.goto("/dashboard/articles/new");
-      await page.getByTestId("input-title").fill(title, { timeout: 90_000 });
-      await page.getByTestId("rich-text-editor-content").click();
-      await page.keyboard.insertText(body);
-      await page.getByTestId("select-category").click();
-      await page.getByRole("option", { name: "محليات" }).click();
-    });
+    await login(page);
+    await writeArticle(page, title, body);
 
     const reader = await browser.newContext({ baseURL: baseUrl, locale: "ar-SA", bypassCSP: true });
 
     const { id, slug } = await test.step("حفظ المسودة: محفوظة وغير ظاهرة للقارئ", async () => {
-      const saved = page.waitForResponse(
-        (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/admin/articles",
-      );
+      const saved = page.waitForResponse(isCreate);
       await page.getByTestId("button-save-draft").click();
       const response = await saved;
       expect(response.ok(), await response.text()).toBe(true);
@@ -81,5 +89,22 @@ test.describe("رحلة الخبر من الدخول إلى الظهور", () =>
     });
 
     await reader.close();
+  });
+
+  test("«نشر» مباشرة بعد «حفظ كمسودة» لا ينشئ خبرًا ثانيًا", async ({ page }) => {
+    let created = 0;
+    page.on("response", (r) => {
+      if (isCreate(r) && r.ok()) created += 1;
+    });
+    await login(page);
+    await writeArticle(page, `تدشين مسار جديد للمشاة ${Date.now()}`, "دشنت الأمانة اليوم مسارًا جديدًا للمشاة في الحي.");
+
+    const saved = page.waitForResponse(isCreate);
+    await page.getByTestId("button-save-draft").click();
+    await saved;
+    // المحرر المستعجل: يضغط «نشر» إن بقي الزر أمامه بعد الحفظ.
+    await page.getByTestId("button-publish").click({ timeout: 2_000 }).catch(() => {});
+    await expect(page).toHaveURL(/\/dashboard\/articles$/);
+    expect(created).toBe(1);
   });
 });

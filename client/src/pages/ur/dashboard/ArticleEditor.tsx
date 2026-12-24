@@ -372,9 +372,8 @@ export default function UrduArticleEditor() {
       });
       
       // Navigate back to Urdu articles list
-      setTimeout(() => {
-        navigate("/ur/dashboard/articles");
-      }, 1000);
+      // Immediately: an editor left open on "new" lets a quick Publish create a second article.
+      navigate("/ur/dashboard/articles");
     },
     onError: (error: Error) => {
       toast({

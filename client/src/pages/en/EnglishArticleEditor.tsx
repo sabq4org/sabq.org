@@ -386,9 +386,8 @@ export default function EnglishArticleEditor() {
       });
       
       // Navigate back to articles list
-      setTimeout(() => {
-        navigate("/en/dashboard/articles");
-      }, 1000);
+      // Immediately: an editor left open on "new" lets a quick Publish create a second article.
+      navigate("/en/dashboard/articles");
     },
     onError: (error: Error) => {
       toast({

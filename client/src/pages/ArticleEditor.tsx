@@ -2539,9 +2539,10 @@ Style: Soft 2.5D illustration with gentle shadows, smooth gradients, rounded sha
         });
       }
       if (!variables.skipNavigate) {
-        setTimeout(() => {
-          navigate(isOpinionAuthor ? "/dashboard/opinion-author" : "/dashboard/articles");
-        }, 1000);
+        // فورًا لا بعد مهلة: بقاء المحرر مفتوحًا على «خبر جديد» كان يجعل «نشر» بعد
+        // «حفظ كمسودة» ينشئ خبرًا ثانيًا. المسودة المحلية تُمسح هنا لأن المغادرة تسبق الـeffect.
+        clearDraftFromLocalStorage();
+        navigate(isOpinionAuthor ? "/dashboard/opinion-author" : "/dashboard/articles");
       }
     },
     onError: (error: Error) => {
