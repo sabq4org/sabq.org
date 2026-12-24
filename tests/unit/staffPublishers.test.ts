@@ -292,7 +292,7 @@ describe("staff publishers routes", () => {
     const response = await post("/publishers/applications/ap1/approve", { autoPublish: false, isActive: true });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ publisherId: "p1", mailSent: true });
-    expect(h.sendApproved).toHaveBeenCalledWith({ id: "ap1" }, "secret");
+    expect(h.sendApproved).toHaveBeenCalledWith({ id: "ap1" }, "secret", undefined);
     expect(h.audit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       newValue: expect.objectContaining({ mailSent: true }),
     }));

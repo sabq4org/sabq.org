@@ -49,6 +49,7 @@ import {
 } from "./publisherPortalService";
 import { readQueueCursor, waitingPage } from "./staffPublisherQueue";
 import { listPublisherApplications } from "./publisherApplicationService";
+import { loginEmailBlocked, loginEmailReader } from "./publisherLoginAccount";
 import { publisherApplicationRef } from "@shared/publisherApplications";
 import { defaultRenewalStart } from "./publisherRenewalService";
 import { listPublisherEditors } from "./publisherOnBehalfService";
@@ -564,10 +565,11 @@ export async function listStaffPublisherRequests(targetId?: string): Promise<{
   if (targetId && !apps.applications.some(app => app.id === targetId)) {
     const [target] = await db.select({
       application: publisherApplications,
-      loginEmailInUse: sql<boolean>`exists (select 1 from users u where lower(u.email) = lower(${publisherApplications.loginEmail}))`,
+      loginEmailInUse: loginEmailBlocked(publisherApplications.loginEmail),
+      loginEmailReader: loginEmailReader(publisherApplications.loginEmail),
     }).from(publisherApplications)
       .where(and(eq(publisherApplications.id, targetId), eq(publisherApplications.status, "pending"))).limit(1);
-    if (target) apps.applications.push({ ...target.application, loginEmailInUse: target.loginEmailInUse, reviewerName: null });
+    if (target) apps.applications.push({ ...target.application, loginEmailInUse: target.loginEmailInUse, loginEmailReader: target.loginEmailReader, reviewerName: null });
   }
   let requestRows = requests;
   // `listPublisherRequests` intentionally caps the ordinary response. When a

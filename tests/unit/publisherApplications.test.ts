@@ -162,6 +162,13 @@ describe("publisher application emails", () => {
     expect(buildAdminNoticeEmail(app).html).not.toContain("كلمة المرور المؤقتة");
   });
 
+  it("explains the change only to an applicant whose reader account was upgraded", () => {
+    const upgraded = buildApprovedEmail(app, "abcd-efgh-ijkl", true);
+    expect(upgraded.html).toContain("حساب قارئ");
+    expect(upgraded.text).toContain("حساب قارئ");
+    expect(buildApprovedEmail(app, "abcd-efgh-ijkl").html).not.toContain("حساب قارئ");
+  });
+
   it("shows the short reference in the receipt", () => {
     expect(publisherApplicationRef(app.id)).toBe("PUB-4F7A");
     expect(buildReceivedEmail(app).html).toContain("PUB-4F7A");
