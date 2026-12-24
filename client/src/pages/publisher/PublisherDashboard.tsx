@@ -238,7 +238,7 @@ export default function PublisherDashboard() {
                   وباقتكم تنتهي بعد <b className="pp-num">{formatNumber(expiryDays)}</b> {expiryDays >= 3 && expiryDays <= 10 ? "أيام" : "يومًا"}.
                 </>
               ) : !activeCredit ? (
-                <>لا باقة نشطة الآن، تواصلوا مع إدارة سبق.</>
+                <>لا باقة نشطة الآن. <Link href="/dashboard/publisher/store" className="underline">اختاروا باقة من المتجر</Link> ليبدأ النشر.</>
               ) : null}
             </>
           }

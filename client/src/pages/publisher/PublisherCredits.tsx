@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { usePublisherAccess } from "@/hooks/usePublisherAccess";
 import { PublisherLayout } from "@/components/publisher/PublisherLayout";
 import { PublisherRequestDialog, REQUEST_TYPE_LABELS } from "@/components/publisher/PublisherRequestDialog";
@@ -341,7 +342,7 @@ export default function PublisherCredits() {
           {packagesLoading ? (
             <div className="pp-empty">جارٍ التحميل…</div>
           ) : packages.length === 0 ? (
-            <div className="pp-empty">لا توجد باقات مسجّلة.</div>
+            <div className="pp-empty">لا توجد باقات مسجّلة. <Link href="/dashboard/publisher/store" className="underline">اختاروا باقة من المتجر</Link></div>
           ) : (
             packages.map((pkg) => {
               const [label, tone] = PACKAGE_STATUS[pkg.status];

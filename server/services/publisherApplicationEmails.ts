@@ -79,6 +79,7 @@ ${muted("لا ترد على هذه الرسالة. سنراسلك بالنتيج
 export function buildApprovedEmail(app: PublisherApplication, temporaryPassword: string, readerUpgraded = false) {
   const upgraded = "بريدك له حساب قارئ في سبق، فأصبح هو نفسه حساب الناشر. كلمة المرور المؤقتة تحل محل أي كلمة سابقة.";
   const loginUrl = `${frontendUrl()}/login`;
+  const packageNote = isIndividual(app) ? "يبدأ النشر بعد تفعيل باقة: اخترها من «المتجر» داخل لوحتك." : "";
   const panel = isIndividual(app) ? "لوحة الناشر" : "لوحة الوكالة";
   return {
     subject: `تم قبول ${app.agencyName} ناشرًا في سبق: بيانات الدخول`,
@@ -88,10 +89,11 @@ export function buildApprovedEmail(app: PublisherApplication, temporaryPassword:
 ${box(`البريد: ${ltr(app.loginEmail)}<br/>كلمة المرور المؤقتة: <b dir="ltr" style="letter-spacing:1px;">${escapeHtml(temporaryPassword)}</b>`, "#E6F4FD")}
 ${readerUpgraded ? muted(upgraded) : ""}
 ${muted("ستُطلب منك كلمة مرور جديدة عند أول دخول.")}
+${packageNote ? muted(packageNote) : ""}
 ${button(loginUrl, `الدخول إلى ${panel}`)}
 ${muted("دليل الناشر داخل اللوحة يشرح إضافة الأخبار والمراجعة.")}`,
     ),
-    text: `مرحبًا ${app.loginFirstName}،\nتم قبول ${app.agencyName} ناشرًا في سبق.\nالبريد: ${app.loginEmail}\nكلمة المرور المؤقتة: ${temporaryPassword}\n${readerUpgraded ? `${upgraded}\n` : ""}ستُطلب منك كلمة مرور جديدة عند أول دخول.\nالدخول: ${loginUrl}`,
+    text: `مرحبًا ${app.loginFirstName}،\nتم قبول ${app.agencyName} ناشرًا في سبق.\nالبريد: ${app.loginEmail}\nكلمة المرور المؤقتة: ${temporaryPassword}\n${readerUpgraded ? `${upgraded}\n` : ""}ستُطلب منك كلمة مرور جديدة عند أول دخول.\n${packageNote ? `${packageNote}\n` : ""}الدخول: ${loginUrl}`,
   };
 }
 

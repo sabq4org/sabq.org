@@ -7446,7 +7446,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       }
 
       // ختم الناشر (حساب وكالة أو اختيار «الناشر»)؛ الإسناد الظاهر للقارئ «صحيفة سبق».
-      const publisherStamp = await resolvePublisherStamp({ userId: req.user.id, requested: req.body?.onBehalfPublisherId, existing: null, nextStatus: parsed.data.status });
+      const publisherStamp = await resolvePublisherStamp({ userId: req.user.id, requested: req.body?.onBehalfPublisherId, existing: null, nextStatus: parsed.data.status, submitForReview: req.body?.submitForReview === true });
       if (!publisherStamp.ok) return res.status(publisherStamp.httpStatus).json({ message: publisherStamp.message, code: publisherStamp.code });
       if (publisherStamp.stamp) Object.assign(parsed.data, publisherStamp.stamp);
 
@@ -7938,7 +7938,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
       }
 
       // ختم الناشر (حساب وكالة أو اختيار «الناشر»)؛ الإسناد الظاهر للقارئ «صحيفة سبق».
-      const publisherStamp = await resolvePublisherStamp({ userId: req.user.id, requested: req.body?.onBehalfPublisherId, existing: existingArticle, nextStatus: parsed.data.status });
+      const publisherStamp = await resolvePublisherStamp({ userId: req.user.id, requested: req.body?.onBehalfPublisherId, existing: existingArticle, nextStatus: parsed.data.status, submitForReview: req.body?.submitForReview === true });
       if (!publisherStamp.ok) return res.status(publisherStamp.httpStatus).json({ message: publisherStamp.message, code: publisherStamp.code });
       if (publisherStamp.stamp) Object.assign(parsed.data, publisherStamp.stamp);
 

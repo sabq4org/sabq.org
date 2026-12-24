@@ -50,7 +50,7 @@ function ddl(table: PgTable): string {
   return `create table "${name}" (${cols.join(", ")})`;
 }
 
-const settings = { publishingEndsAt: "2027-12-24", autoPublish: false, isActive: true, notes: undefined, packageCredits: 10 as const };
+const settings = { publishingEndsAt: "2027-12-24", autoPublish: false, isActive: true, notes: undefined };
 
 async function apply(email = "writer@example.com") {
   const [row] = await holder.db.insert(publisherApplications).values({
@@ -104,8 +104,16 @@ const user = async () => (await pool.query("select * from users where id = 'read
     expect((await pool.query("select count(*)::int n from users")).rows[0].n).toBe(1);
     expect((await pool.query("select role_id from user_roles where user_id = 'reader-1'")).rows).toEqual([{ role_id: "r-pub" }]);
     expect((await pool.query("select user_id from publishers")).rows).toEqual([{ user_id: "reader-1" }]);
-    expect((await pool.query("select remaining_credits from publisher_credits")).rows[0].remaining_credits).toBe(10);
     expect(holder.revoke).toHaveBeenCalledWith("reader-1");
+  });
+
+  it.each(["individual", "organization"])("approves an %s without granting any package", async (kind) => {
+    const id = await apply();
+    await pool.query("update publisher_applications set kind = $1", [kind]);
+    await approvePublisherApplication(id, "admin-1", settings);
+    expect((await pool.query("select kind from publishers")).rows).toEqual([{ kind }]);
+    expect((await pool.query("select count(*)::int n from publisher_credits")).rows[0].n).toBe(0);
+    expect((await pool.query("select count(*)::int n from publisher_credit_logs")).rows[0].n).toBe(0);
   });
 
   it("still creates a new account when the email is free", async () => {

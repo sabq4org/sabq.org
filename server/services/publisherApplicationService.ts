@@ -4,6 +4,8 @@
 // بنفس شكل مسار الإدارة POST /api/admin/publishers، مع كلمة مرور مؤقتة
 // (mustChangePassword) تُرسل لبريد الدخول بدل كلمة يختارها المتقدم. وإن أنشأ المتقدم
 // حساب قارئ بنفس البريد بعد التقديم حُوِّل الحساب نفسه (publisherLoginAccount).
+// القبول لا ينشئ باقة لفرد ولا لجهة (قرار المالك 2026-12-24): الرصيد من المتجر بعد
+// تأكيد السداد، أو يضيفه المسؤول يدويًا من صفحة الناشر.
 import { and, count, desc, eq, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { nanoid } from "nanoid";
@@ -13,8 +15,6 @@ import { normalizePhone } from "./phoneAuth";
 import { isPlainReader, loginEmailBlocked, loginEmailReader } from "./publisherLoginAccount";
 import {
   publisherApplications,
-  publisherCreditLogs,
-  publisherCredits,
   publishers,
   roles,
   userRoles,
@@ -23,12 +23,7 @@ import {
   type Publisher,
   type PublisherApplication,
 } from "@shared/schema";
-import {
-  individualApprovalProblem,
-  individualPackageName,
-  type ApprovePublisherApplicationInput,
-  type IndividualPackageSize,
-} from "@shared/publisherApplications";
+import type { ApprovePublisherApplicationInput } from "@shared/publisherApplications";
 
 export class PublisherApplicationError extends Error {
   constructor(
@@ -181,8 +176,6 @@ export async function approvePublisherApplication(
       .limit(1)
       .for("update");
     const individual = application.kind === "individual";
-    const packageProblem = individualApprovalProblem(application.kind, settings.packageCredits);
-    if (packageProblem) throw new PublisherApplicationError(400, packageProblem);
 
     const [reader] = existing ? await tx.select({ ok: isPlainReader(existing.id) }).from(roles).limit(1) : [];
     if (existing && !reader?.ok) {
@@ -257,37 +250,6 @@ export async function approvePublisherApplication(
         notes: settings.notes ?? null,
       })
       .returning();
-
-    if (individual && (settings.packageCredits === 10 || settings.packageCredits === 15)) {
-      const size = settings.packageCredits as IndividualPackageSize;
-      const expiry = settings.publishingEndsAt ? new Date(`${settings.publishingEndsAt}T23:59:59+03:00`) : null;
-      const packageName = individualPackageName(size);
-      const [credit] = await tx.insert(publisherCredits).values({
-        publisherId: publisher.id,
-        packageName,
-        totalCredits: size,
-        usedCredits: 0,
-        remainingCredits: size,
-        isUnlimited: false,
-        period: "one-time",
-        startDate: new Date(),
-        expiryDate: expiry,
-        isActive: true,
-        currency: "SAR",
-        createdBy: reviewerId,
-        notes: "باقة الفرد عند قبول الطلب",
-      }).returning();
-      await tx.insert(publisherCreditLogs).values({
-        publisherId: publisher.id,
-        creditPackageId: credit.id,
-        actionType: "credit_added",
-        creditsBefore: 0,
-        creditsChanged: size,
-        creditsAfter: size,
-        performedBy: reviewerId,
-        notes: `تمت إضافة باقة ${packageName}`,
-      });
-    }
 
     const [updated] = await tx
       .update(publisherApplications)

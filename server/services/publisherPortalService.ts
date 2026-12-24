@@ -21,7 +21,7 @@ import {
   type Publisher,
 } from "@shared/schema";
 import { storage } from "../storage";
-import { deductPublisherCreditSafely } from "./publisherCreditService";
+import { PUBLISHER_NO_CREDITS_MESSAGE, chargePublishInTx } from "./publisherCreditService";
 import { invalidatePublishedContent } from "./contentInvalidation";
 import { PUBLISHER_GUIDE_DEFAULT_SECTIONS } from "@shared/publisherGuideDefaults";
 import { effectivePublishingEndsAt } from "@shared/publisherWindow";
@@ -535,6 +535,9 @@ export async function deletePortalArticle(
   };
 }
 
+/** يلغي معاملة النشر حين لا رصيد. */
+class NoCreditsRollback extends Error {}
+
 export type SubmitResult =
   | { ok: false; status: number; message: string; code?: string }
   | { ok: true; published: boolean; message: string };
@@ -560,24 +563,35 @@ export async function submitPortalArticle(userId: string, articleId: string): Pr
   const now = new Date();
 
   if (await trustedPublisherCanPublish(userId, gate)) {
-    const [published] = await db
-      .update(articles)
-      .set({
-        status: "published",
-        publishedAt: now,
-        updatedAt: now,
-        publisherId: publisher.id,
-        isPublisherNews: true,
-        publisherStatus: "approved",
-        publisherSubmittedAt: article.publisherSubmittedAt ?? now,
-        publisherApprovedAt: now,
-        publisherApprovedBy: userId,
-      })
-      .where(and(eq(articles.id, articleId), eq(articles.status, "draft")))
-      .returning();
-    if (!published) return { ok: false, status: 409, message: "تعذر نشر المادة — حاول مجدداً" };
+    // النشر والخصم في معاملة واحدة: بلا رصيد لا يُنشر الخبر ويبقى مسودة.
+    const outcome = await db.transaction(async (tx) => {
+      const [published] = await tx
+        .update(articles)
+        .set({
+          status: "published",
+          publishedAt: now,
+          updatedAt: now,
+          publisherId: publisher.id,
+          isPublisherNews: true,
+          publisherStatus: "approved",
+          publisherSubmittedAt: article.publisherSubmittedAt ?? now,
+          publisherApprovedAt: now,
+          publisherApprovedBy: userId,
+        })
+        .where(and(eq(articles.id, articleId), eq(articles.status, "draft")))
+        .returning();
+      if (!published) return null;
+      const charge = await chargePublishInTx(tx, { publisherId: publisher.id, articleId, performedBy: userId, note: published.title });
+      if (charge === "no_credits") throw new NoCreditsRollback();
+      return published;
+    }).catch((error: unknown) => {
+      if (error instanceof NoCreditsRollback) return "no_credits" as const;
+      throw error;
+    });
+    if (outcome === "no_credits") return { ok: false, status: 403, message: PUBLISHER_NO_CREDITS_MESSAGE, code: "NO_CREDITS" };
+    if (!outcome) return { ok: false, status: 409, message: "تعذر نشر المادة — حاول مجدداً" };
+    const published = outcome;
 
-    await deductPublisherCreditSafely({ authorUserId: userId, articleId, actorId: userId });
     invalidatePublishedContent({
       articleSlug: published.slug,
       isBreaking: false,

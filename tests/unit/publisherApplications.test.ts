@@ -5,8 +5,6 @@ vi.mock("../../server/services/email", () => ({ sendEmailNotification: vi.fn(asy
 
 import {
   approvePublisherApplicationSchema,
-  individualApprovalProblem,
-  individualPackageName,
   publisherApplicationRef,
   publisherApplicationSchema,
   publisherLogoProblem,
@@ -118,15 +116,10 @@ describe("approvePublisherApplicationSchema", () => {
   it("rejects a malformed date", () => {
     expect(approvePublisherApplicationSchema.safeParse({ publishingEndsAt: "18/11/2027" }).success).toBe(false);
   });
-  it("accepts an individual package of 10 or 15", () => {
-    expect(approvePublisherApplicationSchema.parse({ packageCredits: 10 }).packageCredits).toBe(10);
-    expect(approvePublisherApplicationSchema.parse({ packageCredits: "15" }).packageCredits).toBe(15);
-    expect(approvePublisherApplicationSchema.safeParse({ packageCredits: 12 }).success).toBe(false);
-    expect(individualApprovalProblem("individual", undefined)).toMatch("10");
-    expect(individualApprovalProblem("individual", 10)).toBeNull();
-    expect(individualApprovalProblem("organization", undefined)).toBeNull();
-    expect(individualPackageName(10)).toBe("باقة 10 أخبار");
-    expect(individualPackageName(15)).toBe("باقة 15 خبرًا");
+  it("rejects a package sent by an old admin page instead of dropping it", () => {
+    const result = approvePublisherApplicationSchema.safeParse({ packageCredits: 10 });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.code).toBe("unrecognized_keys");
   });
 });
 
