@@ -123,6 +123,13 @@ const user = async () => (await pool.query("select * from users where id = 'read
     expect(await user()).toMatchObject({ phone_number: null, phone_verified: false, two_factor_enabled: false, two_factor_secret: null, email_verified: true });
   });
 
+  it("drops a phone that is not the applicant's even when the email is verified", async () => {
+    const id = await apply();
+    await account({ phoneNumber: "+966500000000", phoneVerified: true });
+    await approvePublisherApplication(id, "admin-1", settings);
+    expect(await user()).toMatchObject({ phone_number: null, phone_verified: false, google_id: "g-1" });
+  });
+
   it("keeps the applicant's own phone on an unverified-email account", async () => {
     const id = await apply();
     await account({ emailVerified: false, phoneNumber: "0551234567", phoneVerified: true });

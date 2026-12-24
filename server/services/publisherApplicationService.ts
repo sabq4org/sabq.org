@@ -207,10 +207,11 @@ export async function approvePublisherApplication(
       mustChangePassword: true,
     };
     if (existing) {
-      // بريد لم يُوثَّق: من أنشأ الحساب قد لا يملك البريد، فلا يبقى له جوال أو تحقق
-      // بخطوتين يدخل به حساب الناشر. كلمة المرور تتبدل والجلسات تُلغى في كل الأحوال.
-      const keepsPhone = existing.emailVerified
-        || (!!existing.phoneNumber && normalizePhone(existing.phoneNumber) === normalizePhone(application.phoneNumber));
+      // الجوال وسيلة دخول، وقد يكون أضاف البريد إلى الحساب غير صاحبه قبل أن يوثقه دخول
+      // Google: لا يبقى إلا جوال الطلب نفسه. والتحقق بخطوتين يُزال إن لم يُوثَّق البريد.
+      // كلمة المرور تتبدل والجلسات تُلغى في كل الأحوال.
+      const phone = normalizePhone(existing.phoneNumber ?? "");
+      const keepsPhone = !!phone && phone === normalizePhone(application.phoneNumber);
       await tx
         .update(users)
         .set({
