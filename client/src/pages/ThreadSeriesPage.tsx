@@ -87,11 +87,17 @@ function SeriesPlayer({ series }: { series: ThreadSeriesView }) {
   useEffect(() => { document.title = `${series.title} | سلاسل سبق`; }, [series.title]);
 
   const go = useCallback((next: number) => {
-    setIndex(Math.max(0, Math.min(total - 1, next)));
+    const target = Math.max(0, Math.min(total - 1, next));
     setFraction(0);
+    // اختيار الجزء الحالي يعيده من أوله: مصدر الفيديو لم يتبدّل، فلا نُخفيه خلف غلافه.
+    if (target === index) {
+      if (video.current) video.current.currentTime = 0;
+      return;
+    }
+    setIndex(target);
     setDuration(null);
     setVideoStarted(false);
-  }, [total]);
+  }, [index, total]);
 
   const finishPart = useCallback(() => {
     if (index < total - 1) {

@@ -33,6 +33,7 @@ export default function ThreadsPage() {
   const saved = items.filter((s) => store.saved.includes(s.slug));
   const topics = [...new Set(items.flatMap((s) => (s.topic ? [s.topic] : [])))];
   const filters = [ALL, ...topics, ...(saved.length ? [SAVED] : [])];
+  const showFilters = topics.length > 1 || saved.length > 0;
   const active = filters.includes(picked) ? picked : ALL;
   // المتصدرة معروضة أعلى الصفحة، فلا تتكرر في «الكل».
   const shown = active === SAVED ? saved
@@ -82,11 +83,11 @@ export default function ThreadsPage() {
           <Filmstrip slug={lead.slug} film={lead.film} />
           <main className="th-main">
             {resume && <ResumeBar {...resume} />}
-            {(shown.length > 0 || filters.length > 2) && (
+            {(shown.length > 0 || showFilters) && (
               <>
                 <div className="th-head">
                   <h2>كل السلاسل</h2>
-                  {filters.length > 2 && (
+                  {showFilters && (
                     <div className="th-filters">
                       {filters.map((f) => (
                         <button key={f} type="button" aria-pressed={f === active} onClick={() => setPicked(f)}>{f}</button>
