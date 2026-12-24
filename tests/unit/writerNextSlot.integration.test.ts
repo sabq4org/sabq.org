@@ -32,6 +32,10 @@ suite("writer weekly slot — actual PostgreSQL, temp tables", () => {
       id text PRIMARY KEY, article_type text, author_id text, status text, review_status text,
       published_at timestamp, scheduled_at timestamp, updated_at timestamp
     )`);
+    // The weekly-gap reset reads this table; empty means no slot change to honour.
+    await client.query(`CREATE TEMP TABLE opinion_slot_changes (
+      writer_id text NOT NULL, created_at timestamp NOT NULL DEFAULT now()
+    )`);
     await client.query(`INSERT INTO opinion_writer_schedules(id, writer_id, weekday, publish_time) VALUES ('s1','writer',5,'14:30')`);
     state.db = drizzle(client);
   });
