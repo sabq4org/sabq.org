@@ -34,6 +34,7 @@ type Application = {
   createdPublisherId: string | null;
   createdAt: string;
   loginEmailInUse: boolean;
+  loginEmailReader?: boolean;
 };
 
 type ListResponse = {
@@ -329,7 +330,9 @@ export default function AdminPublisherApplications() {
                       {selected.status === "pending" ? (
                         <Row label="فحص بريد الدخول">
                           {selected.loginEmailInUse ? (
-                            <span className="font-semibold text-[#BF3038]">مستخدم لحساب آخر في سبق</span>
+                            <span className="font-semibold text-[#BF3038]">لحساب من فريق سبق أو وكالة أو موقوف</span>
+                          ) : selected.loginEmailReader ? (
+                            <span className="font-semibold text-[#0B6FA8]">له حساب قارئ، ويتحول إلى ناشر عند القبول</span>
                           ) : (
                             <span className="font-semibold text-[#13734E]">غير مستخدم في سبق</span>
                           )}
@@ -385,7 +388,11 @@ export default function AdminPublisherApplications() {
                             </label>
                             {selected.loginEmailInUse ? (
                               <span className="rounded-[12px] bg-[#FDECEC] px-3 py-2 text-xs text-[#BF3038]">
-                                بريد الدخول مستخدم لحساب آخر، فلن يكتمل القبول. اطلب بريدًا آخر.
+                                بريد الدخول لحساب من فريق سبق أو وكالة أو حساب موقوف، فلن يكتمل القبول. اطلب بريدًا آخر أو عالج الحساب من إدارة المستخدمين.
+                              </span>
+                            ) : selected.loginEmailReader ? (
+                              <span className="rounded-[12px] bg-[#E6F4FD] px-3 py-2 text-xs leading-relaxed text-[#0B6FA8]">
+                                لصاحب الطلب حساب قارئ بهذا البريد. القبول يحوّل الحساب نفسه إلى ناشر ويرسل له كلمة مرور مؤقتة جديدة.
                               </span>
                             ) : null}
                             <button

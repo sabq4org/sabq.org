@@ -384,7 +384,7 @@ export function registerStaffPublishersRoutes(router: Router, deps: StaffPublish
         // audit record; the boolean is enough for operators to follow up.
         let mailSent = false;
         try {
-          const mail = await sendPublisherApplicationApproved(result.application, result.temporaryPassword);
+          const mail = await sendPublisherApplicationApproved(result.application, result.temporaryPassword, result.readerUpgraded);
           mailSent = Boolean(mail?.success);
         } catch {
           mailSent = false;

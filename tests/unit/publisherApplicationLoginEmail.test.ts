@@ -47,6 +47,7 @@ let png: Buffer;
 beforeAll(async () => {
   png = await sharp({ create: { width: 400, height: 400, channels: 3, background: "#1E9BE6" } }).png().toBuffer();
   const app = express();
+  app.use(express.json());
   app.use(router);
   server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -75,6 +76,32 @@ function submit(loginEmail: string) {
   body.append("logo", new Blob([new Uint8Array(png)], { type: "image/png" }), "logo.png");
   return fetch(`${base}/api/publisher-applications`, { method: "POST", body });
 }
+
+const check = (body: unknown) =>
+  fetch(`${base}/api/publisher-applications/check-email`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+describe("POST /api/publisher-applications/check-email", () => {
+  it("warns before submit when the email is registered, and stays quiet otherwise", async () => {
+    service.isLoginEmailRegistered.mockResolvedValueOnce(true);
+    const taken = await check({ email: " Sara@Madar.example ", kind: "individual" });
+    expect(taken.headers.get("cache-control")).toContain("no-store");
+    expect(await taken.json()).toEqual({ registered: true, message: expect.stringContaining("مسجّل لحساب في سبق") });
+    expect(service.isLoginEmailRegistered).toHaveBeenCalledWith("sara@madar.example");
+    expect(await (await check({ email: "new@madar.example" })).json()).toEqual({ registered: false });
+  });
+
+  it("refuses a malformed email without a lookup, and limits repeated checks", async () => {
+    expect((await check({ email: "nope" })).status).toBe(400);
+    expect(service.isLoginEmailRegistered).not.toHaveBeenCalled();
+    let last = 0;
+    for (let i = 0; i < 16; i++) last = (await check({ email: "a@b.example" })).status;
+    expect(last).toBe(429);
+  });
+});
 
 describe("POST /api/publisher-applications login email", () => {
   it("refuses a login email that already has a Sabq account, on that field, before saving", async () => {

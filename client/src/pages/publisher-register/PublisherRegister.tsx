@@ -187,6 +187,35 @@ export default function PublisherRegister() {
   }, [logoPreview]);
 
   const individual = kind === "individual";
+  const loginKey = individual ? "email" : "loginEmail";
+  const loginEmail = fields[loginKey].trim();
+  const onLoginStep = !!kind && step === stepOfField(kind, loginKey);
+
+  // تنويه مبكر: بريد الدخول المسجّل في سبق يظهر هنا قبل إرسال الطلب. تعذر الفحص لا يعطل
+  // النموذج، فالخادم يعيد الفحص عند الإرسال.
+  useEffect(() => {
+    if (!kind || !onLoginStep || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(loginEmail)) return;
+    let stale = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(apiUrl("/api/publisher-applications/check-email"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: loginEmail, kind }),
+          credentials: "include",
+        });
+        const data = res.ok ? await res.json() : null;
+        if (!stale && data?.registered) setErrors((prev) => ({ ...prev, [loginKey]: data.message }));
+      } catch {
+        // يُعاد الفحص عند الإرسال.
+      }
+    }, 800);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [kind, onLoginStep, loginEmail, loginKey]);
+
   const steps = kind ? STEP_NAMES[kind] : [];
   const lastStep = steps.length - 1;
   const percent = useMemo(
@@ -832,7 +861,7 @@ export default function PublisherRegister() {
             {input("loginLastName", { autoComplete: "family-name" })}
           </Field>
         </div>
-        <Field label="بريد تسجيل الدخول" error={err("loginEmail") ? (err("loginEmail") === "هذا الحقل مطلوب" ? err("loginEmail") : "اكتب بريدًا صحيحًا مثل name@example.com") : undefined}>
+        <Field label="بريد تسجيل الدخول" error={err("loginEmail") === "البريد الإلكتروني غير صحيح" ? "اكتب بريدًا صحيحًا مثل name@example.com" : err("loginEmail")}>
           {input("loginEmail", { ltr: true, type: "email", autoComplete: "email" })}
         </Field>
         <div className="pr-note">

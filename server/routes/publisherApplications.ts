@@ -29,6 +29,7 @@ import {
 } from "../services/publisherApplicationEmails";
 import { notifyAdmins } from "../services/publisherPortalService";
 import {
+  PUBLISHER_KINDS,
   PUBLISHER_LOGO_MAX_BYTES,
   approvePublisherApplicationSchema,
   publisherApplicationRef,
@@ -47,6 +48,27 @@ const submitLimiter = rateLimit({
   keyGenerator: cfKeyGenerator,
   validate: cfValidate,
 });
+
+// الفحص المبكر يكشف ما يكشفه رد التقديم نفسه (409)، فحده ضيق حتى لا يصلح لجمع العناوين.
+const emailCheckLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  message: { message: "محاولات كثيرة. حاول بعد قليل." },
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: cfKeyGenerator,
+  validate: cfValidate,
+});
+
+const emailCheckSchema = z.object({
+  email: z.string().trim().toLowerCase().max(254).email(),
+  kind: z.enum(PUBLISHER_KINDS).optional(),
+});
+
+const registeredEmailMessage = (individual: boolean) =>
+  individual
+    ? "هذا البريد مسجّل لحساب في سبق. اكتب بريدًا آخر لتسجيل الدخول."
+    : "هذا البريد مسجّل لحساب في سبق. اكتب بريدًا آخر خاصًا بالوكالة لتسجيل الدخول.";
 
 const logoUpload = multer({
   storage: multer.memoryStorage(),
@@ -113,6 +135,23 @@ async function storeLogo(file: Express.Multer.File, agencyName: string, individu
   return { error: "خدمة رفع الشعار غير متاحة حاليًا. حاول لاحقًا.", status: 502 };
 }
 
+// POST /api/publisher-applications/check-email — تنويه المتقدم قبل رفع الطلب.
+// POST لا GET حتى لا يدخل البريد في روابط السجلات والكاش.
+router.post("/api/publisher-applications/check-email", emailCheckLimiter, async (req: Request, res: Response) => {
+  res.set("Cache-Control", "private, no-store");
+  const parsed = emailCheckSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ message: "البريد الإلكتروني غير صحيح" });
+  try {
+    const registered = await isLoginEmailRegistered(parsed.data.email);
+    res.json(registered
+      ? { registered, message: registeredEmailMessage(parsed.data.kind === "individual") }
+      : { registered });
+  } catch (error) {
+    console.error("[Publisher Applications] email check failed:", error);
+    res.status(500).json({ message: "تعذر فحص البريد" });
+  }
+});
+
 // POST /api/publisher-applications — تقديم عام (multipart: الحقول + logo)
 router.post("/api/publisher-applications", submitLimiter, parseLogo, async (req: Request, res: Response) => {
   try {
@@ -133,9 +172,7 @@ router.post("/api/publisher-applications", submitLimiter, parseLogo, async (req:
 
     if (await isLoginEmailRegistered(data.loginEmail)) {
       return res.status(409).json({
-        message: individual
-          ? "هذا البريد مسجّل لحساب في سبق. اكتب بريدًا آخر لتسجيل الدخول."
-          : "هذا البريد مسجّل لحساب في سبق. اكتب بريدًا آخر خاصًا بالوكالة لتسجيل الدخول.",
+        message: registeredEmailMessage(individual),
         field: individual ? "email" : "loginEmail",
       });
     }
@@ -204,9 +241,9 @@ router.post("/api/admin/publisher-applications/:id/approve", ...adminOnly, async
       action: "approve",
       entityType: "publisher_application",
       entityId: req.params.id,
-      newValue: { status: "approved", publisherId: result.publisher.id, userId: result.userId },
+      newValue: { status: "approved", publisherId: result.publisher.id, userId: result.userId, readerUpgraded: result.readerUpgraded },
     });
-    const mail = await sendPublisherApplicationApproved(result.application, result.temporaryPassword);
+    const mail = await sendPublisherApplicationApproved(result.application, result.temporaryPassword, result.readerUpgraded);
     res.json({
       message: mail.success
         ? result.application.kind === "individual"

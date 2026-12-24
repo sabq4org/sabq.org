@@ -76,7 +76,8 @@ ${muted("لا ترد على هذه الرسالة. سنراسلك بالنتيج
   };
 }
 
-export function buildApprovedEmail(app: PublisherApplication, temporaryPassword: string) {
+export function buildApprovedEmail(app: PublisherApplication, temporaryPassword: string, readerUpgraded = false) {
+  const upgraded = "بريدك له حساب قارئ في سبق، فأصبح هو نفسه حساب الناشر. كلمة المرور المؤقتة تحل محل أي كلمة سابقة.";
   const loginUrl = `${frontendUrl()}/login`;
   const panel = isIndividual(app) ? "لوحة الناشر" : "لوحة الوكالة";
   return {
@@ -85,11 +86,12 @@ export function buildApprovedEmail(app: PublisherApplication, temporaryPassword:
       `<p style="margin:0 0 8px;">مرحبًا ${escapeHtml(app.loginFirstName)}،</p>
 <p style="margin:0;">يسعدنا قبول <b>${escapeHtml(app.agencyName)}</b> ناشرًا في سبق. حسابك جاهز:</p>
 ${box(`البريد: ${ltr(app.loginEmail)}<br/>كلمة المرور المؤقتة: <b dir="ltr" style="letter-spacing:1px;">${escapeHtml(temporaryPassword)}</b>`, "#E6F4FD")}
+${readerUpgraded ? muted(upgraded) : ""}
 ${muted("ستُطلب منك كلمة مرور جديدة عند أول دخول.")}
 ${button(loginUrl, `الدخول إلى ${panel}`)}
 ${muted("دليل الناشر داخل اللوحة يشرح إضافة الأخبار والمراجعة.")}`,
     ),
-    text: `مرحبًا ${app.loginFirstName}،\nتم قبول ${app.agencyName} ناشرًا في سبق.\nالبريد: ${app.loginEmail}\nكلمة المرور المؤقتة: ${temporaryPassword}\nستُطلب منك كلمة مرور جديدة عند أول دخول.\nالدخول: ${loginUrl}`,
+    text: `مرحبًا ${app.loginFirstName}،\nتم قبول ${app.agencyName} ناشرًا في سبق.\nالبريد: ${app.loginEmail}\nكلمة المرور المؤقتة: ${temporaryPassword}\n${readerUpgraded ? `${upgraded}\n` : ""}ستُطلب منك كلمة مرور جديدة عند أول دخول.\nالدخول: ${loginUrl}`,
   };
 }
 
@@ -132,7 +134,7 @@ export const sendPublisherApplicationReceived = (app: PublisherApplication) =>
   send(app.email, buildReceivedEmail(app), "received");
 export const sendPublisherApplicationAdminNotice = (app: PublisherApplication) =>
   send(publisherAdminEmail(), buildAdminNoticeEmail(app), "admin notice");
-export const sendPublisherApplicationApproved = (app: PublisherApplication, temporaryPassword: string) =>
-  send(app.loginEmail, buildApprovedEmail(app, temporaryPassword), "approved");
+export const sendPublisherApplicationApproved = (app: PublisherApplication, temporaryPassword: string, readerUpgraded = false) =>
+  send(app.loginEmail, buildApprovedEmail(app, temporaryPassword, readerUpgraded), "approved");
 export const sendPublisherApplicationRejected = (app: PublisherApplication, reason: string) =>
   send(app.email, buildRejectedEmail(app, reason), "rejected");

@@ -2,11 +2,15 @@
 // لمسارات server/routes/publisherApplications.ts (ADR-001).
 // القبول ينشئ في معاملة واحدة: مستخدمًا بدور «publisher» + سجل الناشر + ربط الطلب،
 // بنفس شكل مسار الإدارة POST /api/admin/publishers، مع كلمة مرور مؤقتة
-// (mustChangePassword) تُرسل لبريد الدخول بدل كلمة يختارها المتقدم.
+// (mustChangePassword) تُرسل لبريد الدخول بدل كلمة يختارها المتقدم. وإن أنشأ المتقدم
+// حساب قارئ بنفس البريد بعد التقديم حُوِّل الحساب نفسه (publisherLoginAccount).
 import { and, count, desc, eq, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { nanoid } from "nanoid";
 import { db } from "../db";
+import { invalidateUserPermissionCache } from "../rbac";
+import { normalizePhone } from "./phoneAuth";
+import { isPlainReader, loginEmailBlocked, loginEmailReader } from "./publisherLoginAccount";
 import {
   publisherApplications,
   publisherCreditLogs,
@@ -50,8 +54,8 @@ export async function hasPendingPublisherApplication(loginEmail: string, email: 
 }
 
 /**
- * هل بريد الدخول مسجّل لحساب قائم في سبق؟ القبول ينشئ حسابًا جديدًا بهذا البريد،
- * فنرفضه عند التقديم بدل أن يتعطل الطلب عند القبول (2026-12-02).
+ * هل بريد الدخول مسجّل لحساب قائم في سبق؟ يُرفض عند التقديم (2026-12-02).
+ * الحساب الذي يُنشأ بعد التقديم يعالجه القبول نفسه.
  */
 export async function isLoginEmailRegistered(loginEmail: string): Promise<boolean> {
   const [row] = await db
@@ -83,11 +87,15 @@ export async function createPublisherApplication(
 }
 
 export type PublisherApplicationRow = PublisherApplication & {
+  /** حساب يمنع القبول: فريق سبق أو وكالة أو حساب موقوف. */
   loginEmailInUse: boolean;
+  /** حساب قارئ عادي يُحوَّل إلى ناشر عند القبول. */
+  loginEmailReader: boolean;
   reviewerName: string | null;
 };
 
-const loginEmailInUse = sql<boolean>`exists (select 1 from users u where lower(u.email) = lower(${publisherApplications.loginEmail}))`;
+const loginEmailInUse = loginEmailBlocked(publisherApplications.loginEmail);
+const loginEmailIsReader = loginEmailReader(publisherApplications.loginEmail);
 const reviewerName = sql<string | null>`(select trim(coalesce(u.first_name,'') || ' ' || coalesce(u.last_name,'')) from users u where u.id = ${publisherApplications.reviewedBy})`;
 
 export async function listPublisherApplications(status?: string): Promise<{
@@ -96,7 +104,7 @@ export async function listPublisherApplications(status?: string): Promise<{
 }> {
   const where = status && status !== "all" ? eq(publisherApplications.status, status) : undefined;
   const select = () =>
-    db.select({ application: publisherApplications, loginEmailInUse, reviewerName }).from(publisherApplications);
+    db.select({ application: publisherApplications, loginEmailInUse, loginEmailReader: loginEmailIsReader, reviewerName }).from(publisherApplications);
   // كل الطلبات المعلقة دائمًا (لا يختفي طلب ينتظر المراجعة)، وأحدث 200 من المراجَعة.
   const applications =
     where
@@ -124,6 +132,7 @@ export async function listPublisherApplications(status?: string): Promise<{
     applications: applications.map((r) => ({
       ...r.application,
       loginEmailInUse: Boolean(r.loginEmailInUse),
+      loginEmailReader: Boolean(r.loginEmailReader),
       reviewerName: r.reviewerName || null,
     })),
     counts,
@@ -139,11 +148,17 @@ export async function approvePublisherApplication(
   id: string,
   reviewerId: string,
   settings: ApprovePublisherApplicationInput,
-): Promise<{ application: PublisherApplication; publisher: Publisher; temporaryPassword: string; userId: string }> {
+): Promise<{
+  application: PublisherApplication;
+  publisher: Publisher;
+  temporaryPassword: string;
+  userId: string;
+  readerUpgraded: boolean;
+}> {
   const temporaryPassword = `${nanoid(4)}-${nanoid(4)}-${nanoid(4)}`;
   const passwordHash = await bcrypt.hash(temporaryPassword, 12);
 
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [application] = await tx
       .select()
       .from(publisherApplications)
@@ -154,40 +169,71 @@ export async function approvePublisherApplication(
 
     const loginEmail = application.loginEmail.toLowerCase().trim();
     const [existing] = await tx
-      .select({ id: users.id })
+      .select({
+        id: users.id,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        emailVerified: users.emailVerified,
+        phoneNumber: users.phoneNumber,
+      })
       .from(users)
       .where(sql`lower(${users.email}) = ${loginEmail}`)
-      .limit(1);
+      .limit(1)
+      .for("update");
     const individual = application.kind === "individual";
     const packageProblem = individualApprovalProblem(application.kind, settings.packageCredits);
     if (packageProblem) throw new PublisherApplicationError(400, packageProblem);
 
-    if (existing) {
+    const [reader] = existing ? await tx.select({ ok: isPlainReader(existing.id) }).from(roles).limit(1) : [];
+    if (existing && !reader?.ok) {
       throw new PublisherApplicationError(
         409,
         individual
-          ? "بريد الدخول مستخدم لحساب آخر في سبق. اطلب بريدًا مختلفًا أو عالج الحساب من إدارة المستخدمين."
-          : "بريد الدخول مستخدم لحساب آخر في سبق. اطلب من الوكالة بريدًا مختلفًا أو عالج الحساب من إدارة المستخدمين.",
+          ? "بريد الدخول لحساب من فريق سبق أو وكالة أو حساب موقوف. اطلب بريدًا مختلفًا أو عالج الحساب من إدارة المستخدمين."
+          : "بريد الدخول لحساب من فريق سبق أو وكالة أو حساب موقوف. اطلب من الوكالة بريدًا مختلفًا أو عالج الحساب من إدارة المستخدمين.",
       );
     }
 
     const [publisherRole] = await tx.select({ id: roles.id }).from(roles).where(eq(roles.name, "publisher")).limit(1);
     if (!publisherRole) throw new PublisherApplicationError(500, "دور الناشر غير موجود في النظام");
 
-    const userId = nanoid();
-    await tx.insert(users).values({
-      id: userId,
-      email: loginEmail,
+    const userId = existing?.id ?? nanoid();
+    const account = {
       passwordHash,
-      firstName: application.loginFirstName,
-      lastName: application.loginLastName,
       role: "publisher",
-      authProvider: "local",
       isProfileComplete: true,
       status: "active",
       emailVerified: true,
       mustChangePassword: true,
-    });
+    };
+    if (existing) {
+      // الجوال وسيلة دخول، وقد يكون أضاف البريد إلى الحساب غير صاحبه قبل أن يوثقه دخول
+      // Google: لا يبقى إلا جوال الطلب نفسه. والتحقق بخطوتين يُزال إن لم يُوثَّق البريد.
+      // كلمة المرور تتبدل والجلسات تُلغى في كل الأحوال.
+      const phone = normalizePhone(existing.phoneNumber ?? "");
+      const keepsPhone = !!phone && phone === normalizePhone(application.phoneNumber);
+      await tx
+        .update(users)
+        .set({
+          ...account,
+          firstName: existing.firstName || application.loginFirstName,
+          lastName: existing.lastName || application.loginLastName,
+          ...(keepsPhone ? {} : { phoneNumber: null, phoneVerified: false }),
+          ...(existing.emailVerified
+            ? {}
+            : { twoFactorEnabled: false, twoFactorSecret: null, twoFactorBackupCodes: null }),
+        })
+        .where(eq(users.id, userId));
+    } else {
+      await tx.insert(users).values({
+        ...account,
+        id: userId,
+        email: loginEmail,
+        firstName: application.loginFirstName,
+        lastName: application.loginLastName,
+        authProvider: "local",
+      });
+    }
     await tx.insert(userRoles).values({ userId, roleId: publisherRole.id, assignedBy: reviewerId });
 
     const [publisher] = await tx
@@ -257,8 +303,20 @@ export async function approvePublisherApplication(
       .returning();
     if (!updated) throw new PublisherApplicationError(400, "تمت معالجة هذا الطلب مسبقًا");
 
-    return { application: updated, publisher, temporaryPassword, userId };
+    return { application: updated, publisher, temporaryPassword, userId, readerUpgraded: !!existing };
   });
+
+  if (result.readerUpgraded) {
+    // القبول ثبت؛ تعثر إلغاء الجلسات لا يمنع إرسال بيانات الدخول.
+    try {
+      const { invalidateAllUserSessions } = await import("../auth");
+      await invalidateAllUserSessions(result.userId);
+    } catch (error) {
+      console.error("[Publisher Applications] session revocation after upgrade failed:", error);
+    }
+    invalidateUserPermissionCache(result.userId);
+  }
+  return result;
 }
 
 export async function rejectPublisherApplication(
