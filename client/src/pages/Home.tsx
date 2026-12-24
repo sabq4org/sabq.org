@@ -44,6 +44,7 @@ const GulfLiveBlock = lazyDefault(() => import("@/components/GulfLiveBlock"));
 const GulfCupHomeSection = lazyDefault(() => import("@/components/gulfcup/GulfCupHomeSection"));
 const KingsCupHomeSection = lazyDefault(() => import("@/components/kingscup/KingsCupHomeSection"));
 const RoshnHomeSection = lazyDefault(() => import("@/components/rsl/RoshnHomeSection"));
+const ThreadsHomeBlock = lazyDefault(() => import("@/components/threads/ThreadsHomeBlock"));
 const InfathHomeCard = lazyDefault(() => import("@/components/infath/InfathHomeCard"));
 const SportsPortalStrip = lazyDefault(() => import("@/components/sports/SportsPortalStrip"));
 const MawaeedHomeStrip = lazyDefault(() => import("@/components/mawaeed/MawaeedHomeStrip"));
@@ -545,6 +546,12 @@ export default function Home({ feed, showInfathCard = false }: {
             </Suspense>
           </ErrorBoundary>
         </div>
+
+        {/* «سلاسل سبق» — لا يُنتج أي DOM ما لم تكن هناك سلسلة منشورة للرئيسية،
+            لذلك لا يُحجز له ارتفاع. */}
+        <LazySection minHeight={1}>
+          <ThreadsHomeBlock />
+        </LazySection>
 
         {/* AI Summary Section — shared homepage surface, lazy loaded */}
         <LazySection>

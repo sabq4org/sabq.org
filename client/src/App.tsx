@@ -157,6 +157,8 @@ const ArticleDetail = lazy(() => retryImport(() => import("@/pages/ArticleDetail
 const ServiceDatePage = lazy(() => retryImport(() => import("@/pages/ServiceDatePage")));
 const MawaeedPage = lazy(() => retryImport(() => import("@/pages/MawaeedPage")));
 const InfathPage = lazy(() => retryImport(() => import("@/pages/InfathPage")));
+const ThreadsPage = lazy(() => retryImport(() => import("@/pages/ThreadsPage")));
+const ThreadSeriesPage = lazy(() => retryImport(() => import("@/pages/ThreadSeriesPage")));
 const ArticlePassport = lazy(() => retryImport(() => import("@/pages/ArticlePassport")));
 const EnglishArticlePassport = lazy(() => retryImport(() => import("@/pages/en/EnglishArticlePassport")));
 const UrduArticlePassport = lazy(() => retryImport(() => import("@/pages/ur/UrduArticlePassport")));
@@ -376,6 +378,7 @@ const PromiseTracker = lazy(() => retryImport(() => import("@/pages/dashboard/Pr
 const McpBotsPermissions = lazy(() => retryImport(() => import("@/pages/dashboard/McpBotsPermissions")));
 const ConnectorsPage = lazy(() => retryImport(() => import("@/pages/dashboard/ConnectorsPage")));
 const InfathManagement = lazy(() => retryImport(() => import("@/pages/dashboard/InfathManagement")));
+const ThreadSeriesManagement = lazy(() => retryImport(() => import("@/pages/dashboard/ThreadSeriesManagement")));
 const SmartRadar = lazy(() => retryImport(() => import("@/pages/dashboard/SmartRadar")));
 const NewsRadar = lazy(() => retryImport(() => import("@/pages/dashboard/NewsRadar")));
 const RssFeedsManager = lazy(() => retryImport(() => import("@/pages/dashboard/RssFeedsManager")));
@@ -811,6 +814,8 @@ function Router() {
         <Route path="/services/:id">{() => <LazyRoute component={ServiceDatePage} />}</Route>
         <Route path="/mawaeed">{() => <LazyRoute component={MawaeedPage} />}</Route>
         <Route path="/infath">{() => <LazyRoute component={InfathPage} />}</Route>
+        <Route path="/threads">{() => <LazyRoute component={ThreadsPage} />}</Route>
+        <Route path="/threads/:slug">{() => <LazyRoute component={ThreadSeriesPage} />}</Route>
 
         {/* Focus Mode (Task #80) */}
         <Route path="/focus/weekly">
@@ -1065,6 +1070,16 @@ function Router() {
             <ProtectedRoute requireAnyPermission={["infath.submit", "infath.approve"]}>
               <Suspense fallback={<PageLoader />}>
                 <InfathManagement />
+              </Suspense>
+            </ProtectedRoute>
+          )}
+        </Route>
+
+        <Route path="/dashboard/threads">
+          {() => (
+            <ProtectedRoute requireAnyPermission={["articles.publish"]}>
+              <Suspense fallback={<PageLoader />}>
+                <ThreadSeriesManagement />
               </Suspense>
             </ProtectedRoute>
           )}

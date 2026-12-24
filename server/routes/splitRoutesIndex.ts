@@ -179,6 +179,7 @@ import mcpBotsAdminRouter from "./mcpBotsAdmin";
 import connectorsAdminRouter from "./connectorsAdmin";
 import seoWeeklyRouter from "./seoWeekly";
 import infathRouter from "./infath";
+import threadSeriesRouter from "./threadSeries";
 import servicePagesRouter from "./servicePages";
 import serviceGuideDeskRouter from "./serviceGuideDesk";
 import serviceGuidesRouter from "./serviceGuides";
@@ -405,6 +406,8 @@ export function registerSplitRoutes(app: Express) {
   app.use(connectorsAdminRouter);
   app.use(seoWeeklyRouter);
   app.use(infathRouter);
+  // «سلاسل سبق» — /api/threads (عام) و/api/threads/admin (articles.publish)
+  app.use(threadSeriesRouter);
   app.use(servicePagesRouter);
   app.use(serviceGuidesRouter);
   app.use(serviceGuideDeskRouter);

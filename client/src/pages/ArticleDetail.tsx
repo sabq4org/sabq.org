@@ -97,6 +97,7 @@ const NativeAdsSection = lazy(() =>
 const Paywall = lazy(() =>
   import("@/components/Paywall").then(module => ({ default: module.Paywall }))
 );
+const ThreadArticleCard = lazy(() => import("@/components/threads/ThreadArticleCard"));
 const StoryTimeline = lazy(() => import("@/components/StoryTimeline"));
 const FollowStoryButton = lazy(() => import("@/components/FollowStoryButton"));
 const VideoPlayer = lazy(() =>
@@ -1614,6 +1615,11 @@ export default function ArticleDetail({ article, isLoading }: { article: Article
                 <Separator />
               </DeferredArticleSection>
             )}
+
+            {/* بطاقة «سلاسل سبق» لخبر ربطه المحرر بسلسلة؛ لا شيء لغيره */}
+            <DeferredArticleSection minHeight={1}>
+              <ThreadArticleCard articleId={article.id} />
+            </DeferredArticleSection>
 
             {/* Native Ads - Sponsored Content */}
             <DeferredArticleSection minHeight={100}>

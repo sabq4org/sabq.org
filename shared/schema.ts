@@ -16496,6 +16496,73 @@ export const infathChanges = pgTable("infath_changes", {
 
 export type InfathWeekRow = typeof infathWeeks.$inferSelect;
 
+// ============================================
+// «سلاسل سبق» — أرشيف سلاسل تغريدات إكس على /threads (2026-12-24).
+// كل جزء صف مستقل حتى لا يتعارض حفظ الفيديو في الخلفية مع تعديل المحرر.
+// المنطق المشترك: shared/threadSeries.ts. الترحيل: migrations/20261224_thread_series.sql
+// ============================================
+
+export const threadSeries = pgTable("thread_series", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  slug: varchar("slug", { length: 24 }).notNull(),
+  /** draft | published | hidden */
+  status: varchar("status", { length: 16 }).notNull().default("draft"),
+  title: text("title").notNull(),
+  intro: text("intro"),
+  topic: varchar("topic", { length: 40 }),
+  /** الجزء الذي تُؤخذ منه صورة الغلاف؛ الفارغ = أول جزء فيه صورة */
+  coverPartId: varchar("cover_part_id"),
+  rootTweetId: varchar("root_tweet_id", { length: 25 }).notNull(),
+  authorHandle: varchar("author_handle", { length: 32 }).notNull(),
+  onHome: boolean("on_home").notNull().default(true),
+  inArticles: boolean("in_articles").notNull().default(true),
+  relatedArticleIds: jsonb("related_article_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+  updatedBy: varchar("updated_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("thread_series_slug_uidx").on(table.slug),
+  uniqueIndex("thread_series_root_tweet_uidx").on(table.rootTweetId),
+  index("thread_series_status_published_idx").on(table.status, table.publishedAt),
+]);
+
+export const threadSeriesParts = pgTable("thread_series_parts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  seriesId: varchar("series_id").notNull().references(() => threadSeries.id, { onDelete: "cascade" }),
+  position: integer("position").notNull(),
+  tweetId: varchar("tweet_id", { length: 25 }).notNull(),
+  /** ترتيب الوسيط داخل التغريدة (تغريدة فيها 3 صور = 3 أجزاء) */
+  mediaIndex: integer("media_index").notNull().default(0),
+  tweetUrl: text("tweet_url").notNull(),
+  label: varchar("label", { length: 40 }).notNull(),
+  text: text("text").notNull().default(""),
+  /** video | image | none */
+  mediaType: varchar("media_type", { length: 8 }).notNull(),
+  sourceVideoUrl: text("source_video_url"),
+  sourceImageUrl: text("source_image_url"),
+  videoUrl: text("video_url"),
+  imageUrl: text("image_url"),
+  thumbUrl: text("thumb_url"),
+  durationSec: integer("duration_sec"),
+  width: integer("width"),
+  height: integer("height"),
+  /** pending | saving | saved | failed */
+  saveStatus: varchar("save_status", { length: 12 }).notNull().default("pending"),
+  savingStartedAt: timestamp("saving_started_at", { withTimezone: true }),
+  saveError: text("save_error"),
+  isHidden: boolean("is_hidden").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("thread_series_parts_tweet_uidx").on(table.seriesId, table.tweetId, table.mediaIndex),
+  index("thread_series_parts_position_idx").on(table.seriesId, table.position),
+]);
+
+export type ThreadSeriesRow = typeof threadSeries.$inferSelect;
+export type ThreadSeriesPartRow = typeof threadSeriesParts.$inferSelect;
+
 // ── مركز تنبيهات «مكتب سبق» (2026-10-29) ────────────────────────────
 // خط زمني مشترك لأحداث التغريدات ومقالات الرأي وأخبار «نشر سبق». الرؤية
 // بالصلاحيات الحية عند القراءة، وحالة «مقروء» لكل عضو في system_settings

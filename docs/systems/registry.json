@@ -1646,6 +1646,40 @@
       "lastReviewed": "2026-10-29"
     },
     {
+      "id": "thread-series",
+      "nameAr": "سلاسل سبق",
+      "nameEn": "Thread series",
+      "status": "active",
+      "category": "content",
+      "summary": "أرشيف سلاسل التغريدات على /threads: رابط واحد يجمع السلسلة ويحفظ فيديوهاتها في سبق، وتُنشر كقصة من أجزاء.",
+      "docPath": "docs/systems/thread-series/SYSTEM.md",
+      "relatedDocs": [
+        "docs/systems/seo-ssr/SYSTEM.md"
+      ],
+      "pathGlobs": [
+        "shared/threadSeries.ts",
+        "server/services/threadSeries*.ts",
+        "server/routes/threadSeries.ts",
+        "client/src/pages/ThreadsPage.tsx",
+        "client/src/pages/ThreadSeriesPage.tsx",
+        "client/src/pages/dashboard/ThreadSeriesManagement.tsx",
+        "client/src/components/threads/**",
+        "client/src/lib/threadProgress.ts",
+        "client/src/styles/threads.css",
+        "client/src/styles/threads-desk.css",
+        "migrations/20261224_thread_series.sql",
+        "tests/unit/threadSeries.test.ts",
+        "tests/unit/threadSeriesApi.test.ts",
+        "docs/systems/thread-series/**"
+      ],
+      "aiFeatureKeys": [],
+      "dashboardPath": "/dashboard/threads",
+      "owners": [
+        "editorial"
+      ],
+      "lastReviewed": "2026-12-24"
+    },
+    {
       "id": "systems-catalog",
       "nameAr": "كتالوج الأنظمة (هذا النظام)",
       "nameEn": "Systems Catalog",

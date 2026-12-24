@@ -103,7 +103,7 @@ export const STAFF_NAV_SECTION_DEFINITIONS: readonly StaffNavSectionDefinition[]
     labelKey: "nav.workspace_platforms",
     icon: Boxes,
     subsections: [
-      { label: "خدمات", itemIds: ["mawaeed", "infath"] },
+      { label: "خدمات", itemIds: ["thread_series", "mawaeed", "infath"] },
       { label: "الرياضة", itemIds: ["sports_tournaments", "wc_2026_numbers_report", "sportmonks_news"] },
     ],
   },

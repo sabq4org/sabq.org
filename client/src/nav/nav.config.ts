@@ -73,6 +73,7 @@ import {
   Bot,
   Radio,
   Gavel,
+  ListVideo,
   PenTool,
   MessageSquareHeart,
 } from "lucide-react";
@@ -534,6 +535,15 @@ export const navConfig: NavItem[] = [
         icon: CalendarDays,
         roles: ["admin"],
         permissions: ["mawaeed.edit"],
+      },
+      {
+        id: "thread_series",
+        labelKey: "nav.thread_series",
+        labelAr: "سلاسل سبق",
+        path: "/dashboard/threads",
+        icon: ListVideo,
+        roles: ["admin", "editor", "content_manager"],
+        permissions: ["articles.publish"],
       },
       {
         id: "infath",
