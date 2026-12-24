@@ -31,7 +31,7 @@ import {
   type PublisherChoicesResponse,
 } from "@shared/publisherOnBehalf";
 import { getUserRoleNames } from "../rbac";
-import { getPublisherGate, resolvePublisherForUser } from "./publisherPortalService";
+import { getPublisherGate, resolvePublisherForUser, trustedPublisherCanPublish } from "./publisherPortalService";
 import { movePublishedChargeInTx, publisherHasUsableCredit, PUBLISHER_NO_CREDITS_MESSAGE, type CreditTx } from "./publisherCreditService";
 import { isPublishingStatus } from "./publishGateRules";
 import { mcpBotChoosesAnyPublisher } from "@shared/mcpDashboard";
@@ -192,6 +192,8 @@ export async function resolvePublisherStamp(input: {
   requested: unknown;
   existing: { id: string; publisherId: string | null; status: string } | null;
   nextStatus: unknown;
+  /** «إرسال» من حساب وكالة موثوق (auto_publish) يعني النشر الفوري، فيلزمه رصيد. */
+  submitForReview?: boolean;
 }): Promise<PublisherStampResult> {
   const { userId, existing } = input;
   const agency = await resolvePublisherForUser(userId);
@@ -219,7 +221,8 @@ export async function resolvePublisherStamp(input: {
   }
 
   const effectivePublisherId = stamp ? stamp.publisherId : existing?.publisherId ?? null;
-  const nextStatus = (input.nextStatus ?? existing?.status) as string | undefined;
+  const publishesOnSubmit = Boolean(agency) && input.submitForReview === true && (await trustedPublisherCanPublish(userId));
+  const nextStatus = (publishesOnSubmit ? "published" : input.nextStatus ?? existing?.status) as string | undefined;
   // الناشر المختوم سابقًا يُعاد فحصه عند الانتقال للنشر أو الجدولة: ربما أُوقفت
   // الوكالة أو انتهت نافذتها بعد حفظ المسودة. لا يُعاد فحص قائمة المسموح هنا:
   // محرر سبق ينشر أخبار وكالات أرسلتها بنفسها دون أن يكون في قائمتها.

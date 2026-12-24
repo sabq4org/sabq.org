@@ -247,7 +247,7 @@ router.post("/api/admin/publisher-applications/:id/approve", ...adminOnly, async
     res.json({
       message: mail.success
         ? result.application.kind === "individual"
-          ? "تم القبول وإنشاء الباقة وإرسال بيانات الدخول"
+          ? "تم القبول وإرسال بيانات الدخول. لا رصيد له حتى يشتري باقة أو تضيفها."
           : "تم القبول وإرسال بيانات الدخول إلى بريد الوكالة"
         : "تم القبول، لكن تعذر إرسال البريد. أعد تعيين كلمة المرور من إدارة المستخدمين.",
       emailSent: mail.success,

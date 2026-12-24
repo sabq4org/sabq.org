@@ -115,7 +115,6 @@ export default function AdminPublisherApplications() {
   const [autoPublish, setAutoPublish] = useState(false);
   const [isActive, setIsActive] = useState(true);
   const [notes, setNotes] = useState("");
-  const [packageCredits, setPackageCredits] = useState<10 | 15>(10);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
 
@@ -139,7 +138,6 @@ export default function AdminPublisherApplications() {
     setAutoPublish(false);
     setIsActive(true);
     setNotes("");
-    setPackageCredits(10);
     setRejecting(false);
     setReason("");
   }, [selected?.id]);
@@ -153,7 +151,6 @@ export default function AdminPublisherApplications() {
           autoPublish,
           isActive,
           notes,
-          ...(selected?.kind === "individual" ? { packageCredits } : {}),
         }),
       }),
     onSuccess: (res) => {
@@ -345,26 +342,6 @@ export default function AdminPublisherApplications() {
                         {!rejecting ? (
                           <>
                             <span className="text-[15px] font-semibold">إعدادات الحساب عند القبول</span>
-                            {selected.kind === "individual" ? (
-                              <div className="flex flex-col gap-1.5 text-[13px] text-[#55667A]">
-                                باقة الفرد
-                                <div className="flex gap-2">
-                                  {([10, 15] as const).map((size) => (
-                                    <button
-                                      key={size}
-                                      type="button"
-                                      onClick={() => setPackageCredits(size)}
-                                      className={`h-10 flex-1 rounded-full text-sm font-semibold ${
-                                        packageCredits === size ? "bg-[#1E9BE6] text-white" : "bg-[#E6F4FD] text-[#0B6FA8]"
-                                      }`}
-                                      data-testid={`package-${size}`}
-                                    >
-                                      {size} {size === 10 ? "أخبار" : "خبرًا"}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            ) : null}
                             <label className="flex flex-col gap-1.5 text-[13px] text-[#55667A]">
                               النشر متاح حتى
                               <input
@@ -416,7 +393,7 @@ export default function AdminPublisherApplications() {
                             </button>
                             <span className="text-xs leading-relaxed text-[#617183]">
                               {selected.kind === "individual"
-                                ? "القبول ينشئ حساب فرد وباقة الأخبار المختارة، ويرسل كلمة مرور مؤقتة إلى بريده."
+                                ? "القبول ينشئ حساب فرد بلا رصيد ويرسل كلمة مرور مؤقتة إلى بريده. الباقة يشتريها من المتجر، أو تضيفها أنت من صفحة الناشر."
                                 : "القبول ينشئ حسابًا بدور «ناشر» ويرسل كلمة مرور مؤقتة إلى بريد الدخول. الباقة تُضاف بعدها من صفحة الناشر."}
                             </span>
                           </>
@@ -461,7 +438,7 @@ export default function AdminPublisherApplications() {
                         {selected.reviewNotes ? <span className="text-[#1B2B3A]">{selected.reviewNotes}</span> : null}
                         {selected.createdPublisherId ? (
                           <a href={`/dashboard/admin/publishers/${selected.createdPublisherId}`} className="text-[#0B6FA8] hover:underline">
-                            {selected.kind === "individual" ? "فتح صفحة الناشر" : "فتح صفحة الناشر وإضافة الباقة"}
+                            فتح صفحة الناشر وإضافة الباقة
                           </a>
                         ) : null}
                       </div>

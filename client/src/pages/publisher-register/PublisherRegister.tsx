@@ -595,13 +595,13 @@ export default function PublisherRegister() {
               </div>
               <div className="pr-row lead">
                 <span className="pr-num green">3</span>
-                <span className="grow">تصلك كلمة مرور مؤقتة وتبدأ النشر</span>
+                <span className="grow">تصلك بيانات الدخول، ويبدأ النشر بعد تفعيل الباقة</span>
               </div>
             </div>
             <div className="pr-group">
               <div className="pr-row">
                 <span>للأفراد</span>
-                <span>باقة 10 أو 15 خبرًا عند القبول</span>
+                <span>باقة تختارها من المتجر بعد القبول</span>
               </div>
               <div className="pr-row">
                 <span>للجهات</span>
@@ -624,8 +624,8 @@ export default function PublisherRegister() {
   const sideRows = individual ? (
     <div className="pr-group">
       <div className="pr-row">
-        <span>عند القبول</span>
-        <span>باقة 10 أو 15 خبرًا</span>
+        <span>الباقة</span>
+        <span>تختارها من المتجر بعد القبول</span>
       </div>
       <div className="pr-row">
         <span>المراجعة</span>

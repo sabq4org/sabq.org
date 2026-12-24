@@ -7,8 +7,6 @@ export const PUBLISHER_LOGO_ACCEPT = ".jpg,.jpeg,.png,.webp,image/jpeg,image/png
 
 export const PUBLISHER_KINDS = ["organization", "individual"] as const;
 export type PublisherKind = (typeof PUBLISHER_KINDS)[number];
-export const INDIVIDUAL_PACKAGE_SIZES = [10, 15] as const;
-export type IndividualPackageSize = (typeof INDIVIDUAL_PACKAGE_SIZES)[number];
 
 const trimmed = (max: number) => z.string().trim().max(max);
 const optionalText = (max: number) =>
@@ -29,20 +27,6 @@ export function splitPersonName(name: string): { firstName: string; lastName: st
     return { firstName: only, lastName: only };
   }
   return { firstName: parts[0], lastName: parts.slice(1).join(" ") };
-}
-
-export function individualPackageName(size: IndividualPackageSize): string {
-  return size === 10 ? "باقة 10 أخبار" : "باقة 15 خبرًا";
-}
-
-/** للفرد الباقة 10 أو 15 إلزامية عند القبول. للجهة تُتجاهل. */
-export function individualApprovalProblem(
-  kind: string | null | undefined,
-  packageCredits: number | undefined,
-): string | null {
-  if (kind !== "individual") return null;
-  if (packageCredits !== 10 && packageCredits !== 15) return "اختر باقة 10 أو 15 خبرًا";
-  return null;
 }
 
 const kindField = z.preprocess(
@@ -153,10 +137,6 @@ export const approvePublisherApplicationSchema = z.object({
   autoPublish: z.boolean().optional().default(false),
   isActive: z.boolean().optional().default(true),
   notes: optionalText(2000),
-  packageCredits: z.preprocess(
-    (v) => (v === "" || v == null ? undefined : typeof v === "string" && v.trim() !== "" ? Number(v) : v),
-    z.union([z.literal(10), z.literal(15)]).optional(),
-  ),
 });
 
 export type ApprovePublisherApplicationInput = z.infer<typeof approvePublisherApplicationSchema>;
