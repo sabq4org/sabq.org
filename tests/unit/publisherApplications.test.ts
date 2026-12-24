@@ -116,8 +116,10 @@ describe("approvePublisherApplicationSchema", () => {
   it("rejects a malformed date", () => {
     expect(approvePublisherApplicationSchema.safeParse({ publishingEndsAt: "18/11/2027" }).success).toBe(false);
   });
-  it("ignores a package sent by an old admin page", () => {
-    expect(approvePublisherApplicationSchema.parse({ packageCredits: 10 })).toEqual({ autoPublish: false, isActive: true });
+  it("rejects a package sent by an old admin page instead of dropping it", () => {
+    const result = approvePublisherApplicationSchema.safeParse({ packageCredits: 10 });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.code).toBe("unrecognized_keys");
   });
 });
 

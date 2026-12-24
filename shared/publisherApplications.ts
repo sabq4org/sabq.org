@@ -137,7 +137,7 @@ export const approvePublisherApplicationSchema = z.object({
   autoPublish: z.boolean().optional().default(false),
   isActive: z.boolean().optional().default(true),
   notes: optionalText(2000),
-});
+}).strict();
 
 export type ApprovePublisherApplicationInput = z.infer<typeof approvePublisherApplicationSchema>;
 

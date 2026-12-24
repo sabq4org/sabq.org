@@ -232,7 +232,13 @@ router.get("/api/admin/publisher-applications", ...adminOnly, async (req: Reques
 
 router.post("/api/admin/publisher-applications/:id/approve", ...adminOnly, async (req: Request, res: Response) => {
   const parsed = approvePublisherApplicationSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ message: "إعدادات القبول غير صحيحة" });
+  if (!parsed.success) {
+    // صفحة قديمة ما زالت ترسل حقلًا أُزيل (مثل باقة الفرد): نرفض بدل قبول يخالف ما يراه المسؤول.
+    if (parsed.error.issues.some((issue) => issue.code === "unrecognized_keys")) {
+      return res.status(400).json({ code: "STALE_APPROVAL_FORM", message: "الصفحة قديمة. حدّثها ثم أعد القبول، فالموافقة لم تعد تمنح باقة." });
+    }
+    return res.status(400).json({ code: "INVALID_APPROVAL", message: "إعدادات القبول غير صحيحة" });
+  }
   const reviewerId = (req.user as { id: string }).id;
   try {
     const result = await approvePublisherApplication(req.params.id, reviewerId, parsed.data);
