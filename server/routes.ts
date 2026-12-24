@@ -25871,7 +25871,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
     xml += `  <url><loc>${baseUrl}/ur</loc><changefreq>hourly</changefreq><priority>0.8</priority></url>\n`;
     xml += `  <url><loc>${baseUrl}/world-cup</loc><changefreq>hourly</changefreq><priority>0.8</priority></url>\n`;
     xml += `  <url><loc>${baseUrl}/roshn</loc><changefreq>hourly</changefreq><priority>0.8</priority></url>\n`;
-    for (const page of ['/gulf-live', '/world-days', '/predictions']) {
+    for (const page of ['/gulf-live', '/world-days', '/predictions', '/threads']) {
       xml += `  <url><loc>${baseUrl}${page}</loc><changefreq>daily</changefreq><priority>0.5</priority></url>\n`;
     }
     for (const page of ['/about', '/privacy', '/terms', '/contact', '/advertise', '/publishers', '/rss', '/categories', '/opinion', '/shorts', '/daily-brief']) {

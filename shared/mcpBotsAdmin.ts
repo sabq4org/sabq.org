@@ -97,7 +97,7 @@ export const MCP_AREAS: McpAreaDef[] = [
   { key: "people", labelAr: "المستخدمون والقرّاء والتعليقات", hintAr: "بيانات شخصية: تُحجب إلا بمنح العملية صراحة", domains: ["moderation", "staff-profiles", "user-admin", "reporters", "reporter", "correspondent-applications", "interests", "account", "personalization", "activities", "moderator", "my", "add-my-interest", "personal-feed", "segments", "security", "users", "readers", "staff", "members", "subscribers", "roles", "permissions", "comments", "surveys", "user", "profile", "me"] },
   { key: "stats", labelAr: "الإحصاءات والتقارير", hintAr: "القراءات والمؤشرات والتقارير وتجارب A/B", domains: ["advanced-analytics", "seo-weekly", "behavior", "update-views", "update-read-time", "update-completion-rate", "apm", "lite-feed", "stats", "dashboard", "analytics", "article-analytics", "ab-tests", "reports", "kpis", "economy", "seo", "search-console"] },
   { key: "ads", labelAr: "الإعلانات والمتجر والولاء", hintAr: "الإعلانات المحلية والمعلنون والمدفوعات وبرنامج الولاء", domains: ["native-ads", "advertiser", "advertiser-payments", "loyalty", "loyalty-admin", "store"] },
-  { key: "system", labelAr: "النظام والإعدادات", hintAr: "الثيمات والتقويم والسجلات والإعدادات العامة", domains: ["integrations", "setup", "diagnostics", "systems-catalog", "version", "storage", "cache", "cache-invalidation", "edge", "edge-exists", "public", "legacy-redirects", "accessibility", "calendar-feed", "rsl", "search", "system", "settings", "system-settings", "themes", "calendar", "world-days", "promises", "infath", "mawaeed", "gulf-events", "activity-logs", "ads", "payments", "invoices", "banned-words"] },
+  { key: "system", labelAr: "النظام والإعدادات", hintAr: "الثيمات والتقويم والسجلات والإعدادات العامة", domains: ["integrations", "setup", "diagnostics", "systems-catalog", "version", "storage", "cache", "cache-invalidation", "edge", "edge-exists", "public", "legacy-redirects", "accessibility", "calendar-feed", "rsl", "search", "system", "settings", "system-settings", "themes", "calendar", "world-days", "promises", "infath", "threads", "threads-linked", "mawaeed", "gulf-events", "activity-logs", "ads", "payments", "invoices", "banned-words"] },
 ];
 
 const DOMAIN_LABELS_AR: Record<string, string> = {
@@ -117,7 +117,7 @@ const DOMAIN_LABELS_AR: Record<string, string> = {
   "duty-chat": "محادثة المناوبة", "content-duty": "مناوبة المحتوى", users: "المستخدمون", comments: "التعليقات",
   surveys: "الاستبيانات", roles: "الأدوار", stats: "الإحصاءات", dashboard: "لوحة التحكم", analytics: "التحليلات",
   "ab-tests": "تجارب A/B", economy: "الاقتصاد والأسواق", system: "النظام", settings: "الإعدادات", themes: "الثيمات",
-  calendar: "التقويم", promises: "سجل الوعود", infath: "إنفاذ", mawaeed: "مواعيد", "activity-logs": "سجل النشاط",
+  calendar: "التقويم", promises: "سجل الوعود", infath: "إنفاذ", threads: "سلاسل سبق", "threads-linked": "ربط السلاسل بالأخبار", mawaeed: "مواعيد", "activity-logs": "سجل النشاط",
   "banned-words": "الكلمات المحظورة", "data-stories": "قصص البيانات", "smart-entities": "الكيانات الذكية",
   "article-edit-requests": "طلبات التعديل", meetings: "الاجتماعات", "ops-room": "غرفة العمليات",
   moderation: "الإشراف", "staff-profiles": "ملفات المنسوبين", "official-letters": "الخطابات الرسمية",

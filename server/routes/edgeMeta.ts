@@ -90,6 +90,8 @@ import { ENTITY_KIND_LABELS, entityPath } from "@shared/entityPages";
 import { getEntityIndex, getEntityLinkRules, getEntityPage } from "../services/entityPagesService";
 import { getTagLinkRules } from "../services/tagLinksService";
 import { getArticlesByKeyword } from "../services/keywordService";
+import { getPublicSeries, listPublicSeries } from "../services/threadSeriesService";
+import { partsText, videosText } from "@shared/threadSeries";
 import { SERVICE_PAGES } from "@shared/servicePages/catalog";
 import { getEnHeroImageText } from "@shared/enArticleImageText";
 import { archivePage, archiveHref, normalizeSeoPath, SEO_ARCHIVE_PAGE_SIZE } from "../utils/seoArchive";
@@ -2349,6 +2351,71 @@ const ROUTE_HANDLERS: RouteHandler[] = [
         type: "website",
         locale: "ar_SA",
         siteName: "صحيفة سبق الإلكترونية",
+      };
+    },
+  },
+  // «سلاسل سبق»: الأرشيف يحمل روابط السلاسل للزواحف، والسلسلة تحمل نص أجزائها وفيديوهاتها.
+  {
+    pattern: /^\/threads\/?$/,
+    handle: async () => {
+      const { lead, items } = await listPublicSeries();
+      return {
+        title: "سلاسل سبق — قصص بالفيديو من حساب سبق في إكس",
+        description: "أرشيف سلاسل سبق: قصص مصورة وبالفيديو نُشرت على حساب سبق في إكس، محفوظة لتعود إليها في أي وقت.",
+        image: lead?.coverUrl || BRAND_OG_IMAGE,
+        canonical: `${SITE_URL}/threads`,
+        robots: items.length ? "index,follow,max-image-preview:large" : "noindex, follow",
+        type: "website",
+        locale: "ar_SA",
+        siteName: ARTICLE_BRAND.ar.name,
+        semanticHtml: buildLinkListHtml("سلاسل سبق", items.map((s) => ({ href: `/threads/${s.slug}`, title: s.title }))),
+      };
+    },
+  },
+  {
+    pattern: /^\/threads\/([^/?#]+)\/?$/,
+    handle: async (m) => {
+      const series = await getPublicSeries(safeDecode(m[1]));
+      if (!series) return null;
+      const canonical = `${SITE_URL}/threads/${series.slug}`;
+      const counts = [partsText(series.parts), series.videos ? videosText(series.videos) : ""].filter(Boolean).join("، ");
+      const description = trunc(series.intro || `${counts}. ${series.partsList[0].text}`, 220);
+      const videos = series.partsList.filter((p) => p.videoUrl && p.thumbUrl);
+      return {
+        title: `${series.title} | سلاسل سبق`,
+        description,
+        image: series.coverUrl || BRAND_OG_IMAGE,
+        canonical,
+        robots: "index,follow,max-image-preview:large",
+        type: "article",
+        locale: "ar_SA",
+        siteName: ARTICLE_BRAND.ar.name,
+        publishedTime: series.publishedAt,
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@type": "Article",
+          mainEntityOfPage: canonical,
+          headline: series.title,
+          description,
+          ...(series.coverUrl ? { image: series.coverUrl } : {}),
+          datePublished: series.publishedAt,
+          inLanguage: "ar",
+          publisher: {
+            "@type": "NewsMediaOrganization",
+            name: ARTICLE_BRAND.ar.name,
+            logo: { "@type": "ImageObject", url: BRAND_OG_IMAGE, width: 1200, height: 630 },
+          },
+          video: videos.map((p) => ({
+            "@type": "VideoObject",
+            name: `${series.title}: ${p.label}`,
+            description: trunc(p.text || series.title, 220),
+            thumbnailUrl: p.imageUrl,
+            contentUrl: p.videoUrl,
+            uploadDate: series.publishedAt,
+            ...(p.durationSec ? { duration: `PT${p.durationSec}S` } : {}),
+          })),
+        },
+        semanticHtml: hiddenIntroHtml(series.title, series.partsList.map((p) => p.text).filter(Boolean)),
       };
     },
   },

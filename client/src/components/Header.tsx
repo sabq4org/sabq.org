@@ -1,4 +1,4 @@
-import { Menu, User, LogOut, Newspaper, Brain, Sparkles, ExternalLink, Zap, Home, Clock, BookOpen, Boxes, ChevronLeft, FolderOpen, Search, Mail, CalendarClock, Palette, Bell } from "lucide-react";
+import { Menu, User, LogOut, Newspaper, Brain, Sparkles, ExternalLink, Zap, Home, Clock, BookOpen, Boxes, ChevronLeft, FolderOpen, Search, Mail, CalendarClock, Palette, Bell, ListVideo } from "lucide-react";
 import { ReadingIcon } from "./ReadingIcon";
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -134,6 +134,7 @@ export function Header({ user, onMenuClick, sticky = true }: HeaderProps) {
     { name: "التصنيفات", href: "/categories" },
     { name: "مقالات", href: "/opinion" },
     { name: "مُقترب", href: "/muqtarab" },
+    { name: "سلاسل", href: "/threads" },
     { name: "لحظة بلحظة", href: "/moment-by-moment" },
     { name: "مواعيدك", href: "/mawaeed" },
     { name: "عقل سبق", href: "/sabq-ai", icon: Brain },
@@ -523,6 +524,16 @@ export function Header({ user, onMenuClick, sticky = true }: HeaderProps) {
                   >
                     <Boxes className="h-5 w-5 text-primary" aria-hidden="true" />
                     مُقترب
+                  </span>
+                </Link>
+                <Link href="/threads">
+                  <span
+                    className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium hover-elevate active-elevate-2 cursor-pointer"
+                    onClick={() => setMobileMenuOpen(false)}
+                    data-testid="link-mobile-threads"
+                  >
+                    <ListVideo className="h-5 w-5 text-primary" aria-hidden="true" />
+                    سلاسل سبق
                   </span>
                 </Link>
                 <Link href="/sabq-ai">
