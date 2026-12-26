@@ -41,6 +41,7 @@ import {
   isGoalCancellationText,
   reconcileMatchGoalEvents,
 } from "./matchGoalEvents";
+import { guardLiveScoreJump } from "./liveScoreGuard";
 import {
   computeSeasonDateStatus,
   refineCompetitionStatus,
@@ -435,12 +436,42 @@ function localizeFixture(item: any, tr: FxTranslators = FX_NOOP_TR): SplFixture 
       : { name: tr.venue(fx.venue?.name), city: tr.city(fx.venue?.city) },
     home: localizeTeam(item.teams?.home, tr),
     away: localizeTeam(item.teams?.away, tr),
-    goals: { home: item.goals?.home ?? null, away: item.goals?.away ?? null },
+    goals: guardedFixtureGoals(item, status),
     penalties:
       item.score?.penalty?.home != null || item.score?.penalty?.away != null
         ? { home: item.score?.penalty?.home ?? null, away: item.score?.penalty?.away ?? null }
         : null,
   };
+}
+
+// سجلّ واحد لكل (مباراة، نتيجة مرفوضة) — كي لا تُغرق دورات التحديث السجلات.
+const loggedScoreGuards = new Set<string>();
+
+/** نتيجة المزوّد بعد حارس القفزة الحيّة (انظر liveScoreGuard.ts). */
+function guardedFixtureGoals(
+  item: any,
+  status: { live: boolean; finished: boolean },
+): { home: number | null; away: number | null } {
+  const raw = { home: item.goals?.home ?? null, away: item.goals?.away ?? null };
+  const guarded = guardLiveScoreJump({
+    goals: raw,
+    homeId: item.teams?.home?.id ?? 0,
+    awayId: item.teams?.away?.id ?? 0,
+    live: status.live,
+    finished: status.finished,
+    events: item.events,
+  });
+  if (guarded.home !== raw.home || guarded.away !== raw.away) {
+    const key = `${item.fixture?.id}:${raw.home}-${raw.away}`;
+    if (!loggedScoreGuards.has(key)) {
+      if (loggedScoreGuards.size > 500) loggedScoreGuards.clear();
+      loggedScoreGuards.add(key);
+      console.warn(
+        `[SaudiLeague] score jump held: fixture=${item.fixture?.id} provider=${raw.home}-${raw.away} shown=${guarded.home}-${guarded.away}`,
+      );
+    }
+  }
+  return guarded;
 }
 
 // ---------- المباريات ----------
