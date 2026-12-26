@@ -23,6 +23,7 @@
 - `POST /api/news-ask` (`server/routes/newsAsk.ts`، معفى من CSRF لأنه عام بلا جلسة) يأخذ `{slug, question}`. `server/services/newsAsk/newsAskService.ts` يجيب عبر البوابة بمفتاح `news-ask` (Haiku 5.5 ثم سلسلة Claude الخفيفة). المصادر من `newsAskData.ts`: نص الخبر كاملًا للنموذج فقط (حد 1200 كلمة، لا يُعاد للقارئ)، وحتى 4 تغطيات من القصة نفسها عبر `story_links` بنفس أهلية `arabicEligibility`، وحتى 3 أدلة من دليل سبق حسب `serviceLinkForArticle`.
 - المنطق النقي في `shared/newsAsk.ts`: رموز `[A]` و`[S1..]` و`[G1..]`، ورفض أي إجابة بلا مصدر معروف (`miss`)، وإعادة ترقيم المصادر `[1] [2]` بترتيب ورودها. البيانات الشخصية (هوية/جوال/بريد) لا تُرسل للنموذج.
 - الحماية: 15 سؤالًا في الساعة لكل IP، وسقف يومي (افتراضي 1500 سؤال جديد) في `system_settings` المفتاح `news_ask` `{enabled, dailyLimit}`؛ الصف الغائب = مفتوح بالافتراضي، والصف التالف = مغلق. الإجابة تُحفظ 24 ساعة لكل (خبر + `updatedAt` + سؤال مطبّع) في Redis والذاكرة، فتعديل الخبر يُبطلها.
+- الأسئلة الجاهزة لكل خبر: `GET /api/news-ask/questions?slug=` (60/دقيقة لكل IP) يكتب فيه سَنَد 3–4 أسئلة من نص الخبر نفسه بمفتاح `news-ask-questions` (Haiku 5.5 ثم سلسلة Claude الخفيفة)، مرة واحدة لكل (خبر + `updatedAt`) وتُحفظ 7 أيام (النتيجة الفارغة ساعة)، بسقف يومي 3000 توليد. `parseSuggestions` في `shared/newsAsk.ts` ينظفها ويرفض الطويل والمكرر والبيانات الشخصية والروابط. إن فشل النموذج أو رجع أقل من 3 أسئلة تبقى المجموعات الخمس الثابتة (`askSuggestions`) بديلًا.
 - بطاقتا «سبق داخل ChatGPT/Claude» تقرآن `SABQ_ASSISTANT_LINKS`؛ ما دامت null تفتحان المساعد بالسؤال وموجز سبق ورابطه (نفس `promptFor`). Gemini وGrok نسخ ثم فتح. أحداث GA4: `news_ask_view` و`news_ask_question` و`news_ask_source` و`news_ask_assistant` و`news_ask_jump`.
 
 ## «ناقش الخبر» للقارئ — 2026-12-13 (صار في مركز `/ai/news` فقط)
@@ -35,7 +36,7 @@
 - **خارج النطاق (لها أنظمة):** iFox، المقترب، الرادار، عُمق، أخبار البطولات، النشرات الصوتية، إشراف التعليقات، المتجهات/البرومبت (ai-hub).
 
 ## مفاتيح AI (حصرية)
-`content-tools`, `data-story`, `ai-article-generator`, `article-classification`, `content-analyzer`, `smart-categories`, `smart-category-classifier`, `story-matcher`, `smart-insights`, `geo-extraction`, `smart-links`, `story-cards`, `seo-generator`, `mobile-article-enrichment`, `image-generation`, `nano-banana-images`, `smart-thumbnail`, `visual-ai`, `infographic-ai`, `whatsapp-agent`, `email-agent`, `opinion-writer-*`, `coverage-gap-matcher`, `news-ask`
+`content-tools`, `data-story`, `ai-article-generator`, `article-classification`, `content-analyzer`, `smart-categories`, `smart-category-classifier`, `story-matcher`, `smart-insights`, `geo-extraction`, `smart-links`, `story-cards`, `seo-generator`, `mobile-article-enrichment`, `image-generation`, `nano-banana-images`, `smart-thumbnail`, `visual-ai`, `infographic-ai`, `whatsapp-agent`, `email-agent`, `opinion-writer-*`, `coverage-gap-matcher`, `news-ask`, `news-ask-questions`
 
 ## نقاط الدخول
 | الطبقة | أمثلة |

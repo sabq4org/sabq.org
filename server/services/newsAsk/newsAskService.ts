@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { systemSettings } from "@shared/schema";
 import {
-  NEWS_ASK_SYSTEM_PROMPT, buildNewsAskContext, hasPersonalData, parseNewsAskReply, questionKey, type NewsAskResult,
+  NEWS_ASK_SUGGEST_PROMPT, NEWS_ASK_SYSTEM_PROMPT, limitWords, parseSuggestions, buildNewsAskContext, hasPersonalData, parseNewsAskReply, questionKey, type NewsAskResult,
 } from "@shared/newsAsk";
 import { riyadhDateISO } from "@shared/mawaeed/dates";
 import { db } from "../../db";
@@ -155,5 +155,106 @@ export async function askSanad(slug: string, question: string, now = new Date())
     return { result: await job, cached: false };
   } finally {
     inflight.delete(cKey);
+  }
+}
+
+// ── أسئلة مقترحة لكل خبر ─────────────────────────────────────────────
+// تُكتب مرة لكل (خبر + updatedAt) وتُحفظ 7 أيام لكل القراء؛ الفشل يُحفظ ساعة حتى لا يتكرر الاستدعاء.
+export const NEWS_ASK_QUESTIONS_FEATURE = "news-ask-questions";
+const QUESTIONS_TTL_SECONDS = 7 * 24 * 3600;
+const QUESTIONS_MISS_TTL_SECONDS = 3600;
+const QUESTIONS_DAILY_LIMIT = 3000;
+const questionsInflight = new Map<string, Promise<string[]>>();
+
+async function readQuestions(key: string): Promise<string[] | null> {
+  const local = memoryCache.get<string[]>(key);
+  if (local) return local;
+  const redis = getRedisClient();
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    memoryCache.set(key, parsed, 30 * 60_000);
+    return parsed as string[];
+  } catch {
+    return null;
+  }
+}
+
+async function writeQuestions(key: string, value: string[]): Promise<void> {
+  const ttl = value.length ? QUESTIONS_TTL_SECONDS : QUESTIONS_MISS_TTL_SECONDS;
+  memoryCache.set(key, value, Math.min(ttl, 30 * 60) * 1000);
+  const redis = getRedisClient();
+  if (!redis) return;
+  try {
+    await redis.set(key, JSON.stringify(value), { expiration: { type: "EX", value: ttl } });
+  } catch {
+    // الكاش لتوفير التكلفة فقط.
+  }
+}
+
+const SLUG_TTL_MS = 60_000;
+const slugInflight = new Map<string, Promise<string[]>>();
+
+/**
+ * أسئلة خاصة بالخبر، أو قائمة فارغة (خبر غير مؤهل، الخدمة مغلقة، السقف، أو فشل النموذج).
+ * كل زيارة لصفحة الخبر تطلب هذا المسار، فالنتيجة تُحفظ دقيقة لكل slug مع دمج الطلبات
+ * المتزامنة، حتى لا تقرأ كل زيارة متن الخبر من القاعدة.
+ */
+export async function suggestQuestions(slug: string, now = new Date()): Promise<string[]> {
+  const slugKey = `news-ask:q-slug:${slug}`;
+  const cached = memoryCache.get<string[]>(slugKey);
+  if (cached) return cached;
+  const running = slugInflight.get(slugKey);
+  if (running) return running;
+  const job = computeQuestions(slug, now).then((questions) => {
+    memoryCache.set(slugKey, questions, SLUG_TTL_MS);
+    return questions;
+  });
+  slugInflight.set(slugKey, job);
+  try {
+    return await job;
+  } finally {
+    slugInflight.delete(slugKey);
+  }
+}
+
+async function computeQuestions(slug: string, now: Date): Promise<string[]> {
+  const settings = await readNewsAskSettings();
+  if (!settings.enabled) return [];
+  const article = await loadAskableArticle(slug, now);
+  if (!article) return [];
+  const key = `news-ask:q:${PROMPT_VERSION}:${createHash("sha256").update(`${article.id}|${article.updatedAt}`).digest("hex").slice(0, 32)}`;
+  const hit = await readQuestions(key);
+  if (hit) return hit;
+  const running = questionsInflight.get(key);
+  if (running) return running;
+  const job = (async (): Promise<string[]> => {
+    if (!(await takeDailySlot(QUESTIONS_DAILY_LIMIT, `q:${riyadhDateISO(now)}`))) return [];
+    let questions: string[] = [];
+    try {
+      const res = await aiGateway.complete({
+        feature: NEWS_ASK_QUESTIONS_FEATURE,
+        timeoutMs: TIMEOUT_MS,
+        messages: [
+          { role: "system", content: NEWS_ASK_SUGGEST_PROMPT },
+          { role: "user", content: `الخبر: ${article.title}\n${limitWords(article.text, 600)}` },
+        ],
+        options: { jsonMode: true, maxTokens: 300, cacheSystemPrompt: true },
+      });
+      questions = parseSuggestions(res.content);
+    } catch (error) {
+      console.warn("[news-ask] questions failed:", (error as Error).message);
+    }
+    await writeQuestions(key, questions);
+    return questions;
+  })();
+  questionsInflight.set(key, job);
+  try {
+    return await job;
+  } finally {
+    questionsInflight.delete(key);
   }
 }

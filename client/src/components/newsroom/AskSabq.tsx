@@ -96,8 +96,27 @@ const tileText: Record<TileProvider, { official: string; fallback: string }> = {
   Claude: { official: "إضافة سبق الرسمية من دليل Claude", fallback: "يفتح Claude بسؤالك وموجز سبق ورابط الخبر" },
 };
 
-export function AskSabqPanel({ slug, story, section }: { slug: string; story: Story | null; section?: string }) {
-  const questions = askSuggestions(story?.title ?? "", section);
+async function loadQuestions(slug: string, signal?: AbortSignal): Promise<string[]> {
+  const res = await fetch(apiUrl("/api/news-ask/questions?slug=" + encodeURIComponent(slug)), {
+    credentials: "omit",
+    // AbortSignal.any غير موجود في سفاري الأقدم من 17.4؛ هناك نكتفي بمهلة 8 ثوانٍ.
+    signal: signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
+  });
+  if (!res.ok) return [];
+  const body = await res.json().catch(() => null);
+  const list = Array.isArray(body?.questions) ? body.questions : [];
+  return list.filter((q: unknown): q is string => typeof q === "string" && q.trim().length > 0).slice(0, 4);
+}
+
+export function AskSabqPanel({ slug, story, section, active = true }: { slug: string; story: Story | null; section?: string; active?: boolean }) {
+  // أسئلة يكتبها سَنَد لهذا الخبر بعينه؛ وإن تعذّرت فالمجموعات الجاهزة حسب نوع الخبر.
+  const generated = useQuery({
+    queryKey: ["news-ask", "questions", slug], queryFn: ({ signal }) => loadQuestions(slug, signal),
+    enabled: active && !!slug, retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: false,
+  });
+  const ready = Array.isArray(generated.data) && generated.data.length >= 3 ? generated.data : null;
+  const waiting = active && generated.isLoading;
+  const questions = ready ?? askSuggestions(story?.title ?? "", section);
   const [question, setQuestion] = useState("");
   const [picked, pick] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -186,8 +205,8 @@ export function AskSabqPanel({ slug, story, section }: { slug: string; story: St
       <span className="as-badge">لا يغادر الموقع</span>
     </div>
 
-    <div className="as-chips" role="group" aria-label="أسئلة مقترحة">
-      {questions.map((q, i) => <button type="button" key={q} disabled={busy} aria-pressed={picked === i}
+    <div className="as-chips" role="group" aria-label="أسئلة مقترحة" aria-busy={waiting}>
+      {waiting ? [0, 1, 2, 3].map((i) => <span key={i} className="as-chip as-chip-wait" aria-hidden="true" />) : questions.map((q, i) => <button type="button" key={q} disabled={busy} aria-pressed={picked === i}
         className={picked === i ? "as-chip is-on" : "as-chip"} onClick={() => send(q, i)}>{q}</button>)}
     </div>
 
@@ -247,7 +266,7 @@ export function AskSabq({ slug, section }: { slug: string; section?: string }) {
     enabled: active && !!slug, retry: false, staleTime: 60_000, refetchOnWindowFocus: false,
   });
   return <div className="as-wrap" id="news-discussion" ref={target} tabIndex={-1} onFocus={() => activate(true)}>
-    <AskSabqPanel slug={slug} story={data ?? null} section={section} />
+    <AskSabqPanel slug={slug} story={data ?? null} section={section} active={active} />
   </div>;
 }
 
