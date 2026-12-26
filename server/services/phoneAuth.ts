@@ -20,9 +20,20 @@ import { hasRealEmail } from "@shared/authEmail";
 
 /// يُطبّع أي إدخال سعودي إلى E.164 (+9665XXXXXXXX). يقبل: 564255999، 0564255999،
 /// 966564255999، 00966…، +966 56 425 5999. يرجع null لغير الصالح.
+/**
+ * يحوّل الأرقام العربية الهندية (٠-٩) والفارسية (۰-۹) إلى لاتينية.
+ * بدونها يحذف `[^0-9]` كل أرقام «٠٥٠…» فيُرفض رقم صحيح (طلب كاتبة رأي، 2026-12-01).
+ */
+export function toLatinDigits(input: string): string {
+  return input.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+  });
+}
+
 export function normalizeSaudiPhone(input: string | undefined | null): string | null {
   if (!input) return null;
-  let d = String(input).replace(/[^0-9]/g, "");
+  let d = toLatinDigits(String(input)).replace(/[^0-9]/g, "");
   if (d.startsWith("00966")) d = d.slice(5);
   else if (d.startsWith("966")) d = d.slice(3);
   if (d.startsWith("0")) d = d.slice(1);
@@ -38,8 +49,8 @@ export function normalizeSaudiPhone(input: string | undefined | null): string | 
  */
 export function normalizePhone(input: string | undefined | null): string | null {
   if (!input) return null;
-  const raw = String(input).trim();
-  const compact = raw.replace(/[\s\-().]/g, "");
+  const raw = toLatinDigits(String(input)).trim();
+  const compact = raw.replace(/[\s\-().\u200e\u200f\u202a-\u202e]/g, "");
 
   if (compact.startsWith("+") || compact.startsWith("00")) {
     let digits = compact.replace(/[^0-9]/g, "");
