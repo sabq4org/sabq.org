@@ -5,7 +5,7 @@ import { registerShutdownHook } from "./shutdown";
 import { buildMediaSearch, mediaListSortFields } from "./mediaSearch";
 import { matchesArticleVersion, nextArticleVersion, articleLockAllowsWriter } from "./services/articleWriteVersion";
 import { setArticleDerivedFields, articleWriteConflict, refreshArticleLiteImage } from "./services/articleDerivedWrites";
-import { adminScheduledOrder, getAdminPublishedPageIds, getArticleMetricsForUser } from "./services/adminArticleList";
+import { adminScheduledOrder, countHiddenArchiveCopies, getAdminPublishedPageIds, hideArchiveCopies, getArticleMetricsForUser } from "./services/adminArticleList";
 import { getActiveBreakingTicker, getBreakingTickerHeadlines } from "./services/breakingTickerHeadlines";
 import { getArticleListSignals } from "./services/articleListSignalsService";
 import { getPublicEditorialModifiedAt } from "./utils/editorialDates";
@@ -7073,6 +7073,14 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         }
       }
 
+      // نسخ الأرشيف المكررة تُخفى من العرض. العدّ العادي يطرحها من رقم محفوظ لأن فحصها صفًا صفًا مكلف على الأرشيف كله.
+      const typeFilter = articleType && articleType !== "all" ? articleType : undefined;
+      const hidesCopies = !status || status === "all" || status === "published";
+      const listConditions = hidesCopies ? [...whereConditions, hideArchiveCopies()] : [...whereConditions];
+      const broadList = !shouldFilterByUser && !authorId && featured === undefined && includeAI !== "false";
+      const countConditions = hidesCopies && !broadList ? listConditions : whereConditions;
+      const hiddenCopies = async () => hidesCopies && broadList ? countHiddenArchiveCopies({ categoryId, articleType: typeFilter }) : 0;
+
       // Draft/archive retain manual order. Scheduled rows show the nearest due
       // time first. Published rows use the indexed candidate merge below so an
       // old scheduled draft rises when published without losing manual curation.
@@ -7096,7 +7104,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           .select({ id: articles.id })
           .from(articles)
           .where(and(
-            ...whereConditions.filter((c): c is SQL<unknown> => Boolean(c)),
+            ...listConditions.filter((c): c is SQL<unknown> => Boolean(c)),
             or(
               ilike(articles.title, adminSearchPattern),
               ilike(articles.excerpt, adminSearchPattern),
@@ -7106,7 +7114,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         if (candidates.length === 0) {
           return res.json({ articles: [], total: 0, page: pageNum, limit: limitNum, totalPages: 0 });
         }
-        whereConditions.push(inArray(articles.id, candidates.map((c) => c.id)));
+        listConditions.splice(0, Infinity, ...whereConditions, inArray(articles.id, candidates.map((c) => c.id)));
         searchCandidateTotal = candidates.length;
       }
 
@@ -7159,10 +7167,7 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
           .leftJoin(publishers, eq(articles.publisherId, publishers.id))
           .$dynamic();
 
-        // Apply all conditions
-        if (whereConditions.length > 0) {
-          query = query.where(and(...whereConditions));
-        }
+        query = query.where(and(...listConditions));
 
         // Get total count for pagination — عند البحث يكفينا عدد المرشحين
         // المحسوب مسبقًا بدل count(*) ثانٍ بنفس تكلفة المسح. في القائمة
@@ -7174,24 +7179,19 @@ export async function registerRoutes(app: Express, httpServer: Server): Promise<
         const metricsTotalStatus = !shouldFilterByUser && whereConditions.length === 1
           ? requestedMetricsStatus
           : null;
-        const totalPromise = searchCandidateTotal !== null
+        const countPromise = searchCandidateTotal !== null
           ? Promise.resolve(searchCandidateTotal)
           : metricsTotalStatus
             ? storage.getArticlesMetrics().then((metrics) => metrics[metricsTotalStatus])
-          : (async () => {
-              let countQuery = tx.select({ count: sql<number>`count(*)` }).from(articles).$dynamic();
-              if (whereConditions.length > 0) {
-                countQuery = countQuery.where(and(...whereConditions));
-              }
-              const [countResult] = await countQuery;
-              return Number(countResult?.count || 0);
-            })();
+          : tx.select({ count: sql<number>`count(*)` }).from(articles).where(and(...countConditions)).then(([row]) => Number(row?.count || 0));
+        const totalPromise = searchCandidateTotal !== null ? countPromise
+          : Promise.all([countPromise, hiddenCopies()]).then(([count, hidden]) => Math.max(0, count - hidden));
 
         const rowsPromise = status === "published"
           ? (async () => {
-              const ids = await getAdminPublishedPageIds(and(...whereConditions), limitNum, offset, shouldFilterByUser);
+              const ids = await getAdminPublishedPageIds(and(...listConditions), limitNum, offset, shouldFilterByUser);
               if (!ids.length) return [];
-              const rows = await query.where(and(...whereConditions, inArray(articles.id, ids)));
+              const rows = await query.where(inArray(articles.id, ids));
               const position = new Map(ids.map((id, index) => [id, index]));
               return rows.sort((a, b) => position.get(a.article.id)! - position.get(b.article.id)!);
             })()
