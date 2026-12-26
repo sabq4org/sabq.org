@@ -36,7 +36,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient, getCsrfToken } from "@/lib/queryClient";
+import { apiRequest, apiUrl, queryClient, getCsrfToken } from "@/lib/queryClient";
 import { useAuth, hasPermission } from "@/hooks/useAuth";
 import {
   validateXPostText,
@@ -46,9 +46,17 @@ import {
 import { MediaLibraryPicker } from "@/components/dashboard/MediaLibraryPicker";
 import { ObjectUploader } from "@/components/ObjectUploader";
 
+export interface ComposeTweetInitial {
+  text: string;
+  imageUrls?: string[];
+  videoUrl?: string | null;
+}
+
 interface ComposeTweetDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** يملأ النموذج عند الفتح (تصحيح تغريدة محذوفة وإعادة نشرها). */
+  initial?: ComposeTweetInitial | null;
 }
 
 interface SafeAccount {
@@ -75,7 +83,7 @@ function toLocalDatetimeInputValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function ComposeTweetDialog({ open, onOpenChange }: ComposeTweetDialogProps) {
+export function ComposeTweetDialog({ open, onOpenChange, initial }: ComposeTweetDialogProps) {
   const { toast } = useToast();
   const { user } = useAuth();
   const canPublishNow = hasPermission(user, "social_publish.publish_now");
@@ -111,7 +119,20 @@ export function ComposeTweetDialog({ open, onOpenChange }: ComposeTweetDialogPro
       setVideoUrl(null);
       setScheduleMode(false);
       setScheduledAtLocal("");
+      return;
     }
+    if (initial) {
+      setText(initial.text);
+      const images = (initial.imageUrls ?? []).filter(Boolean).slice(0, MAX_IMAGES);
+      if (initial.videoUrl) {
+        setMediaMode("video");
+        setVideoUrl(initial.videoUrl);
+      } else if (images.length > 0) {
+        setMediaMode("image");
+        setImageUrls(images);
+      }
+    }
+    // initial يُقرأ عند الفتح فقط؛ تغييره أثناء الفتح لا يمسح ما عدّله المستخدم
   }, [open]);
 
   const validation = validateXPostText(text, null);
@@ -286,7 +307,7 @@ export function ComposeTweetDialog({ open, onOpenChange }: ComposeTweetDialogPro
                   allowedFileTypes={[".mp4", ".mov", ".m4v"]}
                   onGetUploadParameters={async () => {
                     const csrfToken = getCsrfToken();
-                    const response = await fetch("/api/social-publishing/media/upload-url", {
+                    const response = await fetch(apiUrl("/api/social-publishing/media/upload-url"), {
                       method: "POST",
                       credentials: "include",
                       headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {},

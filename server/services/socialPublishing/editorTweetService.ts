@@ -29,6 +29,7 @@ import {
   notifyDeskOfAuthorSocialProposal,
   assertValidScheduleTime,
   cancelPost,
+  deletePublishedPost,
   publishClaimedPost,
   schedulePost,
 } from "./socialPublishingService";
@@ -565,6 +566,7 @@ export interface EditorTweetStatus {
   /**
    * pending_approval | scheduled | processing | published | rejected | failed | canceled
    * canceled = صاحبها ألغاها بنفسه (لا رفض من المكتب).
+   * deleted = نُشرت ثم حُذفت من X (reason = سبب الحذف إن كُتب).
    */
   state:
     | "pending_approval"
@@ -573,15 +575,18 @@ export interface EditorTweetStatus {
     | "published"
     | "rejected"
     | "failed"
-    | "canceled";
+    | "canceled"
+    | "deleted";
   text: string;
   scheduledAt: string | null;
   /** الموعد الذي طلبه المحرر لمقترحه (null = فور الموافقة). */
   requestedAt: string | null;
   publishedAt: string | null;
   externalPostUrl: string | null;
-  /** سبب الرفض أو آخر خطأ نشر إن وُجد. */
+  /** سبب الرفض أو آخر خطأ نشر أو سبب الحذف إن وُجد. */
   reason: string | null;
+  /** وقت الحذف من X (state = deleted فقط). */
+  deletedAt: string | null;
 }
 
 export function toEditorTweetStatus(post: SocialPost): EditorTweetStatus {
@@ -598,7 +603,9 @@ export function toEditorTweetStatus(post: SocialPost): EditorTweetStatus {
         ? "rejected"
         : post.status === "scheduled" || post.status === "processing" || post.status === "published"
           ? post.status
-          : "failed";
+          : post.status === "deleted"
+            ? "deleted"
+            : "failed";
   const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
   return {
     id: post.id,
@@ -615,7 +622,9 @@ export function toEditorTweetStatus(post: SocialPost): EditorTweetStatus {
         : null,
     publishedAt: iso(post.publishedAt),
     externalPostUrl: post.externalPostUrl ?? null,
-    reason: state === "rejected" || state === "failed" ? post.lastError ?? null : null,
+    reason:
+      state === "rejected" || state === "failed" || state === "deleted" ? post.lastError ?? null : null,
+    deletedAt: state === "deleted" ? iso(post.updatedAt) : null,
   };
 }
 
@@ -665,4 +674,32 @@ export async function cancelEditorTweetForOwner(
     throw new SocialPublishValidationError("لا يمكن إلغاء تغريدة نُشرت أو بدأ نشرها", 409);
   }
   return toEditorTweetStatus(await cancelPost(row.id, ownerUserId, null));
+}
+
+/**
+ * صاحب التغريدة يحذف تغريدته المنشورة من X (لا رجعة فيه). يشترط النشر
+ * المباشر (canPublishNow) لأن من لا يملكه لم يُصدرها بنفسه. null = ليست له.
+ */
+export async function deleteEditorTweetForOwner(
+  postId: string,
+  ownerUserId: string,
+  reason: string | null,
+): Promise<EditorTweetStatus | null> {
+  const [row] = await db
+    .select()
+    .from(socialPosts)
+    .where(
+      and(
+        eq(socialPosts.id, postId),
+        eq(socialPosts.createdByUserId, ownerUserId),
+        isNull(socialPosts.publisherId),
+      ),
+    )
+    .limit(1);
+  if (!row) return null;
+  if (row.status === "deleted") return toEditorTweetStatus(row);
+  if (row.status !== "published") {
+    throw new SocialPublishValidationError("الحذف متاح للتغريدات المنشورة فقط", 409);
+  }
+  return toEditorTweetStatus(await deletePublishedPost(row.id, ownerUserId, reason));
 }

@@ -21,6 +21,7 @@
 //   GET   /api/internal/bot-desk/social/tweets/:id   (قرار المكتب في تغريدة المحرر، لصاحبها فقط)
 //   POST  /api/internal/bot-desk/social/tweets   (تغريدة المحرر: نشر مباشر أو مجدول أو مقترح للمكتب حسب الصلاحية)
 //   POST  /api/internal/bot-desk/social/tweets/:id/cancel   (صاحب التغريدة يلغي المجدولة أو المقترح)
+//   POST  /api/internal/bot-desk/social/tweets/:id/delete   (صاحب التغريدة يحذف المنشورة من X)
 //   POST  /api/internal/bot-desk/social/tweets/video-upload-url   (رابط رفع موقّع لفيديو التغريدة)
 //   GET   /api/internal/bot-desk/opinion/drafts   (?status=new_draft&since=<ISO> للفحص الدوري)
 //   GET   /api/internal/bot-desk/opinion/drafts/:id
@@ -64,6 +65,7 @@ import {
   botDeskOpinionImageSchema,
   botDeskSocialEditSchema,
   botDeskSocialPublishSchema,
+  botDeskTweetDeleteSchema,
   botDeskSocialRejectSchema,
   botDeskSocialScheduleSchema,
   botDeskTicketReplySchema,
@@ -104,6 +106,7 @@ import { SocialProviderError } from "../services/socialPublishing/types";
 import {
   EDITOR_TWEET_MAX_VIDEO_BYTES,
   cancelEditorTweetForOwner,
+  deleteEditorTweetForOwner,
   getEditorTweetForOwner,
   isEditorTweetChannelEnabled,
   isEditorTweetVideoAvailable,
@@ -930,6 +933,46 @@ router.post(
       res.json({ tweet });
     } catch (error) {
       handleSocialError(res, error, "تعذر إلغاء التغريدة");
+    }
+  },
+);
+
+// صاحب التغريدة يحذف تغريدته المنشورة من X (لا رجعة فيه). يشترط النشر الفوري؛
+// التطبيق يطلب التأكيد قبل الإرسال. 404 لغير صاحبها.
+router.post(
+  `${BOT_DESK_BASE_PATH}/social/tweets/:id/delete`,
+  requireBotDeskAuth,
+  botDeskWriteLimiter,
+  async (req: BotDeskRequest, res: Response) => {
+    const parsed = botDeskTweetDeleteSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return sendError(res, 400, {
+        code: "validation_error",
+        message: "سبب الحذف طويل جداً",
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      const actorUserId = req.botPrincipal!.userId;
+      if (!(await userHasPermission(actorUserId, PERMISSION_CODES.SOCIAL_PUBLISH_NOW))) {
+        return sendError(res, 403, {
+          code: "forbidden",
+          message: "حذف التغريدة يحتاج صلاحية النشر المباشر؛ اطلبه من مكتب سبق",
+        });
+      }
+      const tweet = await deleteEditorTweetForOwner(req.params.id, actorUserId, parsed.data.reason ?? null);
+      if (!tweet) {
+        return sendError(res, 404, { code: "not_found", message: "التغريدة غير موجودة" });
+      }
+      await auditBotDeskWrite(req, {
+        action: "social_tweet_delete",
+        entityType: "social_post",
+        entityId: tweet.id,
+        newValue: { status: tweet.status, reason: tweet.reason },
+      });
+      res.json({ tweet });
+    } catch (error) {
+      handleSocialError(res, error, "تعذر حذف التغريدة");
     }
   },
 );
