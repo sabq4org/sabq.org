@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const state = vi.hoisted(() => ({ db: null as any }));
 vi.mock("../../server/db", () => ({ db: { execute: (...args: any[]) => state.db.execute(...args) } }));
 import { articles } from "../../shared/schema";
-import { adminScheduledOrder, getAdminArticleMetrics, getAdminPublishedPageIds } from "../../server/services/adminArticleList";
+import { adminScheduledOrder, getAdminArticleMetrics, getAdminPublishedPageIds, getArchiveCopyCounts, hideArchiveCopies } from "../../server/services/adminArticleList";
 
 const url = process.env.EDITORIAL_LIST_TEST_DATABASE_URL;
 const local = url && ["localhost", "127.0.0.1", "::1", "[::1]"].includes(new URL(url).hostname);
@@ -25,7 +25,8 @@ suite("editorial lists — actual PostgreSQL in an isolated local schema", () =>
     await pool.query(`CREATE TABLE articles (
       id text PRIMARY KEY, title text, excerpt text, status text, article_type text,
       author_id text, reporter_id text, category_id text, display_order bigint NOT NULL DEFAULT 0,
-      scheduled_at timestamp, published_at timestamp, created_at timestamp DEFAULT '2026-09-01'
+      scheduled_at timestamp, published_at timestamp, created_at timestamp DEFAULT '2026-09-01',
+      legacy_slug text, content text
     )`);
     state.db = drizzle(pool);
   });
@@ -91,5 +92,29 @@ suite("editorial lists — actual PostgreSQL in an isolated local schema", () =>
     expect(await getAdminPublishedPageIds(undefined,30,0)).toEqual(["due-opinion"]);
     expect((await scheduled()).map((r: {id:string})=>r.id)).toEqual(["future-news","missing-date"]);
     expect(await getAdminArticleMetrics()).toEqual({published:1,scheduled:2,draft:1,archived:1,readyToPublish:0});
+  });
+
+  it("hides only the later identical archive copy, and counts exactly what it hides", async () => {
+    await pool.query(`INSERT INTO articles(id,status,legacy_slug,title,content,published_at,created_at,category_id,article_type) VALUES
+      ('first','published','a','خبر','متن','2025-01-01','2026-03-13 10:00:00','local','news'),
+      ('copy','published','a','خبر','متن','2025-01-01','2026-03-13 10:00:01','local','news'),
+      ('edited-first','published','b','خبر','متن','2025-01-02','2026-03-13 10:00:00','local','news'),
+      ('edited-copy','published','b','خبر','متن معدّل','2025-01-02','2026-03-13 10:00:01','local','news'),
+      ('archived-first','archived','c','خبر','متن','2025-01-03','2026-03-13 10:00:00','local','news'),
+      ('surviving-copy','published','c','خبر','متن','2025-01-03','2026-03-13 10:00:01','local','news'),
+      ('kept-first','published','d','خبر','متن','2025-01-04','2026-03-13 10:00:00','local','news'),
+      ('archived-copy','archived','d','خبر','متن','2025-01-04','2026-03-13 10:00:01','local','news'),
+      ('new-1','published',NULL,'خبر','متن','2025-01-05','2026-03-13 10:00:00','local','news'),
+      ('new-2','published',NULL,'خبر','متن','2025-01-05','2026-03-13 10:00:01','local','news'),
+      ('empty-1','published','','خبر','متن','2025-01-06','2026-03-13 10:00:00','local','news'),
+      ('empty-2','published','','خبر','متن','2025-01-06','2026-03-13 10:00:01','local','news')`);
+    const all = await getAdminPublishedPageIds(undefined, 30, 0);
+    for (const scoped of [false, true]) {
+      const shown = await getAdminPublishedPageIds(hideArchiveCopies(), 30, 0, scoped);
+      expect(all.filter(id => !shown.includes(id))).toEqual(["copy"]);
+    }
+    const everyStatus = await state.db.select({ id: articles.id }).from(articles).where(hideArchiveCopies());
+    expect(everyStatus).toHaveLength(11);
+    expect(await getArchiveCopyCounts()).toEqual([{ categoryId: "local", articleType: "news", copies: 1 }]);
   });
 });

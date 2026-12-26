@@ -1670,9 +1670,14 @@ export default function ArticlesManagement() {
     setLocation(`/dashboard/articles/${article.id}`);
   };
 
+  // السحب يكتب ترتيبًا «الآن» لكل صفوف الصفحة، فلا يصح إلا على الصفحة الأولى بلا بحث ولا
+  // فلاتر؛ سحبٌ داخل نتائج بحث رفع 30 خبرًا قديمًا إلى رأس القائمة والرئيسية (2026-12-26).
+  const canReorder = activeStatus === "published" && currentPage === 1 && !listParams.search &&
+    typeFilter === "all" && categoryFilter === "all" && sourceFilter === "all";
+
   // Drag end handler
   const handleDragEnd = (event: DragEndEvent) => {
-    if (articlesBusy || updateOrderMutation.isPending || activeStatus === "scheduled") return;
+    if (articlesBusy || updateOrderMutation.isPending || !canReorder) return;
     const { active, over } = event;
 
     if (!over || active.id === over.id) {
@@ -2131,7 +2136,7 @@ export default function ArticlesManagement() {
                           key={article.id}
                           article={article}
                           isSaving={updateOrderMutation.isPending}
-                          disableSorting={activeStatus !== "published"}
+                          disableSorting={!canReorder}
                           alert={article.newsType === "breaking" || !!moment?.overdue}
                           highlightResubmitted={
                             isResubmittedAfterRevision(article)

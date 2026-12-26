@@ -55,6 +55,7 @@ async function setup(page: Page) {
       return route.fulfill({ json: results(Number(url.searchParams.get("page")), url.searchParams.get("search") || "page", url.searchParams.get("status")!) });
     }
     if (url.pathname === "/api/categories") return route.fulfill({ json: [{ id: "sports", nameAr: "رياضة", nameEn: "Sports" }] });
+    if (url.pathname === "/api/admin/dashboard/content-duty") return route.fulfill({ json: { onDuty: [] } });
     if (url.pathname === "/api/accessibility/preferences") return route.fulfill({ json: {} });
     return route.fulfill({ json: [] });
   });
@@ -298,6 +299,32 @@ for (const fails of [false, true]) {
     await expect(page.getByTestId("text-pagination-info")).toContainText("الصفحة 1 من 2");
   });
 }
+
+test("search, filters and later pages never offer or save a drag reorder", async ({ page }) => {
+  const { writes } = await setup(page);
+  const expectLocked = async (prefix: string) => {
+    const cell = (id: string) => page.getByTestId(`row-article-${prefix}-${id}`).locator("td").first();
+    await expect(cell("a")).toBeVisible();
+    await expect(page.getByTestId("articles-updating")).toHaveCount(0);
+    await cell("b").scrollIntoViewIfNeeded();
+    const start = (await cell("a").boundingBox())!;
+    const end = (await cell("b").boundingBox())!;
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 20 });
+    await page.mouse.up();
+    await expect(page.locator("tbody tr[data-testid^=\"row-article-\"]").first()).toHaveAttribute("data-testid", `row-article-${prefix}-a`);
+  };
+  await page.getByTestId("button-pagination-next").click();
+  await expectLocked("page-2");
+  await page.getByTestId("select-type-filter").click();
+  await page.getByRole("option").nth(1).click();
+  await expectLocked("page-1");
+  await page.getByTestId("input-search-articles").fill("العسل");
+  await expectLocked("العسل-1");
+  await page.waitForTimeout(400);
+  expect(writes.filter(path => path.endsWith("/update-order"))).toEqual([]);
+});
 
 test("mobile breaking toggle preserves pagination and rolls back a failed write", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

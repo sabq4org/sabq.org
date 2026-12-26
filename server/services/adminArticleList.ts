@@ -1,6 +1,72 @@
 import { and, eq, or, sql, type SQL } from "drizzle-orm";
 import { articles } from "@shared/schema";
 import { db } from "../db";
+import { CACHE_TTL, withSWR } from "../memoryCache";
+
+/**
+ * استيراد الأرشيف (2026-03-13) أنشأ نسختين من نحو 379 ألف خبر. يُخفي هذا الشرط
+ * النسخة الأحدث إنشاءً من قائمة اللوحة وبحثها ما دامت الأولى منشورة ومطابقة لها،
+ * وهي نفسها التي يحوّل الموقع رابطها إلى الأولى (`archiveSeo.ts`). لا يغيّر أي صف:
+ * المؤرشف والمسودات تظهر كلها، والنسخة المعدّلة تظهر وحدها.
+ * octet_length يقرأ حجم المتن دون فك ضغطه، فيبقى الفحص رخيصًا على كل صف؛
+ * وOFFSET 0 يثبّت البحث على فهرس legacy_slug وحده.
+ */
+export function hideArchiveCopies(): SQL {
+  return sql`(${articles.status} <> 'published' OR ${articles.legacySlug} IS NULL OR ${articles.legacySlug} = '' OR NOT EXISTS (
+    SELECT 1 FROM (
+      SELECT id, created_at, status, title, content, published_at
+      FROM articles AS archive_candidate
+      WHERE archive_candidate.legacy_slug = ${articles.legacySlug}
+      OFFSET 0
+    ) AS archive_original
+    WHERE archive_original.status = 'published'
+      AND (archive_original.created_at, archive_original.id) < (${articles.createdAt}, ${articles.id})
+      AND archive_original.title = ${articles.title}
+      AND archive_original.published_at = ${articles.publishedAt}
+      AND octet_length(archive_original.content) = octet_length(${articles.content})
+  ))`;
+}
+
+type ArchiveCopyCount = { categoryId: string | null; articleType: string | null; copies: number };
+
+/** عدد النسخ المخفية لكل تصنيف ونوع. مسح كامل (~2s)، فيُحفظ ساعة ولا يُعاد مع كل طلب. */
+export async function getArchiveCopyCounts(): Promise<ArchiveCopyCount[]> {
+  const result = await db.execute<{ category_id: string | null; article_type: string | null; copies: string | number }>(sql`
+    SELECT later.category_id, later.article_type, count(*) AS copies
+    FROM articles AS later
+    WHERE later.status = 'published' AND later.legacy_slug <> '' AND EXISTS (
+      SELECT 1 FROM articles AS original
+      WHERE original.legacy_slug = later.legacy_slug AND original.status = 'published'
+        AND original.title = later.title AND original.published_at = later.published_at
+        AND octet_length(original.content) = octet_length(later.content)
+        AND (original.created_at, original.id) < (later.created_at, later.id)
+    )
+    GROUP BY 1, 2
+  `);
+  return result.rows.map(row => ({ categoryId: row.category_id, articleType: row.article_type, copies: Number(row.copies) }));
+}
+
+const COPY_COUNT_WAIT_MS = 1500;
+
+/**
+ * ما يُطرح من عدّ القائمة حتى يطابق عدد الصفحات ما يُعرض. المفتاح لا يبدأ بـ
+ * `articles:` عمدًا كي لا تمسحه كل كتابة. إن تأخر الحساب الأول أو فشل نعيد 0:
+ * العدد يزيد مؤقتًا، ولا تتعطل القائمة.
+ */
+export async function countHiddenArchiveCopies(filter: { categoryId?: string; articleType?: string } = {}): Promise<number> {
+  let timer: NodeJS.Timeout | undefined;
+  const counts = withSWR("admin-list:archive-copies:v1", CACHE_TTL.VERY_LONG, 24 * CACHE_TTL.VERY_LONG, getArchiveCopyCounts)
+    .catch((error): ArchiveCopyCount[] => {
+      console.warn("[admin-articles] archive copy count failed:", error);
+      return [];
+    });
+  const timeout = new Promise<ArchiveCopyCount[]>(resolve => { timer = setTimeout(() => resolve([]), COPY_COUNT_WAIT_MS); });
+  const rows = await Promise.race([counts, timeout]);
+  clearTimeout(timer);
+  return rows
+    .filter(row => (!filter.categoryId || row.categoryId === filter.categoryId) && (!filter.articleType || row.articleType === filter.articleType))
+    .reduce((sum, row) => sum + row.copies, 0);
+}
 
 /**
  * Top-K by max(manual order, publication second) is contained in the union of
